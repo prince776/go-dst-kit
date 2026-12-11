@@ -140,6 +140,7 @@ func (d *Detector) Stats() Stats {
 type Detector struct {
 	holders  map[int][]*sched.Task // the lock's number -> its holders now, run-wide, in acquisition order: a write lock has one holder at a time; an RWMutex read-locked by several has each
 	graphs   map[sched.Inc]*graph
+	nGraphs  int               // graphs made so far: the next one's number
 	locks    int               // distinct locks seen, high-water (the scheduler numbers them from 0 in first-seen order)
 	reported map[cycleKey]bool // the cycles judged, by graph, nodes and the pairs they recorded at the sighting
 	findings []string          // rendered findings, in the order found, up to maxFindings
@@ -205,9 +206,11 @@ type pendingCycle struct {
 // pairs), the cycle's nodes rotated to its smallest, and the pairs its
 // orders recorded at the sighting. The pairs are part of the identity so
 // an excused cycle never marks a cycle through different functions as
-// seen ([lockdep-excuse-every-site]).
+// seen ([lockdep-excuse-every-site]). The graph is named by its number,
+// never by the graph: a key is kept for the whole run and must not pin
+// a dead incarnation's graph ([lockdep-report-caps]).
 type cycleKey struct {
-	g     *graph
+	g     int    // the graph's number (graph.id)
 	rot   string // the cycle's nodes, rotated to the smallest: ",1,2,3"
 	pairs string // every order's recorded pairs at the sighting, in cycle order: "holder>taker;..."
 }
@@ -215,6 +218,8 @@ type cycleKey struct {
 // graph is one process incarnation's view. Locks can't be shared across
 // hosts and a restart begins afresh, so no edge ever crosses incarnations.
 type graph struct {
+	id   int                // its number in the run, for the cycle keys
+	keys []cycleKey         // the cycles judged in it, dropped from the detector's set with the graph
 	adj  map[int][]int      // node -> the nodes it was taken under, in the order the edges were added
 	at   map[[2]int]*edgeAt // the edge's acquisitions: the first site, and every distinct one up to the cap
 	held map[*sched.Task][]heldLock
@@ -520,6 +525,13 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 	}
 	if g := d.graphs[m.Inc()]; g != nil {
 		d.edges -= len(g.at)
+		// The graph's pairs can grow no more, so its held cycles' verdicts
+		// are final: settled now, they keep neither the graph nor its
+		// sightings' keys for the rest of the run ([lockdep-report-caps]).
+		d.settleGraph(g)
+		for _, k := range g.keys {
+			delete(d.reported, k)
+		}
 	}
 	delete(d.graphs, m.Inc())
 }
@@ -670,7 +682,7 @@ func (d *Detector) judgeCycle(g *graph, node int, targets, path []int) {
 	if d.reported[key] {
 		return // judged already: a cycle is reported once
 	}
-	d.reported[key] = true
+	d.markReported(g, key)
 	// An excuse with every recorded pair of the whole region inside it
 	// holds the cycle as pending: the report re-judges it against the
 	// run's last pairs -- a pair taken afterwards can show the excuse
@@ -706,11 +718,18 @@ func (d *Detector) judgeCycle(g *graph, node int, targets, path []int) {
 				if d.reported[altKey] {
 					return
 				}
-				d.reported[altKey] = true
+				d.markReported(g, altKey)
 			}
 		}
 	}
 	d.add(cycleText(g, cycle))
+}
+
+// markReported notes a judged cycle, and in its graph, so the crash that
+// ends the graph drops the note with it.
+func (d *Detector) markReported(g *graph, key cycleKey) {
+	d.reported[key] = true
+	g.keys = append(g.keys, key)
 }
 
 // maxUncoveredTries bounds how many of a region's uncovered orders
@@ -792,7 +811,7 @@ func cycleKeyOf(g *graph, cycle []int) cycleKey {
 			}
 		}
 	}
-	return cycleKey{g: g, rot: rot.String(), pairs: pk.String()}
+	return cycleKey{g: g.id, rot: rot.String(), pairs: pk.String()}
 }
 
 // cycleText is a cycle's finding text. It starts at the edge whose site
@@ -984,20 +1003,37 @@ func (d *Detector) settle() {
 	pending := d.pending
 	d.pending = nil
 	for _, p := range pending {
-		covered := -1
-		for i := range d.excuses {
-			if d.excuseCovers(&d.excuses[i], p.g, p.cycle) && d.regionInside(&d.excuses[i], p.g, p.region) {
-				covered = i
-				break
-			}
-		}
-		if covered >= 0 {
-			d.excuses[covered].used = true
-			d.excused++
+		d.judgePending(p)
+	}
+}
+
+// settleGraph settles the pending cycles of one graph, the one a crash
+// ends: its pairs are final.
+func (d *Detector) settleGraph(g *graph) {
+	kept := d.pending[:0]
+	for _, p := range d.pending {
+		if p.g == g {
+			d.judgePending(p)
 		} else {
-			d.add(p.text)
+			kept = append(kept, p)
 		}
 	}
+	clear(d.pending[len(kept):]) // no stale pointer to the graph past the kept ones
+	d.pending = kept
+}
+
+// judgePending is a held cycle's verdict against its graph's pairs now:
+// excused (counted, its entry used) when an entry still covers it and its
+// region, a finding otherwise.
+func (d *Detector) judgePending(p pendingCycle) {
+	for i := range d.excuses {
+		if d.excuseCovers(&d.excuses[i], p.g, p.cycle) && d.regionInside(&d.excuses[i], p.g, p.region) {
+			d.excuses[i].used = true
+			d.excused++
+			return
+		}
+	}
+	d.add(p.text)
 }
 
 // Report renders the run's findings for the end-of-seed failure, and ""
@@ -1046,7 +1082,9 @@ func (d *Detector) graphOf(t *sched.Task) *graph {
 	}
 	g := d.graphs[inc]
 	if g == nil {
+		d.nGraphs++
 		g = &graph{
+			id:   d.nGraphs,
 			adj:  map[int][]int{},
 			at:   map[[2]int]*edgeAt{},
 			held: map[*sched.Task][]heldLock{},

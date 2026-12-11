@@ -126,7 +126,12 @@ takes its own state with it: the machine's graph and held sets go, the
 graph's edge count goes with it -- the cap and the run's order count
 count the live bookkeeping -- and the restarted incarnation records its
 own fresh orders, judged on their own
-([lockdep-kills-drop-state]). A lock call reported for an already-dead
+([lockdep-kills-drop-state]). The dead graph is freed in fact, not only
+in the count: its held (excused-so-far) cycles are settled at the crash,
+since its pairs can grow no more, and the notes of the cycles judged in
+it go with it, so a process that restarts a thousand times with a
+recurring cycle retains no more than one that never restarts
+([lockdep-report-caps]). A lock call reported for an already-dead
 machine records nothing: nothing resurrects a dead incarnation's graph.
 No dead goroutine's waits are invented.
 

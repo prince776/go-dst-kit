@@ -770,7 +770,9 @@
 //   - [lockdep-report-caps] The report caps at 100 findings (counting the
 //     rest, "and N more") and the graph at a bounded number of recorded
 //     orders -- the run's live ones: a crashed incarnation's edges go
-//     with its graph, freeing their places. A seed that reaches the order
+//     with its graph, freeing their places, and the graph itself is
+//     freed (its held cycles settle at the crash; nothing kept for the
+//     run's rest refers to it). A seed that reaches the order
 //     cap says so -- in its report when it had findings, in its record's
 //     Stats when it didn't -- and the sweep says it once (a note beside
 //     the other warnings) however its seeds fared; the order cap alone

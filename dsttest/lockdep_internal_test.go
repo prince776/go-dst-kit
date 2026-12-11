@@ -15,6 +15,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -2226,6 +2227,77 @@ func TestLockdepUserDeviceFS(t *testing.T) {
 	for _, want := range []string{"MkdirAll", "Stat"} {
 		if !strings.Contains(lo.Error(), want) {
 			t.Errorf("the finding doesn't name the device's %s as an order's site:\n%s", want, lo)
+		}
+	}
+}
+
+// deadGraphHeap runs a process that takes `pairs` fresh lock pairs (a
+// graph of that many orders) and, when cycle, the excused reader/sender
+// 2-cycle, and is killed and restarted `restarts` times; it returns the
+// heap in use after a GC at the run's end, and the run's record.
+func deadGraphHeap(t *testing.T, restarts, pairs int, cycle, excuse bool) (uint64, lockdep.Stats) {
+	t.Helper()
+	opts := lockdepOpts(true)
+	if excuse {
+		opts.LockdepExcuse = []string{twoCycleExcuse}
+	}
+	var heap uint64
+	res := RunSeed(1, opts, func(h *Harness) {
+		a := h.Host("p1", func(w *dst.World) { w.Sleep(time.Hour) })
+		side := h.Process(a, "side", func(w *dst.World) {
+			for range pairs {
+				x, y := &dst.Mutex{}, &dst.Mutex{}
+				x.Lock()
+				y.Lock()
+				y.Unlock()
+				x.Unlock()
+			}
+			if cycle {
+				excusedReader()
+				excusedSender()
+			}
+			w.Sleep(time.Hour)
+		})
+		h.Go(func(w *dst.World) {
+			for range restarts {
+				w.Sleep(10 * time.Millisecond)
+				side.Kill()
+				side.Restart()
+			}
+		})
+		h.Final("heap", func(w *dst.World) error {
+			runtime.GC()
+			runtime.GC()
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			heap = ms.HeapAlloc
+			return nil
+		})
+	}, nil)
+	return heap, res.lockdep
+}
+
+// Verifies: [lockdep-report-caps]
+// Fails if: a crashed incarnation's graph stays reachable once a cycle
+// was judged in it -- a finding's or an excused cycle's key holding the
+// graph, or a held cycle holding it past the crash -- so that restarts
+// of a process with a recurring cycle grow the heap by the dead graphs
+// (about 800 KB each at 3000 orders: tens of MB over 40 restarts), while
+// the order cap's count says they were freed. The heap at the end of 40
+// restarts must not exceed the heap of 5 by more than a few graphs'
+// worth, with a cycle per incarnation found (a finding) or excused.
+func TestLockdepDeadGraphsFreed(t *testing.T) {
+	for _, excuse := range []bool{false, true} {
+		short, _ := deadGraphHeap(t, 5, 3000, true, excuse)
+		long, st := deadGraphHeap(t, 40, 3000, true, excuse)
+		t.Logf("excuse=%v: heap after 5 restarts %d KiB, after 40 %d KiB (live orders %d)", excuse, short>>10, long>>10, st.Orders)
+		if long > short+3<<20 {
+			t.Errorf("excuse=%v: the heap grew %d KiB from 5 to 40 restarts: dead incarnations' graphs are retained", excuse, (long-short)>>10)
+		}
+		// Settling a dead graph's held cycles at its crash keeps them
+		// counted: one per incarnation, 41 in all.
+		if excuse && (st.Excused != 41 || st.Findings != 0) {
+			t.Errorf("the excused cycle of each of 41 incarnations: %d excused, %d findings (want 41, 0)", st.Excused, st.Findings)
 		}
 	}
 }

@@ -9040,7 +9040,12 @@ takes its own state with it: the machine's graph and held sets go, the
 graph's edge count goes with it -- the cap and the run's order count
 count the live bookkeeping -- and the restarted incarnation records its
 own fresh orders, judged on their own
-([lockdep-kills-drop-state]). A lock call reported for an already-dead
+([lockdep-kills-drop-state]). The dead graph is freed in fact, not only
+in the count: its held (excused-so-far) cycles are settled at the crash,
+since its pairs can grow no more, and the notes of the cycles judged in
+it go with it, so a process that restarts a thousand times with a
+recurring cycle retains no more than one that never restarts
+([lockdep-report-caps]). A lock call reported for an already-dead
 machine records nothing: nothing resurrects a dead incarnation's graph.
 No dead goroutine's waits are invented.
 
@@ -15762,11 +15767,13 @@ Verified:
   - [lockdep-report-caps] The report caps at 100 findings (counting the rest,
     "and N more") and the graph at a bounded number of recorded orders -- the
     run's live ones: a crashed incarnation's edges go with its graph, freeing
-    their places. A seed that reaches the order cap says so -- in its report
-    when it had findings, in its record's Stats when it didn't -- and the sweep
-    says it once (a note beside the other warnings) however its seeds fared;
-    the order cap alone never fails a seed. A run's lockdep summary line names
-    the max locks, max orders in a seed and findings of its sweep.
+    their places, and the graph itself is freed (its held cycles settle at the
+    crash; nothing kept for the run's rest refers to it). A seed that reaches
+    the order cap says so -- in its report when it had findings, in its record's
+    Stats when it didn't -- and the sweep says it once (a note beside the other
+    warnings) however its seeds fared; the order cap alone never fails a seed.
+    A run's lockdep summary line names the max locks, max orders in a seed and
+    findings of its sweep.
   - [lockdep-searches-new-edges] The graph is searched for a cycle when an
     acquisition adds a new edge, and not when it adds none: a repeat acquisition
     of a known order (a per-key lock taken under its table lock a thousand
