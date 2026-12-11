@@ -3,7 +3,11 @@ package dsttest
 import (
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +15,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/lockdep"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // The planted tests and safe twins of lock-order detection (Options.Lockdep,
@@ -1545,5 +1550,312 @@ func TestLockdepHeapNotPinnedByLocks(t *testing.T) {
 			t.Fatalf("lockdep=%v: the heap at the run's end is %d MiB after 200 dropped 1 MiB objects (budget %d MiB): the run's locks pinned their objects", on, heap>>20, budget>>20)
 		}
 		t.Logf("lockdep=%v: heap at the run's end: %d MiB", on, heap>>20)
+	}
+}
+
+// lockdepFS is a device written outside the kit -- like examples/blobfs,
+// an ordinary dst.FS over a map -- whose own code carries the bug a
+// user's device would: two dst.Mutexes (meta for the tree, data for a
+// file's bytes) taken in opposite orders by two of its methods. The
+// detector watches its locks like any code's.
+type lockdepFS struct {
+	meta  dst.Mutex // the tree: the dirs and files maps
+	data  dst.Mutex // a file's bytes
+	dirs  map[string]bool
+	files map[string]*lockdepFile
+}
+
+// lockdepFile is an open file: the caller's until Close, so its methods
+// take no lock.
+type lockdepFile struct {
+	name string
+	buf  []byte
+	pos  int64
+}
+
+func (f *lockdepFile) Read(p []byte) (int, error) {
+	if f.pos >= int64(len(f.buf)) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.buf[f.pos:])
+	f.pos += int64(n)
+	return n, nil
+}
+
+func (f *lockdepFile) Write(p []byte) (int, error) { return f.WriteAt(p, f.pos) }
+
+func (f *lockdepFile) ReadAt(p []byte, off int64) (int, error) {
+	if off < 0 || off >= int64(len(f.buf)) {
+		return 0, io.EOF
+	}
+	n := copy(p, f.buf[off:])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
+func (f *lockdepFile) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 {
+		return 0, errors.New("lockdepFS: negative offset")
+	}
+	if end := off + int64(len(p)); end > int64(len(f.buf)) {
+		f.buf = append(f.buf, make([]byte, end-int64(len(f.buf)))...)
+	}
+	copy(f.buf[off:], p)
+	f.pos = off + int64(len(p))
+	return len(p), nil
+}
+
+func (f *lockdepFile) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+		f.pos = offset
+	case io.SeekCurrent:
+		f.pos += offset
+	case io.SeekEnd:
+		f.pos = int64(len(f.buf)) + offset
+	}
+	return f.pos, nil
+}
+
+func (f *lockdepFile) Close() error { return nil }
+func (f *lockdepFile) Name() string { return f.name }
+func (f *lockdepFile) Sync() error  { return nil }
+
+func (f *lockdepFile) Stat() (fs.FileInfo, error) {
+	return lockdepInfo{name: f.name, size: int64(len(f.buf))}, nil
+}
+
+func (f *lockdepFile) Truncate(size int64) error {
+	if size < 0 {
+		return errors.New("lockdepFS: negative size")
+	}
+	if int64(len(f.buf)) > size {
+		f.buf = f.buf[:size]
+	} else if size > int64(len(f.buf)) {
+		f.buf = append(f.buf, make([]byte, size-int64(len(f.buf)))...)
+	}
+	return nil
+}
+
+func (f *lockdepFile) ReadDir(int) ([]fs.DirEntry, error) {
+	return nil, &fs.PathError{Op: "readdir", Path: f.name, Err: errors.New("not a directory")}
+}
+
+// lockdepInfo is the device's file info.
+type lockdepInfo struct {
+	name string
+	size int64
+	dir  bool
+}
+
+func (i lockdepInfo) Name() string       { return i.name }
+func (i lockdepInfo) Size() int64        { return i.size }
+func (i lockdepInfo) ModTime() time.Time { return time.Time{} }
+func (i lockdepInfo) IsDir() bool        { return i.dir }
+func (i lockdepInfo) Sys() any           { return nil }
+func (i lockdepInfo) Mode() fs.FileMode {
+	if i.dir {
+		return fs.ModeDir | 0o755
+	}
+	return 0o644
+}
+
+// OpenFile is (*lockdepFS).OpenFile: it creates the file under O_CREATE
+// and empties it under O_TRUNC. Every method but Stat takes the device's
+// locks meta then data -- Stat's opposite order is the device's own
+// bug, the kind this test plants.
+func (d *lockdepFS) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	f, ok := d.files[name]
+	switch {
+	case flag&os.O_CREATE != 0 && !ok:
+		f = &lockdepFile{name: name}
+		d.files[name] = f
+	case !ok:
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	if flag&os.O_TRUNC != 0 {
+		f.buf = nil
+	}
+	return f, nil
+}
+
+func (d *lockdepFS) Mkdir(name string, perm fs.FileMode) error {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	if d.dirs[name] {
+		return &fs.PathError{Op: "mkdir", Path: name, Err: fs.ErrExist}
+	}
+	d.dirs[name] = true
+	return nil
+}
+
+func (d *lockdepFS) MkdirAll(path string, perm fs.FileMode) error {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	for p := path; p != ""; {
+		d.dirs[p] = true
+		i := strings.LastIndex(p, "/")
+		if i <= 0 {
+			break
+		}
+		p = p[:i]
+	}
+	return nil
+}
+
+func (d *lockdepFS) Remove(name string) error {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	if _, ok := d.files[name]; ok {
+		delete(d.files, name)
+		return nil
+	}
+	if d.dirs[name] {
+		delete(d.dirs, name)
+		return nil
+	}
+	return &fs.PathError{Op: "remove", Path: name, Err: fs.ErrNotExist}
+}
+
+func (d *lockdepFS) RemoveAll(name string) error {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	pre := name + "/"
+	for k := range d.dirs { // deletions only: no iteration order is observable
+		if k == name || strings.HasPrefix(k, pre) {
+			delete(d.dirs, k)
+		}
+	}
+	for k := range d.files {
+		if k == name || strings.HasPrefix(k, pre) {
+			delete(d.files, k)
+		}
+	}
+	return nil
+}
+
+func (d *lockdepFS) Rename(oldpath, newpath string) error {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	if f, ok := d.files[oldpath]; ok {
+		delete(d.files, oldpath)
+		f.name = newpath
+		d.files[newpath] = f
+		return nil
+	}
+	if d.dirs[oldpath] {
+		delete(d.dirs, oldpath)
+		d.dirs[newpath] = true
+		return nil
+	}
+	return &fs.PathError{Op: "rename", Path: oldpath, Err: fs.ErrNotExist}
+}
+
+// Stat takes the device's locks data then meta -- the opposite of every
+// other method's order: the device's own lock-order bug.
+func (d *lockdepFS) Stat(name string) (fs.FileInfo, error) {
+	d.data.Lock()
+	defer d.data.Unlock()
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	if d.dirs[name] {
+		return lockdepInfo{name: name, dir: true}, nil
+	}
+	if f, ok := d.files[name]; ok {
+		return lockdepInfo{name: f.name, size: int64(len(f.buf))}, nil
+	}
+	return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrNotExist}
+}
+
+func (d *lockdepFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	d.meta.Lock()
+	defer d.meta.Unlock()
+	d.data.Lock()
+	defer d.data.Unlock()
+	pre := name + "/"
+	var names []string
+	for k := range d.dirs {
+		if strings.HasPrefix(k, pre) && !strings.Contains(k[len(pre):], "/") {
+			names = append(names, k)
+		}
+	}
+	for k := range d.files {
+		if strings.HasPrefix(k, pre) && !strings.Contains(k[len(pre):], "/") {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names) // the listing is the map's order made observable: sort it
+	out := make([]fs.DirEntry, 0, len(names))
+	for _, n := range names {
+		info := lockdepInfo{name: n}
+		if d.dirs[n] {
+			info.dir = true
+		} else if f, ok := d.files[n]; ok {
+			info.size = int64(len(f.buf))
+		}
+		out = append(out, fs.FileInfoToDirEntry(info))
+	}
+	return out, nil
+}
+
+// Verifies: [lockdep-reports-inversions]
+// Fails if: a cycle taken through a user-written device's own locks (a
+// dst.FS whose methods take its two mutexes in opposite orders) is not
+// reported, or is reported without the device's methods as the orders'
+// sites; or the consistent-order twin is reported.
+func TestLockdepUserDeviceFS(t *testing.T) {
+	setup := func(plant bool) func(h *Harness) {
+		return func(h *Harness) {
+			d := &lockdepFS{dirs: map[string]bool{"/": true}, files: map[string]*lockdepFile{}}
+			db := h.Host("n1", func(w *dst.World) { w.Sleep(time.Hour) },
+				Device("memfs", func(sim.Env) *lockdepFS { return d }))
+			done := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				mfs := dst.Device[dst.FS](db.World(), "memfs")
+				mfs.MkdirAll("a/b", 0o755) // the device's order: meta -> data
+				done.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				done.Recv()
+				mfs := dst.Device[dst.FS](db.World(), "memfs")
+				if plant {
+					mfs.Stat("a/b") // the device's opposite order: data -> meta
+				} else {
+					mfs.MkdirAll("c/d", 0o755) // the same order: no cycle
+				}
+			})
+		}
+	}
+	// The consistent-order twin passes.
+	if res := RunSeed(1, lockdepOpts(true), setup(false), nil); res.Err != nil {
+		t.Fatalf("the device's same-order calls reported: %v", res.Err)
+	}
+	// The planted one: the cycle through the device's own locks is
+	// reported, with the device's methods as the orders' sites.
+	res := RunSeed(1, lockdepOpts(true), setup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle through the device's own locks not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+	for _, want := range []string{"MkdirAll", "Stat"} {
+		if !strings.Contains(lo.Error(), want) {
+			t.Errorf("the finding doesn't name the device's %s as an order's site:\n%s", want, lo)
+		}
 	}
 }
