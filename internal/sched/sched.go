@@ -300,7 +300,8 @@ type stream struct {
 
 // Scheduler runs tasks one at a time in an order decided by the seed.
 type Scheduler struct {
-	r schedRace // the race spike's state (nothing without -race)
+	r     schedRace  // the race spike's state (nothing without -race)
+	plant plantState // the race POC's planted kit races (DST_RACEPLANT)
 	// Points, if set, decides dst.Inject and dst.Buggify calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:
@@ -2363,6 +2364,9 @@ func (s *Scheduler) loop(done func() bool) error {
 	defer s.looping.Store(false)
 	enterLoop(g, s)
 	defer leaveLoop(g)
+	if racePlant != "" {
+		plantRun()
+	}
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
 			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
@@ -2451,6 +2455,9 @@ func (s *Scheduler) loop(done func() bool) error {
 				s.wakeSpinners()
 			}
 			s.spinStep = false
+			if racePlant != "" {
+				s.plantLoopStep()
+			}
 			s.afterStep()
 			continue
 		}
@@ -2526,6 +2533,9 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case now := <-tick.C:
+			if racePlant != "" {
+				s.plantWatch()
+			}
 			t, g := s.running.Load(), s.stepGen.Load()
 			if t == nil || g != gen || g%2 == 1 { // odd: handed over, not yet taken
 				gen, since, first, looked, busy = g, now, sample{}, false, false
