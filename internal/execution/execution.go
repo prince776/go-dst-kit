@@ -379,6 +379,9 @@ func (e *workers) start() (*worker, error) {
 		jobsW.Close()
 		resR.Close()
 		resW.Close()
+		if w.tmpDir != "" {
+			os.RemoveAll(w.tmpDir) // no worker ran: nothing will remove it later
+		}
 		return nil, err
 	}
 	jobsR.Close()
