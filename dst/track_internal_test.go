@@ -3,7 +3,7 @@
 package dst
 
 // The tracking layer's two precision tests: TestTrackAsThenDrop runs the
-// garbage collector (weak-pointer liveness), and TestNetHelpersDirectFirst
+// garbage collector (weak-pointer liveness), and TestNetHelpersAllocLikeMethod
 // measures testing.AllocsPerRun exactly. Both need the race build out, like
 // dst/allocs_test.go; everything else in the layer's tests runs under -race
 // (track_race_internal_test.go), and the fakes both builds share are in
@@ -133,17 +133,18 @@ func TestTrackLockLiveness(t *testing.T) {
 // Verifies: [real-is-std]
 // For the net.go helpers: on a connection whose type has the methods
 // directly -- as the net package's own types do, and so every real
-// World's connection does -- each helper takes its direct assertion and
-// allocates exactly what the bare method call allocates: no per-call
-// wrapper, no closure that escapes, no shadow state.
+// World's connection does -- each helper reaches the method and
+// allocates exactly what the bare method call allocates: the real path
+// allocates exactly as before. This does NOT observe the helpers'
+// direct-first order: on a value carrying the method, As's first step
+// is the same assertion and allocates nothing, so no behaviour or
+// allocation count can tell a direct-first helper from an As-first one
+// (an observation hook on As, a production function, was removed for
+// that reason: the real-World passthrough law forbids test hooks on it).
 // Fails if: a helper allocates more than the method alone on such a
-// value (the As fallback running first, a box on the argument, state
-// read per call), never reaches the method, or reaches As on such a
-// value: on it As behaves and allocates identically to the direct
-// assertion, so the As observation point is what makes "direct first"
-// observable at all -- without it, deleting a helper's direct assertion
-// would leave this test passing.
-func TestNetHelpersDirectFirst(t *testing.T) {
+// value (a closure that escapes, a box on the argument, state read per
+// call), or never reaches the method.
+func TestNetHelpersAllocLikeMethod(t *testing.T) {
 	var (
 		cc  = &countedConn{}
 		pc  = &countedPC{}
@@ -176,25 +177,12 @@ func TestNetHelpersDirectFirst(t *testing.T) {
 		{"WriteToUDPAddrPort", func() { _, _ = WriteToUDPAddrPort(pc, buf, ap) }, func() { _, _ = pc.WriteToUDPAddrPort(buf, ap) }, func() int { return pc.nWriteToUDPAddrPort }, func() { pc.nWriteToUDPAddrPort = 0 }},
 		{"SetAcceptDeadline", func() { _ = SetAcceptDeadline(ln, tmo) }, func() { _ = ln.SetDeadline(tmo) }, func() int { return ln.nSetDeadline }, func() { ln.nSetDeadline = 0 }},
 	}
-	// The observation point: on a direct value As is indistinguishable
-	// from the direct assertion (same behaviour, same allocations), so
-	// only counting As's calls tells the helpers' direct-first order
-	// from an As-first one.
-	var asCalls int
-	saved := asSeenForTest
-	asSeenForTest = func(any) { asCalls++ }
-	defer func() { asSeenForTest = saved }()
-
 	for _, tc := range cases {
-		asCalls = 0
 		// The helper's call first: it must reach the method.
 		tc.via()
 		if tc.reached() == 0 {
 			t.Errorf("%s: the helper never reached the method", tc.name)
 			continue
-		}
-		if asCalls != 0 {
-			t.Errorf("%s: the helper reached As %d times on a direct value; it must take its direct assertion", tc.name, asCalls)
 		}
 		tc.reset()
 		via := testing.AllocsPerRun(100, tc.via)
