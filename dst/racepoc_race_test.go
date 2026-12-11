@@ -156,6 +156,12 @@ func kvDevice(alias bool) func(m *simworld.MachineOptions) {
 	}
 }
 
+func flushDisk(m *simworld.MachineOptions) {
+	m.NewDisk = func(env *devenv.Env, mount string) device.Disk {
+		return racedev.NewFlushDisk(env, simdisk.New(env, env.Defaults.(simdisk.Options)))
+	}
+}
+
 func retainDisk(retain bool) func(m *simworld.MachineOptions) {
 	return func(m *simworld.MachineOptions) {
 		m.NewDisk = func(env *devenv.Env, mount string) device.Disk {
@@ -299,6 +305,20 @@ var pocCases = []pocCase{
 		f.Close()
 	}},
 
+	{name: "2a/custom-disk-write-buf-mutated", kind: "2a", racy: true, real: true, mo: flushDisk, prog: func(w *dst.World) {
+		f := pocFile(w, "")
+		buf := []byte("hello")
+		wait2(w, func() { f.Write(buf) }, func() { copy(buf, "jello") })
+		f.Close()
+	}},
+	{name: "2a/custom-disk-write-buf-safe", kind: "2a", real: true, mo: flushDisk, prog: func(w *dst.World) {
+		f := pocFile(w, "")
+		buf := []byte("hello")
+		done := dst.MakeChan[int](w, 0)
+		wait2(w, func() { f.Write(buf); done.Send(1) }, func() { done.Recv(); copy(buf, "jello") })
+		f.Close()
+	}},
+
 	// ---- 2b: a device's memory leaked to the program (user-style devices) ----
 	{name: "2b/kv-program-writes-device-reads", kind: "2b", racy: true, mo: kvDevice(true), planted: deviceVsProgram,
 		prog: func(w *dst.World) {
@@ -375,6 +395,15 @@ var pocCases = []pocCase{
 			plain2(func() { f.Write(buf); done <- 1; copy(buf, "jello") }, func() { <-done; f.Sync() })
 		}},
 
+	{name: "2b/kv-two-tasks-device-internal", kind: "2b", mo: kvDevice(false),
+		// no program race: two goroutines each Put a key; the device's map
+		// is its own, unlocked, as a device relies on the simulation's one
+		// goroutine at a time (racy under plain Go: no reference run)
+		prog: func(w *dst.World) {
+			kv := dst.Device[*racedev.KV](w, "kv")
+			wait2(w, func() { kv.Put("a", []byte("1")) }, func() { kv.Put("b", []byte("2")) })
+		}},
+
 	// ---- 2c: a check between steps reads the raced word ----
 	{name: "2c/check-reads-raced-word", kind: "2c", racy: true, real: true, check: func() error { use(checked.x); return nil },
 		prog: func(w *dst.World) {
@@ -433,6 +462,28 @@ var pocCases = []pocCase{
 				dst.Select(w, dst.OnRecv(t.C, func(time.Time, bool) {}), dst.OnRecv(ch, func(int, bool) {}), dst.OnRecv(dst.Done(ctx), func(struct{}, bool) {}))
 			}
 		})
+		wg.Wait()
+	}},
+
+	{name: "3sim/custom-disk-busy-safe", kind: "3-sim", real: true, mo: flushDisk, prog: func(w *dst.World) {
+		// a user-style device that spawns, sleeps, uses channels and a
+		// timer and calls another device, from two goroutines at once
+		var wg dst.WaitGroup
+		for i := range 2 {
+			wg.Go(w, func() {
+				f, err := w.FS().OpenFile(fmt.Sprintf("f%d", i), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+				if err != nil {
+					panic(err)
+				}
+				for j := range 3 {
+					f.Write([]byte{byte(j)})
+				}
+				f.Sync()
+				b := make([]byte, 3)
+				f.ReadAt(b, 0)
+				f.Close()
+			})
+		}
 		wg.Wait()
 	}},
 
