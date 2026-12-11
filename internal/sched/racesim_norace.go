@@ -2,7 +2,11 @@
 
 package sched
 
-import "unsafe"
+import (
+	"unsafe"
+
+	"github.com/prince776/go-dst-kit/internal/devmark"
+)
 
 // The race spike's hooks, without -race: nothing (see racesim_race.go).
 
@@ -34,7 +38,10 @@ func (s *Scheduler) RaceJoinAll()         {}
 func (s *Scheduler) RaceIOWrite()         {}
 func (s *Scheduler) RaceIORead()          {}
 func (s *Scheduler) raceDevTokAcquire()   {}
-func (s *Scheduler) raceDevTokRelease()   {}
+
+// DevTimer runs a device's timer callback as device code (racesim_race.go).
+func (s *Scheduler) DevTimer(fn func()) { devmark.Call(s, fn) }
+func (s *Scheduler) raceDevTokRelease() {}
 
 // RaceOwner: no reports without -race.
 func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) { return nil, false, false }

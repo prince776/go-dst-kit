@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/goid"
 )
 
@@ -196,6 +197,27 @@ func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
 // on the caller's goroutine, per run (race POC AW's World layer).
 func (s *Scheduler) RaceIOWrite() { RaceReleaseMerge(unsafe.Pointer(&s.r.ioSync)) }
 func (s *Scheduler) RaceIORead()  { RaceAcquire(unsafe.Pointer(&s.r.ioSync)) }
+
+// raceAWSink (race POC AW-3, DST_AW_SINK=1): a device's timer callback
+// runs on the sink, not on the loop. The sink acquires every task's clock
+// (joinTok) before each callback and never releases to a task, so a
+// task's device access before the timer is ordered before the timer's,
+// and no task gains another's history. Without it the loop runs the
+// callback, and every such pair is a report the filter then drops.
+var raceAWSink = os.Getenv("DST_AW_SINK") == "1"
+
+// DevTimer runs a device's timer callback fn (devenv.Env.After) as
+// device code: on the sink under AW-3, else here, on the loop.
+//
+//go:norace
+func (s *Scheduler) DevTimer(fn func()) {
+	if raceSim && raceAWSink && !raceNoSink {
+		owner := s.cbOwner
+		s.onSink(func() { s.callback("", owner, func() { devmark.Call(s, fn) }) })
+		return
+	}
+	devmark.Call(s, fn)
+}
 
 // raceAWToken (race POC AW-2, a measurement): a device call acquires the
 // run's device token as it starts and release-merges it as it ends (D-a's

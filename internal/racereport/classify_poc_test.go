@@ -36,6 +36,28 @@ func TestPOCClassifyLogs(t *testing.T) {
 				}
 			}
 			v := ru.Classify(r)
+			if !v.Keep && os.Getenv("DST_POC_DEVPAIRS") != "" && strings.HasPrefix(v.Why, "both") {
+				key := ""
+				for k, a := range r.Accesses {
+					top := "?"
+					for _, fr := range a.Frames {
+						if !Std(fr.Pkg()) {
+							top = fr.Func + " " + filepath.Base(fr.File)
+							break
+						}
+					}
+					cr := "main"
+					if g, ok := r.Goroutines[a.Goroutine]; ok && len(g.Created) > 0 {
+						cr = g.Created[0].Func
+					}
+					if k == 1 {
+						key += "  vs  "
+					}
+					key += top + " [" + cr + "]"
+				}
+				kept[key]++
+				continue
+			}
 			if !v.Keep {
 				w := v.Why
 				if i := strings.Index(w, ":"); i > 0 && !strings.HasPrefix(w, "both") {

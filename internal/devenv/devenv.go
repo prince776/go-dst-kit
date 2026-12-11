@@ -23,7 +23,6 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
@@ -93,7 +92,7 @@ func (e *Env) After(d time.Duration, fn func()) (stop func() bool) {
 	m := e.m
 	s := e.s
 	// race POC AW: the device's timer runs as device code.
-	return s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), func() { devmark.Call(s, fn) }).Stop // sched's [dead-runs-nothing]
+	return s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), func() { s.DevTimer(fn) }).Stop // sched's [dead-runs-nothing]
 }
 
 // Caller is the process making the call. For a component of a host, a
