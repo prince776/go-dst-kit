@@ -19,3 +19,16 @@ func testLockdep(t *testing.T) {
 	})
 	// #endregion turn-on
 }
+
+func testLockdepExcuse(t *testing.T) {
+	// #region excuse
+	dsttest.Run(t, dsttest.Options{
+		Lockdep: true,
+		LockdepExcuse: []string{
+			"mypkg.(*Stream).Read <-> mypkg.(*Stream).sendFlags",
+		},
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+	// #endregion excuse
+}

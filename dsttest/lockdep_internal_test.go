@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,234 @@ import (
 
 func lockdepOpts(on bool) Options {
 	return Options{Lockdep: on, Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}
+}
+
+// excusedState and excusedRecv are the two locks of the excused 2-cycle
+// tests: package-level, so the two order-taking functions below have
+// stable, excusable names (a closure's name is the test's func literal,
+// which an entry can't spell readably).
+var excusedState, excusedRecv dst.Mutex
+
+func excusedReader() { // takes state -> recv
+	excusedState.Lock()
+	excusedRecv.Lock()
+	excusedRecv.Unlock()
+	excusedState.Unlock()
+}
+
+func excusedSender() { // takes recv -> state (the opposite order)
+	excusedRecv.Lock()
+	excusedState.Lock()
+	excusedState.Unlock()
+	excusedRecv.Unlock()
+}
+
+// excusedThird takes the same two locks in the sender's order from a
+// third function the entry doesn't name. The nop gives its body a
+// different shape from excusedSender's: the compiler merges two
+// functions with identical bodies into one program counter, and the
+// site must resolve to this function's own name.
+func excusedThird() {
+	excusedRecv.Lock()
+	excusedState.Lock()
+	excusedState.Unlock()
+	excusedRecv.Unlock()
+	thirdNop()
+}
+
+//go:noinline
+func thirdNop() {}
+
+// lockdepTwoCycleSetup runs the reader then the sender (sequenced, so the
+// run itself never waits), then the third function when third is true.
+func lockdepTwoCycleSetup(third bool) func(h *Harness) {
+	return func(h *Harness) {
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			excusedReader()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			excusedSender()
+			if third {
+				excusedThird()
+			}
+		})
+	}
+}
+
+// twoCycleExcuse excuses the reader/sender cycle above by a suffix name
+// (the package path is left off, so the matching at a package boundary is
+// exercised), or "" for none.
+const twoCycleExcuse = "dsttest.excusedReader <-> dsttest.excusedSender"
+
+// Verifies: [lockdep-excuse-passes]
+// Fails if: a cycle every one of whose orders' sites the entry names
+// still fails its seed, the summary doesn't count it excused, or the
+// same cycle without the entry passes.
+func TestLockdepExcusePasses(t *testing.T) {
+	// With the excuse the seed passes; without it the same cycle fails.
+	opts := lockdepOpts(true)
+	opts.LockdepExcuse = []string{twoCycleExcuse}
+	if res := RunSeed(1, opts, lockdepTwoCycleSetup(false), nil); res.Err != nil {
+		t.Fatalf("the excused cycle failed the seed: %v", res.Err)
+	}
+	if res := RunSeed(1, lockdepOpts(true), lockdepTwoCycleSetup(false), nil); res.Err == nil {
+		t.Fatalf("the same cycle without the excuse passed")
+	}
+	// The summary counts it: 0 findings, 1 excused. RunSeed parses the
+	// excuse itself, but a Sweep checks the summary line over workers.
+	opts.Seeds = 1
+	rep := Sweep(t, opts, lockdepTwoCycleSetup(false))
+	if len(rep.Failed) != 0 {
+		t.Fatalf("the sweep's seed failed: %v", rep.Failed[0].Err)
+	}
+	lines := lockdepLines(rep)
+	if len(lines) != 1 || !strings.Contains(lines[0], "0 findings, 1 excused") {
+		t.Errorf("the summary line doesn't count the excused cycle:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: a cycle whose order is also taken from a function the entry
+// doesn't name is excused (the entry must cover every site of every
+// order, so the same two locks taken in the same order from elsewhere
+// still fail the seed).
+func TestLockdepExcuseEverySite(t *testing.T) {
+	opts := lockdepOpts(true)
+	opts.LockdepExcuse = []string{twoCycleExcuse}
+	res := RunSeed(1, opts, lockdepTwoCycleSetup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle with a site outside the entry was excused: %v (kind %q)", res.Err, res.Kind)
+	}
+}
+
+// threeA, threeB and threeC take the locks of a 3-cycle, each one order.
+var three1, three2, three3 dst.Mutex
+
+func threeA() { // 1 -> 2
+	three1.Lock()
+	three2.Lock()
+	three2.Unlock()
+	three1.Unlock()
+}
+
+func threeB() { // 2 -> 3
+	three2.Lock()
+	three3.Lock()
+	three3.Unlock()
+	three2.Unlock()
+}
+
+func threeC() { // 3 -> 1, closing the cycle
+	three3.Lock()
+	three1.Lock()
+	three1.Unlock()
+	three3.Unlock()
+}
+
+func lockdepThreeCycleExcuseSetup(h *Harness) {
+	s1 := dst.MakeChan[bool](h.World(), 0)
+	s2 := dst.MakeChan[bool](h.World(), 0)
+	h.Go(func(w *dst.World) { threeA(); s1.Send(true) })
+	h.Go(func(w *dst.World) { s1.Recv(); threeB(); s2.Send(true) })
+	h.Go(func(w *dst.World) { s2.Recv(); threeC() })
+}
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: a 3-cycle is excused by an entry naming only two of its
+// three sites (the unnamed order is outside the entry), is excused by an
+// entry with a fourth name that matches nothing (every name must excuse
+// something), or is not excused by the entry naming all three.
+func TestLockdepExcuseThreeCycle(t *testing.T) {
+	// Two of the three sites named: the cycle is not covered, reported.
+	two := lockdepOpts(true)
+	two.LockdepExcuse = []string{"dsttest.threeA <-> dsttest.threeB"}
+	if res := RunSeed(1, two, lockdepThreeCycleExcuseSetup, nil); res.Err == nil {
+		t.Fatalf("the 3-cycle was excused by an entry missing one site")
+	}
+	// All three named plus one that matches nothing: the extra name
+	// excuses nothing, so the entry doesn't cover the cycle.
+	extra := lockdepOpts(true)
+	extra.LockdepExcuse = []string{"dsttest.threeA <-> dsttest.threeB <-> dsttest.threeC <-> dsttest.noSuch"}
+	if res := RunSeed(1, extra, lockdepThreeCycleExcuseSetup, nil); res.Err == nil {
+		t.Fatalf("the 3-cycle was excused by an entry with an unmatched name")
+	}
+	// All three: excused, the seed passes.
+	all := lockdepOpts(true)
+	all.LockdepExcuse = []string{"dsttest.threeA <-> dsttest.threeB <-> dsttest.threeC"}
+	if res := RunSeed(1, all, lockdepThreeCycleExcuseSetup, nil); res.Err != nil {
+		t.Fatalf("the fully named 3-cycle was not excused: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-excuse-stale]
+// Fails if: an entry that excused nothing in the sweep is not reported,
+// is reported as a failure or more than once, or the sweep fails for it.
+func TestLockdepExcuseStale(t *testing.T) {
+	opts := lockdepOpts(true)
+	opts.LockdepExcuse = []string{"dsttest.noSuchReader <-> dsttest.noSuchSender"}
+	opts.Seeds = 1
+	rep := Sweep(t, opts, lockdepTwoCycleSetup(false)) // the cycle is real, so the run fails on it; the stale note rides alongside
+	if len(rep.Failed) != 1 {
+		t.Fatalf("the run didn't fail on the (unexcused) cycle: %d failed", len(rep.Failed))
+	}
+	var stale []string
+	for _, l := range lockdepLines(rep) {
+		if strings.Contains(l, "stale") {
+			stale = append(stale, l)
+		}
+	}
+	if len(stale) != 1 {
+		t.Fatalf("the stale entry reported %d times, want once:\n%s", len(stale), strings.Join(lockdepLines(rep), "\n"))
+	}
+	if !strings.Contains(stale[0], "dsttest.noSuchReader <-> dsttest.noSuchSender") {
+		t.Errorf("the stale note doesn't name the entry:\n%s", stale[0])
+	}
+}
+
+// Verifies: [lockdep-excuse-malformed]
+// Fails if: an entry with fewer than two names, or an empty one, runs a
+// seed instead of failing the sweep with the entry named.
+func TestLockdepExcuseMalformed(t *testing.T) {
+	for _, entry := range []string{"justonename", "a <-> ", " <-> b"} {
+		func() {
+			defer func() {
+				r := recover()
+				if r == nil {
+					t.Errorf("the malformed entry %q ran a seed", entry)
+					return
+				}
+				if !strings.Contains(fmt.Sprint(r), "LockdepExcuse") {
+					t.Errorf("the malformed entry %q's error doesn't name LockdepExcuse: %v", entry, r)
+				}
+			}()
+			opts := lockdepOpts(true)
+			opts.LockdepExcuse = []string{entry}
+			RunSeed(1, opts, lockdepTwoCycleSetup(false), nil)
+		}()
+	}
+}
+
+// Verifies: [lockdep-no-schedule-change]
+// Fails if: the same seed's fingerprint, steps or simulated time differ
+// with an excuse and without (the excuse must not draw, yield, log or
+// touch the schedule; it only reads what detection already recorded).
+func TestLockdepExcuseNoScheduleChange(t *testing.T) {
+	setup := lockdepTwoCycleSetup(false)
+	plain := RunSeed(1, lockdepOpts(true), setup, nil)
+	opts := lockdepOpts(true)
+	opts.LockdepExcuse = []string{twoCycleExcuse}
+	excused := RunSeed(1, opts, setup, nil)
+	if plain.Fingerprint != excused.Fingerprint || plain.Steps != excused.Steps || plain.SimTime != excused.SimTime {
+		t.Errorf("the excuse changed the schedule: plain (%016x, %d steps, %v), excused (%016x, %d steps, %v)",
+			plain.Fingerprint, plain.Steps, plain.SimTime, excused.Fingerprint, excused.Steps, excused.SimTime)
+	}
+	if plain.Err == nil || excused.Err != nil {
+		t.Errorf("the excuse's effect is wrong: plain err %v, excused err %v", plain.Err, excused.Err)
+	}
 }
 
 // Verifies: [lockdep-reports-inversions]
@@ -803,4 +1032,84 @@ func TestLockdepNoScheduleChange(t *testing.T) {
 		t.Errorf("the schedule changed: off (%016x, %d steps, %v), on (%016x, %d steps, %v)",
 			off.Fingerprint, off.Steps, off.SimTime, on.Fingerprint, on.Steps, on.SimTime)
 	}
+}
+
+// yamuxStream mimics yamux's *Stream (the false alarm of FINDINGS.md):
+// Read takes the state lock then the recv lock; sendWindowUpdate takes
+// the recv lock then calls sendFlags, which takes the state lock. The
+// two orders on one instance form the cycle state -> recv -> state, safe
+// only by yamux's ownership contract (one Read goroutine; the rest
+// before handoff), which the detector can't see.
+type yamuxStream struct {
+	stateLock dst.Mutex
+	recvLock  dst.Mutex
+}
+
+// Read takes state -> recv, as yamux's (*Stream).Read does in its close
+// branch.
+func (s *yamuxStream) Read() {
+	s.stateLock.Lock()
+	s.recvLock.Lock()
+	s.recvLock.Unlock()
+	s.stateLock.Unlock()
+}
+
+// sendFlags takes the state lock, as yamux's (*Stream).sendFlags does.
+func (s *yamuxStream) sendFlags() {
+	s.stateLock.Lock()
+	s.stateLock.Unlock()
+}
+
+// sendWindowUpdate takes the recv lock then calls sendFlags: recv ->
+// state.
+func (s *yamuxStream) sendWindowUpdate() {
+	s.recvLock.Lock()
+	s.sendFlags()
+	s.recvLock.Unlock()
+}
+
+// Verifies: [lockdep-excuse-passes]
+// Fails if: the yamux shape (Read's state->recv against
+// sendWindowUpdate's recv->state on one stream) is not reported without
+// an excuse, or with the excuse naming the two real functions still
+// fails the seed or isn't counted excused in the sweep's summary. The
+// excuse's names come from the report's own finding, so a capture
+// change that moved the sites would fail this.
+func TestLockdepYamuxShape(t *testing.T) {
+	setup := func(h *Harness) {
+		s := &yamuxStream{}
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) { // the stream's one Read goroutine
+			s.Read()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) { // before handoff: sendWindowUpdate
+			done.Recv()
+			s.sendWindowUpdate()
+		})
+	}
+	// Unexcused, the cycle is reported; its finding names the two sites.
+	res := RunSeed(1, lockdepOpts(true), setup, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the yamux shape's cycle not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+	read, flags := "dsttest.(*yamuxStream).Read", "dsttest.(*yamuxStream).sendFlags"
+	if !strings.Contains(lo.Error(), read) || !strings.Contains(lo.Error(), flags) {
+		t.Fatalf("the finding doesn't name the two sites %q and %q:\n%s", read, flags, lo)
+	}
+	// Excused by the names the report carried (by suffix, the package
+	// path left off), the seed passes and the sweep counts it.
+	opts := lockdepOpts(true)
+	opts.LockdepExcuse = []string{read + " <-> " + flags}
+	opts.Seeds = 1
+	rep := Sweep(t, opts, setup)
+	if len(rep.Failed) != 0 {
+		t.Fatalf("the excused yamux cycle failed: %v", rep.Failed[0].Err)
+	}
+	lines := lockdepLines(rep)
+	if len(lines) != 1 || !strings.Contains(lines[0], "0 findings, 1 excused") {
+		t.Errorf("the sweep's summary doesn't count the excused yamux cycle:\n%s", strings.Join(lines, "\n"))
+	}
+	t.Logf("the yamux sweep's summary: %s", lines[0])
 }

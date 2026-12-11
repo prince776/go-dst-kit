@@ -81,8 +81,36 @@ conservatively reports two patterns that are safe but look like cycles:
 
 Both are findings to weigh, not bugs to chase: if you're sure the
 pattern is safe, the fix is usually to make the guarantee visible in
-the code (one order everywhere, or the serialising lock). There is no
-excuse list yet — a reported cycle always fails its seed.
+the code (one order everywhere, or the serialising lock). When you
+can't — the guarantee is an ownership handoff the code can't express —
+you can excuse the cycle.
+
+## Excusing a known-safe cycle
+
+`Options.LockdepExcuse` lists cycles the sweep should not fail on, for
+orders an API contract keeps apart. Each entry is the cycle's functions
+joined by ` <-> `:
+
+<<< @/snippets/lockdep/lockdep.go#excuse
+
+A name matches a function exactly, or as a suffix at a package
+boundary, so `mypkg.(*Stream).Read` matches
+`example.com/mod/mypkg.(*Stream).Read`.
+
+An entry excuses a cycle only when it covers the **whole** cycle: every
+recorded site of every one of the cycle's orders must match one of the
+entry's names, and every name must match a site. That way an excuse
+never hides a different path that takes the same order — if the same
+two locks are taken in the same order from a function the entry doesn't
+name, the cycle is reported as usual. A cycle is judged against the
+run's last sites, so an order taken at any point in the run counts.
+
+An excused cycle doesn't fail its seed; the sweep's summary counts it
+(`0 findings, 1 excused`). An entry that excused nothing across the
+whole sweep is reported once as stale — a note, not a failure: a stale
+entry is a typo or a dead excuse, worth a look. A malformed entry
+(fewer than two names, or an empty one) fails the sweep before a seed
+runs.
 
 ## What each sweep prints
 
@@ -90,10 +118,11 @@ With detection on, each sweep ends with a one-line summary of what it
 saw:
 
 ```text
-lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
 If a seed's graph reached the detector's cap, later orders went
 unrecorded and a cycle through them would be missed; the sweep says so
 once, beside the other warnings, whether the seeds failed or not. The
-cap alone never fails a seed.
+cap alone never fails a seed. A stale excuse (one that excused nothing)
+is reported once per sweep the same way.

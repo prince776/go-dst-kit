@@ -5248,8 +5248,44 @@ conservatively reports two patterns that are safe but look like cycles:
 
 Both are findings to weigh, not bugs to chase: if you're sure the
 pattern is safe, the fix is usually to make the guarantee visible in
-the code (one order everywhere, or the serialising lock). There is no
-excuse list yet — a reported cycle always fails its seed.
+the code (one order everywhere, or the serialising lock). When you
+can't — the guarantee is an ownership handoff the code can't express —
+you can excuse the cycle.
+
+## Excusing a known-safe cycle
+
+`Options.LockdepExcuse` lists cycles the sweep should not fail on, for
+orders an API contract keeps apart. Each entry is the cycle's functions
+joined by ` <-> `:
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		Lockdep: true,
+		LockdepExcuse: []string{
+			"mypkg.(*Stream).Read <-> mypkg.(*Stream).sendFlags",
+		},
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+A name matches a function exactly, or as a suffix at a package
+boundary, so `mypkg.(*Stream).Read` matches
+`example.com/mod/mypkg.(*Stream).Read`.
+
+An entry excuses a cycle only when it covers the **whole** cycle: every
+recorded site of every one of the cycle's orders must match one of the
+entry's names, and every name must match a site. That way an excuse
+never hides a different path that takes the same order — if the same
+two locks are taken in the same order from a function the entry doesn't
+name, the cycle is reported as usual. A cycle is judged against the
+run's last sites, so an order taken at any point in the run counts.
+
+An excused cycle doesn't fail its seed; the sweep's summary counts it
+(`0 findings, 1 excused`). An entry that excused nothing across the
+whole sweep is reported once as stale — a note, not a failure: a stale
+entry is a typo or a dead excuse, worth a look. A malformed entry
+(fewer than two names, or an empty one) fails the sweep before a seed
+runs.
 
 ## What each sweep prints
 
@@ -5257,13 +5293,14 @@ With detection on, each sweep ends with a one-line summary of what it
 saw:
 
 ```text
-lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
 If a seed's graph reached the detector's cap, later orders went
 unrecorded and a cycle through them would be missed; the sweep says so
 once, beside the other warnings, whether the seeds failed or not. The
-cap alone never fails a seed.
+cap alone never fails a seed. A stale excuse (one that excused nothing)
+is reported once per sweep the same way.
 
 ---
 
@@ -6148,8 +6185,9 @@ sweep's silence or report doesn't mean what you'd hope:
   orders are real and reported), and two orders separated in time —
   say, order A→B only while a stream is open and B→A only after it
   closes. Both fail their seed until you make the guarantee structural
-  (one order everywhere, or the serialising lock); there is no excuse
-  list.
+  (one order everywhere, or the serialising lock) or excuse the cycle
+  by its functions (`Options.LockdepExcuse`; [the
+  guide](https://go-dst-kit.prince776.dev/guides/lockdep.md#excusing-a-known-safe-cycle)).
 - **Lock-plus-wait deadlocks are out of scope.** Holding a lock while
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.
@@ -8871,6 +8909,28 @@ at its end with a `LockOrderError` (kind `lockorder`); a seed that also
 failed on its own keeps its own failure's kind, and the findings travel
 with it ([lockdep-joins-seed-failure]).
 
+## Excuses
+
+`Options.LockdepExcuse` quiets the cycles an API contract keeps apart
+([lockdep-excuse-passes]). Each edge records not just its first site but
+every distinct site (the function that took the second lock) up to a
+bound of 8; past the bound the edge is marked "more sites" and is never
+excusable, because an unchecked site could be one the entry doesn't
+name.
+
+A cycle an entry covers is held back when it forms and re-judged only at
+the report, against the run's last sites: an excuse covers a cycle only
+when every recorded site of every one of its orders matches one of the
+entry's names and every name matches a site ([lockdep-excuse-every-site]).
+Judging at the end is what makes the every-site rule real — a cycle is
+recorded the moment its last order forms, but a later acquisition can
+still add a site to one of its orders, and only then does the excuse's
+coverage become false. The still-covered cycles are counted excused in
+the sweep's summary; the rest fail the seed. An entry that excused
+nothing in the sweep is reported once as stale ([lockdep-excuse-stale]),
+and a malformed entry (fewer than two names, or an empty one) fails the
+sweep before a seed runs ([lockdep-excuse-malformed]).
+
 ## Try-locks and read locks
 
 A successful `TryLock` adds no order **into** the lock it took: it could
@@ -8954,7 +9014,7 @@ The sweep then prints the note once, beside the other warnings, however
 its seeds fared, next to a one-line summary of the sweep:
 
 ```text
-lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
 The order cap alone never fails a seed: reaching it means less was
@@ -10685,7 +10745,13 @@ over workers.
   in every process; each sweep prints a one-line summary of its
   detection, and a seed whose lock graph reached the detector's cap says
   so -- in the sweep's output, whether it found anything or not -- while
-  the cap alone never fails a seed.
+  the cap alone never fails a seed. `Options.LockdepExcuse` quiets the
+  cycles an API contract keeps apart: each entry names the cycle's
+  functions (joined by ` <-> `), and excuses a cycle only when every
+  recorded site of every one of its orders matches, so an excuse never
+  hides a different path to the same order; excused cycles are counted
+  in the summary, and an entry that excused nothing is reported once as
+  stale.
 
 ### Fixes
 
@@ -15485,13 +15551,29 @@ Verified:
     goroutine of the run (a host's boot code included), fails the run with an
     *InvariantError named name, and name is registered: a plant whose Checks
     name it is caught by it, and one naming another check is not.
-  - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep), a seed
-    whose goroutines took two locks in opposite orders (or a cycle of three or
-    more) fails at the seed's end with a *LockOrderError, kind "lockorder",
-    naming each order's first site and each distinct cycle once; a consistent
-    order passes. The report is conservative: locks serialising each other (a
-    gate taken around both orders) are reported too, until an excuse list says
-    otherwise.
+  - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
+    a seed whose goroutines took two locks in opposite orders (or a cycle
+    of three or more) fails at the seed's end with a *LockOrderError, kind
+    "lockorder", naming each order's first site and each distinct cycle once;
+    a consistent order passes. The report is conservative: locks serialising
+    each other (a gate taken around both orders) are reported too, unless an
+    excuse (Options.LockdepExcuse) covers the whole cycle.
+  - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse: the cycle's
+    functions joined by " <-> ") quiets a cycle it fully covers: the seed
+    passes, and the sweep's summary counts the excused cycles. Without the entry
+    the same cycle fails the seed.
+  - [lockdep-excuse-every-site] An excuse covers a cycle only when every
+    recorded site of every one of the cycle's orders matches one of the entry's
+    names (exactly, or as a suffix at a package boundary) and every name matches
+    a site: a cycle whose order is also taken from a function the entry doesn't
+    name is reported as usual, and an edge that saw more sites than its bound is
+    never excusable. An excuse never hides a different path that takes the same
+    order.
+  - [lockdep-excuse-stale] An excuse entry that excused nothing across the whole
+    sweep is reported once in the sweep's output (a note, as a plant's KnownBase
+    reports its stale entries), not a failure.
+  - [lockdep-excuse-malformed] A malformed excuse entry (fewer than two names,
+    or an empty one) fails the sweep before a seed runs, with the entry named.
   - [lockdep-reads-are-locks] Read locks take part: two goroutines reading two
     RWMutexes in opposite orders are reported (a writer queueing between the two
     reads would deadlock).
@@ -15533,8 +15615,9 @@ Verified:
   - [lockdep-stable-text] A finding's text carries no addresses or argument
     values (the frames come from PCs: function and file:line only), so the same
     seed's finding is byte-identical across processes.
-  - [lockdep-no-schedule-change] Detection doesn't schedule: the same seed gives
-    the same fingerprint, steps and simulated time with it on and off.
+  - [lockdep-no-schedule-change] Detection doesn't schedule: the same seed
+    gives the same fingerprint, steps and simulated time with it on and off,
+    and an excuse (Options.LockdepExcuse) changes no fingerprint either.
 
 Depends on: dst, dstbugs, internal/simworld
 
@@ -16463,6 +16546,21 @@ type Options struct {
 	// (Kind "lockorder"), a deadlock another schedule could reach. The
 	// run itself is unchanged: same seed, same schedule, on or off.
 	Lockdep bool
+	// LockdepExcuse quiets the cycles Lockdep would otherwise report, for
+	// orders an API contract keeps apart (a gate lock, an ownership
+	// handoff): see the guide's "Excusing a known-safe cycle". Each entry
+	// is the cycle's functions joined by " <-> " (two or more names; a
+	// name matches a function exactly or as a suffix at a package
+	// boundary, so "yamux.(*Stream).Read" matches
+	// "github.com/hashicorp/yamux.(*Stream).Read"). An entry excuses a
+	// cycle only when every recorded site of every one of the cycle's
+	// orders matches one of its names and every name matches a site, so
+	// it never hides a different path that takes the same order. Excused
+	// cycles are counted in the sweep's summary ("N excused"), an entry
+	// that excused nothing is reported once as stale (a note, not a
+	// failure), and a malformed entry fails the sweep before a seed runs.
+	// Detection must be on for an excuse to apply.
+	LockdepExcuse []string
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

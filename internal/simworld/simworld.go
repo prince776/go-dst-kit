@@ -129,6 +129,11 @@ type Options struct {
 	// findings for the end of the seed). The run itself is unchanged:
 	// same seed, same schedule, on or off.
 	Lockdep bool
+	// LockdepExcuse is the sweep's excuse list (dsttest's
+	// Options.LockdepExcuse), already parsed for the sweep (the runner
+	// rejects a malformed entry before any seed runs): a cycle it fully
+	// covers is counted as excused, not a finding.
+	LockdepExcuse []string
 }
 
 // Sim is one simulated run.
@@ -168,8 +173,14 @@ func New(opts Options) *Sim {
 	}
 	if opts.Lockdep {
 		// Before any machine is made: each one's crash hook goes on as
-		// it's made (sched.NewProcess), and the fabric is next.
-		s.lockdep = lockdep.New()
+		// it's made (sched.NewProcess), and the fabric is next. The
+		// excuse list is already parsed for the sweep (the runner
+		// rejected a malformed entry), so NewWithExcuses can't fail here.
+		var err error
+		s.lockdep, err = lockdep.NewWithExcuses(opts.LockdepExcuse)
+		if err != nil {
+			panic("simworld: " + err.Error())
+		}
 		s.S.SetLockObserver(s.lockdep)
 	}
 	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
@@ -214,6 +225,17 @@ func (s *Sim) LockdepStats() lockdep.Stats {
 		return lockdep.Stats{}
 	}
 	return s.lockdep.Stats()
+}
+
+// LockdepStaleExcuses is the run's excuse entries (Options.LockdepExcuse)
+// that excused nothing, for the sweep's stale note; nil when detection
+// was off, there were no excuses, or every one excused a cycle. Read it
+// after RunOn, before Release.
+func (s *Sim) LockdepStaleExcuses() []string {
+	if s.lockdep == nil {
+		return nil
+	}
+	return s.lockdep.StaleExcuses()
 }
 
 // Result is the outcome of a run.

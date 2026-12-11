@@ -14,7 +14,13 @@
   in every process; each sweep prints a one-line summary of its
   detection, and a seed whose lock graph reached the detector's cap says
   so -- in the sweep's output, whether it found anything or not -- while
-  the cap alone never fails a seed.
+  the cap alone never fails a seed. `Options.LockdepExcuse` quiets the
+  cycles an API contract keeps apart: each entry names the cycle's
+  functions (joined by ` <-> `), and excuses a cycle only when every
+  recorded site of every one of its orders matches, so an excuse never
+  hides a different path to the same order; excused cycles are counted
+  in the summary, and an entry that excused nothing is reported once as
+  stale.
 
 ### Fixes
 

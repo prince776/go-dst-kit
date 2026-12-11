@@ -670,8 +670,26 @@
 //     *LockOrderError, kind "lockorder", naming each order's first
 //     site and each distinct cycle once; a consistent order passes. The
 //     report is conservative: locks serialising each other (a gate taken
-//     around both orders) are reported too, until an excuse list says
-//     otherwise.
+//     around both orders) are reported too, unless an excuse
+//     (Options.LockdepExcuse) covers the whole cycle.
+//   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse:
+//     the cycle's functions joined by " <-> ") quiets a cycle it fully
+//     covers: the seed passes, and the sweep's summary counts the excused
+//     cycles. Without the entry the same cycle fails the seed.
+//   - [lockdep-excuse-every-site] An excuse covers a cycle only when
+//     every recorded site of every one of the cycle's orders matches one
+//     of the entry's names (exactly, or as a suffix at a package
+//     boundary) and every name matches a site: a cycle whose order is
+//     also taken from a function the entry doesn't name is reported as
+//     usual, and an edge that saw more sites than its bound is never
+//     excusable. An excuse never hides a different path that takes the
+//     same order.
+//   - [lockdep-excuse-stale] An excuse entry that excused nothing across
+//     the whole sweep is reported once in the sweep's output (a note, as
+//     a plant's KnownBase reports its stale entries), not a failure.
+//   - [lockdep-excuse-malformed] A malformed excuse entry (fewer than two
+//     names, or an empty one) fails the sweep before a seed runs, with
+//     the entry named.
 //   - [lockdep-reads-are-locks] Read locks take part: two goroutines
 //     reading two RWMutexes in opposite orders are reported (a writer
 //     queueing between the two reads would deadlock).
@@ -721,7 +739,8 @@
 //     processes.
 //   - [lockdep-no-schedule-change] Detection doesn't schedule: the same
 //     seed gives the same fingerprint, steps and simulated time with it
-//     on and off.
+//     on and off, and an excuse (Options.LockdepExcuse) changes no
+//     fingerprint either.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest

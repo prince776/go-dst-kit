@@ -197,8 +197,9 @@ sweep's silence or report doesn't mean what you'd hope:
   orders are real and reported), and two orders separated in time —
   say, order A→B only while a stream is open and B→A only after it
   closes. Both fail their seed until you make the guarantee structural
-  (one order everywhere, or the serialising lock); there is no excuse
-  list.
+  (one order everywhere, or the serialising lock) or excuse the cycle
+  by its functions (`Options.LockdepExcuse`; [the
+  guide](/guides/lockdep#excusing-a-known-safe-cycle)).
 - **Lock-plus-wait deadlocks are out of scope.** Holding a lock while
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.

@@ -17,6 +17,16 @@
 //     site. Locks are per instance: two different mutexes of the same
 //     type never share an edge (a class-level ordering across instances
 //     is missed; Linux's classes catch it, this doesn't).
+//   - an excuse (Options.LockdepExcuse: function names joined by
+//     " <-> ") quiets a cycle it fully covers: every recorded site of
+//     every edge of the cycle matches one of the entry's names, and
+//     every name matches a site of the cycle. A cycle with any site
+//     outside the entry is reported as usual, so an excuse never hides
+//     a different path that takes the same order; an excused cycle is
+//     counted ("excused"), not a finding, and doesn't fail the seed. An
+//     entry that excused nothing in the sweep is stale (a note, not a
+//     failure). An edge keeps every distinct site up to a cap; past it
+//     the edge is never excusable.
 //   - an RLock counts as a lock: read-read cycles can deadlock once a
 //     writer queues, so they are reported (conservatively: an RWMutex
 //     that never sees a writer can't).
@@ -62,6 +72,13 @@ import (
 const (
 	maxFindings = 100 // findings kept and reported per run
 
+	// maxSites bounds how many distinct sites (functions that took the
+	// second lock) one edge keeps. Past it the edge is marked "more
+	// sites" and is never excusable ([lockdep-excuse-every-site]): an
+	// excuse names the sites it covers, and an unbounded set can't be
+	// checked against it.
+	maxSites = 8
+
 	// pcDepth is how many frames a new edge's capture holds. The kit's
 	// lock path and the runtime's above the taking site are a handful of
 	// frames; the first frame that is neither is the site.
@@ -89,20 +106,22 @@ func SetEdgeCapForTest(n int) int {
 }
 
 // Stats is a run's lockdep numbers, for the seed's record: the sweep's
-// one-line summary (max locks, max orders, findings) and the edge cap's
-// note are built from every seed's.
+// one-line summary (max locks, max orders, findings, excused) and the
+// edge cap's note are built from every seed's.
 type Stats struct {
 	On       bool // detection ran for the seed
 	Locks    int  // distinct lock instances seen (the report's L numbers)
 	Orders   int  // distinct "held -> acquired" orders recorded
 	Findings int  // findings, past the findings' cap counted too
+	Excused  int  // cycles an excuse (Options.LockdepExcuse) excused
 	Capped   bool // the edge cap was reached: later orders unrecorded
 	Cap      int  // the run's edge cap
 }
 
 // Stats is the run's numbers so far.
 func (d *Detector) Stats() Stats {
-	return Stats{On: true, Locks: len(d.labelAt), Orders: d.edges, Findings: d.nAll, Capped: d.capped, Cap: maxEdges}
+	d.settle()
+	return Stats{On: true, Locks: len(d.labelAt), Orders: d.edges, Findings: d.nAll, Excused: d.excused, Capped: d.capped, Cap: maxEdges}
 }
 
 // Detector collects one run's lock orders. simworld makes one per run
@@ -118,6 +137,33 @@ type Detector struct {
 	nAll     int             // all findings, the uncapped ones counted too
 	edges    int             // distinct edges recorded, across graphs
 	capped   bool            // the edge cap is reached: later orders are not recorded
+	excuses  []excuse        // the run's excuse list (Options.LockdepExcuse), nil: none
+	excused  int             // cycles an excuse excused (counted, not findings)
+	// pending are the cycles an excuse covered when they formed, kept to
+	// re-judge at the report: a site taken afterwards (another path to
+	// the same order) shows the excuse didn't cover the whole cycle, and
+	// it is a finding after all ([lockdep-excuse-every-site]).
+	pending []pendingCycle
+}
+
+// excuse is one parsed LockdepExcuse entry: the function names it
+// covers. A cycle is excused by it when every recorded site of every
+// edge of the cycle matches one of these names, and every name matches
+// at least one site of the cycle ([lockdep-excuse-every-site]); an
+// entry that excused nothing in the run is stale ([lockdep-excuse-stale]).
+type excuse struct {
+	names []string
+	used  bool // the entry excused at least one cycle this run
+}
+
+// pendingCycle is a cycle an excuse covered when it formed: its nodes
+// (rotated to the smallest), the graph it lives in, the excuse that
+// covered it and its rendered text, for the report's re-judging.
+type pendingCycle struct {
+	cycle  []int
+	g      *graph
+	excuse int    // index in d.excuses
+	text   string // the finding's text, if it has to be reported after all
 }
 
 // label is a lock's report identity: its type's name, its number the
@@ -129,20 +175,26 @@ type label struct {
 // graph is one process incarnation's view. Locks can't be shared across
 // hosts and a restart begins afresh, so no edge ever crosses incarnations.
 type graph struct {
-	adj  map[int][]int     // node -> the nodes it was taken under, in the order the edges were added
-	at   map[[2]int]edgeAt // the edge's first acquisition: who, and where
+	adj  map[int][]int      // node -> the nodes it was taken under, in the order the edges were added
+	at   map[[2]int]*edgeAt // the edge's acquisitions: the first site, and every distinct one up to the cap
 	held map[*sched.Task][]heldLock
 	rec  map[any]bool // the locks already reported as recursively read-locked here
 }
 
-// edgeAt is an edge's first sighting: the task that first took the lock
-// under the from-lock, and the acquisition's program counters. The PCs
+// edgeAt is an edge's sightings: the task and PCs of the first
+// acquisition, then every distinct site (the function that took the
+// second lock) up to maxSites. An excuse must name every recorded site
+// of every edge of a cycle, so a site the cap dropped would make an
+// excuse hide a path it doesn't know: past the cap the edge is "more
+// sites" and never excusable ([lockdep-excuse-every-site]). The PCs
 // become "fn (file.go:line)" frames only when a finding is reported
 // (site), so a new edge's capture costs a runtime.Callers into a small
 // fixed slice, and the report never carries a raw address.
 type edgeAt struct {
-	by  string
-	pcs []uintptr
+	by    string
+	pcs   []uintptr
+	sites []string // the distinct taking sites' function names, first first
+	more  bool     // a site past maxSites was seen (and dropped): the edge is never excusable
 }
 
 type heldLock struct {
@@ -158,6 +210,40 @@ func New() *Detector {
 		labels:   map[any]int{},
 		reported: map[string]bool{},
 	}
+}
+
+// NewWithExcuses makes a run's detector with an excuse list (dsttest's
+// Options.LockdepExcuse), parsed once for the sweep. A malformed entry
+// is an error here, before any seed runs ([lockdep-excuse-malformed]).
+func NewWithExcuses(entries []string) (*Detector, error) {
+	excuses, err := parseExcuses(entries)
+	if err != nil {
+		return nil, err
+	}
+	d := New()
+	d.excuses = excuses
+	return d, nil
+}
+
+// parseExcuses parses the sweep's excuse list, rejecting a malformed
+// entry (fewer than two names, or an empty one) so the sweep fails to
+// start rather than run with an excuse that silently matches nothing.
+func parseExcuses(entries []string) ([]excuse, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	out := make([]excuse, 0, len(entries))
+	for _, e := range entries {
+		names := strings.Split(e, " <-> ")
+		if len(names) < 2 {
+			return nil, fmt.Errorf("lockdep: a LockdepExcuse entry is two or more function names joined by \" <-> \"; %q has %d", e, len(names))
+		}
+		if slices.Contains(names, "") {
+			return nil, fmt.Errorf("lockdep: a LockdepExcuse entry's function name is empty: %q", e)
+		}
+		out = append(out, excuse{names: names})
+	}
+	return out, nil
 }
 
 // Acquire records a lock the simulated goroutine t has just taken: kind
@@ -299,14 +385,20 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 }
 
 // addEdge records that "from was held when to was taken": the stack and
-// the task once, the first time the edge is seen; a known edge costs a
-// map lookup, no stack walk. It reports whether the edge is in the graph
-// afterwards (whether it was known or just added): past the run's edge
-// cap no more edges are recorded, and the report says so.
+// the task once, the first time the edge is seen, and the taking site's
+// function name for every sighting up to the site cap. It reports
+// whether the edge is in the graph afterwards (whether it was known or
+// just added): past the run's edge cap no more edges are recorded, and
+// the report says so.
 func (d *Detector) addEdge(g *graph, from, to any, t *sched.Task) bool {
 	f, n := d.label(from), d.label(to)
 	key := [2]int{f, n}
-	if _, ok := g.at[key]; ok {
+	if e, ok := g.at[key]; ok {
+		// A known edge: no new stack kept, but the taking site joins
+		// the edge's set (an excuse must name every one of them); past
+		// maxSites the edge is marked and never excusable
+		// ([lockdep-excuse-every-site]).
+		e.addSite(capturePCs())
 		return true
 	}
 	if d.edges >= maxEdges {
@@ -314,14 +406,43 @@ func (d *Detector) addEdge(g *graph, from, to any, t *sched.Task) bool {
 		return false
 	}
 	d.edges++
-	g.at[key] = edgeAt{by: t.String(), pcs: capturePCs()}
+	e := &edgeAt{by: t.String(), pcs: capturePCs()}
+	e.addSite(e.pcs)
+	g.at[key] = e
 	g.adj[f] = append(g.adj[f], n)
 	return true
 }
 
+// addSite records the taking site's function name of one acquisition of
+// the edge, if it's new and the cap isn't reached.
+func (e *edgeAt) addSite(pcs []uintptr) {
+	e.addSiteOf(siteFunc(pcs))
+}
+
+// addSiteOf records one taking site's function name, if it's new and the
+// cap isn't reached; past the cap the edge is "more sites" and never
+// excusable.
+func (e *edgeAt) addSiteOf(fn string) {
+	if fn == "" {
+		return // no frame outside the kit and the runtime: nothing an excuse names
+	}
+	if slices.Contains(e.sites, fn) {
+		return
+	}
+	if len(e.sites) >= maxSites {
+		e.more = true
+		return
+	}
+	e.sites = append(e.sites, fn)
+}
+
 // reportCycle keeps a cycle as a finding, once per run: the path (start
 // first, closing back to it) rotated to its smallest node, so the same
-// cycle found through another of its edges is the same finding.
+// cycle found through another of its edges is the same finding. An
+// excuse that covers the cycle holds it as pending instead: the cycle is
+// only counted excused at the report, once the run's last sites are in
+// (a site taken after the cycle formed can still show the excuse didn't
+// cover the whole order; see Report).
 func (d *Detector) reportCycle(g *graph, path []int) {
 	i := 0
 	for j, v := range path {
@@ -348,7 +469,69 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 		fmt.Fprintf(&b, "\n  L%d (%s) -> L%d (%s), first taken by %s at %s",
 			from, d.labelAt[from].typ, to, d.labelAt[to].typ, e.by, at(e.pcs))
 	}
-	d.add(b.String())
+	text := b.String()
+	// An excuse that covers the cycle so far holds it as pending; the
+	// report re-judges it against the run's last sites
+	// ([lockdep-excuse-every-site]). Without one the cycle is a finding.
+	for i := range d.excuses {
+		if d.excuseCovers(&d.excuses[i], g, cycle) {
+			d.pending = append(d.pending, pendingCycle{cycle: cycle, g: g, excuse: i, text: text})
+			return
+		}
+	}
+	d.add(text)
+}
+
+// excuseCovers reports whether excuse e covers the whole cycle: every
+// recorded site of every edge matches one of the entry's names, and
+// every name matches at least one site of the cycle. An edge past its
+// site cap ("more sites") can never be checked fully, so no cycle
+// through it is excusable.
+func (d *Detector) excuseCovers(e *excuse, g *graph, cycle []int) bool {
+	used := make([]bool, len(e.names)) // the entry's names a site of the cycle matched
+	for i := range cycle {
+		edge := g.at[[2]int{cycle[i], cycle[(i+1)%len(cycle)]}]
+		if edge == nil || edge.more {
+			return false // an unchecked site could be outside the entry
+		}
+		for _, s := range edge.sites {
+			j := matchName(e.names, s)
+			if j < 0 {
+				return false // a site outside the entry: the excuse would hide a path
+			}
+			used[j] = true
+		}
+	}
+	return !slices.Contains(used, false) // every name must excuse something
+}
+
+// matchName is the index in names of the one matching site fn, and -1:
+// a name matches a function exactly, or as a suffix at a package
+// boundary, so "yamux.(*Stream).Read" matches
+// "github.com/hashicorp/yamux.(*Stream).Read".
+func matchName(names []string, fn string) int {
+	for i, n := range names {
+		if n == fn || strings.HasSuffix(fn, "/"+n) {
+			return i
+		}
+	}
+	return -1
+}
+
+// StaleExcuses is the entries of the run's excuse list that excused
+// nothing, each as written (for the sweep's note,
+// [lockdep-excuse-stale]): an excuse that matched no cycle is a typo or
+// a dead one, worth a look. nil when the run had no excuses or every
+// one excused something.
+func (d *Detector) StaleExcuses() []string {
+	d.settle()
+	var out []string
+	for _, e := range d.excuses {
+		if !e.used {
+			out = append(out, strings.Join(e.names, " <-> "))
+		}
+	}
+	return out
 }
 
 // recursiveRead records a goroutine read-locking an RWMutex it already
@@ -377,12 +560,36 @@ func (d *Detector) add(text string) {
 // found (up to the cap; Report counts the rest).
 func (d *Detector) Findings() []string { return d.findings }
 
+// settle re-judges the pending cycles against the run's last sites: an
+// excuse covered each when it formed, but a site taken afterwards (a
+// path to the same order the entry doesn't name) means it never covered
+// the whole cycle, and the cycle is a finding after all
+// ([lockdep-excuse-every-site]). The cycles still covered are counted
+// excused, and their entries marked used. Idempotent: Report, Stats and
+// StaleExcuses all settle first.
+func (d *Detector) settle() {
+	if d.pending == nil {
+		return
+	}
+	pending := d.pending
+	d.pending = nil
+	for _, p := range pending {
+		if d.excuseCovers(&d.excuses[p.excuse], p.g, p.cycle) {
+			d.excuses[p.excuse].used = true
+			d.excused++
+		} else {
+			d.add(p.text)
+		}
+	}
+}
+
 // Report renders the run's findings for the end-of-seed failure, and ""
 // when there are none: the cap's "and N more", and, when the graph hit
 // its edge cap, the note that later orders went unrecorded (a run past
 // it may have missed inversions). The edge cap alone doesn't fail a
 // seed: it is a note on a report, not a finding.
 func (d *Detector) Report() string {
+	d.settle()
 	if d.nAll == 0 {
 		return ""
 	}
@@ -413,7 +620,7 @@ func (d *Detector) graphOf(t *sched.Task) *graph {
 	if g == nil {
 		g = &graph{
 			adj:  map[int][]int{},
-			at:   map[[2]int]edgeAt{},
+			at:   map[[2]int]*edgeAt{},
 			held: map[*sched.Task][]heldLock{},
 			rec:  map[any]bool{},
 		}
@@ -513,6 +720,22 @@ func site(pcs []uintptr) string {
 	}
 }
 
+// siteFunc is pcs' taking site's function name (the same frame site
+// renders, without the file:line): what an excuse's names match. ""
+// when the capture holds no frame outside the kit and the runtime.
+func siteFunc(pcs []uintptr) string {
+	frs := runtime.CallersFrames(pcs)
+	for {
+		f, more := frs.Next()
+		if fn := f.Function; fn != "" && !isKitFrame(fn) && !strings.HasPrefix(fn, "runtime.") && !strings.HasPrefix(fn, "runtime/") {
+			return fn
+		}
+		if !more {
+			return ""
+		}
+	}
+}
+
 // at is a report's "at ..." site: the taking site, or a placeholder when
 // the capture held nothing outside the kit and the runtime.
 func at(pcs []uintptr) string {
@@ -523,10 +746,15 @@ func at(pcs []uintptr) string {
 }
 
 // kitFrames are the packages whose frames are hidden above the user's
-// code (internal/sched's libraryPackages, plus this one).
+// code (internal/sched's libraryPackages, plus this one). The white-box
+// tests' acquire helper is hidden by its exact name too: a synthetic
+// task's acquisition goes through it, and the site's real user code is
+// the test's own function, not the helper (the helper's frame matches
+// this entry exactly, so the package prefix above doesn't swallow it).
 var kitFrames = []string{
 	"github.com/prince776/go-dst-kit/internal/sched.",
 	"github.com/prince776/go-dst-kit/internal/lockdep.",
+	"github.com/prince776/go-dst-kit/internal/lockdep.acquire",
 	"github.com/prince776/go-dst-kit/dst.",
 	"github.com/prince776/go-dst-kit/internal/simworld.",
 }

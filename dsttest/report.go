@@ -186,16 +186,19 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 
 // lockdepSummary is the sweep's lockdep numbers across its seeds'
 // records (Result's unexported lockdep stats): the high-water marks for
-// the one-line summary and the edge cap's note.
+// the one-line summary and the edge cap's and stale excuses' notes.
 type lockdepSummary struct {
 	On          bool // detection ran for at least one seed
 	Seeds       int
 	MaxLocks    int // the most distinct locks in one seed
 	MaxOrders   int // the most recorded orders in one seed
 	Findings    int // every seed's findings summed
+	Excused     int // every seed's excused cycles summed
 	Capped      int // seeds that reached the edge cap
 	FirstCapped uint64
-	Cap         int // the edge cap the capped seeds hit
+	Cap         int      // the edge cap the capped seeds hit
+	Stale       []string // the excuse entries that excused nothing in any seed
+	staleSeen   map[string]bool
 }
 
 func (s *lockdepSummary) add(r Result) {
@@ -207,6 +210,7 @@ func (s *lockdepSummary) add(r Result) {
 	s.MaxLocks = max(s.MaxLocks, r.lockdep.Locks)
 	s.MaxOrders = max(s.MaxOrders, r.lockdep.Orders)
 	s.Findings += r.lockdep.Findings
+	s.Excused += r.lockdep.Excused
 	s.Cap = r.lockdep.Cap
 	if r.lockdep.Capped {
 		s.Capped++
@@ -214,14 +218,25 @@ func (s *lockdepSummary) add(r Result) {
 			s.FirstCapped = r.Seed
 		}
 	}
+	for _, e := range r.lockdepStale {
+		if s.staleSeen == nil {
+			s.staleSeen = map[string]bool{}
+		}
+		if !s.staleSeen[e] {
+			s.staleSeen[e] = true
+			s.Stale = append(s.Stale, e)
+		}
+	}
 }
 
 // lockdepLines is Run's lockdep lines for a sweep when detection was on
 // for any of its seeds: the one-line summary (max locks, max orders in
-// a seed, findings), and -- when a seed reached the edge cap -- the
-// note that its later orders went unrecorded, once per sweep whether
-// the seeds failed or not ([lockdep-report-caps]). nil when detection
-// was off.
+// a seed, findings and excused), and -- when a seed reached the edge cap
+// -- the note that its later orders went unrecorded, once per sweep
+// whether the seeds failed or not ([lockdep-report-caps]); plus one note
+// per excuse entry that excused nothing in the sweep, as a plant's
+// KnownBase reports its stale entries ([lockdep-excuse-stale]). nil when
+// detection was off.
 func lockdepLines(rep Report) []string {
 	var s lockdepSummary
 	for _, r := range rep.Results {
@@ -230,9 +245,12 @@ func lockdepLines(rep Report) []string {
 	if !s.On {
 		return nil
 	}
-	lines := []string{fmt.Sprintf("lockdep: %d seeds: max %d locks, %d orders in a seed; %d findings", s.Seeds, s.MaxLocks, s.MaxOrders, s.Findings)}
+	lines := []string{fmt.Sprintf("lockdep: %d seeds: max %d locks, %d orders in a seed; %d findings, %d excused", s.Seeds, s.MaxLocks, s.MaxOrders, s.Findings, s.Excused)}
 	if s.Capped > 0 {
 		lines = append(lines, fmt.Sprintf("lockdep: the edge cap (%d orders) was reached in %d of %d seeds (first %d): later lock orders were not recorded, so inversions after that point may be missed", s.Cap, s.Capped, s.Seeds, s.FirstCapped))
+	}
+	for _, e := range s.Stale {
+		lines = append(lines, fmt.Sprintf("lockdep: the excuse %q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
 	}
 	return lines
 }

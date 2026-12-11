@@ -32,6 +32,28 @@ at its end with a `LockOrderError` (kind `lockorder`); a seed that also
 failed on its own keeps its own failure's kind, and the findings travel
 with it ([lockdep-joins-seed-failure]).
 
+## Excuses
+
+`Options.LockdepExcuse` quiets the cycles an API contract keeps apart
+([lockdep-excuse-passes]). Each edge records not just its first site but
+every distinct site (the function that took the second lock) up to a
+bound of 8; past the bound the edge is marked "more sites" and is never
+excusable, because an unchecked site could be one the entry doesn't
+name.
+
+A cycle an entry covers is held back when it forms and re-judged only at
+the report, against the run's last sites: an excuse covers a cycle only
+when every recorded site of every one of its orders matches one of the
+entry's names and every name matches a site ([lockdep-excuse-every-site]).
+Judging at the end is what makes the every-site rule real — a cycle is
+recorded the moment its last order forms, but a later acquisition can
+still add a site to one of its orders, and only then does the excuse's
+coverage become false. The still-covered cycles are counted excused in
+the sweep's summary; the rest fail the seed. An entry that excused
+nothing in the sweep is reported once as stale ([lockdep-excuse-stale]),
+and a malformed entry (fewer than two names, or an empty one) fails the
+sweep before a seed runs ([lockdep-excuse-malformed]).
+
 ## Try-locks and read locks
 
 A successful `TryLock` adds no order **into** the lock it took: it could
@@ -115,7 +137,7 @@ The sweep then prints the note once, beside the other warnings, however
 its seeds fared, next to a one-line summary of the sweep:
 
 ```text
-lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings
+lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
 The order cap alone never fails a seed: reaching it means less was

@@ -216,8 +216,11 @@ type Result struct {
 	// crosses the worker pipe in a resultRecord: the sweep's summary line
 	// and the edge cap's note are built from every seed's.
 	lockdep lockdep.Stats
-	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
-	checks  []string           // the Always and Final checks the harness registered
+	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
+	// that excused nothing; the sweep's stale note reports each once.
+	lockdepStale []string
+	stepLog      []sched.StepRecord // every step, when recorded (pinpoint)
+	checks       []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
 	downed []string
@@ -272,6 +275,12 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
+	// A malformed LockdepExcuse entry fails the sweep before a seed runs,
+	// not mid-run ([lockdep-excuse-malformed]); every path's parse agrees,
+	// so this fires the same way in-process and in a worker.
+	if _, err := lockdep.NewWithExcuses(opts.LockdepExcuse); err != nil {
+		panic("dsttest: " + err.Error())
+	}
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
 	if !opts.Start.IsZero() {
 		settings.Start = opts.Start
@@ -330,6 +339,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		BusyAfter:     opts.stallAfter(opts.BusyAfter),
 		StrictEscapes: opts.StrictEscapes || *flagStrict,
 		Lockdep:       opts.Lockdep || *flagLockdep,
+		LockdepExcuse: opts.LockdepExcuse,
 		Net:           settings.net(),
 		Faults:        opts.Faults,
 		FaultRun:      fault.Run{FaultPhase: opts.FaultPhase},
@@ -511,6 +521,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// decides the Kind, and the cycles travel with it, the message showing
 	// both ([lockdep-joins-seed-failure]).
 	res.lockdep = h.sim.LockdepStats()
+	res.lockdepStale = h.sim.LockdepStaleExcuses()
 	if report := h.sim.LockdepReport(); report != "" {
 		if res.Err == nil {
 			res.Err = &LockOrderError{Message: report}

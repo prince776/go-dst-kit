@@ -446,3 +446,80 @@ func TestCaps(t *testing.T) {
 		t.Errorf("Stats of the capped seed without a finding: %+v", st)
 	}
 }
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: an edge that saw more sites than its bound stays excusable
+// (the dropped site could be outside the entry, so the cycle must be
+// reported), or an entry that excused nothing is not stale.
+func TestExcuseSiteCapAndStale(t *testing.T) {
+	// A cycle whose one edge saw more than maxSites distinct sites is
+	// never excusable: a site the bound dropped could be outside the
+	// entry, so the whole cycle must be reported. The acquisitions here
+	// all go through the helper, so the recorded site is one function
+	// (the kit's frames and the helper's are hidden); the cap's
+	// bookkeeping is driven directly with distinct names, and the entry
+	// names the one recorded site, so only the "more sites" mark stands
+	// between the cycle and an excuse.
+	d, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"})
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	a, b := lock(), lock()
+	ta, tb := task("ga"), task("gb")
+	acquire(d, ta, a)
+	acquire(d, ta, b) // the edge a->b, one site
+	acquire(d, tb, b)
+	acquire(d, tb, a) // closes the cycle: excusable but for the mark
+	g := d.graphs[incOf(ta)]
+	e := g.at[[2]int{d.labels[a], d.labels[b]}]
+	if e == nil || len(e.sites) != 1 {
+		t.Fatalf("the edge's recorded sites: %+v", e)
+	}
+	// The site cap's own rule: maxSites distinct names fit, the next
+	// marks the edge "more sites".
+	for i := 0; len(e.sites) < maxSites; i++ {
+		e.addSiteOf(fmt.Sprintf("site%d", i))
+	}
+	if e.more {
+		t.Fatalf("the edge marked before its bound: %+v", e)
+	}
+	e.addSiteOf("over")
+	if !e.more {
+		t.Fatalf("the edge past its site bound not marked: %+v", e)
+	}
+	// A fresh detector with the same entry and cycle, the edge's mark
+	// carried over (the run had really seen more sites than it kept):
+	// the cycle is reported, not excused.
+	d2, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"})
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	acquire(d2, ta, a)
+	acquire(d2, ta, b)
+	acquire(d2, tb, b)
+	acquire(d2, tb, a)
+	g2 := d2.graphs[incOf(ta)]
+	g2.at[[2]int{d2.labels[a], d2.labels[b]}].more = true // as a run past the bound leaves it
+	if d2.excused != 0 || d2.nAll != 1 {
+		t.Errorf("the cycle through a \"more sites\" edge: excused %d, findings %d (want 0, 1)", d2.excused, d2.nAll)
+	}
+	// A stale entry: parsed, never matched.
+	d3, err := NewWithExcuses([]string{"lockdep.unusedA <-> lockdep.unusedB"})
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	if stale := d3.StaleExcuses(); len(stale) != 1 || stale[0] != "lockdep.unusedA <-> lockdep.unusedB" {
+		t.Errorf("the unused entry not stale: %v", stale)
+	}
+}
+
+// Verifies: [lockdep-excuse-malformed]
+// Fails if: an entry with fewer than two names, or an empty one, parses
+// instead of failing with the entry named.
+func TestParseExcusesMalformed(t *testing.T) {
+	for _, entry := range []string{"onename", "a <-> ", " <-> b", ""} {
+		if _, err := NewWithExcuses([]string{entry}); err == nil {
+			t.Errorf("the malformed entry %q parsed", entry)
+		}
+	}
+}

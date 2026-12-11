@@ -97,6 +97,21 @@ type Options struct {
 	// (Kind "lockorder"), a deadlock another schedule could reach. The
 	// run itself is unchanged: same seed, same schedule, on or off.
 	Lockdep bool
+	// LockdepExcuse quiets the cycles Lockdep would otherwise report, for
+	// orders an API contract keeps apart (a gate lock, an ownership
+	// handoff): see the guide's "Excusing a known-safe cycle". Each entry
+	// is the cycle's functions joined by " <-> " (two or more names; a
+	// name matches a function exactly or as a suffix at a package
+	// boundary, so "yamux.(*Stream).Read" matches
+	// "github.com/hashicorp/yamux.(*Stream).Read"). An entry excuses a
+	// cycle only when every recorded site of every one of the cycle's
+	// orders matches one of its names and every name matches a site, so
+	// it never hides a different path that takes the same order. Excused
+	// cycles are counted in the sweep's summary ("N excused"), an entry
+	// that excused nothing is reported once as stale (a note, not a
+	// failure), and a malformed entry fails the sweep before a seed runs.
+	// Detection must be on for an excuse to apply.
+	LockdepExcuse []string
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
