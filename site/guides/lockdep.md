@@ -148,7 +148,7 @@ entries, the taking task's name and up to 32 program counters. The
 bookkeeping is 11 to 17 MB at the cap. The detector holds no lock object (it knows a lock by
 a number kept in the lock itself), so locks a request is done with can
 be freed while the run goes on; the cap bounds what detection retains,
-and nothing else. The two forks measured at 100 seeds (pebble, rosedb)
+and nothing else. Two locking-heavy workloads measured at 100 seeds
 landed near 18% of the default.
 
 Raise the cap when a sweep's note says a seed reached it and the

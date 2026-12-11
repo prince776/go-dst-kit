@@ -107,8 +107,8 @@ const (
 // defaultEdges is the run's cap on distinct "held -> acquired" edges
 // when the sweep doesn't set one (dsttest's Options.LockdepMaxOrders,
 // -dst.lockdepmax): a long run of per-key locks can grow the graph
-// without bound. 32768 leaves the two forks measured at 100 seeds
-// (pebble 6014, rosedb 5864 distinct orders) at ~18% of it. At the cap
+// without bound. 32768 leaves two locking-heavy workloads measured at
+// 100 seeds (about 6,000 distinct orders each) at ~18% of it. At the cap
 // the bookkeeping is 11 to 17 MB: an edge costs its map entries, the
 // taking task's name, the program counters of its stack (up to pcDepth,
 // 256 B) and, with excuses, up to maxSites site pairs; measured end to
