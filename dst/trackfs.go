@@ -64,33 +64,3 @@ var (
 	_ TempMaker = (*trackFS)(nil)
 	_ Unwrapper = (*trackFS)(nil)
 )
-
-// trackFile is an opened file handle: Close unregisters it, everything
-// else forwards verbatim.
-type trackFile struct {
-	File
-	trackClose
-}
-
-func newTrackedFile(th trackHandle, name string, f File) *trackFile {
-	tf := &trackFile{File: f}
-	tf.trackClose.th = th
-	tf.trackClose.entry = newTracked(th, resourcetrack.KindFile, name, tf)
-	return tf
-}
-
-// Unwrap is the wrapped file.
-func (t *trackFile) Unwrap() any { return t.File }
-
-// Close closes the file and unregisters it; a second Close forwards
-// like the wrapped file's (an os file's returns an error there, and so
-// does a device's).
-func (t *trackFile) Close() error {
-	t.trackClose.close()
-	return t.File.Close()
-}
-
-var (
-	_ File      = (*trackFile)(nil)
-	_ Unwrapper = (*trackFile)(nil)
-)

@@ -140,3 +140,7 @@ internal/execution/wire/fuzz_test.go FuzzReader
 internal/cthread/cthread_test.go TestUsleepLastsItsTime
 dsttest/seedflags_internal_test.go TestExploreFlagsHelper  # a subprocess helper of TestExploreFlags
 internal/fsmodel/umask_unix_test.go TestMain  # sets the umask the model assumes; not a test of its own
+
+# The generator's staleness check: it guards that the checked-in
+# generated files match the tables, not a behaviour a law states.
+dst/trackvar_test.go TestTrackVarGenerated  # run go generate ./dst when it fails

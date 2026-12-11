@@ -9,15 +9,22 @@ import (
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
-// This file and trackfs.go, tracknet.go are the tracking layer: the
-// wrappers around a simulated World's FS and Net that feed
-// internal/resourcetrack (the registry's laws, [leak-registered] on).
-// The wrappers forward everything they don't intercept verbatim, hold
-// no state the scheduler notices, and never wait or yield: tracking
-// doesn't schedule ([leak-no-schedule-change], dsttest's). They are made
-// only for a simulated World with a registry (newWorld); the real
-// World's FS and Net stay the os and net packages' exactly
-// ([real-is-std]).
+// This file, trackfs.go, tracknet.go and the generated trackvar.go are
+// the tracking layer: the wrappers around a simulated World's FS and Net
+// that feed internal/resourcetrack (the registry's laws,
+// [leak-registered] on). The wrappers forward everything they don't
+// intercept verbatim, hold no state the scheduler notices, and never
+// wait or yield: tracking doesn't schedule ([leak-no-schedule-change],
+// dsttest's). They are made only for a simulated World with a registry
+// (newWorld); the real World's FS and Net stay the os and net packages'
+// exactly ([real-is-std]).
+//
+// trackvar.go holds the handle wrappers' variants -- one type per
+// membership combination over each kind's optional-interface list --
+// generated from the tables in internal/genvariants. After editing a
+// table, regenerate:
+
+//go:generate go run ./internal/genvariants/cmd
 
 // trackHandle is what the wrappers hold in common: the run's registry
 // and the machine of the process whose World they wrap.
