@@ -66,8 +66,23 @@ func (t *trackFS) CreateTemp(dir, pattern string) (File, error) {
 	return newTrackedFile(t.th, name, f), nil
 }
 
+// DirFS is the tree at dir, as an fs.FS whose opens come back through
+// the wrapper and so register ([leak-registered]). Without this method
+// DirFS's As-walk would find the DirFS of the filesystem below (in a
+// simulation the cwdFS's, cwdfs.go) and hand out bare, untracked
+// handles -- fs.ReadFile, fs.WalkDir and http.FS over the World's
+// filesystem would all miss the registry. cwd resolution still happens
+// in the wrapped filesystem below, at each open, as for every other
+// open.
+func (t *trackFS) DirFS(dir string) fs.FS {
+	return dirFS{t, dir}
+}
+
 var (
 	_ FS        = (*trackFS)(nil)
 	_ TempMaker = (*trackFS)(nil)
 	_ Unwrapper = (*trackFS)(nil)
+	_ interface {
+		DirFS(string) fs.FS
+	} = (*trackFS)(nil)
 )

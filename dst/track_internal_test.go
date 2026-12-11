@@ -153,7 +153,8 @@ func TestTrackAsThenDrop(t *testing.T) {
 // At the tracking layer's network: Listen, Dial, DialContext,
 // ListenPacket and an accepted connection each register one entry of
 // their kind, named as the user asked (a listener and its dials by
-// address, an accepted conn by its peer); Close unregisters each.
+// address, an accepted conn by the listener's address and the accept's
+// ordinal); Close unregisters each.
 // Fails if: any of the four makes nothing or one registers twice; a
 // kind, name or host is wrong; a failed Listen, Dial or ListenPacket
 // registers; or a Close leaves its entry open.
@@ -302,6 +303,107 @@ func TestTrackCreateTemp(t *testing.T) {
 	}
 	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
 		t.Errorf("stats after the non-TempMaker calls: %+v, want unchanged", st)
+	}
+}
+
+// Verifies: [leak-registered]
+// The helpers over a World's FS open through the wrapper like any
+// other open: a held handle from dst.Open or dst.Create counts as open
+// in the registry under the name the user asked for, and Close
+// unregisters it. (ReadFile, WriteFile, SyncDir and MmapRead's
+// fallback open and close within the call or read the handle they are
+// given; CreateTemp and DirFS's opens have their own tests.)
+// Fails if: a helper's handle comes back unregistered, or a Close
+// leaves its entry open.
+func TestTrackOpenPaths(t *testing.T) {
+	reg := resourcetrack.New()
+	m := testMachine("db")
+	d := &fakeFS{open: map[string]*fakeFile{}}
+	tf := newTrackFS(d, reg, m)
+
+	f, err := Open(tf, "r.txt")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	g, err := Create(tf, "w.txt")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	es := reg.OpenEntries()
+	names := []string{}
+	for _, e := range es {
+		if e.Kind != resourcetrack.KindFile {
+			t.Errorf("the entry %q is kind %q, want file", e.Name, e.Kind)
+		}
+		names = append(names, e.Name)
+	}
+	if len(es) != 2 || names[0] != "r.txt" || names[1] != "w.txt" {
+		t.Fatalf("Open and Create registered %v, want r.txt and w.txt", names)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
+		t.Errorf("stats after the closes: %+v, want 0 open, 2 closed", st)
+	}
+}
+
+// Verifies: [leak-registered]
+// A DirFS of a tracked filesystem opens through the wrapper: every
+// handle it hands out registers under the name the user opened, its
+// helpers' transient opens register and close, and a name the subtree
+// rejects registers nothing. The chain is the simulation's shape -- a
+// cwdFS below the wrapper, whose own DirFS method is what the As-walk
+// would find without trackFS.DirFS.
+// Fails if: a DirFS open comes back unregistered (the As-walk reaching
+// the cwdFS below and handing out a bare handle); a Close leaves its
+// entry open; fs.ReadFile's transient open skips the registry; or a
+// rejected name registers.
+func TestTrackDirFS(t *testing.T) {
+	reg := resourcetrack.New()
+	m := testMachine("db")
+	d := &fakeFS{open: map[string]*fakeFile{}}
+	tf := newTrackFS(newCwdFS(d, ""), reg, m)
+
+	sub := DirFS(tf, "data")
+	f, err := sub.Open("a.log")
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	es := reg.OpenEntries()
+	if len(es) != 1 || es[0].Kind != resourcetrack.KindFile || es[0].Name != "data/a.log" {
+		t.Fatalf("DirFS Open registered %v, want one file entry named data/a.log", reg.OpenEntries())
+	}
+	if _, ok := d.open["data/a.log"]; !ok {
+		t.Error("the open did not reach the filesystem below")
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+		t.Errorf("stats after Close: %+v, want 0 open, 1 closed", st)
+	}
+
+	// fs.ReadFile over the subtree: its transient open registers and
+	// closes like any other (it never shows as held).
+	b, err := fs.ReadFile(sub, "b.log")
+	if err != nil || len(b) != 0 {
+		t.Fatalf("fs.ReadFile: (%q, %v)", b, err)
+	}
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
+		t.Errorf("stats after fs.ReadFile: %+v, want the transient open closed (0 open, 2 closed)", st)
+	}
+
+	// A name the subtree rejects registers nothing: os.DirFS checks
+	// names with fs.ValidPath.
+	if _, err := sub.Open("../x"); err == nil {
+		t.Fatal(`Open("../x") succeeded, want an error`)
+	}
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
+		t.Errorf("stats after the rejected open: %+v, want unchanged", st)
 	}
 }
 
