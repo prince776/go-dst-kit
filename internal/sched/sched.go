@@ -784,7 +784,7 @@ type Task struct {
 	// finds it here), or nil.
 	call any
 	// devDepth counts the device calls the task is inside (race POC AW:
-	// DevCall), so a goroutine started from one runs as device code.
+	// devmark.Call), so a goroutine started from one runs as device code.
 	devDepth int
 	// The task's atomic reads since the run's epoch last moved
 	// (AtomicPoint): spinAddr is the first variable it read then, and
@@ -1265,9 +1265,6 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
 	raceRebornSpawn(t)
-	if raceSim && (i.m != nil && i.m.Internal || parent != nil && parent.devDepth > 0) {
-		fn = devBody(fn) // race POC AW: a device's goroutine is device code
-	}
 	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
 	return t
 }

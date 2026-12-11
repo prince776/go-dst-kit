@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -198,11 +199,11 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 		l.As(c, func() {
 			if u.Do != nil {
 				l.env.Logf("inject: %s ends", c.Fault)
-				l.s.DevCall(u.Do)
+				devmark.Call(l.s, u.Do)
 			}
 			if u.Next != nil {
 				var nx fault.Undo
-				l.s.DevCall(func() { nx = u.Next() })
+				devmark.Call(l.s, func() { nx = u.Next() })
 				l.undo(c, nx)
 			}
 		})
@@ -216,7 +217,7 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 // it ([nested-injection]). It reports whether anything was injected.
 func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, class string) bool {
 	var on []fault.Target
-	l.s.DevCall(func() { on = f.inj.Choose(sys, r) }) // race POC AW: faults act on devices, as device code
+	devmark.Call(l.s, func() { on = f.inj.Choose(sys, r) }) // race POC AW: faults act on devices, as device code
 	if drop || len(on) == 0 {
 		return false
 	}
@@ -225,7 +226,7 @@ func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, c
 	prevOut := l.out
 	l.out = out
 	var u fault.Undo
-	l.As(c, func() { l.s.DevCall(func() { u = f.inj.Inject(on, r) }) })
+	l.As(c, func() { devmark.Call(l.s, func() { u = f.inj.Inject(on, r) }) })
 	l.out = prevOut
 	if out.refused && !out.acted {
 		if out.by != "" {

@@ -12,6 +12,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/fault/faults"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -425,7 +426,7 @@ func (h *Harness) block(from, to string) {
 		}
 		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
-	h.sim.S.DevCall(func() { h.sim.Net.Block(from, to) }) // race POC AW: as device code
+	devmark.Call(h.sim.S, func() { h.sim.Net.Block(from, to) }) // race POC AW: as device code
 }
 
 // Heal ends every partition.
@@ -436,7 +437,7 @@ func (h *Harness) Heal() {
 			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 		}
 	}
-	h.sim.S.DevCall(h.sim.Net.Heal) // race POC AW: as device code
+	devmark.Call(h.sim.S, h.sim.Net.Heal) // race POC AW: as device code
 }
 
 // Interval is a stretch of a run in true time, as Harness.Now reads it.
@@ -518,7 +519,7 @@ func (h *Harness) Link(from, to string) LinkInfo {
 		return LinkInfo{}
 	}
 	var li LinkInfo
-	h.sim.S.DevCall(func() { li = lr.Link(from, to) }) // race POC AW: as device code
+	devmark.Call(h.sim.S, func() { li = lr.Link(from, to) }) // race POC AW: as device code
 	return li
 }
 

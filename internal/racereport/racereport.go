@@ -306,6 +306,12 @@ type Rules struct {
 	// The built-in devices' packages are not the kit's here (they get
 	// what a user's device gets).
 	Marked bool
+	// Beside (race POC AW-1, with Marked) keeps a kit-vs-kit report when
+	// exactly one of its goroutines runs beside the baton (the stall
+	// watcher, the profile sampler) and the other under it (the loop, a
+	// task): those two are truly concurrent, so their race is the kit's
+	// bug, not baton-serialized bookkeeping.
+	Beside bool
 }
 
 // receiver is the frame's method receiver type as "pkg.Name" ("" for a
@@ -469,12 +475,12 @@ func (ru Rules) Classify(r Report) Verdict {
 // harness reports whether a program side is in a test file.
 func harness(s Side) bool { return s.Owner == "program" && strings.HasSuffix(s.Frame.File, "_test.go") }
 
-// The marker frames (internal/sched/devcall.go): a device call, a device
+// The marker frames (internal/devmark): a device call, a device
 // goroutine's body, and the program called back from inside a device call.
 const (
-	markDevCall = "/internal/sched.(*Scheduler).DevCall"
-	markDevGo   = "/internal/sched.devGo"
-	markProg    = "/internal/sched.ProgCall"
+	markDevCall = "/internal/devmark.Call"
+	markDevGo   = "/internal/devmark.Go"
+	markProg    = "/internal/devmark.Prog"
 )
 
 // MarkedDevice reports whether a was made by device code: the first
@@ -551,6 +557,11 @@ func (ru Rules) classifyMarked(r Report) Verdict {
 		v.Why = "both accesses are device code (marker frames): run under the baton, one goroutine at a time"
 		return v
 	}
+	if ru.Beside && mr.besideOne(r) {
+		v.Keep = true
+		v.Why = "kit: one goroutine beside the baton, one under it"
+		return v
+	}
 	for k, a := range r.Accesses {
 		if !a.Main && mr.KitGoroutine(r.Goroutines[a.Goroutine]) {
 			v.Why = "access " + strconv.Itoa(k) + " is by the scheduler's goroutine " + strconv.Itoa(a.Goroutine) + " (created at " + r.Goroutines[a.Goroutine].Created[0].String() + ")"
@@ -569,4 +580,25 @@ func (ru Rules) classifyMarked(r Report) Verdict {
 	}
 	v.Keep = true
 	return v
+}
+
+// besideOne: exactly one of r's goroutines runs beside the baton (made
+// by the scheduler's loop: the stall watcher; or by the sampler's
+// registration), and the other doesn't.
+func (ru Rules) besideOne(r Report) bool {
+	n := 0
+	for _, a := range r.Accesses {
+		if a.Main {
+			continue
+		}
+		g := r.Goroutines[a.Goroutine]
+		if len(g.Created) == 0 {
+			return false // can't tell
+		}
+		top := g.Created[0].Func
+		if top == ru.Kit+"/internal/sched.(*Scheduler).loop" || top == ru.Kit+"/internal/sched.samplerRegister" {
+			n++
+		}
+	}
+	return n == 1
 }

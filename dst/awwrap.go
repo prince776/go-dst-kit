@@ -12,7 +12,7 @@ package dst
 // The device still runs on the calling goroutine, as without the
 // wrapper; the wrapper only
 //
-//   - runs the call inside sched.(*Scheduler).DevCall, a marker frame the
+//   - runs the call inside devmark.Call, a marker frame the
 //     race filter reads: an access with it below is device code;
 //   - records the buffer hand-off and Go's ioSync edge on the caller,
 //     as syscall.Read and Write do ($GOROOT/src/syscall/
@@ -32,7 +32,7 @@ package dst
 //   - the dst helpers that find a capability through As (Chmod, LockFile,
 //     Fdatasync, SetNoDelay, WalkDir, ...) find it past the wrapper and
 //     run it as device code (asDev); WalkDir's and Walk's callbacks run
-//     as the program's (sched.ProgCall);
+//     as the program's (devmark.Prog);
 //   - Unwrap gives the device: As finds its own type.
 //
 // The wrapper is there only under -race with the switch on (DST_RACESIM=1),
@@ -47,6 +47,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -124,7 +125,7 @@ func devCall(s *sched.Scheduler, fn func()) {
 		fn()
 		return
 	}
-	s.DevCall(fn)
+	devmark.Call(s, fn)
 }
 
 // devErr is devCall for a call returning an error.
@@ -132,7 +133,7 @@ func devErr(s *sched.Scheduler, fn func() error) (err error) {
 	if s == nil || !sched.RaceSim() {
 		return fn()
 	}
-	s.DevCall(func() { err = fn() })
+	devmark.Call(s, func() { err = fn() })
 	return
 }
 
@@ -151,7 +152,7 @@ func progWalkDir(s *sched.Scheduler, fn fs.WalkDirFunc) fs.WalkDirFunc {
 		return fn
 	}
 	return func(p string, d fs.DirEntry, err error) (r error) {
-		sched.ProgCall(func() { r = fn(p, d, err) })
+		devmark.Prog(func() { r = fn(p, d, err) })
 		return
 	}
 }
@@ -177,7 +178,7 @@ func (k *awFS) OpenFile(name string, flag int, perm fs.FileMode) (f File, err er
 	if !sched.RaceSim() {
 		f, err = k.in.OpenFile(name, flag, perm)
 	} else {
-		k.s.DevCall(func() { f, err = k.in.OpenFile(name, flag, perm) })
+		devmark.Call(k.s, func() { f, err = k.in.OpenFile(name, flag, perm) })
 	}
 	return k.file(f, err)
 }
@@ -206,7 +207,7 @@ func (k *awFS) Stat(name string) (fi fs.FileInfo, err error) {
 	if !sched.RaceSim() {
 		return k.in.Stat(name)
 	}
-	k.s.DevCall(func() { fi, err = k.in.Stat(name) })
+	devmark.Call(k.s, func() { fi, err = k.in.Stat(name) })
 	return
 }
 
@@ -214,7 +215,7 @@ func (k *awFS) ReadDir(name string) (es []fs.DirEntry, err error) {
 	if !sched.RaceSim() {
 		return k.in.ReadDir(name)
 	}
-	k.s.DevCall(func() { es, err = k.in.ReadDir(name) })
+	devmark.Call(k.s, func() { es, err = k.in.ReadDir(name) })
 	return
 }
 
@@ -232,7 +233,7 @@ func (k *awFile) Read(p []byte) (n int, err error) {
 	if !sched.RaceSim() {
 		return k.in.Read(p)
 	}
-	k.s.DevCall(func() { n, err = k.in.Read(p) })
+	devmark.Call(k.s, func() { n, err = k.in.Read(p) })
 	awReadDone(k.s, p, n, err, true)
 	return
 }
@@ -241,7 +242,7 @@ func (k *awFile) ReadAt(p []byte, off int64) (n int, err error) {
 	if !sched.RaceSim() {
 		return k.in.ReadAt(p, off)
 	}
-	k.s.DevCall(func() { n, err = k.in.ReadAt(p, off) })
+	devmark.Call(k.s, func() { n, err = k.in.ReadAt(p, off) })
 	awReadDone(k.s, p, n, err, true)
 	return
 }
@@ -251,7 +252,7 @@ func (k *awFile) Write(p []byte) (n int, err error) {
 		return k.in.Write(p)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.Write(p) })
+	devmark.Call(k.s, func() { n, err = k.in.Write(p) })
 	awWriteDone(p, n)
 	return
 }
@@ -261,7 +262,7 @@ func (k *awFile) WriteAt(p []byte, off int64) (n int, err error) {
 		return k.in.WriteAt(p, off)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.WriteAt(p, off) })
+	devmark.Call(k.s, func() { n, err = k.in.WriteAt(p, off) })
 	awWriteDone(p, n)
 	return
 }
@@ -270,7 +271,7 @@ func (k *awFile) Seek(off int64, whence int) (n int64, err error) {
 	if !sched.RaceSim() {
 		return k.in.Seek(off, whence)
 	}
-	k.s.DevCall(func() { n, err = k.in.Seek(off, whence) })
+	devmark.Call(k.s, func() { n, err = k.in.Seek(off, whence) })
 	return
 }
 
@@ -280,7 +281,7 @@ func (k *awFile) Name() (n string) {
 	if !sched.RaceSim() {
 		return k.in.Name()
 	}
-	k.s.DevCall(func() { n = k.in.Name() })
+	devmark.Call(k.s, func() { n = k.in.Name() })
 	return
 }
 
@@ -288,7 +289,7 @@ func (k *awFile) Stat() (fi fs.FileInfo, err error) {
 	if !sched.RaceSim() {
 		return k.in.Stat()
 	}
-	k.s.DevCall(func() { fi, err = k.in.Stat() })
+	devmark.Call(k.s, func() { fi, err = k.in.Stat() })
 	return
 }
 
@@ -302,7 +303,7 @@ func (k *awFile) ReadDir(n int) (es []fs.DirEntry, err error) {
 	if !sched.RaceSim() {
 		return k.in.ReadDir(n)
 	}
-	k.s.DevCall(func() { es, err = k.in.ReadDir(n) })
+	devmark.Call(k.s, func() { es, err = k.in.ReadDir(n) })
 	return
 }
 
@@ -318,7 +319,7 @@ func (k *awFile) readFrom(r io.Reader) (n int64, err error) {
 		return k.in.(io.ReaderFrom).ReadFrom(r)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.(io.ReaderFrom).ReadFrom(r) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.ReaderFrom).ReadFrom(r) })
 	return
 }
 
@@ -326,7 +327,7 @@ func (k *awFile) writeTo(w io.Writer) (n int64, err error) {
 	if !sched.RaceSim() {
 		return k.in.(io.WriterTo).WriteTo(w)
 	}
-	k.s.DevCall(func() { n, err = k.in.(io.WriterTo).WriteTo(w) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.WriterTo).WriteTo(w) })
 	if err == nil {
 		k.s.RaceIORead()
 	}
@@ -338,7 +339,7 @@ func (k *awFile) writeString(str string) (n int, err error) {
 		return k.in.(io.StringWriter).WriteString(str)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.(io.StringWriter).WriteString(str) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.StringWriter).WriteString(str) })
 	return
 }
 
@@ -363,7 +364,7 @@ func (k *awNet) Listen(network, address string) (l net.Listener, err error) {
 	if !sched.RaceSim() {
 		l, err = k.in.Listen(network, address)
 	} else {
-		k.s.DevCall(func() { l, err = k.in.Listen(network, address) })
+		devmark.Call(k.s, func() { l, err = k.in.Listen(network, address) })
 	}
 	if l == nil {
 		return l, err
@@ -375,7 +376,7 @@ func (k *awNet) Dial(network, address string) (c net.Conn, err error) {
 	if !sched.RaceSim() {
 		c, err = k.in.Dial(network, address)
 	} else {
-		k.s.DevCall(func() { c, err = k.in.Dial(network, address) })
+		devmark.Call(k.s, func() { c, err = k.in.Dial(network, address) })
 	}
 	return k.conn(c, err)
 }
@@ -384,7 +385,7 @@ func (k *awNet) DialContext(ctx context.Context, network, address string) (c net
 	if !sched.RaceSim() {
 		c, err = k.in.DialContext(ctx, network, address)
 	} else {
-		k.s.DevCall(func() { c, err = k.in.DialContext(ctx, network, address) })
+		devmark.Call(k.s, func() { c, err = k.in.DialContext(ctx, network, address) })
 	}
 	return k.conn(c, err)
 }
@@ -393,7 +394,7 @@ func (k *awNet) ListenPacket(network, address string) (pc net.PacketConn, err er
 	if !sched.RaceSim() {
 		pc, err = k.in.ListenPacket(network, address)
 	} else {
-		k.s.DevCall(func() { pc, err = k.in.ListenPacket(network, address) })
+		devmark.Call(k.s, func() { pc, err = k.in.ListenPacket(network, address) })
 	}
 	if pc == nil {
 		return pc, err
@@ -413,7 +414,7 @@ func (k *awListener) Accept() (c net.Conn, err error) {
 	if !sched.RaceSim() {
 		c, err = k.in.Accept()
 	} else {
-		k.s.DevCall(func() { c, err = k.in.Accept() })
+		devmark.Call(k.s, func() { c, err = k.in.Accept() })
 	}
 	if c == nil {
 		return c, err
@@ -427,7 +428,7 @@ func (k *awListener) Addr() (a net.Addr) {
 	if !sched.RaceSim() {
 		return k.in.Addr()
 	}
-	k.s.DevCall(func() { a = k.in.Addr() })
+	devmark.Call(k.s, func() { a = k.in.Addr() })
 	return
 }
 
@@ -443,7 +444,7 @@ func (k *awConn) Read(p []byte) (n int, err error) {
 	if !sched.RaceSim() {
 		return k.in.Read(p)
 	}
-	k.s.DevCall(func() { n, err = k.in.Read(p) })
+	devmark.Call(k.s, func() { n, err = k.in.Read(p) })
 	awReadDone(k.s, p, n, err, true)
 	return
 }
@@ -453,7 +454,7 @@ func (k *awConn) Write(p []byte) (n int, err error) {
 		return k.in.Write(p)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.Write(p) })
+	devmark.Call(k.s, func() { n, err = k.in.Write(p) })
 	awWriteDone(p, n)
 	return
 }
@@ -464,7 +465,7 @@ func (k *awConn) LocalAddr() (a net.Addr) {
 	if !sched.RaceSim() {
 		return k.in.LocalAddr()
 	}
-	k.s.DevCall(func() { a = k.in.LocalAddr() })
+	devmark.Call(k.s, func() { a = k.in.LocalAddr() })
 	return
 }
 
@@ -472,7 +473,7 @@ func (k *awConn) RemoteAddr() (a net.Addr) {
 	if !sched.RaceSim() {
 		return k.in.RemoteAddr()
 	}
-	k.s.DevCall(func() { a = k.in.RemoteAddr() })
+	devmark.Call(k.s, func() { a = k.in.RemoteAddr() })
 	return
 }
 
@@ -493,7 +494,7 @@ func (k *awConn) readFrom(r io.Reader) (n int64, err error) {
 		return k.in.(io.ReaderFrom).ReadFrom(r)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.(io.ReaderFrom).ReadFrom(r) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.ReaderFrom).ReadFrom(r) })
 	return
 }
 
@@ -501,7 +502,7 @@ func (k *awConn) writeTo(w io.Writer) (n int64, err error) {
 	if !sched.RaceSim() {
 		return k.in.(io.WriterTo).WriteTo(w)
 	}
-	k.s.DevCall(func() { n, err = k.in.(io.WriterTo).WriteTo(w) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.WriterTo).WriteTo(w) })
 	if err == nil {
 		k.s.RaceIORead()
 	}
@@ -513,7 +514,7 @@ func (k *awConn) writeString(str string) (n int, err error) {
 		return k.in.(io.StringWriter).WriteString(str)
 	}
 	k.s.RaceIOWrite()
-	k.s.DevCall(func() { n, err = k.in.(io.StringWriter).WriteString(str) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.StringWriter).WriteString(str) })
 	return
 }
 
@@ -541,7 +542,7 @@ func (k *awPacketConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
 	if !sched.RaceSim() {
 		return k.in.ReadFrom(p)
 	}
-	k.s.DevCall(func() { n, addr, err = k.in.ReadFrom(p) })
+	devmark.Call(k.s, func() { n, addr, err = k.in.ReadFrom(p) })
 	awReadDone(k.s, p, n, err, false)
 	return
 }
@@ -550,7 +551,7 @@ func (k *awPacketConn) WriteTo(p []byte, addr net.Addr) (n int, err error) {
 	if !sched.RaceSim() {
 		return k.in.WriteTo(p, addr)
 	}
-	k.s.DevCall(func() { n, err = k.in.WriteTo(p, addr) })
+	devmark.Call(k.s, func() { n, err = k.in.WriteTo(p, addr) })
 	awWriteDone(p, n)
 	return
 }
@@ -561,7 +562,7 @@ func (k *awPacketConn) LocalAddr() (a net.Addr) {
 	if !sched.RaceSim() {
 		return k.in.LocalAddr()
 	}
-	k.s.DevCall(func() { a = k.in.LocalAddr() })
+	devmark.Call(k.s, func() { a = k.in.LocalAddr() })
 	return
 }
 
@@ -581,7 +582,7 @@ func (k *awPacketConn) writeString(str string) (n int, err error) {
 	if !sched.RaceSim() {
 		return k.in.(io.StringWriter).WriteString(str)
 	}
-	k.s.DevCall(func() { n, err = k.in.(io.StringWriter).WriteString(str) })
+	devmark.Call(k.s, func() { n, err = k.in.(io.StringWriter).WriteString(str) })
 	return
 }
 
@@ -601,7 +602,17 @@ func progWalk(s *sched.Scheduler, fn filepath.WalkFunc) filepath.WalkFunc {
 		return fn
 	}
 	return func(p string, info fs.FileInfo, err error) (r error) {
-		sched.ProgCall(func() { r = fn(p, info, err) })
+		devmark.Prog(func() { r = fn(p, info, err) })
 		return
 	}
+}
+
+// devGoBody is fn as the body of a goroutine w starts (race POC AW): a
+// device's own when w is a device's World (a machine of the simulation's
+// own) or the starter is inside a device call, under the switch.
+func devGoBody(w *World, fn func()) func() {
+	if !sched.RaceSim() || w.s == nil || !(w.m != nil && w.m.Internal || w.s.DevInside()) {
+		return fn
+	}
+	return func() { devmark.Go(fn) }
 }

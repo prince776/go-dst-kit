@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -84,7 +85,7 @@ func ReadFromUDP(pc net.PacketConn, b []byte) (int, *net.UDPAddr, error) {
 		var n int
 		var u *net.UDPAddr
 		var err error
-		rs.DevCall(func() { n, u, err = ReadFromUDP(in.(net.PacketConn), b) })
+		devmark.Call(rs, func() { n, u, err = ReadFromUDP(in.(net.PacketConn), b) })
 		awReadDone(rs, b, n, err, false)
 		return n, u, err
 	}
@@ -107,7 +108,7 @@ func WriteToUDP(pc net.PacketConn, b []byte, addr *net.UDPAddr) (int, error) {
 	if in, rs, ok := awOf(pc); ok && sched.RaceSim() { // race POC AW
 		var n int
 		var err error
-		rs.DevCall(func() { n, err = WriteToUDP(in.(net.PacketConn), b, addr) })
+		devmark.Call(rs, func() { n, err = WriteToUDP(in.(net.PacketConn), b, addr) })
 		awWriteDone(b, n)
 		return n, err
 	}
@@ -126,7 +127,7 @@ func ReadFromUDPAddrPort(pc net.PacketConn, b []byte) (int, netip.AddrPort, erro
 		var n int
 		var a netip.AddrPort
 		var err error
-		rs.DevCall(func() { n, a, err = ReadFromUDPAddrPort(in.(net.PacketConn), b) })
+		devmark.Call(rs, func() { n, a, err = ReadFromUDPAddrPort(in.(net.PacketConn), b) })
 		awReadDone(rs, b, n, err, false)
 		return n, a, err
 	}
@@ -148,7 +149,7 @@ func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, 
 	if in, rs, ok := awOf(pc); ok && sched.RaceSim() { // race POC AW
 		var n int
 		var err error
-		rs.DevCall(func() { n, err = WriteToUDPAddrPort(in.(net.PacketConn), b, addr) })
+		devmark.Call(rs, func() { n, err = WriteToUDPAddrPort(in.(net.PacketConn), b, addr) })
 		awWriteDone(b, n)
 		return n, err
 	}

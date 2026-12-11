@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
 )
@@ -52,14 +53,14 @@ func (h *Harness) describe() []string {
 	var out []string
 	if d, ok := dst.As[sim.Describer](h.sim.Net); ok {
 		var desc string
-		h.sim.S.DevCall(func() { desc = d.Describe() }) // race POC AW: as device code
+		devmark.Call(h.sim.S, func() { desc = d.Describe() }) // race POC AW: as device code
 		out = append(out, "network: "+desc)
 	}
 	for _, m := range h.hosts {
 		for i, disk := range m.m.Disks {
 			if d, ok := dst.As[sim.Describer](disk); ok {
 				var desc string
-				h.sim.S.DevCall(func() { desc = d.Describe() })
+				devmark.Call(h.sim.S, func() { desc = d.Describe() })
 				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+desc)
 			}
 		}

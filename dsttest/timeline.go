@@ -11,6 +11,7 @@ import (
 	"github.com/prince776/go-dst-kit/sim"
 
 	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 )
 
@@ -195,7 +196,7 @@ func (h *Harness) Timeline() Timeline {
 			}
 			name := devT{m, i}.Name()
 			var tl []device.Period
-			h.sim.S.DevCall(func() { tl = sr.Timeline() }) // race POC AW: as device code
+			devmark.Call(h.sim.S, func() { tl = sr.Timeline() }) // race POC AW: as device code
 			for _, sp := range tl {
 				target := name
 				if sp.Target != "" {
@@ -221,7 +222,7 @@ func (h *Harness) Timeline() Timeline {
 	}
 	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
 		var tl []device.Period
-		h.sim.S.DevCall(func() { tl = sr.Timeline() })
+		devmark.Call(h.sim.S, func() { tl = sr.Timeline() })
 		for _, sp := range tl {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)

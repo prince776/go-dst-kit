@@ -11,6 +11,7 @@ import (
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -131,7 +132,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		// Race POC AW: a device's construction is device code (a host
 		// added during the run makes its devices on the adding task).
 		var d device.Disk
-		s.S.DevCall(func() {
+		devmark.Call(s.S, func() {
 			if opts.NewDisk != nil {
 				d = opts.NewDisk(env, dir)
 				return
@@ -199,7 +200,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	// The host's attachment to the network is its last component: it
 	// hears each event after the others ([lifecycle-order]).
 	var att device.HostNet
-	s.S.DevCall(func() { att = s.Net.Attach(hostView{m}) }) // race POC AW: device code
+	devmark.Call(s.S, func() { att = s.Net.Attach(hostView{m}) }) // race POC AW: device code
 	m.Net = att
 	m.parts = append(m.parts, Comp{Name: "net", Value: att})
 	p := m.newProcess(sm, name, opts.StartDir)
@@ -381,7 +382,7 @@ func (m *Machine) SimDisk(i int) *simdisk.Disk {
 
 // devHook runs a lifecycle hook of the host's component c (Crash,
 // Restart, Pause, Resume, ProcessGone) as device code (race POC AW:
-// sched.Scheduler.DevCall's marker), unless c is a named device, which
+// devmark.Call's marker), unless c is a named device, which
 // is program code (dst.Device) and runs where it is called.
 func (m *Machine) devHook(c Comp, fn func()) {
 	for _, n := range m.Comps {
@@ -390,5 +391,5 @@ func (m *Machine) devHook(c Comp, fn func()) {
 			return
 		}
 	}
-	m.sim.S.DevCall(fn)
+	devmark.Call(m.sim.S, fn)
 }

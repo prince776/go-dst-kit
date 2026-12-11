@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/sim"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -547,13 +548,13 @@ func (h *Harness) unblock(from, to string) {
 	}
 	c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 	if u, ok := dst.As[device.Unblocker](h.sim.Net); ok {
-		h.sim.S.DevCall(func() { u.Unblock(from, to) }) // race POC AW: as device code
+		devmark.Call(h.sim.S, func() { u.Unblock(from, to) }) // race POC AW: as device code
 		return
 	}
-	h.sim.S.DevCall(h.sim.Net.Heal)
+	devmark.Call(h.sim.S, h.sim.Net.Heal)
 	for _, k2 := range slices.SortedFunc(maps.Keys(h.cuts), func(a, b [2]string) int { return strings.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
 		if c2 := h.cuts[k2]; len(c2) > 0 && c2[len(c2)-1].Open {
-			h.sim.S.DevCall(func() { h.sim.Net.Block(k2[0], k2[1]) })
+			devmark.Call(h.sim.S, func() { h.sim.Net.Block(k2[0], k2[1]) })
 		}
 	}
 }

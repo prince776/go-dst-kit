@@ -343,7 +343,7 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 			name = funcName(f) // on the caller's task, not the canceller's (race spike)
 			// Race POC AW: registered from inside a device call (a
 			// device's dial, on the caller's context), f is device code.
-			f = c.w.s.DevBody(f)
+			f = devGoBody(c.w, f)
 		}
 		return c.AfterFunc(func() {
 			if name == "" {

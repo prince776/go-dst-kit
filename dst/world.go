@@ -338,7 +338,7 @@ func (w *World) GoNamed(name string, fn func()) {
 	nilFunc(fn == nil, "World.GoNamed")
 	w.deadUse("start a goroutine")
 	w.s.Current()
-	w.s.Spawn(w.m, name, fn)
+	w.s.Spawn(w.m, name, devGoBody(w, fn))
 	w.s.Yield()
 }
 

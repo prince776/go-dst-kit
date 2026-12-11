@@ -32,6 +32,7 @@ type Timer struct {
 	ev   sched.Timer
 	fn   func() // AfterFunc
 	name string // AfterFunc's goroutine name, read on the arming task (race spike)
+	dev  func() // fn, as device code when a device armed it (race POC AW: devGoBody)
 }
 
 // NewTimer is time.NewTimer.
@@ -56,6 +57,7 @@ func (w *World) AfterFunc(d time.Duration, fn func()) *Timer {
 	nilFunc(fn == nil, "World.AfterFunc")
 	w.deadUse("start a timer")
 	t := &Timer{w: w, fn: fn}
+	t.dev = devGoBody(w, fn) // race POC AW: a device's timer's goroutine is device code
 	if w.s.Owns() {
 		t.arm(d)
 	}
@@ -107,7 +109,7 @@ func (f *timerFire) Fire() {
 	if t.fn != nil {
 		fn, name := t.fn, t.name
 		if sched.RaceSim() {
-			fn = func() { sched.RaceAcquire(unsafe.Pointer(t)); t.fn() }
+			fn = func() { sched.RaceAcquire(unsafe.Pointer(t)); t.dev() }
 		} else {
 			name = funcName(t.fn)
 		}

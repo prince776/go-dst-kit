@@ -8,12 +8,15 @@ package dst_test
 // filter with the marker rule for devices (racereport.Rules.Marked).
 
 import (
+	"os"
+
 	"github.com/prince776/go-dst-kit/internal/racereport"
 )
 
 func pocDesign() string { return "AW" }
 
-var awRules = racereport.Rules{Kit: "github.com/prince776/go-dst-kit", KitUser: []string{"examples", "site", "internal/racecorpus"}, Marked: true, KeepHarness: true}
+var awRules = racereport.Rules{Kit: "github.com/prince776/go-dst-kit", KitUser: []string{"examples", "site", "internal/racecorpus"}, Marked: true, KeepHarness: true,
+	Beside: os.Getenv("DST_AW_BESIDE") == "1"} // AW-1
 
 // pocKept is AW's filter (the workers' rules with Marked, harness races
 // kept: the corpus lives in test files). The device packages the child
