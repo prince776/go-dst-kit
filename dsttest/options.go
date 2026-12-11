@@ -91,19 +91,29 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
-	// Leaks turns leak detection on for the sweep (experimental;
-	// -dst.leaks): a handle (a file, a connection, a listener, a UDP
-	// socket) a process opened and never closed, with no live code left
-	// that could close it, fails the seed at its end (Kind "leak"). The
-	// run itself is unchanged: same seed, same schedule, on or off.
+	// Leaks turns handle tracking on for the sweep (experimental;
+	// -dst.leaks): every handle a process opens through its World's
+	// filesystem or network -- a file, an advisory lock, a connection,
+	// a listener, a UDP socket -- is registered with its kind, the name
+	// the user asked for, where and when it was opened, and whether the
+	// user still holds it. The detectors that would act on that record
+	// (failing a seed on a handle no live code could close, for
+	// instance) are not built yet: no flag here fails a run today, and
+	// the record is there to read (Harness.ResourceStats). The run
+	// itself is unchanged: same seed, same schedule, on or off.
 	Leaks bool
-	// LeaksAtExit is Leaks plus the handles a cleanly ended incarnation
-	// left open (World.Exit, a termination that exited): they are
-	// reported with the exit they outlived (-dst.leaksatexit).
+	// LeaksAtExit additionally keeps the handles a cleanly ended
+	// incarnation (World.Exit, a termination that exited) left open,
+	// snapshotted with their exit code for an end-of-run report
+	// (-dst.leaksatexit). Nothing reads the snapshots yet, and a clean
+	// end's snapshot is kept whenever any of the three tracking flags
+	// is on: the distinction is the detectors' to make.
 	LeaksAtExit bool
-	// UseAfterClose turns use-after-close reporting on for the sweep
-	// (experimental; -dst.useafterclose): I/O on a handle after its
-	// Close is reported. The run itself is unchanged.
+	// UseAfterClose is for use-after-close reporting (experimental;
+	// -dst.useafterclose): I/O on a handle after its Close. Neither the
+	// recording nor the report is built yet; the flag turns on the same
+	// handle tracking the other two do, in readiness. The run itself is
+	// unchanged.
 	UseAfterClose bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.

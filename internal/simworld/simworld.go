@@ -126,9 +126,10 @@ type Options struct {
 	// Leaks, LeaksAtExit and UseAfterClose turn on resource tracking for
 	// the run: internal/resourcetrack's registry is made, and each
 	// process's World wraps its FS and Net so every handle they make is
-	// registered (the detectors behind dsttest's options read it at the
-	// seed's end). The run itself is unchanged: same seed, same schedule,
-	// on or off.
+	// registered, and each process incarnation's end is recorded. The
+	// detectors that would read the registry at the seed's end are not
+	// implemented yet, and nothing fails a run. The run itself is
+	// unchanged: same seed, same schedule, on or off.
 	Leaks         bool
 	LeaksAtExit   bool
 	UseAfterClose bool

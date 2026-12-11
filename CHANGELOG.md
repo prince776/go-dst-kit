@@ -4,6 +4,16 @@
 
 ### Fixes
 
+- The `dst` network helpers (CloseWrite, CloseRead, SetLinger,
+  SetNoDelay, the SetKeepAlive family, SetReadBuffer, SetWriteBuffer,
+  the UDP read/write helpers, SetAcceptDeadline) checked only for the
+  method on the conn, listener or packet conn itself. A user wrapper
+  with an `Unwrap() any` and no methods of its own got
+  `errors.ErrUnsupported` even when the conn it wrapped had the method.
+  They now fall back to `dst.As` and reach the first `T` in the Unwrap
+  chain, direct assertion first (`[as-unwraps]`). This can change an
+  adopter's run with every tracking option off: a call that used to
+  return `errors.ErrUnsupported` now reaches the wrapped conn's method.
 - A seed that failed on its own and also made a data race in a worker
   process reported only the race. The `RaceError` now wraps the seed's
   own failure: `errors.As` finds both, and the message shows both.
