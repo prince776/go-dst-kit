@@ -715,6 +715,8 @@
 //     locks leave the detector's bookkeeping (its graph and held sets
 //     go, another process's stay), so a fresh incarnation's orders are
 //     judged on their own and no dead goroutine's waits are invented.
+//     The graph's edge count goes with it: the run's order count and the
+//     graph's edge cap count the live bookkeeping.
 //   - [lockdep-holder-ends] A goroutine that ends while holding locks
 //     leaves no held entries or owner-index entries behind.
 //   - [lockdep-unlock-by-other] An unlock by another goroutine than the
@@ -744,12 +746,13 @@
 //     a false cycle.
 //   - [lockdep-report-caps] The report caps at 100 findings (counting the
 //     rest, "and N more") and the graph at a bounded number of recorded
-//     orders. A seed that reaches the order cap says so -- in its report
-//     when it had findings, in its record's Stats when it didn't -- and
-//     the sweep says it once (a note beside the other warnings) however
-//     its seeds fared; the order cap alone never fails a seed. A run's
-//     lockdep summary line names the max locks, max orders in a seed and
-//     findings of its sweep.
+//     orders -- the run's live ones: a crashed incarnation's edges go
+//     with its graph, freeing their places. A seed that reaches the order
+//     cap says so -- in its report when it had findings, in its record's
+//     Stats when it didn't -- and the sweep says it once (a note beside
+//     the other warnings) however its seeds fared; the order cap alone
+//     never fails a seed. A run's lockdep summary line names the max
+//     locks, max orders in a seed and findings of its sweep.
 //   - [lockdep-searches-new-edges] The graph is searched for a cycle
 //     when an acquisition adds a new edge, and not when it adds none:
 //     a repeat acquisition of a known order (a per-key lock taken under

@@ -115,7 +115,7 @@ func SetEdgeCapForTest(n int) int {
 type Stats struct {
 	On       bool // detection ran for the seed
 	Locks    int  // distinct locks taken in the run (the report's L numbers, which may be past the cap)
-	Orders   int  // distinct "held -> acquired" orders recorded
+	Orders   int  // distinct "held -> acquired" orders recorded in the run's live graphs (a crashed incarnation's went with its graph)
 	Findings int  // findings, past the findings' cap counted too
 	Excused  int  // cycles an excuse (Options.LockdepExcuse) excused
 	Capped   bool // the edge cap was reached: later orders unrecorded
@@ -434,9 +434,11 @@ func (d *Detector) TaskEnd(t *sched.Task) {
 
 // MachineCrashed records that m has crashed or been killed (its Exit
 // too): its goroutines run no more defers, so their unlocks never come.
-// The machine's graph goes, and with it its tasks' held sets; the locks
-// they held stay locked (state shared with a dead process, which the run
-// reports on its own), and a restart begins a fresh graph.
+// The machine's graph goes, and with it its tasks' held sets and its
+// edges' count -- the cap counts the run's live bookkeeping, and the
+// graph's memory went with it; the locks they held stay locked (state
+// shared with a dead process, which the run reports on its own), and a
+// restart begins a fresh graph.
 func (d *Detector) MachineCrashed(m *sched.Machine) {
 	for node, hs := range d.holders {
 		kept := hs[:0:0] // a fresh slice: nothing else may share the old one's backing
@@ -450,6 +452,9 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 		} else {
 			d.holders[node] = kept
 		}
+	}
+	if g := d.graphs[m.Inc()]; g != nil {
+		d.edges -= len(g.at)
 	}
 	delete(d.graphs, m.Inc())
 }

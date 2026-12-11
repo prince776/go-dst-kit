@@ -91,10 +91,11 @@ recorded ([lockdep-shared-reads]).
 ## Dying goroutines, crashes, kills
 
 Held sets and graphs are per process incarnation, so a crash or a kill
-takes its own state with it: the machine's graph and held sets go, and
-the restarted incarnation records its own fresh orders, judged on their
-own ([lockdep-kills-drop-state]). No dead goroutine's waits are
-invented.
+takes its own state with it: the machine's graph and held sets go, the
+graph's edge count goes with it -- the cap and the run's order count
+count the live bookkeeping -- and the restarted incarnation records its
+own fresh orders, judged on their own
+([lockdep-kills-drop-state]). No dead goroutine's waits are invented.
 
 Go lets a goroutine end while holding a lock (another goroutine may
 release it later): the ending holder leaves no held entries behind, so
@@ -152,7 +153,9 @@ kilobyte an edge -- its map entries, the taking task's name, up to 32
 program counters and up to 8 site names -- so the bookkeeping is tens of
 MB at the cap; the two measured workloads at 100 seeds each landed near
 18% of it), and a run reports at most 100 findings, counting the rest
-("... and N more") ([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
+("... and N more") ([lockdep-report-caps]). The cap counts the run's
+live orders: a crashed incarnation's edges go with its graph, freeing
+their places. Past a graph's cap, later orders go unrecorded,
 so a cycle through them would be missed — and that must not be silent.
 A seed that reaches the cap says so whether it found anything or not:
 in its report when it has findings, and always in its record's stats.

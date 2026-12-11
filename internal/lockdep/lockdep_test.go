@@ -309,7 +309,9 @@ func TestTaskEndDrops(t *testing.T) {
 
 // Verifies: [lockdep-kills-drop-state]
 // Fails if: a machine's crash or kill leaves its graph or its tasks'
-// held sets and owner entries behind, or drops another machine's.
+// held sets and owner entries behind, or drops another machine's; or
+// keeps the dead graph's edges counting (the run's order count, and the
+// cap over, overstate).
 func TestMachineCrashedDrops(t *testing.T) {
 	d := New()
 	m1, m2 := &sched.Machine{}, &sched.Machine{}
@@ -320,9 +322,23 @@ func TestMachineCrashedDrops(t *testing.T) {
 	acquire(d, t1, a) // held at the crash; no edge (it held nothing before)
 	acquire(d, t2, b)
 	acquire(d, t4, lock()) // another machine's task, holding one lock
+	// An edge in the doomed graph (a machine task acquires holding nothing
+	// here -- Task.String wants a real scheduler -- so the edge goes in
+	// directly, as a run's would have recorded it).
+	k := lock()
+	g1 := d.graphs[m1.Inc()]
+	g1.at[[2]int{nodeOf(a), nodeOf(k)}] = &edgeAt{by: "crashed"}
+	g1.adj[nodeOf(a)] = append(g1.adj[nodeOf(a)], nodeOf(k))
+	d.edges++
+	if n := d.Stats().Orders; n != 1 {
+		t.Fatalf("%d orders recorded, want the one a->k", n)
+	}
 	d.MachineCrashed(m1)
 	if _, ok := d.graphs[m1.Inc()]; ok {
 		t.Fatal("the crashed machine's graph kept")
+	}
+	if n := d.Stats().Orders; n != 0 {
+		t.Fatal("the dead graph's edge kept counting: its graph and its edge count go together")
 	}
 	if len(d.holders[nodeOf(a)]) != 0 {
 		t.Fatal("the crashed machine's held lock kept in the holder index")
@@ -466,6 +482,49 @@ func TestCaps(t *testing.T) {
 	}
 	if st := d3.Stats(); !st.On || !st.Capped || st.Cap != 64 || st.Orders != 64 || st.Findings != 0 {
 		t.Errorf("Stats of the capped seed without a finding: %+v", st)
+	}
+}
+
+// Verifies: [lockdep-report-caps]
+// Fails if: the run's edge cap counts a dead incarnation's edges: the
+// cap reached and a crashed machine's graph gone, a survivor's new order
+// goes unrecorded -- less checked than the run's memory allows -- and
+// the order count overstates.
+func TestCapCountsLiveEdges(t *testing.T) {
+	d := New()
+	m := &sched.Machine{}
+	doomed := &sched.Task{ID: 1, Name: "doomed", Machine: m}
+	hold := lock()
+	acquire(d, doomed, hold) // creates the doomed graph
+	g := d.graphs[m.Inc()]
+	// The cap fills with the doomed graph's edges. A machine task acquires
+	// holding nothing in these white-box tests (Task.String wants a real
+	// scheduler), so the edges go in directly, as a run's would have
+	// recorded them.
+	for range maxEdges {
+		to := lock()
+		g.at[[2]int{nodeOf(hold), nodeOf(to)}] = &edgeAt{by: "doomed"}
+		g.adj[nodeOf(hold)] = append(g.adj[nodeOf(hold)], nodeOf(to))
+		d.edges++
+	}
+	// Past the cap: a real acquisition's edge is not recorded.
+	surv := task("survivor")
+	sh, sk := lock(), lock()
+	acquire(d, surv, sh)
+	acquire(d, surv, sk)
+	if !d.capped || d.edges != maxEdges {
+		t.Fatalf("the cap not reached or recorded past: capped %v, edges %d", d.capped, d.edges)
+	}
+	d.MachineCrashed(m)
+	// The dead graph's edges freed their slots: a survivor's new order records.
+	d.Release(surv, sk) // its hold stayed though the edge didn't; let it go
+	sk2 := lock()
+	acquire(d, surv, sk2)
+	if d.edges != 1 {
+		t.Fatalf("the survivor's order unrecorded: %d edges, want its own one", d.edges)
+	}
+	if st := d.Stats(); !st.Capped || st.Orders != 1 {
+		t.Errorf("Stats: %+v (Capped stays: some orders went unrecorded)", st)
 	}
 }
 
