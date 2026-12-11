@@ -1,0 +1,32 @@
+package dsttest
+
+// TrackingStats is a copy of the run's resource-tracking totals, as
+// [Harness.ResourceStats] reports them.
+type TrackingStats struct {
+	// Open and Closed count the handles the run registered and closed;
+	// a handle a crash dropped counts as neither ([leak-crash-drops]).
+	Open   int
+	Closed int
+	// Exited counts the handles a cleanly ended process left open,
+	// snapshotted at its end (Options.LeaksAtExit).
+	Exited int
+	// Capped reports the registry reached its entry limit: the totals
+	// are then floors, not counts ([leak-cap]).
+	Capped bool
+}
+
+// ResourceStats reports the run's resource tracking, and whether
+// tracking was on for the run at all: ok is false when none of
+// Options.Leaks, Options.LeaksAtExit or Options.UseAfterClose was set
+// (the -dst flags count too), so a test can tell "no handles" from "no
+// registry". Call it on the Harness the run's setup captured, once the
+// run has returned; the totals cover the whole run, every incarnation
+// of every host.
+func (h *Harness) ResourceStats() (TrackingStats, bool) {
+	r := h.sim.Resources()
+	if r == nil {
+		return TrackingStats{}, false
+	}
+	s := r.Stats()
+	return TrackingStats{Open: s.Open, Closed: s.Closed, Exited: s.Exited, Capped: s.Capped}, true
+}

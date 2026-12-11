@@ -405,7 +405,7 @@ var listenerKind = kindSpec{
 		"addr    string // the listener's recorded address, for Accept's names",
 		"accepts int    // conns accepted so far, guarded by tc.mu",
 	},
-	ctorState: []string{"addr: address"},
+	ctorState:  []string{"addr: address"},
 	fakeFields: []string{"queued []net.Conn"},
 	fakeDoc: []string{
 		"// fakeListener is the listener fake: Accept pops the queue (the",

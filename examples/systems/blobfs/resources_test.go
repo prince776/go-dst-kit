@@ -63,25 +63,49 @@ func blobWork(h *dsttest.Harness) {
 // Verifies: [leak-no-schedule-change]
 // Tracking doesn't schedule: with the Leaks option on, the same seed's
 // run over blobfs -- a user-written disk -- gives the same fingerprint,
-// step count and simulated time as with tracking off.
+// step count and simulated time as with tracking off, and the on run's
+// registry holds the workload's handles: the log's own and the
+// read-back's, both closed.
 // Fails if: tracking on changes a seed's fingerprint, step count or
-// simulated time, or fails a run that succeeds with tracking off; or the
-// final check passes on a run that wrote nothing (the workload's own
-// read-back catches that inside the run, the final check at its end).
+// simulated time, or fails a run that succeeds with tracking off; the
+// off run makes a registry, or the on run's doesn't, caps, or recorded
+// no closes (the World layer never handed blobfs's handles to the
+// registry -- the schedule comparison above would then prove nothing);
+// or the final check passes on a run that wrote nothing (the workload's
+// own read-back catches that inside the run, the final check at its
+// end).
 func TestTrackingDoesNotReschedule(t *testing.T) {
 	opts := dsttest.Options{Faults: fault.Mix{}, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}
-	off := dsttest.RunSeed(1, opts, blobWork, nil)
+	var hOff *dsttest.Harness
+	off := dsttest.RunSeed(1, opts, func(h *dsttest.Harness) { hOff = h; blobWork(h) }, nil)
 	if off.Err != nil {
 		t.Fatalf("tracking off: %v", off.Err)
 	}
 	onOpts := opts
 	onOpts.Leaks = true
-	on := dsttest.RunSeed(1, onOpts, blobWork, nil)
+	var hOn *dsttest.Harness
+	on := dsttest.RunSeed(1, onOpts, func(h *dsttest.Harness) { hOn = h; blobWork(h) }, nil)
 	if on.Err != nil {
 		t.Fatalf("tracking on: %v", on.Err)
 	}
 	if on.Fingerprint != off.Fingerprint || on.Steps != off.Steps || on.SimTime != off.SimTime {
 		t.Errorf("the schedule changed: off (%016x, %d steps, %v), on (%016x, %d steps, %v)",
 			off.Fingerprint, off.Steps, off.SimTime, on.Fingerprint, on.Steps, on.SimTime)
+	}
+	if st, ok := hOff.ResourceStats(); ok {
+		t.Errorf("tracking off: a registry was made: %+v", st)
+	}
+	st, ok := hOn.ResourceStats()
+	if !ok {
+		t.Fatal("tracking on: no registry")
+	}
+	if st.Capped {
+		t.Error("the registry capped: the totals are floors")
+	}
+	if st.Closed < 2 {
+		t.Errorf("the registry recorded %+v: the log's own handle and the read-back's went untracked", st)
+	}
+	if st.Open != 0 {
+		t.Errorf("the run ended with %d handles open; blobWork closes every one it opens", st.Open)
 	}
 }
