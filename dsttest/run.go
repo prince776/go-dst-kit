@@ -283,21 +283,35 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	return runPathRec(path, opts, setup, logf, nil)
 }
 
+// lockdepConfigErr is the error in the run's lockdep settings, if any: a
+// malformed LockdepExcuse entry, or a negative edge cap
+// (Options.LockdepMaxOrders; -dst.lockdepmax wins when set). It names
+// the bad entry or knob. It holds whether or not detection is on: the
+// settings are checked as written.
+func lockdepConfigErr(opts Options) error {
+	_, err := lockdep.NewWithExcuses(opts.LockdepExcuse, lockdepMaxOrders(opts))
+	return err
+}
+
+// lockdepMaxOrders is the run's edge cap setting: -dst.lockdepmax when
+// set, else Options.LockdepMaxOrders (0: the default).
+func lockdepMaxOrders(opts Options) int {
+	if *flagLockdepMax != 0 {
+		return *flagLockdepMax
+	}
+	return opts.LockdepMaxOrders
+}
+
 // runPathRec is runPath with a recorder (a failure bundle's rerun): it
 // takes the run's log in place of logf.
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
-	// A malformed LockdepExcuse entry fails the sweep before a seed runs,
-	// not mid-run ([lockdep-excuse-malformed]); every path's parse agrees,
-	// so this fires the same way in-process and in a worker. The edge cap
-	// (Options.LockdepMaxOrders, -dst.lockdepmax) resolves the same way:
-	// the flag wins when set, and a negative one is rejected here too.
-	maxOrders := opts.LockdepMaxOrders
-	if *flagLockdepMax != 0 {
-		maxOrders = *flagLockdepMax
-	}
-	if _, err := lockdep.NewWithExcuses(opts.LockdepExcuse, maxOrders); err != nil {
+	// A malformed LockdepExcuse entry or a negative cap is also caught
+	// here for a caller that runs one seed itself (RunSeed, RunPath); the
+	// sweeps catch it once before any seed or worker starts, in
+	// newRunner ([lockdep-excuse-malformed]).
+	if err := lockdepConfigErr(opts); err != nil {
 		panic("dsttest: " + err.Error())
 	}
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
@@ -359,7 +373,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		StrictEscapes:    opts.StrictEscapes || *flagStrict,
 		Lockdep:          opts.Lockdep || *flagLockdep,
 		LockdepExcuse:    opts.LockdepExcuse,
-		LockdepMaxOrders: maxOrders,
+		LockdepMaxOrders: lockdepMaxOrders(opts),
 		Net:              settings.net(),
 		Faults:           opts.Faults,
 		FaultRun:         fault.Run{FaultPhase: opts.FaultPhase},

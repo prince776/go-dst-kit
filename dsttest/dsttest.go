@@ -706,8 +706,10 @@
 //     the whole sweep is reported once in the sweep's output (a note, as
 //     a plant's KnownBase reports its stale entries), not a failure.
 //   - [lockdep-excuse-malformed] A malformed excuse entry (fewer than two
-//     names, or an empty one) fails the sweep before a seed runs, with
-//     the entry named.
+//     names, or an empty one), and a negative LockdepMaxOrders, fail the
+//     sweep once, before any seed or worker process starts, with the
+//     entry or the knob named (not every seed ended by a worker's
+//     panic).
 //   - [lockdep-reads-are-locks] Read locks take part: two goroutines
 //     reading two RWMutexes in opposite orders are reported (a writer
 //     queueing between the two reads would deadlock).

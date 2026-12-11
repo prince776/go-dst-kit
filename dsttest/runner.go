@@ -147,6 +147,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	t.Helper()
 	opts.defaults()
 	opts.testName = t.Name()
+	if err := lockdepConfigErr(opts); err != nil {
+		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
+	}
 	r := &runner{t: t, opts: opts, setup: setup, failed: treeFailed(t, execution.IsWorker())}
 	key := runnerKey{t.Name(), realTB(t)}
 	runnersMu.Lock()

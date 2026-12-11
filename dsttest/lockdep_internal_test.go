@@ -385,6 +385,44 @@ func TestLockdepExcuseMalformed(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-excuse-malformed]
+// Fails if: a Sweep that runs its seeds in worker processes starts them
+// with a malformed LockdepExcuse entry or a negative LockdepMaxOrders:
+// the sweep must fail once, before any seed, with the entry or the knob
+// named -- not return a report whose every seed ended with the worker's
+// panic.
+func TestLockdepConfigRejectedBeforeWorkers(t *testing.T) {
+	needWorkers(t)
+	for _, c := range []struct {
+		name string
+		set  func(o *Options)
+		want string
+	}{
+		{"entry", func(o *Options) { o.LockdepExcuse = []string{"justonename"} }, `"justonename"`},
+		{"cap", func(o *Options) { o.LockdepMaxOrders = -3 }, "LockdepMaxOrders"},
+	} {
+		opts := lockdepOpts(true)
+		opts.Seeds = 3
+		c.set(&opts)
+		ft := &fatalTB{TB: t}
+		var rep Report
+		func() {
+			defer func() {
+				if r := recover(); r != nil && r != ft {
+					panic(r)
+				}
+			}()
+			rep = Sweep(ft, opts, lockdepTwoCycleSetup(false))
+		}()
+		if !strings.Contains(ft.fatal, c.want) {
+			t.Errorf("%s: the sweep did not fail up front naming %s: fatal=%q, %d seeds failed", c.name, c.want, ft.fatal, len(rep.Failed))
+		}
+		for _, f := range rep.Failed {
+			t.Errorf("%s: a seed ran and failed (%s): %.200v", c.name, f.Kind, f.Err)
+		}
+	}
+}
+
 // Verifies: [lockdep-no-schedule-change]
 // Fails if: the same seed's fingerprint, steps or simulated time differ
 // with an excuse and without (the excuse must not draw, yield, log or

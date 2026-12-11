@@ -117,8 +117,9 @@ An excused cycle doesn't fail its seed; the sweep's summary counts it
 (`0 findings, 1 excused`). An entry that excused nothing across the
 whole sweep is reported once as stale — a note, not a failure: a stale
 entry is a typo or a dead excuse, worth a look. A malformed entry
-(fewer than two names, or an empty one) fails the sweep before a seed
-runs.
+(fewer than two names, or an empty one) fails the sweep once, before
+any seed or worker starts, naming the entry; so does a negative
+`LockdepMaxOrders`, naming the knob.
 
 ## What each sweep prints
 

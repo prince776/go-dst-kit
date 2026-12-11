@@ -74,7 +74,9 @@ are counted excused in the
 sweep's summary; the rest fail the seed. An entry that excused nothing
 in the sweep is reported once as stale ([lockdep-excuse-stale]), and a
 malformed entry (fewer than two names, or an empty one) fails the sweep
-before a seed runs ([lockdep-excuse-malformed]).
+once, before any seed or worker process starts, naming the entry; a
+negative `LockdepMaxOrders` does the same, naming the knob
+([lockdep-excuse-malformed]).
 
 ## Try-locks and read locks
 
