@@ -3,6 +3,7 @@ package dsttest
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -294,7 +295,7 @@ func TestLockdepPlantedInversion(t *testing.T) {
 	// (the locks are taken here), so the finding must name them: a
 	// capture-machinery frame instead (runtime/debug.Stack) would fail
 	// this.
-	for _, want := range []string{"lock order inversion", "dst.Mutex", "first taken by", "lockdep_internal_test.go:"} {
+	for _, want := range []string{"lock order inversion", "L0 -> L1", "first taken by", "lockdep_internal_test.go:"} {
 		if !strings.Contains(lo.Error(), want) {
 			t.Errorf("the finding doesn't say %q:\n%s", want, lo)
 		}
@@ -534,7 +535,7 @@ func TestLockdepRecursiveRead(t *testing.T) {
 			rw1.RUnlock()
 		})
 		h.Go(func(w *dst.World) { // safe twin: a successful TryRLock under an
-			rw3.RLock() // RLock could not have blocked, so no writer arriving
+			rw3.RLock()         // RLock could not have blocked, so no writer arriving
 			if rw3.TryRLock() { // between the two deadlocks it: not recursion
 				rw3.RUnlock()
 			}
@@ -1120,4 +1121,87 @@ func TestLockdepYamuxShape(t *testing.T) {
 		t.Errorf("the sweep's summary doesn't count the excused yamux cycle:\n%s", strings.Join(lines, "\n"))
 	}
 	t.Logf("the yamux sweep's summary: %s", lines[0])
+}
+
+// retentionBig is a per-request object with a lock of its own: the shape
+// that pinned memory when the detector keyed its bookkeeping on the lock
+// object (a package-level lock's scheduler cache kept the detector, the
+// detector the locks, the locks the objects).
+type retentionBig struct {
+	mu  dst.Mutex
+	pad [1 << 20]byte
+}
+
+// Verifies: [lockdep-no-lock-retention]
+// Fails if: the detector's bookkeeping keeps a run's lock objects alive
+// past the run: an object the run locked and dropped, with a package-level
+// lock in the run (its scheduler cache outliving the run), is still
+// retained after the seed ends, and its finalizer never runs -- with
+// detection on as well as off.
+func TestLockdepNoLockRetention(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		var pkgMu dst.Mutex // a real user's package-level lock: it caches the run's scheduler
+		freed := make(chan bool, 1)
+		res := RunSeed(1, lockdepOpts(on), func(h *Harness) {
+			b := &retentionBig{}
+			runtime.SetFinalizer(b, func(*retentionBig) { freed <- true })
+			h.Go(func(w *dst.World) {
+				pkgMu.Lock()
+				b.mu.Lock()
+				b.mu.Unlock()
+				pkgMu.Unlock()
+			})
+		}, nil)
+		if res.Err != nil {
+			t.Fatalf("lockdep=%v: the run failed: %v", on, res.Err)
+		}
+		got := false
+		deadline := time.Now().Add(5 * time.Second)
+		for !got && time.Now().Before(deadline) {
+			runtime.GC()
+			select {
+			case <-freed:
+				got = true
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		if !got {
+			t.Fatalf("lockdep=%v: the run's locked-and-dropped object is still retained after the run (a package-level lock's scheduler cache keeps the detector, which kept the lock)", on)
+		}
+	}
+}
+
+// Verifies: [lockdep-no-lock-retention]
+// Fails if: a run taking many short-lived locks' own locks pins their
+// objects for the run: 200 dropped 1 MiB objects, each locked and
+// unlocked once, leave the heap at the run's end holding them (hundreds
+// of MiB) instead of the run's own small footprint.
+func TestLockdepHeapNotPinnedByLocks(t *testing.T) {
+	const budget = 64 << 20 // the 200 objects alone are 200 MiB: pinning them is the failure
+	for _, on := range []bool{false, true} {
+		var heap uint64
+		res := RunSeed(1, lockdepOpts(on), func(h *Harness) {
+			h.Go(func(w *dst.World) {
+				for range 200 {
+					b := &retentionBig{} // a per-request object with its own lock, dropped after use
+					b.mu.Lock()
+					b.mu.Unlock()
+				}
+			})
+			h.Final("heap", func(w *dst.World) error {
+				runtime.GC()
+				var ms runtime.MemStats
+				runtime.ReadMemStats(&ms)
+				heap = ms.HeapAlloc
+				return nil
+			})
+		}, nil)
+		if res.Err != nil {
+			t.Fatalf("lockdep=%v: the run failed: %v", on, res.Err)
+		}
+		if heap > budget {
+			t.Fatalf("lockdep=%v: the heap at the run's end is %d MiB after 200 dropped 1 MiB objects (budget %d MiB): the run's locks pinned their objects", on, heap>>20, budget>>20)
+		}
+		t.Logf("lockdep=%v: heap at the run's end: %d MiB", on, heap>>20)
+	}
 }

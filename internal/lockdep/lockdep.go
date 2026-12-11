@@ -17,6 +17,10 @@
 //     site. Locks are per instance: two different mutexes of the same
 //     type never share an edge (a class-level ordering across instances
 //     is missed; Linux's classes catch it, this doesn't).
+//   - the observer knows a lock by its number in the run (sched.LockID
+//     on the lock), never by the lock object: the detector's
+//     bookkeeping holds no lock, so a lock a request is done with can be
+//     freed while the run goes on.
 //   - an excuse (Options.LockdepExcuse: function names joined by
 //     " <-> ") quiets a cycle it fully covers: every recorded site of
 //     every edge of the cycle matches one of the entry's names, and
@@ -61,7 +65,6 @@ package lockdep
 
 import (
 	"fmt"
-	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -87,12 +90,12 @@ const (
 )
 
 // maxEdges is the run's cap on distinct "held -> acquired" edges: a long
-// run of per-key locks can grow the graph without bound. 32768 keeps the
-// graph near ~10-15 MB at the cap (an edge costs its map entry, the
-// taking task's name and a few hundred bytes of PCs: roughly 400 B, so
-// 32768 edges bound the graph near 13 MB), while leaving the two forks
-// measured at 100 seeds (pebble 6014, rosedb 5864 distinct orders) at
-// ~18% of it. A var, so tests can run past a small cap
+// run of per-key locks can grow the graph without bound. 32768 leaves
+// the two forks measured at 100 seeds (pebble 6014, rosedb 5864 distinct
+// orders) at ~18% of it. At the cap the bookkeeping is tens of MB: an
+// edge costs its map entries, the taking task's name, up to pcDepth
+// program counters (256 B) and up to maxSites site names, roughly a
+// kilobyte. A var, so tests can run past a small cap
 // (SetEdgeCapForTest).
 var maxEdges = 32768
 
@@ -111,7 +114,7 @@ func SetEdgeCapForTest(n int) int {
 // edge cap's note are built from every seed's.
 type Stats struct {
 	On       bool // detection ran for the seed
-	Locks    int  // distinct lock instances seen (the report's L numbers)
+	Locks    int  // distinct locks taken in the run (the report's L numbers, which may be past the cap)
 	Orders   int  // distinct "held -> acquired" orders recorded
 	Findings int  // findings, past the findings' cap counted too
 	Excused  int  // cycles an excuse (Options.LockdepExcuse) excused
@@ -122,17 +125,21 @@ type Stats struct {
 // Stats is the run's numbers so far.
 func (d *Detector) Stats() Stats {
 	d.settle()
-	return Stats{On: true, Locks: len(d.labelAt), Orders: d.edges, Findings: d.nAll, Excused: d.excused, Capped: d.capped, Cap: maxEdges}
+	return Stats{On: true, Locks: d.locks, Orders: d.edges, Findings: d.nAll, Excused: d.excused, Capped: d.capped, Cap: maxEdges}
 }
 
 // Detector collects one run's lock orders. simworld makes one per run
 // and sets it on the scheduler (SetLockObserver) while the option is
 // on; without one, dst's lock primitives observe nothing.
+//
+// Locks are known by their number in the run (sched.LockID), never by
+// the lock object: no map here keys on a lock, so nothing the detector
+// keeps holds a lock alive (a per-request object's mutex would
+// otherwise be retained for the whole run).
 type Detector struct {
-	holders  map[any][]*sched.Task // the lock instance -> its holders now, run-wide, in acquisition order: a write lock has one holder at a time; an RWMutex read-locked by several has each
+	holders  map[int][]*sched.Task // the lock's number -> its holders now, run-wide, in acquisition order: a write lock has one holder at a time; an RWMutex read-locked by several has each
 	graphs   map[sched.Inc]*graph
-	labels   map[any]int     // the lock instance -> its number in reports, in first-seen order
-	labelAt  []label         // the number's identity: type's name
+	locks    int             // distinct locks seen, high-water (the scheduler numbers them from 0 in first-seen order)
 	reported map[string]bool // the cycles found, by their nodes rotated to the smallest
 	findings []string        // rendered findings, in the order found, up to maxFindings
 	nAll     int             // all findings, the uncapped ones counted too
@@ -167,19 +174,13 @@ type pendingCycle struct {
 	text   string // the finding's text, if it has to be reported after all
 }
 
-// label is a lock's report identity: its type's name, its number the
-// Detector's labels map gives it.
-type label struct {
-	typ string
-}
-
 // graph is one process incarnation's view. Locks can't be shared across
 // hosts and a restart begins afresh, so no edge ever crosses incarnations.
 type graph struct {
 	adj  map[int][]int      // node -> the nodes it was taken under, in the order the edges were added
 	at   map[[2]int]*edgeAt // the edge's acquisitions: the first site, and every distinct one up to the cap
 	held map[*sched.Task][]heldLock
-	rec  map[any]bool // the locks already reported as recursively read-locked here
+	rec  map[int]bool // the locks already reported as recursively read-locked here
 }
 
 // edgeAt is an edge's sightings: the task and PCs of the first
@@ -199,16 +200,15 @@ type edgeAt struct {
 }
 
 type heldLock struct {
-	lock any
+	node int
 	kind sched.LockKind
 }
 
 // New makes a run's detector.
 func New() *Detector {
 	return &Detector{
-		holders:  map[any][]*sched.Task{},
+		holders:  map[int][]*sched.Task{},
 		graphs:   map[sched.Inc]*graph{},
-		labels:   map[any]int{},
 		reported: map[string]bool{},
 	}
 }
@@ -247,18 +247,23 @@ func parseExcuses(entries []string) ([]excuse, error) {
 	return out, nil
 }
 
-// Acquire records a lock the simulated goroutine t has just taken: kind
-// says which, tried whether it was a TryLock that succeeded (no edge
-// into the lock: it could not have blocked). Callbacks between steps
-// never get here: dst observes goroutines only.
-func (d *Detector) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried bool) {
+// Acquire records a lock the simulated goroutine t has just taken, by
+// its number in the run (a sched.LockID's): kind says which, tried
+// whether it was a TryLock that succeeded (no edge into the lock: it
+// could not have blocked). Callbacks between steps never get here: dst
+// observes goroutines only.
+func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried bool) {
 	if t == nil {
 		return
+	}
+	node := nodeOf(id)
+	if node >= d.locks {
+		d.locks = node + 1
 	}
 	g := d.graphOf(t)
 	held := g.held[t]
 	for _, h := range held {
-		if h.lock == lock {
+		if h.node == node {
 			// A goroutine takes a lock it already holds. A write lock of
 			// a write-held one never gets here (the run deadlocks and
 			// reports that first); what arrives is a read lock of a
@@ -267,31 +272,30 @@ func (d *Detector) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried b
 			// A successful TryRLock is not one: it could not have
 			// blocked, so no writer arriving in between deadlocks it.
 			if kind == sched.LockRead && !tried {
-				d.recursiveRead(g, lock, t)
+				d.recursiveRead(g, node, t)
 			}
-			g.held[t] = append(held, heldLock{lock, kind})
-			d.holders[lock] = append(d.holders[lock], t)
+			g.held[t] = append(held, heldLock{node, kind})
+			d.holders[node] = append(d.holders[node], t)
 			return
 		}
 	}
 	if !tried {
-		n := d.label(lock)
 		var targets []int
 		for _, h := range held {
-			if d.addEdge(g, h.lock, lock, t) {
-				targets = append(targets, d.labels[h.lock])
+			if d.addEdge(g, h.node, node, t) {
+				targets = append(targets, h.node)
 			}
 		}
 		if len(targets) > 0 {
 			// A path from the lock back to one it was taken under closes
 			// a cycle: a deadlock another schedule reaches.
-			if path := findCycle(g, n, targets); path != nil {
+			if path := findCycle(g, node, targets); path != nil {
 				d.reportCycle(g, path)
 			}
 		}
 	}
-	g.held[t] = append(held, heldLock{lock, kind})
-	d.holders[lock] = append(d.holders[lock], t)
+	g.held[t] = append(held, heldLock{node, kind})
+	d.holders[node] = append(d.holders[node], t)
 }
 
 // Release records an Unlock/RUnlock of lock by t, who may be no task (a
@@ -303,14 +307,15 @@ func (d *Detector) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried b
 // several goroutines hold at once is released by each without touching
 // the others' sets. The edges stay: an order once taken is an order the
 // run proved possible.
-func (d *Detector) Release(t *sched.Task, lock any) {
+func (d *Detector) Release(t *sched.Task, id uint64) {
+	node := nodeOf(id)
 	if t != nil {
 		if g := d.graphs[incOf(t)]; g != nil {
 			held := g.held[t]
 			for i := len(held) - 1; i >= 0; i-- {
-				if held[i].lock == lock {
+				if held[i].node == node {
 					g.held[t] = slices.Delete(held, i, i+1)
-					d.unhold(lock, t)
+					d.unhold(node, t)
 					return
 				}
 			}
@@ -318,7 +323,7 @@ func (d *Detector) Release(t *sched.Task, lock any) {
 	}
 	// Not t's hold: an unlock by another goroutine (L8), or a callback's.
 	// The earliest holder's bookkeeping goes with it.
-	hs := d.holders[lock]
+	hs := d.holders[node]
 	if len(hs) == 0 {
 		return // not tracked: a callback's own lock, or one its holder's bookkeeping ended with
 	}
@@ -326,26 +331,26 @@ func (d *Detector) Release(t *sched.Task, lock any) {
 	if g := d.graphs[incOf(h)]; g != nil {
 		held := g.held[h]
 		for i := len(held) - 1; i >= 0; i-- {
-			if held[i].lock == lock {
+			if held[i].node == node {
 				g.held[h] = slices.Delete(held, i, i+1)
 				break
 			}
 		}
 	}
-	d.unhold(lock, h)
+	d.unhold(node, h)
 }
 
-// unhold removes one of t's holds of lock from the index.
-func (d *Detector) unhold(lock any, t *sched.Task) {
-	hs := d.holders[lock]
+// unhold removes one of t's holds of the lock from the index.
+func (d *Detector) unhold(node int, t *sched.Task) {
+	hs := d.holders[node]
 	for i, h := range hs {
 		if h == t {
-			d.holders[lock] = slices.Delete(hs, i, i+1)
+			d.holders[node] = slices.Delete(hs, i, i+1)
 			break
 		}
 	}
-	if len(d.holders[lock]) == 0 {
-		delete(d.holders, lock)
+	if len(d.holders[node]) == 0 {
+		delete(d.holders, node)
 	}
 }
 
@@ -360,7 +365,7 @@ func (d *Detector) TaskEnd(t *sched.Task) {
 		return
 	}
 	for _, h := range g.held[t] {
-		d.unhold(h.lock, t)
+		d.unhold(h.node, t)
 	}
 	delete(g.held, t)
 }
@@ -371,7 +376,7 @@ func (d *Detector) TaskEnd(t *sched.Task) {
 // they held stay locked (state shared with a dead process, which the run
 // reports on its own), and a restart begins a fresh graph.
 func (d *Detector) MachineCrashed(m *sched.Machine) {
-	for lock, hs := range d.holders {
+	for node, hs := range d.holders {
 		kept := hs[:0:0] // a fresh slice: nothing else may share the old one's backing
 		for _, h := range hs {
 			if h.Machine != m {
@@ -379,9 +384,9 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 			}
 		}
 		if len(kept) == 0 {
-			delete(d.holders, lock)
+			delete(d.holders, node)
 		} else {
-			d.holders[lock] = kept
+			d.holders[node] = kept
 		}
 	}
 	delete(d.graphs, m.Inc())
@@ -393,9 +398,8 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 // whether the edge is in the graph afterwards (whether it was known or
 // just added): past the run's edge cap no more edges are recorded, and
 // the report says so.
-func (d *Detector) addEdge(g *graph, from, to any, t *sched.Task) bool {
-	f, n := d.label(from), d.label(to)
-	key := [2]int{f, n}
+func (d *Detector) addEdge(g *graph, from, to int, t *sched.Task) bool {
+	key := [2]int{from, to}
 	if e, ok := g.at[key]; ok {
 		// A known edge: no new stack kept, but the taking site joins
 		// the edge's set (an excuse must name every one of them); past
@@ -412,7 +416,7 @@ func (d *Detector) addEdge(g *graph, from, to any, t *sched.Task) bool {
 	e := &edgeAt{by: t.String(), pcs: capturePCs()}
 	e.addSite(e.pcs)
 	g.at[key] = e
-	g.adj[f] = append(g.adj[f], n)
+	g.adj[from] = append(g.adj[from], to)
 	return true
 }
 
@@ -469,8 +473,7 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 	for i := range cycle {
 		from, to := cycle[i], cycle[(i+1)%len(cycle)]
 		e := g.at[[2]int{from, to}]
-		fmt.Fprintf(&b, "\n  L%d (%s) -> L%d (%s), first taken by %s at %s",
-			from, d.labelAt[from].typ, to, d.labelAt[to].typ, e.by, at(e.pcs))
+		fmt.Fprintf(&b, "\n  L%d -> L%d, first taken by %s at %s", from, to, e.by, at(e.pcs))
 	}
 	text := b.String()
 	// An excuse that covers the cycle so far holds it as pending; the
@@ -540,14 +543,13 @@ func (d *Detector) StaleExcuses() []string {
 // recursiveRead records a goroutine read-locking an RWMutex it already
 // read-locks, once per lock per incarnation: a writer arriving between
 // the two read locks deadlocks the goroutine (a known Go footgun).
-func (d *Detector) recursiveRead(g *graph, lock any, t *sched.Task) {
-	if g.rec[lock] {
+func (d *Detector) recursiveRead(g *graph, node int, t *sched.Task) {
+	if g.rec[node] {
 		return
 	}
-	g.rec[lock] = true
-	n := d.label(lock)
-	d.add(fmt.Sprintf("recursive read lock: L%d (%s) was read-locked by %s while it already held it read, at %s: a writer arriving between the two read locks would deadlock the goroutine",
-		n, d.labelAt[n].typ, t.String(), at(capturePCs())))
+	g.rec[node] = true
+	d.add(fmt.Sprintf("recursive read lock: L%d was read-locked by %s while it already held it read, at %s: a writer arriving between the two read locks would deadlock the goroutine",
+		node, t.String(), at(capturePCs())))
 }
 
 // add keeps a finding: up to maxFindings are kept and reported, the rest
@@ -625,29 +627,22 @@ func (d *Detector) graphOf(t *sched.Task) *graph {
 			adj:  map[int][]int{},
 			at:   map[[2]int]*edgeAt{},
 			held: map[*sched.Task][]heldLock{},
-			rec:  map[any]bool{},
+			rec:  map[int]bool{},
 		}
 		d.graphs[inc] = g
 	}
 	return g
 }
 
-// label is the lock's report identity, numbered the first time it's
-// seen: deterministic for the seed (first-seen order), so a report reads
-// the same in every process that runs it.
-func (d *Detector) label(lock any) int {
-	if id, ok := d.labels[lock]; ok {
-		return id
-	}
-	typ := "?"
-	if t := reflect.TypeOf(lock); t != nil {
-		typ = t.String()
-	}
-	id := len(d.labelAt)
-	d.labels[lock] = id
-	d.labelAt = append(d.labelAt, label{typ})
-	return id
+// nodeOf is a sched.LockID's number within the run: the scheduler
+// numbers a run's locks from 0 in first-seen order (deterministic for
+// the seed), so a report reads the same in every process that runs it.
+func nodeOf(id uint64) int {
+	return int(id & nodeMask)
 }
+
+// nodeMask is the low half of a LockID: its number within the run.
+const nodeMask = 1<<32 - 1
 
 // incOf is the incarnation a task's acquisitions belong to: its
 // machine's current one, or the run's own (the zero Inc) for a task of

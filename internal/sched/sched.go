@@ -329,8 +329,9 @@ type Scheduler struct {
 	pairs        map[uint64]uint64 // interleaving pair -> the step it first ran
 	stepLog      []StepRecord      // every step, with Options.RecordSteps
 	woke         []string          // with RecordSteps: the goroutines made runnable since the last step
-	serial       uint32            // this run's, for ObjID
+	serial       uint32            // this run's, for ObjID and LockID
 	objs         uint32            // with RecordSteps: the objects YieldOn has numbered
+	locks        uint32            // with an observer: the locks ObserveLock has numbered
 	pendingOn    string            // with RecordSteps: the object of the YieldOn under way
 	lastOn       string            // with RecordSteps: the object of lastSite's handoff ("" if none)
 	lastSite     uint64            // the site the last task handed off at
@@ -1674,20 +1675,27 @@ const (
 // SetLockObserver while the option is on; nil: no observing, and the
 // Observe methods below are one nil check.
 //
+// A lock is known to the observer by its LockID's number in the run
+// (the id ObserveLock/ObserveUnlock hand it), never by the lock itself:
+// the detector's bookkeeping must not keep a locked object alive past
+// its use (a per-request object's mutex would otherwise live for the
+// whole run).
+//
 // Determinism: an observer runs on the scheduler's goroutine, within the
 // step that took or released the lock. The seed's schedule is the
 // observer's to keep: it must not draw (Rand, a choice, a fault point),
 // log, trace, yield, or touch the run's queues and events -- bookkeeping
 // only, so the same seed runs the same with an observer set as without.
 type LockObserver interface {
-	// Acquire reports a lock t has just taken: kind says which, tried
-	// whether it was a TryLock that succeeded (it adds no edge into the
-	// lock: it could not have blocked).
-	Acquire(t *Task, lock any, kind LockKind, tried bool)
-	// Release reports an unlock of lock, by t: who may be no task (a
-	// callback between steps) and not the holder's goroutine (Go lets
+	// Acquire reports a lock t has just taken, by its id in this run
+	// (a LockID's number): kind says which, tried whether it was a
+	// TryLock that succeeded (it adds no edge into the lock: it could
+	// not have blocked).
+	Acquire(t *Task, id uint64, kind LockKind, tried bool)
+	// Release reports an unlock of the lock id, by t: who may be no task
+	// (a callback between steps) and not the holder's goroutine (Go lets
 	// another goroutine unlock it).
-	Release(t *Task, lock any)
+	Release(t *Task, id uint64)
 	// TaskEnd reports t's goroutine ending: it may hold locks (another
 	// goroutine may release them), and its bookkeeping goes with it.
 	TaskEnd(t *Task)
@@ -1702,23 +1710,28 @@ type LockObserver interface {
 func (s *Scheduler) SetLockObserver(o LockObserver) { s.lockObs = o }
 
 // ObserveLock reports that the running task (nil between steps) has
-// just taken lock: kind says which, tried whether it was a TryLock that
-// succeeded. dst's lock primitives call it after the acquisition, in the
-// simulated path only, and never for a callback between steps. A no-op
-// without an observer.
-func (s *Scheduler) ObserveLock(lock any, kind LockKind, tried bool) {
+// just taken the lock lid: kind says which, tried whether it was a
+// TryLock that succeeded. dst's lock primitives call it after the
+// acquisition, in the simulated path only, and never for a callback
+// between steps. It numbers the lock in this run the first time it is
+// met (LockID.get), and is a no-op without an observer.
+func (s *Scheduler) ObserveLock(lid *LockID, kind LockKind, tried bool) {
 	if s.lockObs != nil {
-		s.lockObs.Acquire(s.cur, lock, kind, tried)
+		s.lockObs.Acquire(s.cur, lid.get(s), kind, tried)
 	}
 }
 
-// ObserveUnlock reports an unlock of lock by the running task (nil
-// between steps: a callback, or a goroutine of no run). dst's lock
+// ObserveUnlock reports an unlock of the lock lid by the running task
+// (nil between steps: a callback, or a goroutine of no run). dst's lock
 // primitives call it after the double-unlock check, whether or not the
-// caller is the holder. A no-op without an observer.
-func (s *Scheduler) ObserveUnlock(lock any) {
+// caller is the holder. A lock this run has not numbered at an
+// acquisition has no holds of its own to release (a release never
+// numbers), and is not reported. A no-op without an observer.
+func (s *Scheduler) ObserveUnlock(lid *LockID) {
 	if s.lockObs != nil {
-		s.lockObs.Release(s.cur, lock)
+		if v := lid.v.Load(); v>>32 == uint64(s.serial) {
+			s.lockObs.Release(s.cur, v)
+		}
 	}
 }
 
@@ -1875,8 +1888,28 @@ func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
 // numbers what it meets in the order it meets it.
 type ObjID struct{ v atomic.Uint64 }
 
-// serials numbers schedulers, for ObjID: an object's number is its run's.
+// serials numbers schedulers, for ObjID and LockID: an object's number is its run's.
 var serials atomic.Uint32
+
+// LockID is a lock's number in the run its scheduler observes (a
+// LockObserver's input): kept in the lock, so the detector's
+// bookkeeping keys on the number, never on the lock, and nothing it
+// keeps holds a lock object alive past its use. The number is the run's:
+// a lock met in another run (a package-level lock shared between runs)
+// keeps its old number until this run's first acquisition renumbers it.
+type LockID struct{ v atomic.Uint64 }
+
+// get returns the lock's number in s, numbering it on first observation
+// (0-based, in the order the run first meets them).
+func (id *LockID) get(s *Scheduler) uint64 {
+	v := id.v.Load()
+	if v>>32 != uint64(s.serial) { // not numbered in this run
+		v = uint64(s.serial)<<32 | uint64(s.locks)
+		s.locks++
+		id.v.Store(v)
+	}
+	return v
+}
 
 func (s *Scheduler) Yield() bool {
 	t := s.Current()

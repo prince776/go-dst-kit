@@ -19,8 +19,11 @@ nor the runtime's.
 
 The orders live in a **graph per lock instance, per process
 incarnation**: nodes are the locks a run has seen, numbered L0, L1, …
-in first-seen order, each with its type's name; an edge is one recorded
-order. Each host process (and each restart of one) has its own graph:
+in first-seen order; an edge is one recorded order. The observer knows a
+lock by that number (a `sched.LockID` kept in the lock), never by the
+lock object: the detector's bookkeeping holds no lock, so a lock a
+request is done with can be freed while the run goes on
+([lockdep-no-lock-retention]). Each host process (and each restart of one) has its own graph:
 orders never mix across processes, because a schedule cannot make one
 process wait on another's lock ([lockdep-per-process-graphs]).
 
@@ -126,11 +129,12 @@ high end. The per-acquisition cycle search is the remaining overhead.
 
 ## The cap and the summary line
 
-Each run's graphs are capped: 32768 recorded orders in total (about
-400 bytes an edge, so the graph stays near 13 MB at the cap — the two
-measured workloads at 100 seeds each landed near 18% of it), and a run
-reports at most 100 findings, counting the rest ("... and N more")
-([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
+Each run's graphs are capped: 32768 recorded orders in total (roughly a
+kilobyte an edge -- its map entries, the taking task's name, up to 32
+program counters and up to 8 site names -- so the bookkeeping is tens of
+MB at the cap; the two measured workloads at 100 seeds each landed near
+18% of it), and a run reports at most 100 findings, counting the rest
+("... and N more") ([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
 so a cycle through them would be missed — and that must not be silent.
 A seed that reaches the cap says so whether it found anything or not:
 in its report when it has findings, and always in its record's stats.

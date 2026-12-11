@@ -3,7 +3,6 @@ package lockdep
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -28,11 +27,13 @@ import (
 // task is a synthetic goroutine of no machine.
 func task(name string) *sched.Task { return &sched.Task{ID: 1, Name: name} }
 
-// lock is a lock instance: a distinct allocation, typed as the report
-// names it.
-func lock() any { return new(int) }
+// lock is a lock instance's number in the run: distinct, in the order
+// the tests meet them, as the scheduler numbers a run's locks.
+var lockSeq uint64
 
-func acquire(d *Detector, t *sched.Task, l any) { d.Acquire(t, l, sched.LockPlain, false) }
+func lock() uint64 { lockSeq++; return lockSeq - 1 }
+
+func acquire(d *Detector, t *sched.Task, l uint64) { d.Acquire(t, l, sched.LockPlain, false) }
 
 // Verifies: [lockdep-reports-inversions]
 // Fails if: a cycle of "acquired while holding" orders is not reported,
@@ -56,7 +57,7 @@ func TestCycleReported(t *testing.T) {
 		t.Fatalf("the cycle a->b->a not reported once: %d findings, %v", d.nAll, d.findings)
 	}
 	f := d.findings[0]
-	for _, want := range []string{"lock order inversion", "*int", "g1", "g2", "first taken by"} {
+	for _, want := range []string{"lock order inversion", "L0 -> L1", "g1", "g2", "first taken by"} {
 		if !strings.Contains(f, want) {
 			t.Errorf("the finding doesn't say %q:\n%s", want, f)
 		}
@@ -140,7 +141,7 @@ func TestTryLockNoEdge(t *testing.T) {
 // TryRLock -- which could not have blocked) is.
 func TestRecursiveRead(t *testing.T) {
 	d := New()
-	rw := new(sync.RWMutex)
+	rw := lock()
 	t1 := task("g1")
 	d.Acquire(t1, rw, sched.LockRead, false)
 	d.Acquire(t1, rw, sched.LockRead, false) // recursive: its own finding
@@ -155,7 +156,7 @@ func TestRecursiveRead(t *testing.T) {
 	}
 	// Safe twins: a second instance is not recursion, and the held sets
 	// of the recursive locks don't disturb it.
-	d.Acquire(t1, new(sync.RWMutex), sched.LockRead, false)
+	d.Acquire(t1, lock(), sched.LockRead, false)
 	if d.nAll != 1 {
 		t.Fatalf("RLock of a second instance reported: %v", d.findings)
 	}
@@ -171,7 +172,7 @@ func TestRecursiveRead(t *testing.T) {
 	// either: the try could not have blocked, so no writer arriving
 	// between the two read locks deadlocks the goroutine.
 	d2 := New()
-	rw2 := new(sync.RWMutex)
+	rw2 := lock()
 	d2.Acquire(t1, rw2, sched.LockRead, false)
 	d2.Acquire(t1, rw2, sched.LockRead, true) // TryRLock succeeds under the RLock
 	if d2.nAll != 0 {
@@ -185,7 +186,7 @@ func TestRecursiveRead(t *testing.T) {
 // deadlock; the report is conservative until a writer has been seen).
 func TestReadReadCycle(t *testing.T) {
 	d := New()
-	ra, rb := new(sync.RWMutex), new(sync.RWMutex)
+	ra, rb := lock(), lock()
 	t1, t2 := task("reader1"), task("reader2")
 	d.Acquire(t1, ra, sched.LockRead, false)
 	d.Acquire(t1, rb, sched.LockRead, false) // edge ra->rb
@@ -209,7 +210,7 @@ func TestReleaseByOther(t *testing.T) {
 	// Another goroutine unlocks what the holder took (Go allows it): the
 	// lock leaves the holder's held set and the holder index.
 	d.Release(t2, a)
-	if len(d.holders[a]) != 0 {
+	if len(d.holders[nodeOf(a)]) != 0 {
 		t.Fatal("the holder index kept the released lock")
 	}
 	g := d.graphs[sched.Inc{}]
@@ -226,15 +227,15 @@ func TestReleaseByOther(t *testing.T) {
 	d.Release(t2, lock())
 
 	// Read locks: each hold stays in the index until its RUnlock.
-	rw := new(sync.RWMutex)
+	rw := lock()
 	d.Acquire(t1, rw, sched.LockRead, false)
 	d.Acquire(t1, rw, sched.LockRead, false) // also the recursive-read finding; fine here
 	d.Release(t2, rw)
-	if len(d.holders[rw]) != 1 {
+	if len(d.holders[nodeOf(rw)]) != 1 {
 		t.Fatal("the index dropped a hold before the last RUnlock")
 	}
 	d.Release(t2, rw)
-	if len(d.holders[rw]) != 0 {
+	if len(d.holders[nodeOf(rw)]) != 0 {
 		t.Fatal("the index kept a hold after the last RUnlock")
 	}
 }
@@ -247,22 +248,22 @@ func TestReleaseByOther(t *testing.T) {
 // missed cycle).
 func TestSharedReads(t *testing.T) {
 	d := New()
-	rw := new(sync.RWMutex)
+	rw := lock()
 	b, c := lock(), lock()
 	r1, r2, planter := task("r1"), task("r2"), task("planter")
 	d.Acquire(r1, rw, sched.LockRead, false)
 	d.Acquire(r2, rw, sched.LockRead, false)
 	d.Release(r1, rw) // R1's own RUnlock: only R1's hold goes
-	if hs := d.holders[rw]; len(hs) != 1 || hs[0] != r2 {
-		t.Fatalf("R1's RUnlock disturbed the other reader's hold: %v", d.holders[rw])
+	if hs := d.holders[nodeOf(rw)]; len(hs) != 1 || hs[0] != r2 {
+		t.Fatalf("R1's RUnlock disturbed the other reader's hold: %v", d.holders[nodeOf(rw)])
 	}
 	acquire(d, r1, b) // R1 no longer holds rw: no edge from it
 	g := d.graphs[sched.Inc{}]
-	if len(g.adj[d.labels[rw]]) != 0 {
+	if len(g.adj[nodeOf(rw)]) != 0 {
 		t.Fatalf("a false edge from the released read lock: %v", g.adj)
 	}
 	acquire(d, r2, c) // R2 still holds rw: the real edge rw->c
-	if adj := g.adj[d.labels[rw]]; len(adj) != 1 || adj[0] != d.labels[c] {
+	if adj := g.adj[nodeOf(rw)]; len(adj) != 1 || adj[0] != nodeOf(c) {
 		t.Fatalf("the real edge rw->c missing: %v", g.adj)
 	}
 	// The planted twin: C->rw closes rw->c->rw, reported.
@@ -316,10 +317,10 @@ func TestMachineCrashedDrops(t *testing.T) {
 	if _, ok := d.graphs[m1.Inc()]; ok {
 		t.Fatal("the crashed machine's graph kept")
 	}
-	if len(d.holders[a]) != 0 {
+	if len(d.holders[nodeOf(a)]) != 0 {
 		t.Fatal("the crashed machine's held lock kept in the holder index")
 	}
-	if len(d.holders[b]) != 1 || d.holders[b][0] != t2 {
+	if len(d.holders[nodeOf(b)]) != 1 || d.holders[nodeOf(b)][0] != t2 {
 		t.Fatal("the survivor's bookkeeping disturbed")
 	}
 	if g2 := d.graphs[m2.Inc()]; g2 == nil || len(g2.held[t4]) != 1 {
@@ -418,7 +419,7 @@ func TestCaps(t *testing.T) {
 	}
 	for range 64 - 2 { // distinct single edges, one per task
 		e, f := lock(), lock()
-		tt := task(fmt.Sprintf("e%d", len(d2.labels)))
+		tt := task(fmt.Sprintf("e%d", d2.locks))
 		acquire(d2, tt, e)
 		acquire(d2, tt, f)
 	}
@@ -446,7 +447,7 @@ func TestCaps(t *testing.T) {
 	d3 := New()
 	for range 64 + 1 {
 		e, f := lock(), lock()
-		tt := task(fmt.Sprintf("e%d", len(d3.labels)))
+		tt := task(fmt.Sprintf("e%d", d3.locks))
 		acquire(d3, tt, e)
 		acquire(d3, tt, f)
 	}
@@ -482,7 +483,7 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 	acquire(d, tb, b)
 	acquire(d, tb, a) // closes the cycle: excusable but for the mark
 	g := d.graphs[incOf(ta)]
-	e := g.at[[2]int{d.labels[a], d.labels[b]}]
+	e := g.at[[2]int{nodeOf(a), nodeOf(b)}]
 	if e == nil || len(e.sites) != 1 {
 		t.Fatalf("the edge's recorded sites: %+v", e)
 	}
@@ -510,7 +511,7 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 	acquire(d2, tb, b)
 	acquire(d2, tb, a)
 	g2 := d2.graphs[incOf(ta)]
-	g2.at[[2]int{d2.labels[a], d2.labels[b]}].more = true // as a run past the bound leaves it
+	g2.at[[2]int{nodeOf(a), nodeOf(b)}].more = true // as a run past the bound leaves it
 	if d2.excused != 0 || d2.nAll != 1 {
 		t.Errorf("the cycle through a \"more sites\" edge: excused %d, findings %d (want 0, 1)", d2.excused, d2.nAll)
 	}

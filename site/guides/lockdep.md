@@ -38,14 +38,14 @@ binary was built):
 lockdep: 1 lock-order finding:
 
 1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):
-  L0 (*dst.Mutex) -> L1 (*dst.Mutex), first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
-  L1 (*dst.Mutex) -> L0 (*dst.Mutex), first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+  L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
+  L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
 ```
 
 ## How to read it
 
 - **L0, L1, ...** number the locks this run saw, in the order they were
-  first seen, each with its type. They're local to this seed's report.
+  first seen. They're local to this seed's report.
 - **`L0 -> L1`** is an order: L1 was taken while L0 was held. **First
   taken by** names the goroutine that first took it that way, and where:
   the function and file:line of the acquisition. That site is where to

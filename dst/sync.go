@@ -61,6 +61,7 @@ import (
 //     aren't tracked: that stays a deadlock naming the lock.)
 type Mutex struct {
 	obj     sched.ObjID // its number in a run recording its steps
+	lock    sched.LockID
 	mu      sync.Mutex
 	waiters atomic.Int32 // simulated goroutines parked on this mutex
 	s       atomic.Pointer[sched.Scheduler]
@@ -101,7 +102,7 @@ func (m *Mutex) Lock() {
 				m.waiters.Add(-1)
 			}
 			m.holder.Store(s.Running())
-			s.ObserveLock(m, sched.LockPlain, false) // lock-order detection: bookkeeping, no schedule change
+			s.ObserveLock(&m.lock, sched.LockPlain, false) // lock-order detection: bookkeeping, no schedule change
 			return
 		}
 	}
@@ -217,7 +218,7 @@ func (m *Mutex) TryLock() bool {
 			}
 			m.holder.Store(s.Running())
 			if !loop {
-				s.ObserveLock(m, sched.LockPlain, true) // no edge into it: it could not have blocked
+				s.ObserveLock(&m.lock, sched.LockPlain, true) // no edge into it: it could not have blocked
 			}
 			return true
 		}
@@ -242,7 +243,7 @@ func (m *Mutex) Unlock() {
 			}
 			quiet = m.holder.Load() == nil && s.OnLoop()
 			m.holder.Store(nil)
-			s.ObserveUnlock(m) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+			s.ObserveUnlock(&m.lock) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
 		}
 	}
 	wake := s != nil && !quiet && m.waiters.Load() > 0 // the real World reads nothing here
@@ -256,6 +257,7 @@ func (m *Mutex) Unlock() {
 // writer waits, new readers wait too.
 type RWMutex struct {
 	obj            sched.ObjID // its number in a run recording its steps
+	lock           sched.LockID
 	mu             sync.RWMutex
 	waiters        atomic.Int32
 	writersWaiting atomic.Int32
@@ -285,7 +287,7 @@ func (m *RWMutex) Lock() {
 			}
 			m.writersWaiting.Add(-1)
 			m.writer.Store(s.Running())
-			s.ObserveLock(m, sched.LockWrite, false) // lock-order detection: bookkeeping, no schedule change
+			s.ObserveLock(&m.lock, sched.LockWrite, false) // lock-order detection: bookkeeping, no schedule change
 			return
 		}
 	}
@@ -304,7 +306,7 @@ func (m *RWMutex) Unlock() {
 			wake = false // a callback's own lock
 		}
 		m.writer.Store(nil)
-		s.ObserveUnlock(m) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+		s.ObserveUnlock(&m.lock) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
 	}
 	m.mu.Unlock()
 	if wake {
@@ -330,7 +332,7 @@ func (m *RWMutex) RLock() {
 				s.ParkOnLock(m, "lock (read)", rwHeldElsewhere)
 				m.waiters.Add(-1)
 			}
-			s.ObserveLock(m, sched.LockRead, false) // a read lock counts as a lock: read-read cycles can deadlock once a writer queues
+			s.ObserveLock(&m.lock, sched.LockRead, false) // a read lock counts as a lock: read-read cycles can deadlock once a writer queues
 			return
 		}
 	}
@@ -349,7 +351,7 @@ func (m *RWMutex) RUnlock() {
 		wake = false // a callback's own read lock
 	}
 	if s != nil {
-		s.ObserveUnlock(m) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+		s.ObserveUnlock(&m.lock) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
 	}
 	m.mu.RUnlock()
 	if wake {
@@ -375,7 +377,7 @@ func (m *RWMutex) TryLock() bool {
 			}
 			m.writer.Store(s.Running())
 			if !loop {
-				s.ObserveLock(m, sched.LockWrite, true) // no edge into it: it could not have blocked
+				s.ObserveLock(&m.lock, sched.LockWrite, true) // no edge into it: it could not have blocked
 			}
 			return true
 		}
@@ -402,7 +404,7 @@ func (m *RWMutex) TryRLock() bool {
 			if loop {
 				m.loopReaders.Add(1)
 			} else {
-				s.ObserveLock(m, sched.LockRead, true) // no edge into it: it could not have blocked
+				s.ObserveLock(&m.lock, sched.LockRead, true) // no edge into it: it could not have blocked
 			}
 			return true
 		}

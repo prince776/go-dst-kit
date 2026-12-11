@@ -5205,14 +5205,14 @@ binary was built):
 lockdep: 1 lock-order finding:
 
 1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):
-  L0 (*dst.Mutex) -> L1 (*dst.Mutex), first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
-  L1 (*dst.Mutex) -> L0 (*dst.Mutex), first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+  L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
+  L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
 ```
 
 ## How to read it
 
 - **L0, L1, ...** number the locks this run saw, in the order they were
-  first seen, each with its type. They're local to this seed's report.
+  first seen. They're local to this seed's report.
 - **`L0 -> L1`** is an order: L1 was taken while L0 was held. **First
   taken by** names the goroutine that first took it that way, and where:
   the function and file:line of the acquisition. That site is where to
@@ -8896,8 +8896,11 @@ nor the runtime's.
 
 The orders live in a **graph per lock instance, per process
 incarnation**: nodes are the locks a run has seen, numbered L0, L1, …
-in first-seen order, each with its type's name; an edge is one recorded
-order. Each host process (and each restart of one) has its own graph:
+in first-seen order; an edge is one recorded order. The observer knows a
+lock by that number (a `sched.LockID` kept in the lock), never by the
+lock object: the detector's bookkeeping holds no lock, so a lock a
+request is done with can be freed while the run goes on
+([lockdep-no-lock-retention]). Each host process (and each restart of one) has its own graph:
 orders never mix across processes, because a schedule cannot make one
 process wait on another's lock ([lockdep-per-process-graphs]).
 
@@ -8950,7 +8953,8 @@ Read locks take part, conservatively
 - A goroutine that read-locks a lock it already read-locks is reported
   on its own, once per lock per incarnation: a writer arriving between
   the two read locks would wedge the goroutine against itself
-  ([lockdep-recursive-read]).
+  ([lockdep-recursive-read]). A successful `TryRLock` is not one: it
+  could not have blocked, so no writer arriving in between wedges it.
 
 Several goroutines can hold one lock's read lock at once, so each
 reader's hold is tracked separately: one reader's `RUnlock` removes its
@@ -9002,11 +9006,12 @@ high end. The per-acquisition cycle search is the remaining overhead.
 
 ## The cap and the summary line
 
-Each run's graphs are capped: 32768 recorded orders in total (about
-400 bytes an edge, so the graph stays near 13 MB at the cap — the two
-measured workloads at 100 seeds each landed near 18% of it), and a run
-reports at most 100 findings, counting the rest ("... and N more")
-([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
+Each run's graphs are capped: 32768 recorded orders in total (roughly a
+kilobyte an edge -- its map entries, the taking task's name, up to 32
+program counters and up to 8 site names -- so the bookkeeping is tens of
+MB at the cap; the two measured workloads at 100 seeds each landed near
+18% of it), and a run reports at most 100 findings, counting the rest
+("... and N more") ([lockdep-report-caps]). Past a graph's cap, later orders go unrecorded,
 so a cycle through them would be missed — and that must not be silent.
 A seed that reaches the cap says so whether it found anything or not:
 in its report when it has findings, and always in its record's stats.
@@ -15579,7 +15584,8 @@ Verified:
     reads would deadlock).
   - [lockdep-recursive-read] A goroutine read-locking an RWMutex it already
     read-locks is reported -- once per lock per incarnation, not for a second
-    instance or a re-lock after an unlock.
+    instance, a re-lock after an unlock, or a successful TryRLock (which could
+    not have blocked).
   - [lockdep-tryleaves-no-edge] A successful TryLock adds no order into the
     lock it took (an order closed only through a try isn't a deadlock), but the
     try-held lock's outgoing orders are real and still reported.
@@ -15615,6 +15621,10 @@ Verified:
   - [lockdep-stable-text] A finding's text carries no addresses or argument
     values (the frames come from PCs: function and file:line only), so the same
     seed's finding is byte-identical across processes.
+  - [lockdep-no-lock-retention] Detection holds no lock objects: a lock's number
+    in the run is its identity, so locks a run is done with are freeable while
+    the run and the sweep go on, and a run's memory grows with its distinct
+    orders, not with the locks it took.
   - [lockdep-no-schedule-change] Detection doesn't schedule: the same seed
     gives the same fingerprint, steps and simulated time with it on and off,
     and an excuse (Options.LockdepExcuse) changes no fingerprint either.

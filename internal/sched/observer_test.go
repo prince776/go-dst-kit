@@ -16,11 +16,11 @@ type fakeObserver struct {
 	crashed []*sched.Machine
 }
 
-func (f *fakeObserver) Acquire(t *sched.Task, lock any, kind sched.LockKind, tried bool) {
+func (f *fakeObserver) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried bool) {
 }
-func (f *fakeObserver) Release(t *sched.Task, lock any) {}
-func (f *fakeObserver) TaskEnd(t *sched.Task)           { f.ends = append(f.ends, t) }
-func (f *fakeObserver) MachineCrashed(m *sched.Machine) { f.crashed = append(f.crashed, m) }
+func (f *fakeObserver) Release(t *sched.Task, id uint64) {}
+func (f *fakeObserver) TaskEnd(t *sched.Task)            { f.ends = append(f.ends, t) }
+func (f *fakeObserver) MachineCrashed(m *sched.Machine)  { f.crashed = append(f.crashed, m) }
 
 // Verifies: [lockdep-holder-ends], [lockdep-kills-drop-state]
 // Fails if: the scheduler's wiring to the lock observer misses an event:

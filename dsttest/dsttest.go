@@ -738,6 +738,10 @@
 //     argument values (the frames come from PCs: function and file:line
 //     only), so the same seed's finding is byte-identical across
 //     processes.
+//   - [lockdep-no-lock-retention] Detection holds no lock objects: a
+//     lock's number in the run is its identity, so locks a run is done
+//     with are freeable while the run and the sweep go on, and a run's
+//     memory grows with its distinct orders, not with the locks it took.
 //   - [lockdep-no-schedule-change] Detection doesn't schedule: the same
 //     seed gives the same fingerprint, steps and simulated time with it
 //     on and off, and an excuse (Options.LockdepExcuse) changes no
