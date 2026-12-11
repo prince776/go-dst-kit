@@ -46,6 +46,32 @@ func (d *fakeFS) Stat(string) (fs.FileInfo, error)      { return nil, fs.ErrNotE
 func (d *fakeFS) ReadDir(string) ([]fs.DirEntry, error) { return nil, fs.ErrNotExist }
 func (d *fakeFS) Caps() string                          { return "fake caps" }
 
+// lockerFS is a fakeFS that is also a FileLocker, in simdisk's shape:
+// LockFile creates the file and holds an exclusive lock per name until
+// the unlock func runs, and a second lock of a held name fails with
+// ErrLocked.
+type lockerFS struct {
+	fakeFS
+	locked map[string]bool
+}
+
+func (d *lockerFS) LockFile(name string) (func() error, error) {
+	if _, err := d.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600); err != nil {
+		return nil, err
+	}
+	if d.locked[name] {
+		return nil, &fs.PathError{Op: "flock", Path: name, Err: ErrLocked}
+	}
+	if d.locked == nil {
+		d.locked = map[string]bool{}
+	}
+	d.locked[name] = true
+	return func() error {
+		delete(d.locked, name)
+		return nil
+	}, nil
+}
+
 // tmpFS is a fakeFS that is also a TempMaker, and can fail a create.
 type tmpFS struct {
 	fakeFS

@@ -26,12 +26,12 @@
 //
 // Verified:
 //   - [leak-registered] Every handle a simulated World's filesystem or
-//     network makes (a file, a connection, a listener, a packet
-//     connection) is registered with its kind, the name the user asked
-//     for, the host and task that opened it, the machine's incarnation
-//     at open, and the open site's PCs -- built-in devices and
-//     user-written ones alike, through the one wrapping at the World
-//     layer.
+//     network makes (a file, an advisory file lock, a connection, a
+//     listener, a packet connection) is registered with its kind, the
+//     name the user asked for, the host and task that opened it, the
+//     machine's incarnation at open, and the open site's PCs --
+//     built-in devices and user-written ones alike, through the one
+//     wrapping at the World layer.
 //   - [leak-unreachable-while-open] An entry's liveness is the handle
 //     wrapper the user holds and nothing else: closing the handle
 //     removes the entry from the open set, and dropping the last
@@ -65,10 +65,11 @@ import (
 	"sync"
 )
 
-// The kinds of handle an entry tracks (the World's FS and Net make these
-// four; a device's own handles are not the World's).
+// The kinds of handle an entry tracks (the World's FS and Net make
+// these; a device's own handles are not the World's).
 const (
 	KindFile       = "file"
+	KindLock       = "lock"
 	KindConn       = "conn"
 	KindListener   = "listener"
 	KindPacketConn = "packetconn"
@@ -97,8 +98,8 @@ func SetMaxOpenForTest(n int) int {
 // a report names. Reports treat an entry as read-only.
 type Entry struct {
 	ID   int    // unique within the registry, in registration order
-	Kind string // KindFile, KindConn, KindListener, KindPacketConn
-	Name string // what the user asked for: a file's name, an address
+	Kind string // one of the Kind* constants
+	Name string // what the user asked for: a file's name, an address, a lock's name
 	Host string // the opening process's host's name
 	Task string // the task that opened it ("" outside a task)
 	Inc  int    // the machine's incarnation at open

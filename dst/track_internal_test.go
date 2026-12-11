@@ -74,6 +74,62 @@ func TestTrackAsThenDrop(t *testing.T) {
 	}
 }
 
+// Verifies: [leak-unreachable-while-open]
+// At the tracking layer's locks: a held advisory lock's entry liveness
+// is the unlock func the user holds and nothing else -- a held lock
+// stays reachable across garbage collections, and dropping the unlock
+// func without calling it (rosedb's directory-lock shape: the lock
+// outlives every reference to it, still held by the filesystem) makes
+// the entry read unreachable while it stays open.
+// Fails if: a held lock's entry reads unreachable; a dropped lock's
+// entry still reads reachable; or dropping the unlock func closes or
+// otherwise disturbs the lock the filesystem holds.
+func TestTrackLockLiveness(t *testing.T) {
+	reg := resourcetrack.New()
+	m := testMachine("db")
+	d := &lockerFS{}
+	tf := newTrackFS(d, reg, m)
+
+	unlock, err := LockFile(tf, "FLOCK")
+	if err != nil {
+		t.Fatalf("LockFile: %v", err)
+	}
+	es := reg.OpenEntries()
+	if len(es) != 1 {
+		t.Fatalf("the lock registered %d entries, want 1", len(es))
+	}
+	e := es[0]
+
+	// Held: reachable across two collections -- the unlock func is the
+	// only thing keeping the entry's handle alive. The nil read after
+	// the collections is what keeps the reference live across them: a
+	// variable the code stops reading before a GC may have its slot
+	// reused, and the GC would then see nothing holding the unlock func.
+	runtime.GC()
+	runtime.GC()
+	if unlock == nil {
+		t.Fatal("LockFile returned no unlock func")
+	}
+	if !e.Alive() {
+		t.Fatal("a held lock's entry reads unreachable")
+	}
+
+	// Dropped: the filesystem still holds the lock, the entry reads
+	// unreachable, and the entry stays open -- nothing closed it.
+	unlock = nil
+	runtime.GC()
+	runtime.GC()
+	if e.Alive() {
+		t.Fatal("a dropped lock's entry still reads reachable")
+	}
+	if !d.locked["FLOCK"] {
+		t.Error("dropping the unlock func disturbed the lock the filesystem holds")
+	}
+	if st := reg.Stats(); st.Open != 1 || st.Closed != 0 {
+		t.Errorf("stats after the drop: %+v, want the lock still open", st)
+	}
+}
+
 // Verifies: [real-is-std]
 // For the net.go helpers: on a connection whose type has the methods
 // directly -- as the net package's own types do, and so every real

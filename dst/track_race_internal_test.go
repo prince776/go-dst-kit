@@ -87,6 +87,99 @@ func TestTrackFS(t *testing.T) {
 }
 
 // Verifies: [leak-registered]
+// At the tracking layer's filesystem locks: locking through the wrapped
+// filesystem registers one entry -- kind lock, the name the caller
+// asked for, the machine's host, its incarnation, the task that took it
+// and the lock site's PCs -- and the unlock func unregisters it. A lock
+// that fails registers nothing, and a filesystem that isn't a FileLocker
+// reports ErrUnsupported in the helper's own words.
+// Fails if: a lock registers nothing or registers twice, or an entry's
+// kind, name, host or incarnation is wrong; if a failed lock registers;
+// or if unlock leaves the entry open or the wrapped lock held, or a
+// double unlock counts twice.
+func TestTrackLockFile(t *testing.T) {
+	reg := resourcetrack.New()
+	m := testMachine("db")
+	d := &lockerFS{}
+	tf := newTrackFS(d, reg, m)
+
+	// The helper's path: As must find the wrapper first, so the lock
+	// goes through it and registers.
+	unlock, err := LockFile(tf, "FLOCK")
+	if err != nil {
+		t.Fatalf("LockFile: %v", err)
+	}
+	es := reg.OpenEntries()
+	if len(es) != 1 {
+		t.Fatalf("the lock registered %d entries, want 1", len(es))
+	}
+	e := es[0]
+	if e.Kind != resourcetrack.KindLock || e.Name != "FLOCK" || e.Host != "db" || e.Inc != 0 {
+		t.Errorf("the entry is %+v, want kind lock, name FLOCK, host db, incarnation 0", e)
+	}
+	if e.Task != "" {
+		t.Errorf("the entry's task is %q, want empty outside a task", e.Task)
+	}
+	if len(e.PCs) == 0 {
+		t.Error("the entry carries no lock-site PCs")
+	}
+	if !d.locked["FLOCK"] {
+		t.Error("the wrapped filesystem holds no lock")
+	}
+
+	// A second lock of the held name fails as the contract says, and
+	// registers nothing.
+	if _, err := LockFile(tf, "FLOCK"); !errors.Is(err, ErrLocked) {
+		t.Errorf("a second LockFile while held: %v, want ErrLocked", err)
+	}
+	if st := reg.Stats(); st.Open != 1 || st.Closed != 0 {
+		t.Errorf("stats after the failed lock: %+v, want unchanged", st)
+	}
+
+	// Unlock unregisters the entry and releases the wrapped lock.
+	if err := unlock(); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if d.locked["FLOCK"] {
+		t.Error("unlock did not release the wrapped lock")
+	}
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+		t.Errorf("stats after unlock: %+v, want 0 open and 1 closed", st)
+	}
+
+	// A double unlock changes nothing in the registry.
+	if err := unlock(); err != nil {
+		t.Fatalf("the second unlock: %v", err)
+	}
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+		t.Errorf("stats after a double unlock: %+v, want unchanged", st)
+	}
+
+	// Locking again after the unlock succeeds, registering again.
+	unlock2, err := LockFile(tf, "FLOCK")
+	if err != nil {
+		t.Fatalf("LockFile after unlock: %v", err)
+	}
+	if st := reg.Stats(); st.Open != 1 || st.Closed != 1 {
+		t.Errorf("stats after re-lock: %+v, want 1 open and 1 closed", st)
+	}
+	if err := unlock2(); err != nil {
+		t.Fatalf("the re-lock's unlock: %v", err)
+	}
+
+	// A filesystem that isn't a FileLocker: the helper's own error, and
+	// nothing registers.
+	reg2 := resourcetrack.New()
+	tf2 := newTrackFS(&fakeFS{}, reg2, testMachine("web"))
+	if _, err := LockFile(tf2, "FLOCK"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("LockFile on a non-locker filesystem: %v, want ErrUnsupported", err)
+	}
+	if st := reg2.Stats(); st.Open != 0 || st.Closed != 0 {
+		t.Errorf("stats after the failed lock on a non-locker filesystem: %+v, want empty", st)
+	}
+}
+
+// Verifies: [leak-registered]
 // At the tracking layer's network: Listen, Dial, DialContext,
 // ListenPacket and an accepted connection each register one entry of
 // their kind, named as the user asked (a listener and its dials by
