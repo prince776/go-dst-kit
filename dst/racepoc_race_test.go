@@ -193,6 +193,13 @@ func deviceVsProgram(a, b racereport.Frame) bool {
 	return isDev(a) && isProgram(b) || isDev(b) && isProgram(a)
 }
 
+// deviceOrHandOff: deviceVsProgram, or both the program's (the inner
+// disk's hand-off annotation placed the device's read at the program's
+// Sync call).
+func deviceOrHandOff(a, b racereport.Frame) bool {
+	return deviceVsProgram(a, b) || isProgram(a) && isProgram(b)
+}
+
 func isDev(f racereport.Frame) bool { return strings.Contains(f.File, "/racecorpus/racedev/") }
 func isProgram(f racereport.Frame) bool {
 	return strings.HasSuffix(f.File, "/dst/racepoc_race_test.go") || strings.HasSuffix(f.File, "/dst/racesim_race_test.go") ||
@@ -339,7 +346,7 @@ var pocCases = []pocCase{
 			b := kv.Get("k")
 			plain2(func() { use(b[0]) }, func() { kv.Put("k", []byte("jello")) })
 		}},
-	{name: "2b/disk-retains-write-buf", kind: "2b", racy: true, mo: retainDisk(true), planted: deviceVsProgram,
+	{name: "2b/disk-retains-write-buf", kind: "2b", racy: true, mo: retainDisk(true), planted: deviceOrHandOff,
 		prog: func(w *dst.World) {
 			f := pocFile(w, "")
 			buf := []byte("hello")
@@ -473,8 +480,10 @@ var checked = &box{}
 // nopFile is a dst.File that does nothing (the plain analog's).
 type nopFile struct{ dst.File }
 
-func (nopFile) Write(p []byte) (int, error) { return len(p), nil }
-func (nopFile) Sync() error                 { return nil }
+func (nopFile) Write(p []byte) (int, error)               { return len(p), nil }
+func (nopFile) WriteAt(p []byte, off int64) (int, error)  { use(p[0]); return len(p), nil }
+func (nopFile) Seek(off int64, whence int) (int64, error) { return 0, nil }
+func (nopFile) Sync() error                               { return nil }
 
 func allPOCCases() []pocCase {
 	var out []pocCase

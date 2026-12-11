@@ -5,6 +5,7 @@
 package racedev
 
 import (
+	"io"
 	"io/fs"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -49,8 +50,9 @@ func (k *KV) Sum(key string) int {
 
 // RetainDisk wraps a disk; a file it opens keeps the slice its last Write
 // was given (when Retain is set: the bug, a device holding the program's
-// memory instead of copying it) and reads it again at Sync (a checksum
-// of the last write). Without Retain it keeps a copy.
+// memory instead of copying it) and writes it again at Sync, at the same
+// offset (a write-behind flush): a program that reuses its buffer after
+// Write changes what the file holds. Without Retain it keeps a copy.
 type RetainDisk struct {
 	device.Disk
 	Retain bool
@@ -67,27 +69,34 @@ func (d *RetainDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File
 // RetainFile is RetainDisk's file.
 type RetainFile struct {
 	dst.File
-	retain bool
-	last   []byte
-	Sum    int
-}
-
-func (f *RetainFile) Write(p []byte) (int, error) {
-	if f.retain {
-		f.last = p
-	} else {
-		f.last = append(f.last[:0], p...)
-	}
-	return f.File.Write(p)
-}
-
-func (f *RetainFile) Sync() error {
-	for _, b := range f.last {
-		f.Sum += int(b)
-	}
-	return f.File.Sync()
+	retain  bool
+	last    []byte
+	lastOff int64
 }
 
 // NewRetainFile wraps f as RetainDisk does (for the corpus's plain-Go
 // analog, outside a simulation).
 func NewRetainFile(f dst.File, retain bool) *RetainFile { return &RetainFile{File: f, retain: retain} }
+
+func (f *RetainFile) Write(p []byte) (int, error) {
+	off, err := f.File.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+	if f.retain {
+		f.last = p
+	} else {
+		f.last = append(f.last[:0], p...)
+	}
+	f.lastOff = off
+	return f.File.Write(p)
+}
+
+func (f *RetainFile) Sync() error {
+	if len(f.last) > 0 {
+		if _, err := f.File.WriteAt(f.last, f.lastOff); err != nil {
+			return err
+		}
+	}
+	return f.File.Sync()
+}
