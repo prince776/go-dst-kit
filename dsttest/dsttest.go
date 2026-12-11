@@ -719,7 +719,12 @@
 //     leaves no held entries or owner-index entries behind.
 //   - [lockdep-unlock-by-other] An unlock by another goroutine than the
 //     holder (Go allows it) clears the lock from the holder's bookkeeping:
-//     the holder's next acquisition adds no order from it.
+//     the holder's next acquisition adds no order from it. When several
+//     distinct goroutines hold the lock and the releasing goroutine holds
+//     none of it (a read handoff a third goroutine released), whose hold
+//     the release freed can't be told, and the lock leaves every holder's
+//     bookkeeping: the wrong holder's held set would invent orders the
+//     run never proved, while a missing one only misses edges.
 //   - [lockdep-callback-releases] A lock a callback between steps takes
 //     and releases was never taken to the detector, and its release must
 //     not be reported either: reported, it would clear a goroutine's hold

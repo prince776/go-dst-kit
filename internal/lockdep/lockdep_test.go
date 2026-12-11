@@ -590,3 +590,34 @@ func TestLockdepSearchesOnlyOnNewEdges(t *testing.T) {
 		t.Errorf("%d findings in an acyclic graph: %v", n, d.findings)
 	}
 }
+
+// Verifies: [lockdep-unlock-by-other]
+// Fails if: a read-lock handoff released by a third goroutine keeps the
+// lock in the wrong reader's held set: g2, whose hold the release may
+// have freed, then takes x under what it no longer holds and an r->x
+// order is invented, closing a false cycle with g4's real x->r (the
+// reviewer's reproducer reported one finding here). The second half
+// proves the fix does not blunt detection: a real cycle through the same
+// locks is still found after the fallback dropped the tracking.
+func TestReleaseFallbackSeveralHolders(t *testing.T) {
+	d := New()
+	r, x := lock(), lock()
+	g1, g2, g3, g4 := task("g1"), task("g2"), task("g3"), task("g4")
+	d.Acquire(g1, r, sched.LockRead, false)
+	d.Acquire(g2, r, sched.LockRead, false)
+	d.Release(g3, r) // a third goroutine frees one read hold: whose, can't be told
+	acquire(d, g2, x)
+	d.Release(g2, x)
+	d.Release(g1, r)
+	acquire(d, g4, x)
+	d.Acquire(g4, r, sched.LockRead, false) // x->r: real, and the only order proved
+	if n := d.nAll; n != 0 {
+		t.Fatalf("the handoff invented %d findings: %v", n, d.findings)
+	}
+	// A real cycle through the same locks is still found.
+	d.Acquire(g1, r, sched.LockRead, false) // g1 read-locks r again
+	acquire(d, g1, x)                       // r->x: closes r->x->r with g4's x->r
+	if n := d.nAll; n != 1 {
+		t.Fatalf("the real cycle through the shared lock went unreported: %d findings", n)
+	}
+}

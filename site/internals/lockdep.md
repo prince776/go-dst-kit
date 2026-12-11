@@ -101,7 +101,12 @@ release it later): the ending holder leaves no held entries behind, so
 the later unlock adds no orders from it ([lockdep-holder-ends]). And Go
 lets a goroutine unlock a lock another goroutine holds: the unlock
 clears the lock from the holder's bookkeeping, so the holder's next
-acquisition adds no stale order ([lockdep-unlock-by-other]). And a
+acquisition adds no stale order. When several distinct goroutines hold
+the lock and the releasing goroutine holds none of it -- a read handoff
+a third goroutine released -- whose hold the release freed can't be
+told, and the lock leaves every holder's bookkeeping: the wrong holder's
+held set would invent orders the run never proved, while a missing one
+only misses edges ([lockdep-unlock-by-other]). And a
 check or timer callback between steps that takes and releases a lock of
 its own never touches the detector -- it was never taken to it, and a
 release reported for it would clear a goroutine's hold and hide the

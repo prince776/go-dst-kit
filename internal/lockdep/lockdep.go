@@ -318,11 +318,11 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 // callback between steps releasing what a goroutine took) and not the
 // holder's goroutine (Go lets another goroutine unlock, and the
 // bookkeeping must not corrupt). The lock leaves t's own held set when t
-// holds it; otherwise it leaves the earliest holder's (the index is in
-// acquisition order, so the fallback is deterministic): a read lock
-// several goroutines hold at once is released by each without touching
-// the others' sets. The edges stay: an order once taken is an order the
-// run proved possible.
+// holds it; otherwise it leaves the earliest holder's -- and when several
+// distinct goroutines hold the lock, whose hold the release freed can't be
+// told, so it leaves all of them: the wrong holder's held set would invent
+// orders the run never proved, while a missing one only misses edges. The
+// edges stay: an order once taken is an order the run proved possible.
 func (d *Detector) Release(t *sched.Task, id uint64) {
 	node := nodeOf(id)
 	if t != nil {
@@ -337,12 +337,34 @@ func (d *Detector) Release(t *sched.Task, id uint64) {
 			}
 		}
 	}
-	// Not t's hold: an unlock by another goroutine (L8), or a callback's.
-	// The earliest holder's bookkeeping goes with it.
+	// Not t's hold: an unlock by another goroutine (L8), a read handoff a
+	// third goroutine released, or a callback's. Whose hold it freed can't
+	// be told. With several distinct holders the lock leaves all of them:
+	// keeping it for the wrong one would invent orders the run never proved
+	// (a false edge), while dropping it misses edges, which is safe
+	// ([lockdep-unlock-by-other]).
 	hs := d.holders[node]
 	if len(hs) == 0 {
 		return // not tracked: a callback's own lock, or one its holder's bookkeeping ended with
 	}
+	multi := false
+	for _, h := range hs[1:] {
+		if h != hs[0] {
+			multi = true
+			break
+		}
+	}
+	if multi {
+		seen := make(map[*sched.Task]bool, len(hs))
+		for _, h := range slices.Clone(hs) { // dropHolds mutates d.holders[node]
+			if !seen[h] {
+				seen[h] = true
+				d.dropHolds(node, h)
+			}
+		}
+		return
+	}
+	// One holder: its bookkeeping goes with it, one hold of it.
 	h := hs[0]
 	if g := d.graphs[incOf(h)]; g != nil {
 		held := g.held[h]
@@ -354,6 +376,30 @@ func (d *Detector) Release(t *sched.Task, id uint64) {
 		}
 	}
 	d.unhold(node, h)
+}
+
+// dropHolds removes every hold of node by t, from its held set and the
+// owner index.
+func (d *Detector) dropHolds(node int, t *sched.Task) {
+	if g := d.graphs[incOf(t)]; g != nil {
+		held := g.held[t]
+		for i := len(held) - 1; i >= 0; i-- {
+			if held[i].node == node {
+				g.held[t] = slices.Delete(held, i, i+1)
+			}
+		}
+	}
+	for {
+		hs := d.holders[node]
+		i := slices.Index(hs, t)
+		if i < 0 {
+			break
+		}
+		d.holders[node] = slices.Delete(hs, i, i+1)
+	}
+	if len(d.holders[node]) == 0 {
+		delete(d.holders, node)
+	}
 }
 
 // unhold removes one of t's holds of the lock from the index.
