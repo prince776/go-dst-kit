@@ -39,6 +39,11 @@ func raceSimStart() raceMark {
 	if !sched.RaceSim() || !execution.IsWorker() {
 		return raceMark{}
 	}
+	if os.Getenv("DST_RACESIM_NOVERDICT") == "1" {
+		// The race POC's seed-stability measurement: the switch's
+		// execution, no race verdict (a seed ends as it would without it).
+		return raceMark{}
+	}
 	base := os.Getenv(execution.RaceLogEnv)
 	if base == "" {
 		return raceMark{}
