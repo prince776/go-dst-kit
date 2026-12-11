@@ -122,8 +122,10 @@ type Options struct {
 	// Detection must be on for an excuse to apply.
 	LockdepExcuse []string
 	// LockdepMaxOrders is the per-run cap on recorded lock orders
-	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- roughly a
-	// kilobyte an order, so the bookkeeping is tens of MB at the cap.
+	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- measured
+	// at about 330 B an order from a shallow stack and about 500 B from
+	// a 40-frame one (about 30 B more with LockdepExcuse), so the
+	// bookkeeping is 11 to 17 MB at the cap.
 	// Raise it when a sweep's runs take far more distinct orders than
 	// that (a seed that reaches the cap says so, in the sweep's note and
 	// its own record; the cap alone never fails a seed, but a cycle

@@ -109,9 +109,12 @@ const (
 // -dst.lockdepmax): a long run of per-key locks can grow the graph
 // without bound. 32768 leaves the two forks measured at 100 seeds
 // (pebble 6014, rosedb 5864 distinct orders) at ~18% of it. At the cap
-// the bookkeeping is tens of MB: an edge costs its map entries, the
-// taking task's name, up to pcDepth program counters (256 B) and up to
-// maxSites site names, roughly a kilobyte.
+// the bookkeeping is 11 to 17 MB: an edge costs its map entries, the
+// taking task's name, the program counters of its stack (up to pcDepth,
+// 256 B) and, with excuses, up to maxSites site pairs; measured end to
+// end (heap after GC, fresh lock pairs), about 330 B an order from a
+// shallow stack and about 500 B from a 40-frame one, about 30 B more
+// with excuses.
 const defaultEdges = 32768
 
 // Stats is a run's lockdep numbers, for the seed's record: the sweep's

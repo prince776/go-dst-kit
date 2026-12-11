@@ -185,10 +185,11 @@ search is the rest.
 
 ## The cap and the summary line
 
-Each run's graphs are capped: 32768 recorded orders in total (roughly a
-kilobyte an edge -- its map entries, the taking task's name, up to 32
-program counters and up to 8 site names -- so the bookkeeping is tens of
-MB at the cap; the two measured workloads at 100 seeds each landed near
+Each run's graphs are capped: 32768 recorded orders in total (about
+330 bytes an edge from a shallow stack, 500 from a 40-frame one, 30
+more with excuses -- its map entries, the taking task's name, up to 32
+program counters and, with excuses, up to 8 site pairs -- so the
+bookkeeping is 11 to 17 MB at the cap; the two measured workloads at 100 seeds each landed near
 18% of it), and a run reports at most 100 findings, counting the rest
 ("... and N more") ([lockdep-report-caps]). The cap is the sweep's
 `Options.LockdepMaxOrders` (`-dst.lockdepmax`; 0 takes the default),

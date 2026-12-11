@@ -210,7 +210,8 @@ sweep's silence or report doesn't mean what you'd hope:
   report stands even when this run's lock has no writers. Rare, and
   usually still worth a look.
 - **A very long run records a bounded number of orders.** Past the
-  detector's cap (32768 orders a run; `Options.LockdepMaxOrders`,
+  detector's cap (32768 orders a run, 11 to 17 MB of bookkeeping:
+  330 to 500 bytes an order; `Options.LockdepMaxOrders`,
   `-dst.lockdepmax`), later orders go unrecorded and a cycle through
   them would be missed; the sweep then says so (a note beside the other
   warnings, however the seeds fared, naming the knob), and the

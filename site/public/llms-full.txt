@@ -5320,9 +5320,10 @@ once per sweep the same way.
 The detector caps each run's graphs at 32768 recorded orders
 (`Options.LockdepMaxOrders`, `-dst.lockdepmax`): a long run of per-key
 locks can otherwise grow the graph without bound. An order costs
-roughly a kilobyte -- its map entries, the taking task's name, up to 32
-program counters and up to 8 site names -- so the bookkeeping is tens
-of MB at the cap. The detector holds no lock object (it knows a lock by
+about 330 bytes from a shallow stack and about 500 from a 40-frame one
+(measured as heap after GC; about 30 more with excuses): its map
+entries, the taking task's name and up to 32 program counters. The
+bookkeeping is 11 to 17 MB at the cap. The detector holds no lock object (it knows a lock by
 a number kept in the lock itself), so locks a request is done with can
 be freed while the run goes on; the cap bounds what detection retains,
 and nothing else. The two forks measured at 100 seeds (pebble, rosedb)
@@ -6231,7 +6232,8 @@ sweep's silence or report doesn't mean what you'd hope:
   report stands even when this run's lock has no writers. Rare, and
   usually still worth a look.
 - **A very long run records a bounded number of orders.** Past the
-  detector's cap (32768 orders a run; `Options.LockdepMaxOrders`,
+  detector's cap (32768 orders a run, 11 to 17 MB of bookkeeping:
+  330 to 500 bytes an order; `Options.LockdepMaxOrders`,
   `-dst.lockdepmax`), later orders go unrecorded and a cycle through
   them would be missed; the sweep then says so (a note beside the other
   warnings, however the seeds fared, naming the knob), and the
@@ -9097,10 +9099,11 @@ search is the rest.
 
 ## The cap and the summary line
 
-Each run's graphs are capped: 32768 recorded orders in total (roughly a
-kilobyte an edge -- its map entries, the taking task's name, up to 32
-program counters and up to 8 site names -- so the bookkeeping is tens of
-MB at the cap; the two measured workloads at 100 seeds each landed near
+Each run's graphs are capped: 32768 recorded orders in total (about
+330 bytes an edge from a shallow stack, 500 from a 40-frame one, 30
+more with excuses -- its map entries, the taking task's name, up to 32
+program counters and, with excuses, up to 8 site pairs -- so the
+bookkeeping is 11 to 17 MB at the cap; the two measured workloads at 100 seeds each landed near
 18% of it), and a run reports at most 100 findings, counting the rest
 ("... and N more") ([lockdep-report-caps]). The cap is the sweep's
 `Options.LockdepMaxOrders` (`-dst.lockdepmax`; 0 takes the default),
@@ -16733,8 +16736,10 @@ type Options struct {
 	// Detection must be on for an excuse to apply.
 	LockdepExcuse []string
 	// LockdepMaxOrders is the per-run cap on recorded lock orders
-	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- roughly a
-	// kilobyte an order, so the bookkeeping is tens of MB at the cap.
+	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- measured
+	// at about 330 B an order from a shallow stack and about 500 B from
+	// a 40-frame one (about 30 B more with LockdepExcuse), so the
+	// bookkeeping is 11 to 17 MB at the cap.
 	// Raise it when a sweep's runs take far more distinct orders than
 	// that (a seed that reaches the cap says so, in the sweep's note and
 	// its own record; the cap alone never fails a seed, but a cycle

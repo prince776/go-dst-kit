@@ -142,9 +142,10 @@ once per sweep the same way.
 The detector caps each run's graphs at 32768 recorded orders
 (`Options.LockdepMaxOrders`, `-dst.lockdepmax`): a long run of per-key
 locks can otherwise grow the graph without bound. An order costs
-roughly a kilobyte -- its map entries, the taking task's name, up to 32
-program counters and up to 8 site names -- so the bookkeeping is tens
-of MB at the cap. The detector holds no lock object (it knows a lock by
+about 330 bytes from a shallow stack and about 500 from a 40-frame one
+(measured as heap after GC; about 30 more with excuses): its map
+entries, the taking task's name and up to 32 program counters. The
+bookkeeping is 11 to 17 MB at the cap. The detector holds no lock object (it knows a lock by
 a number kept in the lock itself), so locks a request is done with can
 be freed while the run goes on; the cap bounds what detection retains,
 and nothing else. The two forks measured at 100 seeds (pebble, rosedb)
