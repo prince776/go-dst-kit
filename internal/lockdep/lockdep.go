@@ -13,12 +13,13 @@
 //     but it joins the held set, so later acquisitions get edges from
 //     it, as Linux lockdep does.
 //   - a cycle in a process incarnation's graph is a finding, with every
-//     edge's first acquisition site: the search an acquisition runs
-//     reports the cycle it finds, once (a cycle is never reported twice,
-//     but a search returns one path -- it does not enumerate every cycle
-//     through the new edge). Locks are per instance: two different mutexes
-//     of the same type never share an edge (a class-level ordering across
-//     instances is missed; Linux's classes catch it, this doesn't).
+//     edge's first acquisition site: a search returns one cycle, and when
+//     an excuse covers it the search runs again (bounded, fail safe: at
+//     the bound what is held is reported after all) for the other cycles
+//     the same new orders close -- an excuse never hides one. Locks are
+//     per instance: two different mutexes of the same type never share an
+//     edge (a class-level ordering across instances is missed; Linux's
+//     classes catch it, this doesn't).
 //   - the observer knows a lock by its number in the run (sched.LockID
 //     on the lock), never by the lock object: the detector's
 //     bookkeeping holds no lock, so a lock a request is done with can be
@@ -93,6 +94,14 @@ const (
 	// lock path and the runtime's above the taking site are a handful of
 	// frames; the first frame that is neither is the site.
 	pcDepth = 32
+
+	// maxCycleReruns bounds how many covered cycles one acquisition may
+	// hold pending before the search for the others its new orders close
+	// gives up: at the bound cycles through the same orders may go
+	// unexamined, and what is held is reported after all -- a search that
+	// couldn't finish never leaves a cycle excused on its word
+	// ([lockdep-excuse-every-site]).
+	maxCycleReruns = 8
 )
 
 // defaultEdges is the run's cap on distinct "held -> acquired" edges
@@ -135,12 +144,12 @@ func (d *Detector) Stats() Stats {
 type Detector struct {
 	holders  map[int][]*sched.Task // the lock's number -> its holders now, run-wide, in acquisition order: a write lock has one holder at a time; an RWMutex read-locked by several has each
 	graphs   map[sched.Inc]*graph
-	locks    int             // distinct locks seen, high-water (the scheduler numbers them from 0 in first-seen order)
-	reported map[string]bool // the cycles found, by their nodes rotated to the smallest
-	findings []string        // rendered findings, in the order found, up to maxFindings
-	nAll     int             // all findings, the uncapped ones counted too
-	edges    int             // distinct edges recorded, across graphs
-	capped   bool            // the edge cap is reached: later orders are not recorded
+	locks    int               // distinct locks seen, high-water (the scheduler numbers them from 0 in first-seen order)
+	reported map[cycleKey]bool // the cycles judged, by graph, nodes and the pairs they recorded at the sighting
+	findings []string          // rendered findings, in the order found, up to maxFindings
+	nAll     int               // all findings, the uncapped ones counted too
+	edges    int               // distinct edges recorded, across graphs
+	capped   bool              // the edge cap is reached: later orders are not recorded
 	// edgeCap is the run's cap on distinct edges (dsttest's
 	// Options.LockdepMaxOrders, -dst.lockdepmax): defaultEdges when the
 	// sweep set none.
@@ -155,8 +164,9 @@ type Detector struct {
 	// ([lockdep-excuse-every-site]).
 	pending []pendingCycle
 	// searches counts the cycle searches the run has run: one per
-	// acquisition that added a new edge, none for a repeat of a known
-	// order ([lockdep-searches-new-edges]).
+	// acquisition that added a new edge -- plus the reruns reportCycles
+	// makes when the cycles it finds are covered by excuses -- none for
+	// a repeat of a known order ([lockdep-searches-new-edges]).
 	searches int
 	// findCycle's scratch, reused across searches (the detector serves
 	// one goroutine at a time, so no two searches overlap): the target
@@ -187,6 +197,19 @@ type pendingCycle struct {
 	cycle []int
 	g     *graph
 	text  string // the finding's text, if it has to be reported after all
+}
+
+// cycleKey is a cycle sighting's identity: the graph it was found in
+// (each process incarnation judges its own -- the same locks' cycle in
+// another process, or in a restarted incarnation, has its own sites and
+// pairs), the cycle's nodes rotated to its smallest, and the pairs its
+// orders recorded at the sighting. The pairs are part of the identity so
+// an excused cycle never marks a cycle through different functions as
+// seen ([lockdep-excuse-every-site]).
+type cycleKey struct {
+	g     *graph
+	rot   string // the cycle's nodes, rotated to the smallest: ",1,2,3"
+	pairs string // every order's recorded pairs at the sighting, in cycle order: "holder>taker;..."
 }
 
 // graph is one process incarnation's view. Locks can't be shared across
@@ -241,7 +264,7 @@ func New() *Detector {
 	return &Detector{
 		holders:      map[int][]*sched.Task{},
 		graphs:       map[sched.Inc]*graph{},
-		reported:     map[string]bool{},
+		reported:     map[cycleKey]bool{},
 		cycleTargets: map[int]bool{},
 		cycleOnPath:  map[int]bool{},
 		edgeCap:      defaultEdges,
@@ -350,9 +373,7 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 			// a cycle: a deadlock another schedule reaches. Only a new
 			// edge can complete one -- a known edge's cycles were
 			// searched when it was added ([lockdep-searches-new-edges]).
-			if path := d.findCycle(g, node, targets); path != nil {
-				d.reportCycle(g, path)
-			}
+			d.reportCycles(g, node, targets)
 		}
 	}
 	g.held[t] = append(held, heldLock{node, kind, fn})
@@ -559,14 +580,53 @@ func (e *edgeAt) addPair(holder, taker string) {
 	e.pairs = append(e.pairs, p)
 }
 
-// reportCycle keeps a cycle as a finding, once per run: the path (start
-// first, closing back to it) rotated to its smallest node, so the same
-// cycle found through another of its edges is the same finding. An
-// excuse that covers the cycle holds it as pending instead: the cycle is
-// only counted excused at the report, once the run's last sites are in
-// (a site taken after the cycle formed can still show the excuse didn't
-// cover the whole order; see Report).
-func (d *Detector) reportCycle(g *graph, path []int) {
+// reportCycles judges the cycles the new orders into node close, one per
+// search: a search returns one cycle, and when an excuse covers it --
+// held pending, to be re-judged at the report -- the search runs again
+// with that cycle's first hop excluded, until a cycle no entry's pairs
+// cover turns up (a finding: an excuse never hides an uncovered cycle
+// through the same orders) or no cycle remains. The reruns are bounded
+// (maxCycleReruns): at the bound the cycles through the same orders may
+// go unexamined, and what is held is reported after all -- fail safe, a
+// search that couldn't finish never leaves a cycle excused on its word
+// ([lockdep-excuse-every-site]).
+func (d *Detector) reportCycles(g *graph, node int, targets []int) {
+	var skip []int // the covered cycles' first hops, excluded from the reruns
+	held := len(d.pending)
+	for {
+		path := d.findCycle(g, node, targets, skip)
+		if path == nil {
+			return
+		}
+		if !d.judgeCycle(g, path) {
+			return // a finding, or one judged already: the seed fails on it
+		}
+		skip = append(skip, path[1]) // rerun without the covered cycle's first hop
+		if len(d.pending)-held < maxCycleReruns {
+			continue
+		}
+		// The reruns are bounded and cycles may go unexamined: fail
+		// safe, what is held is a finding after all, never excused.
+		for _, p := range d.pending[held:] {
+			d.add(p.text)
+		}
+		d.pending = d.pending[:held]
+		return
+	}
+}
+
+// judgeCycle keeps a found cycle, once per sighting: the path (start
+// first, closing back to it) rotated to its smallest node, and keyed
+// with its graph and the pairs its orders recorded, so the same locks'
+// cycle in another process -- or through different functions -- is
+// judged on its own and an excused cycle never marks an uncovered one as
+// seen. A cycle no excuse's pairs cover is a finding; one they do is
+// held pending, re-judged at the report against the run's last pairs (a
+// pair taken afterwards can show the excuse didn't cover the whole
+// order, and a name the run reaches afterwards can complete the entry;
+// see Report). It reports whether the cycle is now held pending -- a
+// new holding, for reportCycles to rerun the search without.
+func (d *Detector) judgeCycle(g *graph, path []int) bool {
 	i := 0
 	for j, v := range path {
 		if v < path[i] {
@@ -576,14 +636,23 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 	cycle := make([]int, 0, len(path))
 	cycle = append(cycle, path[i:]...)
 	cycle = append(cycle, path[:i]...)
-	var key strings.Builder
+	var rot, pk strings.Builder
 	for _, v := range cycle {
-		fmt.Fprintf(&key, ",%d", v)
+		fmt.Fprintf(&rot, ",%d", v)
 	}
-	if d.reported[key.String()] {
-		return
+	for i := range cycle {
+		from, to := cycle[i], cycle[(i+1)%len(cycle)]
+		if e := g.at[[2]int{from, to}]; e != nil {
+			for _, p := range e.pairs {
+				fmt.Fprintf(&pk, "%s>%s;", p.holder, p.taker)
+			}
+		}
 	}
-	d.reported[key.String()] = true
+	key := cycleKey{g: g, rot: rot.String(), pairs: pk.String()}
+	if d.reported[key] {
+		return false // judged already: a cycle is reported once
+	}
+	d.reported[key] = true
 	var b strings.Builder
 	b.WriteString("lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): ")
 	for i := range cycle {
@@ -604,10 +673,11 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 	for i := range d.excuses {
 		if d.excusePairsInside(&d.excuses[i], g, cycle) {
 			d.pending = append(d.pending, pendingCycle{cycle: cycle, g: g, text: text})
-			return
+			return true
 		}
 	}
 	d.add(text)
+	return false
 }
 
 // excusePairsInside reports whether both functions of every recorded
@@ -820,11 +890,14 @@ func incOf(t *sched.Task) sched.Inc {
 
 // findCycle is a depth-first walk from start over the graph's edges, in
 // the order they were added (deterministic for the seed), for a path to
-// any target. It returns the path, start first and the target last (the
-// edge target -> start closes the cycle), or nil. The walk runs over the
-// detector's scratch buffers (reused, cleared per search -- see the
-// Detector's fields), and counts itself in d.searches.
-func (d *Detector) findCycle(g *graph, start int, targets []int) []int {
+// any target. start's first hops in skip are excluded -- the reruns
+// reportCycles makes after a covered cycle leave that cycle's first hop
+// out, so the walk finds the next one. It returns the path, start first
+// and the target last (the edge target -> start closes the cycle), or
+// nil. The walk runs over the detector's scratch buffers (reused,
+// cleared per search -- see the Detector's fields), and counts itself in
+// d.searches.
+func (d *Detector) findCycle(g *graph, start int, targets []int, skip []int) []int {
 	d.searches++
 	clear(d.cycleTargets)
 	for _, t := range targets {
@@ -836,7 +909,7 @@ func (d *Detector) findCycle(g *graph, start int, targets []int) []int {
 	var dfs func(v int) []int
 	dfs = func(v int) []int {
 		for _, w := range g.adj[v] {
-			if d.cycleOnPath[w] {
+			if d.cycleOnPath[w] || (v == start && slices.Contains(skip, w)) {
 				continue
 			}
 			if d.cycleTargets[w] {

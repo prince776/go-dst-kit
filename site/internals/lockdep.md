@@ -29,10 +29,13 @@ process wait on another's lock ([lockdep-per-process-graphs]).
 
 After every new edge, the graph is searched for a cycle: two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
-though this run's schedule didn't. The search reports the cycle it
-finds, once, as a finding with every order's first site -- a cycle is
-never reported twice, but a search returns one path: it does not
-enumerate every cycle through the edge that completed one. A seed with
+though this run's schedule didn't. The search reports the cycles it
+finds, each once, as a finding with every order's first site: a search
+returns one cycle at a time, and one an excuse covers is held pending
+while the search runs again for the others the same orders close
+(bounded, and at the bound what was held is reported after all) -- but a
+search does not enumerate every cycle through the edge that completed
+one. A seed with
 findings fails at its end with a `LockOrderError` (kind `lockorder`); a
 seed that also failed on its own keeps its own failure's kind, and the
 findings travel with it after the seed's own failure's text -- the
@@ -63,7 +66,11 @@ still add a pair to one of its orders (and then the excuse's coverage
 becomes false), and a later run of the seed can reach a function the
 entry names (and then the entry becomes complete). Pairs only ever
 accumulate outside an entry, so a cycle with one is a finding the
-moment it forms. The still-covered cycles are counted excused in the
+moment it forms. Holding one back doesn't end the search either: the
+run looks on for the other cycles the same orders close, and at a bound
+on the reruns what is held is reported after all -- a search that
+couldn't finish never leaves a cycle excused. The still-covered cycles
+are counted excused in the
 sweep's summary; the rest fail the seed. An entry that excused nothing
 in the sweep is reported once as stale ([lockdep-excuse-stale]), and a
 malformed entry (fewer than two names, or an empty one) fails the sweep
@@ -155,7 +162,8 @@ On 100-seed sweeps of two locking-heavy workloads (the largest of the
 five forks measured), detection cost about 5% on one and was within
 noise of zero on the other, with ~5,900 recorded orders per seed at the
 high end. The cycle search is the remaining overhead — one walk per new
-edge, none for a repeat of a known order.
+edge (more only while an excuse holds back what a walk finds), none for
+a repeat of a known order.
 
 ## The cap and the summary line
 

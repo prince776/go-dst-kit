@@ -115,11 +115,28 @@ func TestLockdepExcusePasses(t *testing.T) {
 	}
 }
 
+// hideA, hideB and hideC are the three locks of the hidden-cycle test:
+// one goroutine takes A->B, A->C, C->B and then B->A, the last order
+// closing both the 2-cycle A->B->A and the 3-cycle A->C->B->A. The
+// entry below names the 2-cycle's two sites; the 3-cycle's must still
+// be reported -- an excuse never hides another cycle the same orders
+// close.
+var hideA, hideB, hideC dst.Mutex
+
+func hideAB() { hideA.Lock(); hideB.Lock(); hideB.Unlock(); hideA.Unlock() } // A->B (the entry's site)
+func hideAC() { hideA.Lock(); hideC.Lock(); hideC.Unlock(); hideA.Unlock() } // A->C
+func hideCB() { hideC.Lock(); hideB.Lock(); hideB.Unlock(); hideC.Unlock() } // C->B
+func hideBA() { hideB.Lock(); hideA.Lock(); hideA.Unlock(); hideB.Unlock() } // B->A (the entry's site), closes both
+
 // Verifies: [lockdep-excuse-every-site]
 // Fails if: a cycle whose order is also taken from a function the entry
 // doesn't name is excused (the entry must cover every site of every
 // order, so the same two locks taken in the same order from elsewhere
-// still fail the seed).
+// still fail the seed); an entry covering the first cycle an order
+// closes hides another cycle the same order closes (the search must run
+// on past a covered cycle); or an excused cycle in one process marks
+// the same locks' cycle through functions the entry doesn't name, in
+// another process or after a restart, as seen.
 func TestLockdepExcuseEverySite(t *testing.T) {
 	opts := lockdepOpts(true)
 	opts.LockdepExcuse = []string{twoCycleExcuse}
@@ -127,6 +144,41 @@ func TestLockdepExcuseEverySite(t *testing.T) {
 	var lo *LockOrderError
 	if !errors.As(res.Err, &lo) {
 		t.Fatalf("the cycle with a site outside the entry was excused: %v (kind %q)", res.Err, res.Kind)
+	}
+	// One order closes an excused 2-cycle and an uncovered 3-cycle: the
+	// search reruns past the covered one and the 3-cycle is reported.
+	two := lockdepOpts(true)
+	two.LockdepExcuse = []string{"dsttest.hideAB <-> dsttest.hideBA"}
+	res = RunSeed(1, two, func(h *Harness) {
+		h.Go(func(w *dst.World) { hideAB(); hideAC(); hideCB(); hideBA() })
+	}, nil)
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the covered 2-cycle hid the 3-cycle through the same order: %v (kind %q)", res.Err, res.Kind)
+	}
+	if n := strings.Count(res.Err.Error(), "->"); n != 3 {
+		t.Errorf("the report names %d orders, want the 3-cycle's 3: %v", n, res.Err)
+	}
+	// The same locks' cycle in other processes: through a function the
+	// entry doesn't name it is reported (p2) -- the repeat is deduplicated
+	// per graph and per recorded pairs, so an excused cycle never marks an
+	// uncovered one as seen -- while the entry's own cycle, taken again in
+	// a third process (p3), is excused per process: each incarnation
+	// judges its own graph, so both are counted.
+	res = RunSeed(1, opts, func(h *Harness) {
+		h.Host("p1", func(w *dst.World) { excusedReader(); excusedSender(); w.Sleep(time.Hour) })
+		h.Host("p2", func(w *dst.World) {
+			w.Sleep(500 * time.Millisecond)
+			excusedReader()
+			excusedThird()
+			w.Sleep(time.Hour)
+		})
+		h.Host("p3", func(w *dst.World) { w.Sleep(time.Second); excusedReader(); excusedSender(); w.Sleep(time.Hour) })
+	}, nil)
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the excused cycle in p1 silenced the same locks' cycle through a third function in p2: %v (kind %q)", res.Err, res.Kind)
+	}
+	if st := res.lockdep; st.Findings != 1 || st.Excused != 2 {
+		t.Errorf("p2's cycle through the unnamed function and p3's repeat of it: %d findings, %d excused (want 1, 2)", st.Findings, st.Excused)
 	}
 }
 

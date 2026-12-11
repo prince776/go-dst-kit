@@ -676,8 +676,11 @@
 //     cycle of three or more) fails at the seed's end with a
 //     *LockOrderError, kind "lockorder", naming each order's first site;
 //     a cycle is reported once, never twice, though a search returns one
-//     path and does not enumerate every cycle through the edge that
-//     completed it; a consistent order passes. The
+//     cycle at a time and does not enumerate every cycle through the
+//     edge that completed it; a cycle an excuse covers doesn't end the
+//     search, which runs on for the others the same orders close
+//     (bounded, and at the bound what was held is reported after all); a
+//     consistent order passes. The
 //     report is conservative: locks serialising each other (a gate taken
 //     around both orders) are reported too, unless an excuse
 //     (Options.LockdepExcuse) covers the whole cycle.
@@ -694,7 +697,11 @@
 //     the entry doesn't name, or under a first lock a different function
 //     took, is reported as usual, and an edge that saw more pairs than
 //     its bound is never excusable. An excuse never hides a different
-//     path that takes the same order.
+//     path that takes the same order, nor another cycle the same orders
+//     close: a cycle an entry covers is held pending while the search
+//     runs on for the others, bounded, and at the bound what was held is
+//     reported after all -- never left excused on a search that
+//     couldn't finish.
 //   - [lockdep-excuse-stale] An excuse entry that excused nothing across
 //     the whole sweep is reported once in the sweep's output (a note, as
 //     a plant's KnownBase reports its stale entries), not a failure.

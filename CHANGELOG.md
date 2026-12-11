@@ -21,8 +21,11 @@
   functions (joined by ` <-> `), and excuses a cycle only when both ends
   of every one of its orders' recorded pairs match -- where the held
   lock was taken, where the new one was -- so an excuse never hides a
-  different path to the same order; excused cycles are counted in the
-  summary, and an entry that excused nothing is reported once as stale.
+  different path to the same order, nor another cycle the same orders
+  close: a covered cycle doesn't end the search, which runs on for the
+  others (bounded, and at the bound what was held is reported after
+  all); excused cycles are counted in the summary, and an entry that
+  excused nothing is reported once as stale.
 
 ### Fixes
 

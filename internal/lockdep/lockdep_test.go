@@ -677,6 +677,71 @@ func TestExcuseSiteCapAndStale(t *testing.T) {
 	}
 }
 
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: an entry covering the first cycle a search finds ends the
+// search, hiding another cycle the same new orders close (the reviewer's
+// 2-cycle + 3-cycle reproducer passed its seed with the entry in), or
+// the reruns hit their bound and leave the covered cycles excused: at
+// the bound the search may leave cycles unexamined, and what is held
+// must be reported after all, never excused on an unfinished search's
+// word.
+func TestExcuseSearchReruns(t *testing.T) {
+	d, err := NewWithExcuses([]string{"fA <-> fB <-> fC <-> fD"}, 0)
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	// Node 1's new order closes two cycles: the 2-cycle 1->2->1 (both
+	// orders' pairs inside the entry) and the 3-cycle 1->3->2->1 (its
+	// 1->3 pair outside). The search must not stop at the covered one.
+	g := &graph{
+		adj: map[int][]int{1: {2, 3}, 3: {2}},
+		at: map[[2]int]*edgeAt{
+			{1, 2}: {by: "t1", pairs: []sitePair{{holder: "fA", taker: "fB"}}},
+			{2, 1}: {by: "t1", pairs: []sitePair{{holder: "fC", taker: "fD"}}},
+			{1, 3}: {by: "t1", pairs: []sitePair{{holder: "fX", taker: "fX"}}},
+			{3, 2}: {by: "t1", pairs: []sitePair{{holder: "fC", taker: "fD"}}},
+		},
+		held: map[*sched.Task][]heldLock{},
+		rec:  map[int]bool{},
+	}
+	d.reportCycles(g, 1, []int{2})
+	if len(d.findings) != 1 {
+		t.Fatalf("the covered 2-cycle hid the 3-cycle through the same order: %d findings, %d pending", len(d.findings), len(d.pending))
+	}
+	if n := strings.Count(d.findings[0], "->"); n != 3 {
+		t.Errorf("the finding names %d orders, want the 3-cycle's 3: %s", n, d.findings[0])
+	}
+	if len(d.pending) != 1 {
+		t.Errorf("%d cycles pending, want the covered 2-cycle held: %+v", len(d.pending), d.pending)
+	}
+	// The reruns are bounded: more covered cycles than the bound close
+	// through node 1, one per first hop. The search gives up at the
+	// bound and reports what it held after all.
+	d2, err := NewWithExcuses([]string{"fA <-> fB <-> fC <-> fD"}, 0)
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	g2 := &graph{
+		adj:  map[int][]int{1: {}},
+		at:   map[[2]int]*edgeAt{},
+		held: map[*sched.Task][]heldLock{},
+		rec:  map[int]bool{},
+	}
+	var targets []int
+	for h := 2; h <= maxCycleReruns+2; h++ {
+		g2.adj[1] = append(g2.adj[1], h)
+		g2.adj[h] = []int{1}
+		g2.at[[2]int{1, h}] = &edgeAt{by: "t1", pairs: []sitePair{{holder: "fA", taker: "fB"}}}
+		g2.at[[2]int{h, 1}] = &edgeAt{by: "t1", pairs: []sitePair{{holder: "fC", taker: "fD"}}}
+		targets = append(targets, h)
+	}
+	d2.reportCycles(g2, 1, targets)
+	if st := d2.Stats(); st.Findings != maxCycleReruns || len(d2.pending) != 0 {
+		t.Errorf("the bound hit: %d findings, %d pending (want the %d held reported, none left to excuse)",
+			st.Findings, len(d2.pending), maxCycleReruns)
+	}
+}
+
 // Verifies: [lockdep-excuse-malformed]
 // Fails if: an entry with fewer than two names, or an empty one, parses
 // instead of failing with the entry named.

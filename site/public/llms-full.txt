@@ -8940,10 +8940,13 @@ process wait on another's lock ([lockdep-per-process-graphs]).
 
 After every new edge, the graph is searched for a cycle: two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
-though this run's schedule didn't. The search reports the cycle it
-finds, once, as a finding with every order's first site -- a cycle is
-never reported twice, but a search returns one path: it does not
-enumerate every cycle through the edge that completed one. A seed with
+though this run's schedule didn't. The search reports the cycles it
+finds, each once, as a finding with every order's first site: a search
+returns one cycle at a time, and one an excuse covers is held pending
+while the search runs again for the others the same orders close
+(bounded, and at the bound what was held is reported after all) -- but a
+search does not enumerate every cycle through the edge that completed
+one. A seed with
 findings fails at its end with a `LockOrderError` (kind `lockorder`); a
 seed that also failed on its own keeps its own failure's kind, and the
 findings travel with it after the seed's own failure's text -- the
@@ -8974,7 +8977,11 @@ still add a pair to one of its orders (and then the excuse's coverage
 becomes false), and a later run of the seed can reach a function the
 entry names (and then the entry becomes complete). Pairs only ever
 accumulate outside an entry, so a cycle with one is a finding the
-moment it forms. The still-covered cycles are counted excused in the
+moment it forms. Holding one back doesn't end the search either: the
+run looks on for the other cycles the same orders close, and at a bound
+on the reruns what is held is reported after all -- a search that
+couldn't finish never leaves a cycle excused. The still-covered cycles
+are counted excused in the
 sweep's summary; the rest fail the seed. An entry that excused nothing
 in the sweep is reported once as stale ([lockdep-excuse-stale]), and a
 malformed entry (fewer than two names, or an empty one) fails the sweep
@@ -9066,7 +9073,8 @@ On 100-seed sweeps of two locking-heavy workloads (the largest of the
 five forks measured), detection cost about 5% on one and was within
 noise of zero on the other, with ~5,900 recorded orders per seed at the
 high end. The cycle search is the remaining overhead — one walk per new
-edge, none for a repeat of a known order.
+edge (more only while an excuse holds back what a walk finds), none for
+a repeat of a known order.
 
 ## The cap and the summary line
 
@@ -10827,8 +10835,11 @@ over workers.
   functions (joined by ` <-> `), and excuses a cycle only when both ends
   of every one of its orders' recorded pairs match -- where the held
   lock was taken, where the new one was -- so an excuse never hides a
-  different path to the same order; excused cycles are counted in the
-  summary, and an entry that excused nothing is reported once as stale.
+  different path to the same order, nor another cycle the same orders
+  close: a covered cycle doesn't end the search, which runs on for the
+  others (bounded, and at the bound what was held is reported after
+  all); excused cycles are counted in the summary, and an entry that
+  excused nothing is reported once as stale.
 
 ### Fixes
 
@@ -15639,11 +15650,13 @@ Verified:
     whose goroutines took two locks in opposite orders (or a cycle of three or
     more) fails at the seed's end with a *LockOrderError, kind "lockorder",
     naming each order's first site; a cycle is reported once, never twice,
-    though a search returns one path and does not enumerate every cycle through
-    the edge that completed it; a consistent order passes. The report is
-    conservative: locks serialising each other (a gate taken around both orders)
-    are reported too, unless an excuse (Options.LockdepExcuse) covers the whole
-    cycle.
+    though a search returns one cycle at a time and does not enumerate every
+    cycle through the edge that completed it; a cycle an excuse covers doesn't
+    end the search, which runs on for the others the same orders close (bounded,
+    and at the bound what was held is reported after all); a consistent
+    order passes. The report is conservative: locks serialising each other
+    (a gate taken around both orders) are reported too, unless an excuse
+    (Options.LockdepExcuse) covers the whole cycle.
   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse: the cycle's
     functions joined by " <-> ") quiets a cycle it fully covers: the seed
     passes, and the sweep's summary counts the excused cycles. Without the entry
@@ -15656,7 +15669,10 @@ Verified:
     also taken from a function the entry doesn't name, or under a first lock a
     different function took, is reported as usual, and an edge that saw more
     pairs than its bound is never excusable. An excuse never hides a different
-    path that takes the same order.
+    path that takes the same order, nor another cycle the same orders close:
+    a cycle an entry covers is held pending while the search runs on for the
+    others, bounded, and at the bound what was held is reported after all --
+    never left excused on a search that couldn't finish.
   - [lockdep-excuse-stale] An excuse entry that excused nothing across the whole
     sweep is reported once in the sweep's output (a note, as a plant's KnownBase
     reports its stale entries), not a failure.
@@ -16674,7 +16690,10 @@ type Options struct {
 	// orders match one of its names and every name matches a function,
 	// so it never hides a different path that takes the same order (a
 	// first lock taken by another function is a different path, even
-	// when the same function takes the second). Excused cycles are
+	// when the same function takes the second), nor another cycle the
+	// same orders close: a covered cycle doesn't end the search, which
+	// runs on for the others (bounded, and at the bound what was held
+	// is reported after all). Excused cycles are
 	// counted in the sweep's summary ("N excused"), an entry that
 	// excused nothing is reported once as stale (a note, not a failure),
 	// and a malformed entry fails the sweep before a seed runs.
