@@ -15489,7 +15489,7 @@ Verified:
     -dst.lockdepmax=N when the cap was set by it): a replay is a fresh process,
     and without them a lockorder seed's replay passes; Options' own Lockdep and
     LockdepMaxOrders the test sets itself. The run's record carries those flags
-    (Result.Detection), and every replay line -- go test, Bazel, the corpus,
+    (the run's record), and every replay line -- go test, Bazel, the corpus,
     the JSON output, the bundle -- appends what it recorded, so a new detection
     flag plugs into the same list.
   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
@@ -17133,14 +17133,6 @@ type Result struct {
 	// also failed on its own keeps its own kind, the cycles riding with
 	// the error); "fail" for any other error, "" for a pass.
 	Kind string
-	// Detection is the detection flags the run had by flag (a replay is
-	// a fresh process and needs them; [replay-command]): "-dst.lockdep"
-	// when detection was on by it, "-dst.lockdepmax=N" when the cap was
-	// set by it. Every replay line -- go test, Bazel, the corpus, the
-	// JSON output, the bundle -- appends what this recorded; Options'
-	// own Lockdep and LockdepMaxOrders the test sets itself, so they
-	// are not here.
-	Detection []string
 
 	// Has unexported fields.
 }

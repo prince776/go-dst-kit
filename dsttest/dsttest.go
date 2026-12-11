@@ -471,7 +471,7 @@
 //     set by it): a replay is a fresh process, and without them a
 //     lockorder seed's replay passes; Options' own Lockdep and
 //     LockdepMaxOrders the test sets itself. The run's record carries
-//     those flags (Result.Detection), and every replay line -- go test,
+//     those flags (the run's record), and every replay line -- go test,
 //     Bazel, the corpus, the JSON output, the bundle -- appends what it
 //     recorded, so a new detection flag plugs into the same list.
 //   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants

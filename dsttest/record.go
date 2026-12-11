@@ -276,11 +276,12 @@ type runRecord struct {
 	States      map[uint64]uint64
 	Via         string
 	Downed      []string
+	Detection   []string
 }
 
 func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
-	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed}
+	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection}
 	rr.Lockdep = r.lockdep
 	rr.Stale = r.lockdepStale
 	rr.Used = r.lockdepUsed
@@ -316,6 +317,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	r.lockdepStale = rr.Stale
 	r.lockdepUsed = rr.Used
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
+	r.detection = x.Detection
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {
 		var box noteBox

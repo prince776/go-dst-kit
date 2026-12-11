@@ -184,17 +184,17 @@ type Result struct {
 	// also failed on its own keeps its own kind, the cycles riding with
 	// the error); "fail" for any other error, "" for a pass.
 	Kind string
-	// Detection is the detection flags the run had by flag (a replay is
+	// What exploration and the determinism check read; they cross the
+	// worker pipe in a runRecord.
+	//
+	// detection is the detection flags the run had by flag (a replay is
 	// a fresh process and needs them; [replay-command]): "-dst.lockdep"
 	// when detection was on by it, "-dst.lockdepmax=N" when the cap was
 	// set by it. Every replay line -- go test, Bazel, the corpus, the
 	// JSON output, the bundle -- appends what this recorded; Options'
 	// own Lockdep and LockdepMaxOrders the test sets itself, so they
-	// are not here.
-	Detection []string
-
-	// What exploration and the determinism check read; they cross the
-	// worker pipe in a runRecord.
+	// are not here. Unexported: every reader is inside the kit.
+	detection   []string
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
 	expect      []string // the names the setup declared with Sometimes
 	// forked is how many of Path's forks the run reached (a fork whose
@@ -552,10 +552,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// lines ([replay-command]): a replay is a fresh process, and Options'
 	// own Lockdep and LockdepMaxOrders the test sets itself.
 	if *flagLockdep {
-		res.Detection = append(res.Detection, "-dst.lockdep")
+		res.detection = append(res.detection, "-dst.lockdep")
 	}
 	if n := *flagLockdepMax; n != 0 {
-		res.Detection = append(res.Detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
+		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
 	}
 	// Lock-order detection (Options.Lockdep): the run's numbers go into
 	// the seed's record (the sweep's summary line and the edge cap's note
@@ -794,7 +794,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path, r.Detection), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

@@ -219,7 +219,7 @@ func replayCorpus(t logger, test string, run *runner, save bool) {
 		}
 		switch {
 		case r.Err != nil:
-			t.Errorf("corpus entry %s fails (%s): %v\nkept for: %s\nreplay: %s", e.Path, how, r.Err, e.Kept, replayCommand(test, p, r.Detection))
+			t.Errorf("corpus entry %s fails (%s): %v\nkept for: %s\nreplay: %s", e.Path, how, r.Err, e.Kept, replayCommand(test, p, r.detection))
 		case !exact:
 			t.Logf("corpus entry %s passes, but %s (not evidence the bug it found is fixed); -dst.save refreshes it", e.Path, how)
 		default:

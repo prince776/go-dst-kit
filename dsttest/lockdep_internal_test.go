@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -396,6 +397,33 @@ func TestLockdepSignatureCanonical(t *testing.T) {
 	}
 	if sigs[0] != sigs[1] {
 		t.Errorf("one cycle, two signatures:\n%s\n%s", sigs[0], sigs[1])
+	}
+}
+
+// Verifies: [replay-command]
+// Fails if: a seed run by a worker process comes back without the
+// detection flags it had by flag (the replay lines of a worker's
+// failures would then omit -dst.lockdep and replay a different run), or
+// a record round trip drops them.
+func TestDetectionFlagsCrossTheWorkerPipe(t *testing.T) {
+	needWorkers(t)
+	if err := flag.Set("dst.lockdep", "true"); err != nil {
+		t.Fatal(err)
+	}
+	defer flag.Set("dst.lockdep", "false")
+	opts := lockdepOpts(false) // on by the flag alone
+	opts.Seeds = 3
+	rep := Sweep(t, opts, lockdepTwoCycleSetup(false))
+	if len(rep.Results) != 3 {
+		t.Fatalf("%d results, want 3", len(rep.Results))
+	}
+	for _, r := range rep.Results {
+		if !slices.Equal(r.detection, []string{"-dst.lockdep"}) {
+			t.Errorf("seed %d: detection flags %v after the pipe, want [-dst.lockdep]", r.Seed, r.detection)
+		}
+	}
+	if len(rep.Failed) != 3 {
+		t.Errorf("the flag did not turn detection on in the workers: %d of 3 seeds failed", len(rep.Failed))
 	}
 }
 
@@ -1598,8 +1626,8 @@ func TestLockdepCapKnob(t *testing.T) {
 	if st := res.lockdep; !st.On || st.Cap != 32768 || st.Capped {
 		t.Errorf("no cap set: the run's record: %+v (want On, the default cap 32768, uncapped)", st)
 	}
-	if len(res.Detection) != 0 {
-		t.Errorf("the run's record carries flags it didn't have: %v", res.Detection)
+	if len(res.detection) != 0 {
+		t.Errorf("the run's record carries flags it didn't have: %v", res.detection)
 	}
 	// The flag sets the cap, and wins over the option when both are set.
 	// Both detection flags on by flag, the record carries them both for
@@ -1614,8 +1642,8 @@ func TestLockdepCapKnob(t *testing.T) {
 	if st := res.lockdep; !st.On || !st.Capped || st.Cap != 8 || st.Orders != 8 {
 		t.Errorf("the flag's cap not taken: %+v (want On, Capped, cap 8, 8 orders)", st)
 	}
-	if !slices.Contains(res.Detection, "-dst.lockdep") || !slices.Contains(res.Detection, "-dst.lockdepmax=8") {
-		t.Errorf("the run's record doesn't carry the flags it had for the replay lines: %v", res.Detection)
+	if !slices.Contains(res.detection, "-dst.lockdep") || !slices.Contains(res.detection, "-dst.lockdepmax=8") {
+		t.Errorf("the run's record doesn't carry the flags it had for the replay lines: %v", res.detection)
 	}
 	// A negative cap fails the sweep before a seed runs, naming the knob:
 	// by option, and by flag (which wins over it).
