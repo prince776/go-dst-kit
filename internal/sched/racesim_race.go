@@ -201,6 +201,7 @@ func (s *Scheduler) raceLoopTook() {}
 // before the caller's next access: the harness's Final checks, which run
 // once the workload is over (the kit's wait for it is hidden).
 func (s *Scheduler) RaceJoinAll() { RaceAcquire(unsafe.Pointer(&s.r.joinTok)) }
+
 //go:norace
 func (s *Scheduler) raceTaskJoin(t *Task) {
 	s.raceNoteOwner(t)

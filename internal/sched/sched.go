@@ -1283,7 +1283,7 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	raceRebornSpawn(t)
 	labels := s.st.labels // the labels now: a task the run never starts may first run after Release
 	if t.internal() {
-		raceOff() // the child gets nothing by the go statement: raceSpawned's edge only
+		raceOff()            // the child gets nothing by the go statement: raceSpawned's edge only
 		goDev(t, fn, labels) // BD: a device's goroutine (named by its creation frame)
 		raceOn()
 		return t
