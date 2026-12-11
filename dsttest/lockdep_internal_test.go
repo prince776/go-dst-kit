@@ -60,7 +60,11 @@ func TestLockdepPlantedInversion(t *testing.T) {
 	if res.Kind != "lockorder" {
 		t.Errorf("kind %q, want lockorder", res.Kind)
 	}
-	for _, want := range []string{"lock order inversion", "dst.Mutex", "first taken by"} {
+	// "where each order was first taken" is this test file's own lines
+	// (the locks are taken here), so the finding must name them: a
+	// capture-machinery frame instead (runtime/debug.Stack) would fail
+	// this.
+	for _, want := range []string{"lock order inversion", "dst.Mutex", "first taken by", "lockdep_internal_test.go:"} {
 		if !strings.Contains(lo.Error(), want) {
 			t.Errorf("the finding doesn't say %q:\n%s", want, lo)
 		}

@@ -439,7 +439,10 @@ func captureStack() string {
 	var out []string
 	for i := 1; i+1 < len(lines); i += 2 {
 		fn := lines[i]
-		if len(out) == 0 && (isKitFrame(fn) || strings.HasPrefix(fn, "runtime.")) {
+		// The capture machinery itself (runtime/debug.Stack and its
+		// runtime/ internals) goes with the kit's frames above the
+		// user's code.
+		if len(out) == 0 && (isKitFrame(fn) || strings.HasPrefix(fn, "runtime.") || strings.HasPrefix(fn, "runtime/")) {
 			continue // the kit's frames above the user's code
 		}
 		if strings.HasPrefix(fn, "github.com/prince776/go-dst-kit/internal/sched.(*Task).main") {
@@ -468,11 +471,26 @@ func isKitFrame(fn string) bool {
 	return false
 }
 
-// firstLine is a stack's first frame: the site an edge or a recursive
-// read was first seen at, the actionable line of a report.
+// firstLine is a stack's first frame with its site -- the function and
+// its file:line, "fn (file.go:123)" -- the actionable line of a report:
+// the site an edge or a recursive read was first seen at.
 func firstLine(stack string) string {
-	if i := strings.IndexByte(stack, '\n'); i >= 0 {
+	i := strings.IndexByte(stack, '\n')
+	if i < 0 {
+		return stack
+	}
+	site := strings.TrimSpace(stack[i+1:])
+	if k := strings.Index(site, " +0x"); k >= 0 {
+		site = site[:k] // the frame's program counter, not part of the site
+	}
+	if site == "" {
 		return stack[:i]
 	}
-	return stack
+	fn := stack[:i]
+	// A func literal's name carries its address, which changes between
+	// runs: the report is deterministic for the seed, so it goes.
+	if k := strings.LastIndex(fn, "(0x"); k >= 0 && strings.HasSuffix(fn, "?)") {
+		fn = fn[:k]
+	}
+	return fn + " (" + site + ")"
 }
