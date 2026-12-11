@@ -7,9 +7,11 @@ package racedev
 import (
 	"io"
 	"io/fs"
+	"time"
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // KV is a named device (dst.Device) whose Get returns its own storage
@@ -99,4 +101,91 @@ func (f *RetainFile) Sync() error {
 		}
 	}
 	return f.File.Sync()
+}
+
+// FlushDisk wraps a disk the way a user might write one: a file's Write
+// copies the program's bytes and hands them to a flusher goroutine
+// (started on the device's own World) through a dst.Chan, then waits for
+// its reply; the flusher sleeps (the device's latency) and writes them to
+// the inner disk's file. A timer (env.After) ticks while the device
+// lives. It calls back into the World every way a device can: a
+// goroutine, channels, a sleep, a timer, another device.
+type FlushDisk struct {
+	device.Disk
+	env     sim.Env
+	reqs    dst.Chan[flushReq]
+	started bool
+	Ticks   int
+}
+
+type flushReq struct {
+	f    dst.File
+	b    []byte
+	done dst.Chan[flushRes]
+}
+
+type flushRes struct {
+	n   int
+	err error
+}
+
+func NewFlushDisk(env sim.Env, inner device.Disk) *FlushDisk {
+	d := &FlushDisk{Disk: inner, env: env}
+	d.reqs = dst.MakeChan[flushReq](env.World(), 0)
+	return d
+}
+
+// start starts the flusher and the timer at the first open (a device's
+// goroutine starts from a goroutine of the run, not at its making).
+func (d *FlushDisk) start() {
+	if d.started {
+		return
+	}
+	d.started = true
+	d.env.World().Go(d.flusher)
+	d.env.After(5*time.Millisecond, d.tick)
+}
+
+func (d *FlushDisk) tick() {
+	if d.Ticks++; d.Ticks < 100 {
+		d.env.After(5*time.Millisecond, d.tick)
+	}
+}
+
+func (d *FlushDisk) flusher() {
+	w := d.env.World()
+	for {
+		r, ok := d.reqs.Recv()
+		if !ok {
+			return
+		}
+		w.Sleep(time.Millisecond)
+		n, err := r.f.Write(r.b)
+		r.done.Send(flushRes{n, err})
+	}
+}
+
+func (d *FlushDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	d.start()
+	f, err := d.Disk.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &FlushFile{File: f, d: d}, nil
+}
+
+// FlushFile is FlushDisk's file.
+type FlushFile struct {
+	dst.File
+	d *FlushDisk
+}
+
+func (f *FlushFile) Unwrap() any { return f.File }
+
+func (f *FlushFile) Write(p []byte) (int, error) {
+	b := append([]byte(nil), p...) // the device's own copy
+	done := dst.MakeChan[flushRes](f.d.env.World(), 1)
+	f.d.reqs.Send(flushReq{f.File, b, done})
+	r, _ := done.Recv()
+	return r.n, r.err
 }
