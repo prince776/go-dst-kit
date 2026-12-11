@@ -703,10 +703,11 @@
 //     still reported.
 //   - [lockdep-joins-seed-failure] A seed that failed by another check
 //     fails by that check (its kind, first): the lock-order findings
-//     travel with it (errors.As finds the *LockOrderError) and the
-//     message says both; only a seed whose own failure was the
-//     inversions is "lockorder", and it stays so through a record's
-//     round trip.
+//     travel with it (errors.As finds the *LockOrderError), the message
+//     says both with the seed's own failure first, and a joined failure's
+//     Signature stays the seed's own failure's (a finding must not
+//     hijack it); only a seed whose own failure was the inversions is
+//     "lockorder", and it stays so through a record's round trip.
 //   - [lockdep-kills-drop-state] A killed or crashed process's held
 //     locks leave the detector's bookkeeping (its graph and held sets
 //     go, another process's stay), so a fresh incarnation's orders are

@@ -33,7 +33,10 @@ though this run's schedule didn't. Each distinct cycle is reported once,
 as a finding with every order's first site. A seed with findings fails
 at its end with a `LockOrderError` (kind `lockorder`); a seed that also
 failed on its own keeps its own failure's kind, and the findings travel
-with it ([lockdep-joins-seed-failure]).
+with it after the seed's own failure's text -- the report has no header
+line counting the findings, so the failure's first line (its signature,
+which exploration, shrinking and dstbench count) stays the seed's own
+failure's ([lockdep-joins-seed-failure]).
 
 ## Excuses
 

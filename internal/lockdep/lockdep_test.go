@@ -70,9 +70,16 @@ func TestCycleReported(t *testing.T) {
 	if len(d.findings) != 1 || d.nAll != 1 {
 		t.Fatalf("the cycle reported twice: %d findings", d.nAll)
 	}
-	// A report with one finding says so in the singular, and renders it.
-	if rep := d.Report(); !strings.Contains(rep, "lockdep: 1 lock-order finding:") || !strings.Contains(rep, "1. lock order inversion") {
-		t.Errorf("report:\n%s", rep)
+	// The report is the findings, numbered, each on its own line -- no
+	// header counting them: the first line is the first finding, so a
+	// joined failure keeps its own failure's signature and a run's
+	// signature doesn't split by its finding count.
+	rep := d.Report()
+	if !strings.HasPrefix(rep, "1. lock order inversion") || !strings.Contains(rep, "L0 -> L1") {
+		t.Errorf("report doesn't open with the first finding:\n%s", rep)
+	}
+	if n := strings.Count(rep, "\n"); n != 0 {
+		t.Errorf("the one-finding report has %d line breaks, want 0:\n%q", n, rep)
 	}
 
 	// A 3-cycle: g1 takes y under x, g2 takes z under y, g3 takes x
@@ -394,8 +401,11 @@ func TestCaps(t *testing.T) {
 		t.Fatalf("findings kept %d of %d (want %d of %d)", len(d.findings), d.nAll, 100, 101)
 	}
 	rep := d.Report()
-	if !strings.Contains(rep, "lockdep: 101 lock-order findings:") || !strings.Contains(rep, "... and 1 more (the report caps at 100 findings)") {
-		t.Errorf("report doesn't count past the cap:\n%s", rep)
+	if !strings.HasPrefix(rep, "1. lock order inversion") || !strings.Contains(rep, "... and 1 more (the report caps at 100 findings)") {
+		t.Errorf("report doesn't open with the first finding and count past the cap:\n%s", rep)
+	}
+	if strings.Contains(rep, "lock-order findings:") {
+		t.Errorf("report has a count header again (a run's signature would split by its finding count):\n%s", rep)
 	}
 	if st := d.Stats(); !st.On || st.Capped || st.Findings != 101 || st.Cap != maxEdges {
 		t.Errorf("Stats of the uncapped seed: %+v", st)

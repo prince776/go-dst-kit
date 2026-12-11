@@ -469,11 +469,14 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 	}
 	d.reported[key.String()] = true
 	var b strings.Builder
-	b.WriteString("lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):")
+	b.WriteString("lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): ")
 	for i := range cycle {
+		if i > 0 {
+			b.WriteString("; ")
+		}
 		from, to := cycle[i], cycle[(i+1)%len(cycle)]
 		e := g.at[[2]int{from, to}]
-		fmt.Fprintf(&b, "\n  L%d -> L%d, first taken by %s at %s", from, to, e.by, at(e.pcs))
+		fmt.Fprintf(&b, "L%d -> L%d, first taken by %s at %s", from, to, e.by, at(e.pcs))
 	}
 	text := b.String()
 	// An excuse that covers the cycle so far holds it as pending; the
@@ -589,23 +592,26 @@ func (d *Detector) settle() {
 }
 
 // Report renders the run's findings for the end-of-seed failure, and ""
-// when there are none: the cap's "and N more", and, when the graph hit
-// its edge cap, the note that later orders went unrecorded (a run past
-// it may have missed inversions). The edge cap alone doesn't fail a
-// seed: it is a note on a report, not a finding.
+// when there are none: the findings, numbered, each on its own line,
+// then the cap's "and N more", and, when the graph hit its edge cap, the
+// note that later orders went unrecorded (a run past it may have missed
+// inversions). There is no header line counting the findings: the first
+// line is the first finding itself, so a seed that also failed on its own
+// keeps its own failure's text -- and its Signature -- first
+// ([lockdep-joins-seed-failure]), and a run's signature doesn't split by
+// how many findings it happened to make. The edge cap alone doesn't fail
+// a seed: it is a note on a report, not a finding.
 func (d *Detector) Report() string {
 	d.settle()
 	if d.nAll == 0 {
 		return ""
 	}
 	var b strings.Builder
-	if d.nAll == 1 {
-		b.WriteString("lockdep: 1 lock-order finding:")
-	} else {
-		fmt.Fprintf(&b, "lockdep: %d lock-order findings:", d.nAll)
-	}
 	for i, f := range d.findings {
-		fmt.Fprintf(&b, "\n\n%d. %s", i+1, f)
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "%d. %s", i+1, f)
 	}
 	if d.nAll > len(d.findings) {
 		fmt.Fprintf(&b, "\n\n... and %d more (the report caps at %d findings).", d.nAll-len(d.findings), maxFindings)

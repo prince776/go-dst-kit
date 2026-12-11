@@ -35,12 +35,13 @@ goroutines taking two mutexes in opposite orders (paths as the test
 binary was built):
 
 ```text
-lockdep: 1 lock-order finding:
-
-1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):
-  L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
-  L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37); L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
 ```
+
+One line per finding, numbered. When the seed also failed on its own,
+the seed's own failure comes first and these findings follow it, so the
+failure's first line -- the signature exploration, shrinking and
+dstbench count -- is the seed's own failure's, not the findings'.
 
 ## How to read it
 

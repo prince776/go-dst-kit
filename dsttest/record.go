@@ -373,27 +373,35 @@ func (e *RaceError) Error() string {
 
 func (e *RaceError) Unwrap() error { return e.err }
 
+// lockdepJoins joins a seed's own failure to the lock-order findings
+// that travel with it in a joined LockOrderError's text. The seed's own
+// failure goes first, so the joined failure's first line -- its
+// Signature -- is the seed's own failure's: exploration, shrinking and
+// dstbench count signatures, and a finding must not hijack the seed's.
+const lockdepJoins = "\nThe seed also made lock-order findings:\n"
+
 // LockOrderError fails a seed whose lock-order detection (Options.Lockdep,
 // -dst.lockdep) found lock-order inversions: cycles of "acquired while
 // holding" orders between dst.Mutex and RWMutex instances, deadlocks a
 // schedule between the run's steps could reach even though this run didn't.
-// Message is lockdep's report, each cycle with its edges' first sites.
+// Message is lockdep's report, each cycle on its line with its edges'
+// first sites.
 //
 // When the seed also failed on its own (a deadlock, a check, a panic),
 // that failure decides the Kind and stays the seed's story: Unwrap returns
-// it and the message shows both, as RaceError does. Only an otherwise
-// clean seed's Kind is "lockorder".
+// it, the message shows both with the seed's own failure first, and the
+// failure's Signature stays its own. Only an otherwise clean seed's Kind
+// is "lockorder".
 type LockOrderError struct {
 	Message string
 	err     error // the seed's own failure, if it had one
 }
 
 func (e *LockOrderError) Error() string {
-	msg := e.Message
-	if e.err != nil {
-		msg += "\nThe seed also failed: " + e.err.Error()
+	if e.err == nil {
+		return e.Message
 	}
-	return msg
+	return e.err.Error() + lockdepJoins + e.Message
 }
 
 func (e *LockOrderError) Unwrap() error { return e.err }

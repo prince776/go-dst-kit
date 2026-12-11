@@ -5202,12 +5202,13 @@ goroutines taking two mutexes in opposite orders (paths as the test
 binary was built):
 
 ```text
-lockdep: 1 lock-order finding:
-
-1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't):
-  L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37)
-  L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37); L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
 ```
+
+One line per finding, numbered. When the seed also failed on its own,
+the seed's own failure comes first and these findings follow it, so the
+failure's first line -- the signature exploration, shrinking and
+dstbench count -- is the seed's own failure's, not the findings'.
 
 ## How to read it
 
@@ -8910,7 +8911,10 @@ though this run's schedule didn't. Each distinct cycle is reported once,
 as a finding with every order's first site. A seed with findings fails
 at its end with a `LockOrderError` (kind `lockorder`); a seed that also
 failed on its own keeps its own failure's kind, and the findings travel
-with it ([lockdep-joins-seed-failure]).
+with it after the seed's own failure's text -- the report has no header
+line counting the findings, so the failure's first line (its signature,
+which exploration, shrinking and dstbench count) stays the seed's own
+failure's ([lockdep-joins-seed-failure]).
 
 ## Excuses
 
@@ -15591,9 +15595,11 @@ Verified:
     try-held lock's outgoing orders are real and still reported.
   - [lockdep-joins-seed-failure] A seed that failed by another check fails
     by that check (its kind, first): the lock-order findings travel with it
-    (errors.As finds the *LockOrderError) and the message says both; only a seed
-    whose own failure was the inversions is "lockorder", and it stays so through
-    a record's round trip.
+    (errors.As finds the *LockOrderError), the message says both with the seed's
+    own failure first, and a joined failure's Signature stays the seed's own
+    failure's (a finding must not hijack it); only a seed whose own failure
+    was the inversions is "lockorder", and it stays so through a record's round
+    trip.
   - [lockdep-kills-drop-state] A killed or crashed process's held locks leave
     the detector's bookkeeping (its graph and held sets go, another process's
     stay), so a fresh incarnation's orders are judged on their own and no dead
@@ -16467,12 +16473,13 @@ type LockOrderError struct {
     -dst.lockdep) found lock-order inversions: cycles of "acquired while
     holding" orders between dst.Mutex and RWMutex instances, deadlocks a
     schedule between the run's steps could reach even though this run didn't.
-    Message is lockdep's report, each cycle with its edges' first sites.
+    Message is lockdep's report, each cycle on its line with its edges' first
+    sites.
 
-    When the seed also failed on its own (a deadlock, a check, a panic), that
-    failure decides the Kind and stays the seed's story: Unwrap returns it and
-    the message shows both, as RaceError does. Only an otherwise clean seed's
-    Kind is "lockorder".
+    When the seed also failed on its own (a deadlock, a check, a panic),
+    that failure decides the Kind and stays the seed's story: Unwrap returns it,
+    the message shows both with the seed's own failure first, and the failure's
+    Signature stays its own. Only an otherwise clean seed's Kind is "lockorder".
 
 func (e *LockOrderError) Error() string
 

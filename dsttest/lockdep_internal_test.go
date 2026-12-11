@@ -549,8 +549,8 @@ func TestLockdepRecursiveRead(t *testing.T) {
 	if !strings.Contains(lo.Error(), "recursive read lock") {
 		t.Errorf("not the recursive-read finding:\n%s", lo)
 	}
-	if !strings.Contains(lo.Error(), "1 lock-order finding") {
-		t.Errorf("the finding not deduped to one per lock:\n%s", lo)
+	if n := strings.Count(lo.Error(), "recursive read lock"); n != 1 {
+		t.Errorf("the finding not deduped to one per lock (%d mentions):\n%s", n, lo)
 	}
 }
 
@@ -609,7 +609,9 @@ func TestLockdepTryLockSafe(t *testing.T) {
 // Verifies: [lockdep-joins-seed-failure]
 // Fails if: a seed that failed on its own takes the lock-order Kind, the
 // findings don't travel with it (Unwrap reaches the *LockOrderError, the
-// message shows both), or the record's encoding loses either side.
+// message shows both, the seed's own failure first), the joined failure's
+// Signature stops being the seed's own failure's, or the record's
+// encoding loses either side.
 func TestLockdepJoinSeedFailure(t *testing.T) {
 	setup := func(h *Harness) {
 		var mu1, mu2 dst.Mutex
@@ -640,10 +642,19 @@ func TestLockdepJoinSeedFailure(t *testing.T) {
 		t.Errorf("kind %q, want the seed's own failure's (final)", res.Kind)
 	}
 	msg := res.Err.Error()
-	for _, want := range []string{"lock order inversion", "boom", "The seed also failed"} {
+	for _, want := range []string{"lock order inversion", "boom", "The seed also made lock-order findings"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("the message doesn't show %q:\n%s", want, msg)
 		}
+	}
+	// The seed's own failure comes first: the findings' part follows the
+	// joiner, so the failure's first line -- its Signature -- is its own.
+	iBoom, iFind := strings.Index(msg, "boom"), strings.Index(msg, "The seed also made lock-order findings")
+	if iBoom < 0 || iFind < iBoom {
+		t.Errorf("the seed's own failure doesn't come first:\n%s", msg)
+	}
+	if s, j := Signature(fe), Signature(res.Err); s != j {
+		t.Errorf("the joined failure's signature %q, the seed's own %q:\n%s", j, s, msg)
 	}
 	// Over the record's encoding (a worker's Result crosses it): the
 	// joined error keeps the real failure's Kind and both texts; a clean
@@ -687,6 +698,38 @@ func TestLockdepJoinSeedFailure(t *testing.T) {
 	}
 	if k := failureOf(encodeErr(plain).decode()).Kind; k != "fail" {
 		t.Errorf("the plain failure's encoded kind %q, want fail", k)
+	}
+}
+
+// Verifies: [lockdep-joins-seed-failure]
+// Fails if: the lockdep report hijacks a signature: a joined failure's
+// Signature is the findings' rather than the seed's own failure's
+// (exploration closes roots on signatures, shrink and dstbench count
+// them: a finding would fold every joined failure into one), or a
+// lockdep-only failure's first line carries a count, splitting one bug's
+// signatures by how many findings the seed happened to make.
+func TestLockdepSignatureStable(t *testing.T) {
+	inv := &InvariantError{Name: "one leader", Err: errors.New("term 4 has two leaders")}
+	joined := &LockOrderError{
+		Message: "1. lock order inversion: L0 -> L1, first taken by g at f.go:3; L1 -> L0, first taken by h at g.go:4",
+		err:     inv,
+	}
+	if s, j := Signature(inv), Signature(joined); s != j {
+		t.Errorf("the finding hijacked the signature: joined %q, the seed's own %q", j, s)
+	}
+	// A lockdep-only failure's first line names the first finding's
+	// sites, with no count: the same bug, found with one finding or ten,
+	// has the same signature.
+	one := &LockOrderError{Message: "1. lock order inversion: L0 -> L1, first taken by g at f.go:3; L1 -> L0, first taken by h at g.go:4"}
+	many := &LockOrderError{Message: one.Message +
+		"\n2. recursive read lock: L2 was read-locked by i at h.go:5" +
+		"\n3. lock order inversion: L3 -> L4, first taken by j at i.go:6; L4 -> L3, first taken by k at j.go:7"}
+	if s, m := Signature(one), Signature(many); s != m {
+		t.Errorf("the finding count splits the signature: one %q, many %q", s, m)
+	}
+	first, _, _ := strings.Cut(one.Message, "\n")
+	if !strings.Contains(first, "L0 -> L1") || strings.Contains(first, "findings") {
+		t.Errorf("the first line doesn't name the first finding's sites without a count:\n%s", first)
 	}
 }
 
