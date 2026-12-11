@@ -436,6 +436,9 @@ const forwardListener = `func forwardListener(t *testing.T) {
 		t.Errorf("stats after Accept: %d open, want 2 (the listener and the conn)", st.Open)
 	}
 	innerConn := acc.(interface{ Unwrap() any }).Unwrap().(interface{ counts() *fakeConnBase }).counts()
+	if innerConn.nRemoteAddr != 0 {
+		t.Errorf("Accept asked the accepted conn's RemoteAddr %d times; the entry's name must come from the listener's address and the accept ordinal, not a device call", innerConn.nRemoteAddr)
+	}
 	if _, err := acc.Read(make([]byte, 1)); err != nil {
 		t.Fatalf("the accepted conn's Read: %v", err)
 	}

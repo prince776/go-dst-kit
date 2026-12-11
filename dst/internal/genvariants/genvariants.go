@@ -132,6 +132,11 @@ type kindSpec struct {
 	kindConst   string   // the resourcetrack kind, e.g. "resourcetrack.KindConn"
 	baseMethods []method
 	intercept   map[string]string // method -> generated body (Close; listener Accept)
+	// stateFields are variant struct fields beyond inner and tc (the
+	// listener's recorded address and accept counter); ctorState are
+	// the constructor's assignments to them.
+	stateFields []string
+	ctorState   []string
 	optional    []optionalSpec
 	boundary    []boundarySpec
 	fakeFields  []string // extra fake-base field declarations (the listener's queue)
@@ -359,8 +364,11 @@ var listenerKind = kindSpec{
 	ctor:       "newTrackedListener",
 	ctorDoc: []string{
 		"// newTrackedListener wraps a listening socket, registering it under",
-		"// address. Accept registers each connection it takes, named by its",
-		"// peer's address, and forwards everything else verbatim.",
+		"// address. Accept registers each connection it takes under the",
+		"// listener's address and the accept's ordinal -- tracking names",
+		"// handles from the user's arguments only, so it never asks an",
+		"// accepted conn where its peer is -- and forwards everything",
+		"// else verbatim.",
 	},
 	ctorParams: []string{"th trackHandle", "address string", "ln net.Listener"},
 	innerArg:   "ln",
@@ -380,15 +388,24 @@ var listenerKind = kindSpec{
 	if err != nil {
 		return nil, err
 	}
-	name := ""
-	if ra := c.RemoteAddr(); ra != nil {
-		name = ra.String()
-	}
-	return newTrackedConn(v.tc.th, name, c), nil`,
+	// The entry's name comes from the user's arguments only (the
+	// listener's recorded address and the accept's ordinal): asking
+	// the conn's RemoteAddr would be a device call the user never
+	// made. The mutex is never held across a forwarded call.
+	v.tc.mu.Lock()
+	v.accepts++
+	ordinal := v.accepts
+	v.tc.mu.Unlock()
+	return newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), nil`,
 	},
 	boundary: []boundarySpec{
 		{name: "SetDeadline", iface: "interface{ SetDeadline(time.Time) error }"},
 	},
+	stateFields: []string{
+		"addr    string // the listener's recorded address, for Accept's names",
+		"accepts int    // conns accepted so far, guarded by tc.mu",
+	},
+	ctorState: []string{"addr: address"},
 	fakeFields: []string{"queued []net.Conn"},
 	fakeDoc: []string{
 		"// fakeListener is the listener fake: Accept pops the queue (the",
@@ -506,6 +523,9 @@ func renderVariant(k *kindSpec, mask int) string {
 	b.WriteString("type " + vt + " struct {\n")
 	b.WriteString("\tinner " + k.base + "\n")
 	b.WriteString("\ttc    trackClose\n")
+	for _, f := range k.stateFields {
+		b.WriteString("\t" + f + "\n")
+	}
 	for bit, opt := range k.optional {
 		if mask&(1<<bit) != 0 {
 			b.WriteString("\t" + pad(opt.field, 6) + opt.iface + "\n")
@@ -578,6 +598,9 @@ func renderCtorBody(k *kindSpec, mask int) string {
 	vt := k.variant(mask)
 	var b strings.Builder
 	fields := "inner: " + k.innerArg + ", tc: trackClose{th: th}"
+	for _, s := range k.ctorState {
+		fields += ", " + s
+	}
 	for bit, opt := range k.optional {
 		if mask&(1<<bit) != 0 {
 			fields += ", " + opt.field + ": " + opt.field

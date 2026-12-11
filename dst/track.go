@@ -2,6 +2,7 @@ package dst
 
 import (
 	"runtime"
+	"strconv"
 	"sync"
 	"weak"
 
@@ -53,6 +54,16 @@ func newTracked[H any](th trackHandle, kind, name string, holder *H) *resourcetr
 	e.Alive = func() bool { return wp.Value() != nil }
 	th.reg.Register(e)
 	return e
+}
+
+// acceptName is the name of an accepted conn's entry: the listener's
+// recorded address and the accept's ordinal, 1-based. The name comes
+// from the user's arguments only ([leak-registered], "the name the user
+// asked for"): the peer's address would be a device call the user never
+// made (the conn's RemoteAddr), and it is not even a name the user
+// asked for.
+func acceptName(addr string, ordinal int) string {
+	return addr + "#" + strconv.Itoa(ordinal)
 }
 
 // currentTaskName is the running task's name ("" outside a task).

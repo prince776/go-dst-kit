@@ -56,7 +56,14 @@ func (t *trackFS) CreateTemp(dir, pattern string) (File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newTrackedFile(t.th, f.Name(), f), nil
+	// The entry's name is the user's arguments -- dir and pattern
+	// ([leak-registered]): asking the handle's Name would be a device
+	// call the user never made, just to learn a name they already had.
+	name := pattern
+	if dir != "" {
+		name = dir + "/" + pattern
+	}
+	return newTrackedFile(t.th, name, f), nil
 }
 
 var (

@@ -2882,8 +2882,10 @@ func newTrackedPacketConn(th trackHandle, address string, pc net.PacketConn) net
 // trackListenerV0 wraps a listening socket with no optional interfaces: every
 // method forwards to the inner and Close unregisters first.
 type trackListenerV0 struct {
-	inner net.Listener
-	tc    trackClose
+	inner   net.Listener
+	tc      trackClose
+	addr    string // the listener's recorded address, for Accept's names
+	accepts int    // conns accepted so far, guarded by tc.mu
 }
 
 func (v *trackListenerV0) Accept() (net.Conn, error) {
@@ -2891,11 +2893,15 @@ func (v *trackListenerV0) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := ""
-	if ra := c.RemoteAddr(); ra != nil {
-		name = ra.String()
-	}
-	return newTrackedConn(v.tc.th, name, c), nil
+	// The entry's name comes from the user's arguments only (the
+	// listener's recorded address and the accept's ordinal): asking
+	// the conn's RemoteAddr would be a device call the user never
+	// made. The mutex is never held across a forwarded call.
+	v.tc.mu.Lock()
+	v.accepts++
+	ordinal := v.accepts
+	v.tc.mu.Unlock()
+	return newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), nil
 }
 
 func (v *trackListenerV0) Close() error {
@@ -2917,10 +2923,13 @@ var (
 )
 
 // newTrackedListener wraps a listening socket, registering it under
-// address. Accept registers each connection it takes, named by its
-// peer's address, and forwards everything else verbatim.
+// address. Accept registers each connection it takes under the
+// listener's address and the accept's ordinal -- tracking names
+// handles from the user's arguments only, so it never asks an
+// accepted conn where its peer is -- and forwards everything
+// else verbatim.
 func newTrackedListener(th trackHandle, address string, ln net.Listener) net.Listener {
-	v := &trackListenerV0{inner: ln, tc: trackClose{th: th}}
+	v := &trackListenerV0{inner: ln, tc: trackClose{th: th}, addr: address}
 	v.tc.entry = newTracked(th, resourcetrack.KindListener, address, v)
 	return v
 }

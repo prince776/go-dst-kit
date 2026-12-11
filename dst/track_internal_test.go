@@ -194,7 +194,10 @@ func TestTrackNetKinds(t *testing.T) {
 		"db:5432":        resourcetrack.KindConn,
 		"db:5433":        resourcetrack.KindConn,
 		":5353":          resourcetrack.KindPacketConn,
-		"10.0.0.2:4444":  resourcetrack.KindConn,
+		// The accepted conn's name is the listener's address and the
+		// accept's ordinal -- the user's arguments -- not the peer's
+		// address, which would be a device call the user never made.
+		"localhost:7777#1": resourcetrack.KindConn,
 	}
 	for _, e := range es {
 		kind, ok := want[e.Name]
@@ -254,8 +257,13 @@ func TestTrackCreateTemp(t *testing.T) {
 		t.Fatalf("CreateTemp: %v", err)
 	}
 	es := reg.OpenEntries()
-	if len(es) != 1 || es[0].Kind != resourcetrack.KindFile || es[0].Name != "created*.log" {
-		t.Fatalf("CreateTemp registered %v, want one file entry named created*.log", reg.OpenEntries())
+	if len(es) != 1 || es[0].Kind != resourcetrack.KindFile || es[0].Name != "tmp/*.log" {
+		t.Fatalf("CreateTemp registered %v, want one file entry named tmp/*.log (the user's dir and pattern)", reg.OpenEntries())
+	}
+	// The entry's name came from the arguments: tracking must not have
+	// asked the handle's Name, a device call the user never made.
+	if n := d.open["created*.log"].named; n != 0 {
+		t.Errorf("CreateTemp asked the file's Name %d times, want 0", n)
 	}
 	if err := f.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -456,9 +464,12 @@ func (d *tmpFS) CreateTemp(dir, pattern string) (File, error) {
 	return d.OpenFile("created"+pattern, os.O_RDWR, 0o600)
 }
 
-// fakeFile is a test file: bytes in memory, closed flagged.
+// fakeFile is a test file: bytes in memory, closed flagged. named
+// counts Name calls: tracking must not ask a handle's name (the user's
+// arguments name the entry).
 type fakeFile struct {
 	name   string
+	named  int
 	closed bool
 	data   []byte
 	off    int64
@@ -501,7 +512,7 @@ func (f *fakeFile) Seek(off int64, whence int) (int64, error) {
 	return f.off, nil
 }
 func (f *fakeFile) Close() error                       { f.closed = true; return nil }
-func (f *fakeFile) Name() string                       { return f.name }
+func (f *fakeFile) Name() string                       { f.named++; return f.name }
 func (f *fakeFile) Caps() string                       { return "fake file caps" }
 func (f *fakeFile) Stat() (fs.FileInfo, error)         { return nil, fs.ErrNotExist }
 func (f *fakeFile) Sync() error                        { return nil }
