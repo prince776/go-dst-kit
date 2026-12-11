@@ -15391,7 +15391,10 @@ Verified:
     (internal/compat/testdata/vX.Y.Z/corpus) load.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
     is a command that replays it: the test binary's build tags, -run for the
-    top-level test, -v, the package, the seed or path, and -dst.v.
+    top-level test, -v, the package, the seed or path, -dst.v, and -dst.lockdep
+    when the run had detection by the flag (a replay is a fresh process,
+    and without it a lockorder seed's replay passes; Options' own Lockdep the
+    test sets itself).
   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
     explores each sweep, as Run does, so a plant only guided exploration reaches
     is caught.

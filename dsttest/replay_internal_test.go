@@ -6,21 +6,36 @@ import "testing"
 // Fails if: the replay line leaves out the build tags, -v, the package
 // or the path; names a subtest instead of its top-level test; or names
 // the command-line-arguments pseudo-package; or, in this binary, the
-// package isn't dsttest's.
+// package isn't dsttest's; or, with -dst.lockdep on, the line drops it
+// (a lockorder seed's replay would pass without detection).
 func TestReplayCommand(t *testing.T) {
 	p := Path{Seed: 42}
+	// Exact strings, flag off.
 	for _, c := range []struct{ name, tags, pkg, want string }{
 		{"TestStore/sub", "dstbugs,linux", "example.com/m/store",
 			"go test -tags dstbugs,linux -run '^TestStore$' -v example.com/m/store -dst.seed=42 -dst.v"},
 		{"TestStore", "", "example.com/m/store", "go test -run '^TestStore$' -v example.com/m/store -dst.seed=42 -dst.v"},
 		{"TestStore", "", "command-line-arguments", "go test -run '^TestStore$' -v -dst.seed=42 -dst.v"},
 	} {
-		if got := replayLine(c.name, p, c.tags, c.pkg); got != c.want {
+		if got := replayLine(c.name, p, c.tags, c.pkg, false); got != c.want {
 			t.Errorf("replayLine(%q, %q, %q) = %q, want %q", c.name, c.tags, c.pkg, got, c.want)
 		}
 	}
+	// With detection on, the line carries -dst.lockdep: the replay is a
+	// fresh process, and a lockorder seed replayed without it passes.
+	if got, want := replayLine("TestStore", p, "", "example.com/m/store", true),
+		"go test -run '^TestStore$' -v example.com/m/store -dst.seed=42 -dst.v -dst.lockdep"; got != want {
+		t.Errorf("replayLine with detection = %q, want %q", got, want)
+	}
 	if got, want := replayCommand("TestX", p), "-v github.com/prince776/go-dst-kit/dsttest -dst.seed=42"; !contains(got, want) {
 		t.Errorf("replayCommand in this binary = %q, want it to contain %q", got, want)
+	}
+	// replayCommand reads the flag: on, the go test line carries it.
+	old := *flagLockdep
+	*flagLockdep = true
+	defer func() { *flagLockdep = old }()
+	if got := replayCommand("TestX", p); !contains(got, "-dst.v -dst.lockdep") {
+		t.Errorf("replayCommand with -dst.lockdep on = %q, want it to carry -dst.lockdep", got)
 	}
 }
 
@@ -29,13 +44,19 @@ func TestReplayCommand(t *testing.T) {
 // a bazel test command: the target, --test_filter for the test, the
 // path and -dst.v as --test_arg. Fails if it is a go test line (a
 // package path Bazel can't run), or leaves out the target, the filter or
-// the path.
+// the path, or --test_arg=-dst.lockdep when detection is on.
 func TestBazelReplayCommand(t *testing.T) {
 	t.Setenv(envTestTarget, "//store:store_test")
 	got := replayCommand("TestStore/sub", Path{Seed: 42})
 	want := "bazel test //store:store_test --test_filter='^TestStore$' --test_arg=-dst.seed=42 --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
 	if got != want {
 		t.Errorf("replayCommand under Bazel = %q, want %q", got, want)
+	}
+	old := *flagLockdep
+	*flagLockdep = true
+	defer func() { *flagLockdep = old }()
+	if got := replayCommand("TestStore/sub", Path{Seed: 42}); !contains(got, "--test_arg=-dst.v --test_arg=-dst.lockdep --test_output=streamed") {
+		t.Errorf("replayCommand under Bazel with -dst.lockdep on = %q, want --test_arg=-dst.lockdep after -dst.v", got)
 	}
 }
 

@@ -186,8 +186,8 @@ func (p Path) schedForks() []sched.Fork {
 
 // replayCommand is the command that replays p in the test named name: the build tags
 // the test binary was built with, -run for the top-level test, -v so the
-// event log shows, the package, then the path and -dst.v
-// ([replay-command]).
+// event log shows, the package, then the path, -dst.v and, when the run
+// had detection by the flag, -dst.lockdep ([replay-command]).
 func replayCommand(name string, p Path) string {
 	if target := os.Getenv(envTestTarget); target != "" {
 		return bazelReplayLine(target, name, p)
@@ -201,7 +201,7 @@ func replayCommand(name string, p Path) string {
 		}
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
-	return replayLine(name, p, tags, pkg)
+	return replayLine(name, p, tags, pkg, *flagLockdep)
 }
 
 // bazelReplayLine is the replay under Bazel, where the test binary is
@@ -212,10 +212,14 @@ func bazelReplayLine(target, name string, p Path) string {
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
-	return "bazel test " + target + " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
+	cmd := "bazel test " + target + " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	if *flagLockdep {
+		cmd += " --test_arg=-dst.lockdep"
+	}
+	return cmd + " --test_output=streamed --cache_test_results=no"
 }
 
-func replayLine(name string, p Path, tags, pkg string) string {
+func replayLine(name string, p Path, tags, pkg string, lockdep bool) string {
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
@@ -227,7 +231,14 @@ func replayLine(name string, p Path, tags, pkg string) string {
 	if pkg != "" && pkg != bi0 {
 		cmd += " " + pkg
 	}
-	return cmd + " " + p.flag() + " -dst.v"
+	cmd += " " + p.flag() + " -dst.v"
+	if lockdep {
+		// The run had detection by the flag, and a replay is a fresh
+		// process: without it a lockorder seed's replay passes
+		// ([replay-command]). Options' own Lockdep the test sets itself.
+		cmd += " -dst.lockdep"
+	}
+	return cmd
 }
 
 // bi0 is the package path of a test binary built from files named on
