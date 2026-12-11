@@ -161,86 +161,24 @@ func realChans[T any](c Chan[T], send bool) (<-chan T, chan<- T) {
 // and b into Cases or making closures: the same draws, steps and
 // outcomes, in the same order, as Select's.
 func select2Sim[A, B any](s *sched.Scheduler, a Op[A], b Op[B]) {
-	if !s.Yield() {
-		return // a goroutine of no run: no case runs ([foreign-caller-survives])
-	}
-	for _, i := range s.Perm(2) {
-		if i == 0 && !a.isNil() && a.ready() {
-			a.commit()
-			return
-		}
-		if i == 1 && !b.isNil() && b.ready() {
-			b.commit()
-			return
-		}
-	}
-	sel := &sched.SelState{}
-	var wa, wb any
-	n := 0
-	if !a.isNil() {
-		wa = a.enqueue(sel, 0)
-		n++
-	}
-	if !b.isNil() {
-		wb = b.enqueue(sel, 1)
-		n++
-	}
-	if n == 0 {
-		s.Park("select with no cases that can proceed (nil channels)")
-		panic("unreachable")
-	}
-	s.Park("select")
-	if sel.Index == 0 {
-		a.complete(wa)
-	} else {
-		b.complete(wb)
+	arms := []selArm{a.kitArm(), b.kitArm()} // BD: one kit request (selectbd.go)
+	switch selectKit(s, arms, nil) {
+	case 0:
+		a.fireArm(arms[0])
+	case 1:
+		b.fireArm(arms[1])
 	}
 }
 
 // select3Sim is select2Sim for Select3.
 func select3Sim[A, B, C any](s *sched.Scheduler, a Op[A], b Op[B], c Op[C]) {
-	if !s.Yield() {
-		return // a goroutine of no run: no case runs ([foreign-caller-survives])
-	}
-	for _, i := range s.Perm(3) {
-		switch {
-		case i == 0 && !a.isNil() && a.ready():
-			a.commit()
-			return
-		case i == 1 && !b.isNil() && b.ready():
-			b.commit()
-			return
-		case i == 2 && !c.isNil() && c.ready():
-			c.commit()
-			return
-		}
-	}
-	sel := &sched.SelState{}
-	var wa, wb, wc any
-	n := 0
-	if !a.isNil() {
-		wa = a.enqueue(sel, 0)
-		n++
-	}
-	if !b.isNil() {
-		wb = b.enqueue(sel, 1)
-		n++
-	}
-	if !c.isNil() {
-		wc = c.enqueue(sel, 2)
-		n++
-	}
-	if n == 0 {
-		s.Park("select with no cases that can proceed (nil channels)")
-		panic("unreachable")
-	}
-	s.Park("select")
-	switch sel.Index {
+	arms := []selArm{a.kitArm(), b.kitArm(), c.kitArm()} // BD: one kit request (selectbd.go)
+	switch selectKit(s, arms, nil) {
 	case 0:
-		a.complete(wa)
+		a.fireArm(arms[0])
 	case 1:
-		b.complete(wb)
-	default:
-		c.complete(wc)
+		b.fireArm(arms[1])
+	case 2:
+		c.fireArm(arms[2])
 	}
 }

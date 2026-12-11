@@ -545,6 +545,8 @@ func (m *Machine) Step(d time.Duration) bool {
 }
 
 // Era is the clock's current era (the zero Era when untagged).
+//
+//go:norace
 func (m *Machine) Era() Era {
 	if m.host.eras == nil {
 		return Era{}
@@ -677,6 +679,8 @@ func (m *Machine) TrueAt(local time.Duration) time.Duration {
 func (m *Machine) TrueAfter(d time.Duration) time.Duration { return m.TrueAt(SatAdd(m.LocalNow(), d)) }
 
 // Dead reports whether the machine is crashed (and not yet restarted).
+//
+//go:norace
 func (m *Machine) Dead() bool { return m.dead }
 
 // Alive reports whether incarnation inc of the machine is still running:
@@ -693,6 +697,8 @@ type Inc struct {
 }
 
 // Inc is the machine's current incarnation.
+//
+//go:norace
 func (m *Machine) Inc() Inc { return Inc{m, m.Incarnation} }
 
 // Alive reports whether the incarnation is still running.
@@ -1060,6 +1066,10 @@ func (s *Scheduler) fork(seed uint64) {
 //
 //go:norace
 func (s *Scheduler) Mark(name string) {
+	s.Kit(func() { s.markSync(name) }) // BD: the kit's maps, on the kit side
+}
+
+func (s *Scheduler) markSync(name string) {
 	s.marks[name]++
 	if s.marks[name] == 1 {
 		s.firstAt[name] = s.steps
@@ -2369,6 +2379,9 @@ func (s *Scheduler) Run(done func() bool) error {
 	<-ended
 	s.raceRunJoined()
 	s.raceDevJoined() // BD: the kit side's history
+	if bdCount {
+		bdDump(s.steps)
+	}
 	if panicked != nil {
 		panic(panicked) // a *LoopPanic: the value, with the loop's stack
 	}

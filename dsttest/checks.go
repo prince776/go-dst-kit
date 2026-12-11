@@ -165,6 +165,10 @@ func (h *Harness) Sometimes(name string) func() {
 // sim.Env.Mark can. A behaviour that must happen is declared with
 // Sometimes, whose marker is a Mark of its name.
 func (h *Harness) Mark(name string) {
+	h.sim.S.Kit(func() { h.mark(name) }) // BD: the harness's state, on the kit side
+}
+
+func (h *Harness) mark(name string) {
 	h.cover[name]++
 	h.sim.S.Mark(name)
 	if h.inject != nil {

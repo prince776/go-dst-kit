@@ -453,7 +453,7 @@ func classify(frames []frame) (sample, bool) {
 				isTask = true
 				continue
 			}
-			if strings.Contains(f.fn, schedPkg+"(*executor).run") { // an idle one has only this
+			if strings.Contains(f.fn, schedPkg+"(*executor).run") || strings.Contains(f.fn, schedPkg+"(*executor).serve") { // an idle one has only this
 				continue
 			}
 			return sample{}, false // parked in the scheduler, or in its own code

@@ -18,6 +18,10 @@ type Case interface {
 	// waiter; complete runs the case once the select woke for it.
 	enqueue(sel *sched.SelState, idx int) (waiter any)
 	complete(waiter any)
+	// BD (the race POC): the case's channel side, for one kit request
+	// (selectbd.go), and its function with what that did
+	kitArm() selArm
+	fireArm(a selArm)
 	// real World
 	realCase() reflect.SelectCase
 	realDone(v reflect.Value, ok bool)
@@ -69,46 +73,28 @@ func Select(w *World, cases ...Case) {
 		return
 	}
 	s := w.s
-	if !s.Yield() {
-		return // a goroutine of no run: no case runs ([foreign-caller-survives])
-	}
-	var def Case
-	for _, i := range s.Perm(len(cases)) {
-		c := cases[i]
-		switch {
-		case c.isDefault():
-			def = c
-		case c.isNil():
-		case c.ready():
-			c.commit()
-			return
-		}
-	}
-	if def != nil {
-		def.commit()
-		return
-	}
-	sel := &sched.SelState{}
-	var buf [4]any // the waiters, on the stack for a select of up to 4 cases
-	waiters := buf[:0]
-	if len(cases) > len(buf) {
-		waiters = make([]any, 0, len(cases))
-	}
-	n := 0
+	// BD: the kit's work is one request (selectbd.go); the case's function
+	// runs here.
+	arms := make([]selArm, len(cases))
+	var defs []bool
 	for i, c := range cases {
-		var w any
-		if !c.isNil() {
-			w = c.enqueue(sel, i)
-			n++
+		if c.isDefault() {
+			if defs == nil {
+				defs = make([]bool, len(cases))
+			}
+			defs[i] = true
+			continue
 		}
-		waiters = append(waiters, w)
+		arms[i] = c.kitArm()
 	}
-	if n == 0 {
-		s.Park("select with no cases that can proceed (nil channels)")
-		panic("unreachable")
+	i := selectKit(s, arms, defs)
+	switch {
+	case i < 0:
+	case defs != nil && defs[i]:
+		cases[i].commit()
+	default:
+		cases[i].fireArm(arms[i])
 	}
-	s.Park("select")
-	cases[sel.Index].complete(waiters[sel.Index])
 }
 
 func realSelect(cases []Case) {
@@ -201,6 +187,8 @@ func (d defaultCase) ready() bool                      { return true }
 func (d defaultCase) commit()                          { d.run() }
 func (d defaultCase) enqueue(*sched.SelState, int) any { return nil }
 func (d defaultCase) complete(any)                     {}
+func (d defaultCase) kitArm() selArm                   { return nil }
+func (d defaultCase) fireArm(selArm)                   { d.run() }
 func (d defaultCase) realCase() reflect.SelectCase {
 	return reflect.SelectCase{Dir: reflect.SelectDefault}
 }

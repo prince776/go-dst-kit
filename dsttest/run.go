@@ -440,34 +440,38 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		setup(h)
 		h.setupDone = true
 		h.points.SetActive(true)
-		h.inject.Run(w.Sleep)
-		h.points.SetActive(false) // and every outage with it
-		h.faults.Active = false   // no per-call fault fires from now on
-		h.phase = Recovery
-		h.sim.S.Device(h.sim.Net.StopFaults) // first, so the last heal resets nothing (Design D: on the device side)
-		h.Heal()
-		for _, m := range h.hosts {
-			for _, d := range m.m.Disks {
-				h.sim.S.Device(d.StopFaults) // no more power loss inside I/O
+		// BD: the harness's own work (the fault loop, the recovery's
+		// start) on the kit side: the test's root task's executor.
+		h.sim.S.Kit(func() {
+			h.inject.Run(w.Sleep)
+			h.points.SetActive(false) // and every outage with it
+			h.faults.Active = false   // no per-call fault fires from now on
+			h.phase = Recovery
+			h.sim.S.Device(h.sim.Net.StopFaults) // first, so the last heal resets nothing (Design D: on the device side)
+			h.Heal()
+			for _, m := range h.hosts {
+				for _, d := range m.m.Disks {
+					h.sim.S.Device(d.StopFaults) // no more power loss inside I/O
+				}
+				// Every process of every host that isn't lost runs again:
+				// thawed, then restarted if dead, sidecars included
+				// ([recovery-phase]).
+				m.Resume()
+				m.PowerOn()
+				for _, p := range m.procs {
+					if m.lost {
+						break
+					}
+					if p.Paused() {
+						p.Resume()
+					}
+					if p.Dead() {
+						p.Restart()
+					}
+				}
 			}
-			// Every process of every host that isn't lost runs again:
-			// thawed, then restarted if dead, sidecars included
-			// ([recovery-phase]).
-			m.Resume()
-			m.PowerOn()
-			for _, p := range m.procs {
-				if m.lost {
-					break
-				}
-				if p.Paused() {
-					p.Resume()
-				}
-				if p.Dead() {
-					p.Restart()
-				}
-			}
-		}
-		w.Sleep(opts.RecoveryPhase)
+			w.Sleep(opts.RecoveryPhase)
+		})
 		// The workload had the recovery phase to finish; Final checks then
 		// look at a quiet end state.
 		if err := h.unfinished(w); err != nil {

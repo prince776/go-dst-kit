@@ -26,6 +26,9 @@ package sched
 
 import (
 	"context"
+	"fmt"
+	"sort"
+	"os"
 	"runtime"
 	"sync/atomic"
 	"unsafe"
@@ -121,6 +124,9 @@ func (s *Scheduler) OnDeviceSide() bool {
 //
 //go:norace
 func (s *Scheduler) kitCall(t *Task, fn func()) {
+	if bdCount {
+		bdCounts[callerName(3)+" <- "+callerName(4)]++
+	}
 	x := t.bd.x.Load()
 	if x == nil {
 		x = s.startExecutor(t)
@@ -354,3 +360,40 @@ var (
 	escapeNever bool
 	escapeSink  any
 )
+
+var bdCount = os.Getenv("DST_BD_COUNT") == "1"
+var bdCounts = map[string]int{}
+
+func callerName(skip int) string {
+	pc, _, _, _ := runtime.Caller(skip)
+	f := runtime.FuncForPC(pc)
+	if f == nil {
+		return "?"
+	}
+	return f.Name()
+}
+
+// BDCounts (measurement): kit calls by the routed function.
+func BDCounts() map[string]int { return bdCounts }
+
+func bdDump(steps uint64) {
+	type kv struct {
+		k string
+		v int
+	}
+	var l []kv
+	tot := 0
+	for k, v := range bdCounts {
+		l = append(l, kv{k, v})
+		tot += v
+	}
+	sort.Slice(l, func(i, j int) bool { return l[i].v > l[j].v })
+	fmt.Fprintf(os.Stderr, "BDCOUNT steps=%d kitcalls=%d\n", steps, tot)
+	for i, e := range l {
+		if i == 12 {
+			break
+		}
+		fmt.Fprintf(os.Stderr, "BDCOUNT %8d %s\n", e.v, e.k)
+	}
+	clear(bdCounts)
+}
