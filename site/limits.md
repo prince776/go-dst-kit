@@ -107,7 +107,8 @@ A World's network returns `net.Conn`, `net.Listener` and
 in a simulation. Use the `dst` helper of the same name instead
 (`dst.CloseWrite(c)`, `dst.SetNoDelay(c, true)`, `dst.ReadFromUDP(pc, b)`,
 `dst.SetAcceptDeadline(ln, t)`): each calls the socket's own method when
-it has one and returns `errors.ErrUnsupported` when it doesn't.
+it has one, or the method of what the socket wraps, and returns
+`errors.ErrUnsupported` when it doesn't.
 
 - **Accepted, with no effect in a simulation:** `SetNoDelay`,
   `SetReadBuffer`, `SetWriteBuffer`, and `SetLinger` with any value but
@@ -170,6 +171,44 @@ it has one and returns `errors.ErrUnsupported` when it doesn't.
 
   `ReadFrom` and `WriteTo` on a connection are `io.Copy`'s fast paths,
   and `io.Copy` works without them.
+
+## Resource tracking records, but detects nothing yet
+
+With `-dst.leaks`, `-dst.leaksatexit` or `-dst.useafterclose` (or the
+`dsttest` options behind them), every handle a simulated process opens
+through its World's filesystem or network is recorded: the kind, the
+name the user asked for, the host and task that opened it, the open
+site, and whether the user still holds the handle. The leak and
+use-after-close detectors that would act on the record are not
+implemented yet: the flags fail nothing today, and the run is the same
+seed and schedule either way.
+
+The wrappers cost a tracking-on run five things:
+
+- **Raw interface assertions on optional methods fail.** Code you
+  don't control that writes `c.(interface{ SetNoDelay(bool) error })`
+  (or one for `Fdatasync`, `Chmod`, the UDP helpers, a listener's
+  `SetDeadline`, ...) sees the assertion fail with tracking on, where
+  tracking off it succeeds — a different path, possibly a different
+  schedule. *Fix:* convert the assertion to the `dst` helper of the
+  same name (`dst.SetNoDelay(c, true)`): it works through the wrapper.
+- **Assertions on a concrete type never match.** `f.(*os.File)` or an
+  assertion on your device's concrete file type fails: with tracking
+  on, the handle is a wrapper type. `dst.As[*myType](h)` reaches the
+  device's concrete type through the wrapper.
+- **Handle identities are cosmetic.** `%T` of a handle shows a wrapper
+  type, and panic stacks and bundle text show the wrapper's frames.
+  Read the handle's data, not its type; no fix needed.
+- **A handle closed through `As` is invisible.** Unwrapping to the
+  inner handle and closing that directly bypasses the record, which
+  then still reports the handle open — a false leak at exit. *Fix:*
+  close the handle the World gave you; the wrappers forward `Close`.
+- **The method list is a snapshot of Go 1.25.** A future Go release
+  that adds a new optional method on a handle type isn't reachable
+  through the wrappers until the kit grows its list (methods of the
+  base interfaces are covered automatically). *Fix:* none for now; a
+  kit update adds the method, and its parity tests fail loudly until
+  it does.
 
 ## Overhead in production
 
