@@ -63,6 +63,10 @@ jobs:
       # -short and -race.
       - if: matrix.go == 'stable' && matrix.shard == 'rest'
         run: go test -count=1 ./internal/determinism
+      # The same golden with lock-order detection on: detection must not
+      # move a history, with it on or off.
+      - if: matrix.go == 'stable' && matrix.shard == 'rest'
+        run: go test -count=1 ./internal/determinism -args -dst.lockdep
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.
