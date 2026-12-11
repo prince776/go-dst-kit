@@ -130,6 +130,7 @@ type Stats struct {
 	Closed int  // handles closed over the run
 	Exited int  // handles snapshotted at clean ends -- the true total; ExitedEntries keeps at most the cap's worth
 	Capped bool // the cap was hit: some handles went unregistered, or some exited entries were not kept
+	Cap    int  // the cap in force (the open set's and the exited set's)
 }
 
 // Registry is one run's open-handle bookkeeping, safe for concurrent
@@ -246,7 +247,7 @@ func (r *Registry) Discard(m any, inc int) {
 func (r *Registry) Stats() Stats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Stats{Open: len(r.open), Closed: r.closed, Exited: r.exitedTotal, Capped: r.capped}
+	return Stats{Open: len(r.open), Closed: r.closed, Exited: r.exitedTotal, Capped: r.capped, Cap: maxOpenHandles}
 }
 
 // OpenEntries are the handles open now, sorted by ID.

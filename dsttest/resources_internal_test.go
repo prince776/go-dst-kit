@@ -253,14 +253,19 @@ func TestResourceTerminateSnapshot(t *testing.T) {
 					}
 					ctx, stop := dst.NotifyContext(w, context.Background(), syscall.SIGTERM)
 					w.Go(func() {
-						_ = f // the user holds the handle until its end
+						// The user holds the handle until its end: the use after
+						// the waits keeps it live (a bare "_ = f" is no use, and
+						// the compiler then lets the closure drop it, which the
+						// leak detector rightly reports as a leak).
 						dst.Done(ctx).Recv()
 						if kind == "drains" {
 							w.Sleep(drain)
 							stop()
+							_ = f.Name()
 							return // every goroutine returns: the process exits cleanly
 						}
 						w.Sleep(time.Hour) // ignores it: killed at the grace period's end
+						_ = f.Name()
 					})
 				})
 			}

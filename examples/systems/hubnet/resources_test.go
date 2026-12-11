@@ -30,6 +30,13 @@ func hubWork(h *dsttest.Harness) {
 			h.Fail(err)
 			return
 		}
+		// One connection is all it serves: close the listener (left open
+		// and unused during the final Sleep it is a leak, which -dst.leaks
+		// reports).
+		if err := ln.Close(); err != nil {
+			h.Fail(err)
+			return
+		}
 		buf := make([]byte, 6) // "inc 1\n"
 		if _, err := io.ReadFull(c, buf); err != nil {
 			h.Fail(err)

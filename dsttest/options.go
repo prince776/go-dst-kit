@@ -91,23 +91,30 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
-	// Leaks turns handle tracking on for the sweep (experimental;
+	// Leaks turns leak detection on for the sweep (experimental;
 	// -dst.leaks): every handle a process opens through its World's
 	// filesystem or network -- a file, an advisory lock, a connection,
-	// a listener, a UDP socket -- is registered with its kind, the name
-	// the user asked for, where and when it was opened, and whether the
-	// user still holds it. The detectors that would act on that record
-	// (failing a seed on a handle no live code could close, for
-	// instance) are not built yet: no flag here fails a run today, and
-	// the record is there to read (Harness.ResourceStats). The run
-	// itself is unchanged: same seed, same schedule, on or off.
+	// a listener, a UDP socket -- is tracked, and a seed fails (kind
+	// "leak", a *LeakError) when, at its end, a handle was dropped
+	// while still open: nothing reaches it any more, so nobody can ever
+	// close it. The report names each one's kind, the name the program
+	// gave it, host, incarnation and open site. Handles a crash or kill
+	// dropped are never leaks (killed goroutines run no defers); a
+	// handle some goroutine or variable still reaches is never a leak
+	// here, closed or not (LeaksAtExit reports those at a clean exit).
+	// Tracking never changes the schedule: same seed, same run, on or
+	// off, and the same seed gives the same report. A seed whose
+	// registry hit its cap (8192 handles at once) says so in its record
+	// and the sweep's summary; the cap alone fails nothing.
 	Leaks bool
-	// LeaksAtExit additionally keeps the handles a cleanly ended
-	// incarnation (World.Exit, a termination that exited) left open,
-	// snapshotted with their exit code for an end-of-run report
-	// (-dst.leaksatexit). Nothing reads the snapshots yet, and a clean
-	// end's snapshot is kept whenever any of the three tracking flags
-	// is on: the distinction is the detectors' to make.
+	// LeaksAtExit additionally fails a seed (kind "leak") for handles a
+	// process created that were still open when it exited cleanly
+	// (-dst.leaksatexit), reachable or not; it implies Leaks. A clean
+	// exit is w.Exit(0) or a termination (SIGTERM) that drained; not
+	// w.Exit with another code, and not a kill, crash or power loss. A
+	// process doesn't exit when its start function returns. An Exit runs
+	// no deferred functions, so a handle behind a pending
+	// "defer f.Close()" is reported: close before exiting.
 	LeaksAtExit bool
 	// UseAfterClose is for use-after-close reporting (experimental;
 	// -dst.useafterclose): I/O on a handle after its Close. Neither the

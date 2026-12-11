@@ -59,6 +59,7 @@ type request struct {
 type resultRecord struct {
 	R      Result    // its Err, Notes and unexported fields nil: they travel below
 	Run    runRecord // R's unexported fields, but firstProgress
+	Leaks  leakStats // R's leak-detection numbers (its unexported field doesn't cross JSON)
 	Error  *errRecord
 	Notes  []noteRecord       // R.Notes, each value gob-encoded (its type kept)
 	Prog   []progressRecord   // R.firstProgress (a map JSON can't key)
@@ -87,6 +88,12 @@ type errRecord struct {
 	Out   string // EndedError's Output, RaceError's Report
 	Seed  uint64 // EndedError, RaceError
 	Heap  bool   // LimitError: the heap limit's
+	// Leak is a joined failure's findings' part: the seed's own failure
+	// decided the Type above, and its text (Text) ends with the findings
+	// after leakJoins -- this field carries the findings so the decode
+	// rejoins them with the *LeakError's type kept, as in-process
+	// ([leaks-joins-seed-failure]).
+	Leak string
 }
 
 func encodeErr(err error) *errRecord {
@@ -106,6 +113,7 @@ func encodeErr(err error) *errRecord {
 		mis   *MisuseError
 		lim   *LimitError
 		race  *RaceError
+		leak  *LeakError
 	)
 	switch {
 	case errors.As(err, &inv):
@@ -130,6 +138,24 @@ func encodeErr(err error) *errRecord {
 		r.Type, r.Msg, r.Heap = "limit", lim.Message, lim.heap
 	case errors.As(err, &race): // made in the test's process: it crosses to a later run's workers
 		r.Type, r.Seed, r.Out = "race", race.Seed, race.Report
+	case errors.As(err, &leak): // last: a joined error's real failure (an earlier case) decides the Type; Text keeps both
+		// A typed real failure matched an earlier case (errors.As reaches
+		// it through Unwrap); one with no type of its own (h.Fail's plain
+		// error) leaves the record untyped -- the wire returns its text,
+		// and the kind stays "fail", as in the worker's own process.
+		if leak.err == nil {
+			r.Type, r.Msg = "leak", leak.Message
+		}
+	}
+	if r.Type != "leak" && r.Type != "race" {
+		// A joined failure: the seed's own failure decided the Type (an
+		// earlier case, or none), so the findings' part would be lost with
+		// it -- it travels in its own field, and the decode rejoins the
+		// two with the *LeakError's type kept.
+		var joined *LeakError
+		if errors.As(err, &joined) && joined.err != nil {
+			r.Leak = joined.Message
+		}
 	}
 	return r
 }
@@ -162,8 +188,28 @@ func (r *errRecord) decode() error {
 		kit = &LimitError{Message: r.Msg, heap: r.Heap}
 	case "race":
 		kit = &RaceError{Seed: r.Seed, Report: r.Out}
+	case "leak":
+		kit = &LeakError{Message: r.Msg}
 	default:
-		return textError(r.Text)
+		if r.Leak == "" {
+			return textError(r.Text)
+		}
+		// A joined failure whose real failure had no typed case (h.Fail's
+		// plain error, say): the text without the findings' part is the
+		// real failure's.
+		kit = textError(strings.TrimSuffix(r.Text, leakJoins+r.Leak))
+	}
+	if r.Leak != "" {
+		// The joined failure: kit is the seed's own failure, rejoined with
+		// the findings' part so errors.As finds both after the round trip
+		// as in-process, and the text is the whole error's.
+		inner := strings.TrimSuffix(r.Text, leakJoins+r.Leak)
+		if kit.Error() != inner {
+			// The real failure's text is not its type's fields alone (a
+			// wrapper's text around it): keep it whole under the type.
+			kit = &wrapped{text: inner, err: kit}
+		}
+		return &LeakError{Message: r.Leak, err: kit}
 	}
 	if kit.Error() == r.Text {
 		return kit
@@ -227,11 +273,13 @@ type runRecord struct {
 	States      map[uint64]uint64
 	Via         string
 	Downed      []string
+	Detection   []string
 }
 
 func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
-	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed}
+	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection}
+	rr.Leaks = r.leaks
 	rr.Error = encodeErr(rr.R.Err)
 	rr.R.Err = nil
 	for _, n := range rr.R.Notes {
@@ -261,6 +309,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	rr.R.Err = rr.Error.decode()
 	r, x := &rr.R, rr.Run
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
+	r.detection, r.leaks = x.Detection, rr.Leaks
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {
 		var box noteBox

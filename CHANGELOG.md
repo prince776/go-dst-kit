@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Leak detection (experimental): `Options.Leaks` / `-dst.leaks` fails a
+  seed (kind `leak`, `*dsttest.LeakError`) for handles a process
+  dropped while still open; `Options.LeaksAtExit` / `-dst.leaksatexit`
+  also fails it for handles still open at a clean exit. The replay line
+  carries the flags a run had by flag.
+
 ### Fixes
 
 - The `dst` network helpers (CloseWrite, CloseRead, SetLinger,

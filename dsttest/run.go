@@ -178,7 +178,9 @@ type Result struct {
 	TLog []string
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
-	// "race", "misuse", "limit", "ended" (the run ended its process);
+	// "race", "misuse", "limit", "ended" (the run ended its process),
+	// "leak" (leak detection found handles; a seed that also failed on
+	// its own keeps its own kind, the findings riding with the error);
 	// "fail" for any other error, "" for a pass.
 	Kind string
 
@@ -207,7 +209,19 @@ type Result struct {
 	// from: "m:NAME" a marker, "o:A then B" an order of markers, "p:HEX" a
 	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
 	// for a fresh seed or a sweep's run.
-	via     string
+	via string
+	// detection is the detection flags the run had by flag (a replay is
+	// a fresh process and needs them; [replay-command]): "-dst.leaks",
+	// "-dst.leaksatexit". Every replay line -- go test, Bazel, the
+	// corpus, the JSON output, the bundle -- appends what this recorded;
+	// Options' own Leaks and LeaksAtExit the test sets itself, so they
+	// are not here.
+	detection []string
+	// leaks is the seed's leak-detection numbers (Options.Leaks), zero
+	// with On false when detection was off. It crosses the worker pipe
+	// in a resultRecord: the sweep's summary line and the cap's note are
+	// built from every seed's.
+	leaks   leakStats
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
 	checks  []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
@@ -311,6 +325,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if opts.Network != nil {
 		newNet = func(env *devenv.Env) device.Network { return opts.Network(env) }
 	}
+	// LeaksAtExit implies Leaks: its report includes the unreachable
+	// handles' ([leaks-at-exit-reports]). UseAfterClose alone only tracks.
+	leaksAtExit := opts.LeaksAtExit || *flagLeaksAtExit
+	leaksOn := opts.Leaks || *flagLeaks || leaksAtExit
 	h.sim = simworld.New(simworld.Options{
 		Hooks:         hooks,
 		NewNet:        newNet,
@@ -321,8 +339,8 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		StallWarn:     opts.stallAfter(opts.StallWarn),
 		BusyAfter:     opts.stallAfter(opts.BusyAfter),
 		StrictEscapes: opts.StrictEscapes || *flagStrict,
-		Leaks:         opts.Leaks || *flagLeaks,
-		LeaksAtExit:   opts.LeaksAtExit || *flagLeaksAtExit,
+		Leaks:         leaksOn,
+		LeaksAtExit:   leaksAtExit,
 		UseAfterClose: opts.UseAfterClose || *flagUseAfterClose,
 		Net:           settings.net(),
 		Faults:        opts.Faults,
@@ -513,12 +531,41 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	}
 	res.checks = append(res.checks, h.failChecks...)
 	res.downed = h.downed
+	// The detection flags the run had by flag, recorded for the replay
+	// lines ([replay-command]): a replay is a fresh process, and
+	// Options' own Leaks and LeaksAtExit the test sets itself.
+	if *flagLeaks {
+		res.detection = append(res.detection, "-dst.leaks")
+	}
+	if *flagLeaksAtExit {
+		res.detection = append(res.detection, "-dst.leaksatexit")
+	}
 	// The Result is complete: parked goroutines keep shells ([released-runs-hollow]).
 	if h.sim.Release() {
 		for _, fn := range h.onRelease {
 			fn()
 		}
 		h.release()
+		// Leak detection ([leaks-unreachable-while-open]): after Release,
+		// which hollows what the parked goroutines held, so the
+		// collections see only what the program itself still reaches. A
+		// run the watchdog aborted is left whole (Release false) and
+		// isn't judged: its last goroutine may still be running.
+		if leaksOn {
+			{
+				report, st := leakCheck(h.sim.Resources(), leaksAtExit)
+				res.leaks = st
+				if report != "" {
+					if res.Err == nil {
+						res.Err = &LeakError{Message: report}
+					} else {
+						res.Err = &LeakError{Message: report, err: res.Err}
+					}
+					res.Kind = failureOf(res.Err).Kind
+					res.TLog = tlog
+				}
+			}
+		}
 	}
 	return res
 }
@@ -680,6 +727,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	if run.shard.on() {
 		t.Logf("%s: the %d seeds of %d from %d that are this shard's", run.shard, rep.Runs, run.opts.Seeds, rep.FirstSeed)
 	}
+	for _, line := range leakLines(rep) {
+		t.Logf("%s", line)
+	}
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps%s", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps, cappedBy)
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
@@ -713,7 +763,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

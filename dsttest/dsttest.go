@@ -669,6 +669,36 @@
 //     the same seed gives the same fingerprint, steps and simulated time
 //     as with them off: the World's tracking wrappers forward verbatim
 //     and never wait or yield.
+//   - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks),
+//     a seed in which a process dropped a handle (file, file lock,
+//     connection, listener, packet connection) while it was still open
+//     -- nothing reaches it, so nobody can close it -- fails at its end
+//     with a *LeakError, kind "leak", naming the handle's kind, the name
+//     the program gave, its host, incarnation and open function; a
+//     handle still reachable (a variable, a goroutine's frame) is not
+//     one, and the safe twin that closes it passes, on the built-in
+//     devices and on user-written ones alike. The end is judged after
+//     the run is released, with two garbage collections.
+//   - [leaks-crash-quiet] Handles a crash, kill or power loss dropped
+//     are never leaks.
+//   - [leaks-at-exit-reports] With Options.LeaksAtExit (or
+//     -dst.leaksatexit), which implies Leaks, a handle still open when
+//     its process exited cleanly (w.Exit(0), a termination that
+//     drained), reachable or not and behind an unrun defer too, fails
+//     the seed; w.Exit with another code and kills are not clean, and
+//     Leaks alone doesn't report them.
+//   - [leaks-deterministic] The same seed gives the same leak report,
+//     the same text and the same Signature, in this process and in a
+//     worker's: findings are sorted by open site, name, kind, host and
+//     incarnation and equal ones merged with a count; kind "leak"
+//     crosses the worker pipe.
+//   - [leaks-joins-seed-failure] A seed that fails on its own and also
+//     leaks keeps its own failure first: the Kind, the Signature and
+//     errors.As are the seed's own, the findings ride in the message;
+//     the replay line carries the detection flags the run had by flag.
+//   - [leaks-report-caps] A seed whose handle registry hit its cap
+//     records it, and the sweep's summary line says so; the cap alone
+//     fails no seed.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
@@ -685,8 +715,8 @@ var (
 	flagVerbose       = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
 	flagParallel      = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
 	flagStrict        = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
-	flagLeaks         = flag.Bool("dst.leaks", false, "track every handle a process opens; the leak detectors that read the record are not implemented yet (Options.Leaks)")
-	flagLeaksAtExit   = flag.Bool("dst.leaksatexit", false, "also keep a record of the handles cleanly ended incarnations left open (Options.LeaksAtExit)")
+	flagLeaks         = flag.Bool("dst.leaks", false, "fail a seed for handles a process opened and dropped while still open, unreachable so nobody can close them (experimental; Options.Leaks)")
+	flagLeaksAtExit   = flag.Bool("dst.leaksatexit", false, "also fail a seed for handles still open when a process exited cleanly (w.Exit(0), a drained termination); implies -dst.leaks (Options.LeaksAtExit)")
 	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "for use-after-close reporting, not implemented yet: turns on the handle tracking only (Options.UseAfterClose)")
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)

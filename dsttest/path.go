@@ -188,9 +188,9 @@ func (p Path) schedForks() []sched.Fork {
 // the test binary was built with, -run for the top-level test, -v so the
 // event log shows, the package, then the path and -dst.v
 // ([replay-command]).
-func replayCommand(name string, p Path) string {
+func replayCommand(name string, p Path, detection []string) string {
 	if target := os.Getenv(envTestTarget); target != "" {
-		return bazelReplayLine(target, name, p)
+		return bazelReplayLine(target, name, p, detection)
 	}
 	var tags, pkg string
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -201,25 +201,25 @@ func replayCommand(name string, p Path) string {
 		}
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
-	return replayLine(name, p, tags, pkg)
+	return replayLine(name, p, tags, pkg, detection)
 }
 
 // bazelReplayLine is the replay under Bazel, where the test binary is
 // not a go test package: the target, the test chosen with --test_filter
 // (which rules_go passes as -test.run) and the flags as --test_arg. It
 // is told by TEST_TARGET, which Bazel sets for every test.
-func bazelReplayLine(target, name string, p Path) string {
+func bazelReplayLine(target, name string, p Path, detection []string) string {
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
-	return "bazel test " + target + " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
+	cmd := "bazel test " + target + " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	for _, f := range detection {
+		cmd += " --test_arg=" + f
+	}
+	return cmd + " --test_output=streamed --cache_test_results=no"
 }
 
-func replayLine(name string, p Path, tags, pkg string) string {
-	// TODO(resources): the replay line carries no detection flags
-	// (-dst.leaks, -dst.leaksatexit, -dst.useafterclose; nor -dst.lockdep
-	// until the lockdep branch's generic fix for them): replaying a seed
-	// that failed by a detector needs the detector on to see it again.
+func replayLine(name string, p Path, tags, pkg string, detection []string) string {
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
@@ -231,7 +231,16 @@ func replayLine(name string, p Path, tags, pkg string) string {
 	if pkg != "" && pkg != bi0 {
 		cmd += " " + pkg
 	}
-	return cmd + " " + p.flag() + " -dst.v"
+	cmd += " " + p.flag() + " -dst.v"
+	// The detection flags the run had by flag, as its record carries
+	// them ([replay-command]): a replay is a fresh process, and without
+	// them a leak seed's replay passes. Options' own Leaks the test sets
+	// itself. (Lockdep's branch carries the same list for -dst.lockdep;
+	// they unify at merge.)
+	for _, f := range detection {
+		cmd += " " + f
+	}
+	return cmd
 }
 
 // bi0 is the package path of a test binary built from files named on

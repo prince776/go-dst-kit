@@ -103,7 +103,7 @@ func writeJSON(path, test string, call int, rep Report, bundles map[string]strin
 	for i, r := range rep.Results {
 		p := r.Path.String()
 		rec := SeedRecord{Kind: "seed", Schema: JSONSchema, Test: test, Call: call, Index: i, Seed: r.Seed, Path: p,
-			Outcome: "pass", Replay: replayCommand(test, r.Path), Bundle: bundles[p], Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
+			Outcome: "pass", Replay: replayCommand(test, r.Path, r.detection), Bundle: bundles[p], Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
 			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
 		if r.Err != nil {
 			f := failureOf(r.Err)

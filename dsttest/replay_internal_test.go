@@ -15,11 +15,11 @@ func TestReplayCommand(t *testing.T) {
 		{"TestStore", "", "example.com/m/store", "go test -run '^TestStore$' -v example.com/m/store -dst.seed=42 -dst.v"},
 		{"TestStore", "", "command-line-arguments", "go test -run '^TestStore$' -v -dst.seed=42 -dst.v"},
 	} {
-		if got := replayLine(c.name, p, c.tags, c.pkg); got != c.want {
+		if got := replayLine(c.name, p, c.tags, c.pkg, nil); got != c.want {
 			t.Errorf("replayLine(%q, %q, %q) = %q, want %q", c.name, c.tags, c.pkg, got, c.want)
 		}
 	}
-	if got, want := replayCommand("TestX", p), "-v github.com/prince776/go-dst-kit/dsttest -dst.seed=42"; !contains(got, want) {
+	if got, want := replayCommand("TestX", p, nil), "-v github.com/prince776/go-dst-kit/dsttest -dst.seed=42"; !contains(got, want) {
 		t.Errorf("replayCommand in this binary = %q, want it to contain %q", got, want)
 	}
 }
@@ -32,7 +32,7 @@ func TestReplayCommand(t *testing.T) {
 // the path.
 func TestBazelReplayCommand(t *testing.T) {
 	t.Setenv(envTestTarget, "//store:store_test")
-	got := replayCommand("TestStore/sub", Path{Seed: 42})
+	got := replayCommand("TestStore/sub", Path{Seed: 42}, nil)
 	want := "bazel test //store:store_test --test_filter='^TestStore$' --test_arg=-dst.seed=42 --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
 	if got != want {
 		t.Errorf("replayCommand under Bazel = %q, want %q", got, want)

@@ -172,16 +172,22 @@ it has one, or the method of what the socket wraps, and returns
   `ReadFrom` and `WriteTo` on a connection are `io.Copy`'s fast paths,
   and `io.Copy` works without them.
 
-## Resource tracking records, but detects nothing yet
+## Leak detection and what its tracking costs
 
-With `-dst.leaks`, `-dst.leaksatexit` or `-dst.useafterclose` (or the
-`dsttest` options behind them), every handle a simulated process opens
-through its World's filesystem or network is recorded: the kind, the
-name the user asked for, the host and task that opened it, the open
-site, and whether the user still holds the handle. The leak and
-use-after-close detectors that would act on the record are not
-implemented yet: the flags fail nothing today, and the run is the same
-seed and schedule either way.
+With `-dst.leaks` (or `Options.Leaks`), every handle a simulated process
+opens through its World's filesystem or network is tracked, and a seed
+fails (kind `leak`) when a handle was dropped while still open, so that
+nobody can ever close it. With `-dst.leaksatexit` a seed also fails for
+handles still open when a process exited cleanly (`w.Exit(0)`, or a
+termination that drained; a start function returning is not an exit). An
+`Exit` runs no deferred functions, so a handle behind a pending
+`defer f.Close()` is reported: close before exiting. Goroutines still
+running at a clean exit are not reported yet. `-dst.useafterclose`
+only tracks so far. A handle that a crash or kill dropped is never a
+leak, and a handle a variable or goroutine still reaches is not one
+under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
+open at once) was hit, the seed's record and the sweep's summary say so;
+the cap alone fails nothing.
 
 The wrappers cost a tracking-on run five things:
 
