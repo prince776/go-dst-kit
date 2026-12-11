@@ -536,6 +536,8 @@ func (m *Machine) TagEras() {
 // Step moves the machine's wall clock by d (an NTP step, a snapshot
 // restore), opening a new era; its local clock, which timers and
 // deadlines follow, doesn't move. False if the eras aren't tagged.
+//
+//go:norace (BD: kit state)
 func (m *Machine) Step(d time.Duration) bool {
 	if m.host.eras == nil {
 		return false
@@ -558,6 +560,8 @@ func (m *Machine) Era() Era {
 // loc: its era's, or, for a Location of none of its eras (a time stripped
 // by UTC or In, parsed, or another machine's), the current era's, which
 // is wall arithmetic, as Go does for a time without a monotonic reading.
+//
+//go:norace (BD: kit state)
 func (m *Machine) StepsOf(loc *time.Location) time.Duration {
 	for i := len(m.host.eras) - 1; i >= 0; i-- {
 		if m.host.eras[i].Loc == loc {

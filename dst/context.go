@@ -192,6 +192,8 @@ type simCtx struct {
 	unlink      func() bool
 }
 
+//
+//go:norace (BD: kit state a timer or another goroutine's cancel reads on the kit side)
 func newSimCtx(w *World, parent context.Context, api string) *simCtx {
 	if parent == nil {
 		panic("cannot create context from nil parent")

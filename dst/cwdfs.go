@@ -39,6 +39,8 @@ func newCwdFS(fsys FS, start string) *cwdFS {
 // ResetCwd returns the working directory to the start directory: a
 // process restarts there, as a real one is relaunched in the directory
 // its launcher chose ([start-dir]).
+//
+//go:norace (BD: kit state, its real mutex hidden on the kit side)
 func (f *cwdFS) ResetCwd() {
 	f.mu.Lock()
 	f.dir = f.start
@@ -51,6 +53,8 @@ func (f *cwdFS) ResetCwd() {
 // climbs out of the working directory but stays in the tree resolves, as
 // os's does; one that climbs out of the tree fails on the inner
 // filesystem, as a name given there directly does.
+//
+//go:norace (BD: as ResetCwd)
 func (f *cwdFS) join(name string) string {
 	if path.IsAbs(name) {
 		return name

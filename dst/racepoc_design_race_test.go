@@ -34,6 +34,15 @@ func pocKept(rules racereport.Rules, r racereport.Report) (bool, string) {
 	if k0 != "" && k1 != "" && !(k0 == "loop" && k1 == "loop") {
 		return false, "both kit goroutines (" + k0 + ", " + k1 + ")"
 	}
+	// DST_BD_STDRULE=1 (BD-5, measured): a report whose two accesses are
+	// both made by std code (not a hand-off's range), one goroutine the
+	// kit's, is dropped: std's own shared state (a sync.Pool's objects,
+	// fmt's printers) that the kit side and the program both use, whose
+	// edges (the Pool's race annotations) the kit side's hidden sync
+	// can't make.
+	if os.Getenv("DST_BD_STDRULE") == "1" && (k0 != "" || k1 != "") && stdTop(r.Accesses[0]) && stdTop(r.Accesses[1]) {
+		return false, "both in std code, one goroutine the kit's"
+	}
 	if os.Getenv("DST_BD_KITMAP") == "1" {
 		for k := range r.Accesses {
 			if !kitMap(rules, r.Accesses[k]) {
@@ -90,3 +99,7 @@ func kitCreated(g racereport.Goroutine) string {
 // pocBoundary: BD has no boundary function of its own; its hand-offs are
 // runtime.RaceReadRange/RaceWriteRange on the caller (racereport.HandOff).
 func pocBoundary(f racereport.Frame) bool { return false }
+
+func stdTop(a racereport.Access) bool {
+	return len(a.Frames) > 0 && racereport.Std(a.Frames[0].Pkg()) && !racereport.HandOff(a.Frames[0])
+}
