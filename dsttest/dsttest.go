@@ -664,6 +664,50 @@
 //     with an *InvariantError named name, and name is registered: a
 //     plant whose Checks name it is caught by it, and one naming another
 //     check is not.
+//   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
+//     a seed whose goroutines took two locks in opposite orders (or a
+//     cycle of three or more) fails at the seed's end with a
+//     *LockOrderError, kind "lockorder", naming each order's first
+//     site and each distinct cycle once; a consistent order passes. The
+//     report is conservative: locks serialising each other (a gate taken
+//     around both orders) are reported too, until an excuse list says
+//     otherwise.
+//   - [lockdep-reads-are-locks] Read locks take part: two goroutines
+//     reading two RWMutexes in opposite orders are reported (a writer
+//     queueing between the two reads would deadlock).
+//   - [lockdep-recursive-read] A goroutine read-locking an RWMutex it
+//     already read-locks is reported -- once per lock per incarnation,
+//     not for a second instance or a re-lock after an unlock.
+//   - [lockdep-tryleaves-no-edge] A successful TryLock adds no order
+//     into the lock it took (an order closed only through a try isn't a
+//     deadlock), but the try-held lock's outgoing orders are real and
+//     still reported.
+//   - [lockdep-joins-seed-failure] A seed that failed by another check
+//     fails by that check (its kind, first): the lock-order findings
+//     travel with it (errors.As finds the *LockOrderError) and the
+//     message says both; only a seed whose own failure was the
+//     inversions is "lockorder", and it stays so through a record's
+//     round trip.
+//   - [lockdep-kills-drop-state] A killed or crashed process's held
+//     locks leave the detector's bookkeeping (its graph and held sets
+//     go, another process's stay), so a fresh incarnation's orders are
+//     judged on their own and no dead goroutine's waits are invented.
+//   - [lockdep-holder-ends] A goroutine that ends while holding locks
+//     leaves no held entries or owner-index entries behind.
+//   - [lockdep-unlock-by-other] An unlock by another goroutine than the
+//     holder (Go allows it) clears the lock from the holder's bookkeeping:
+//     the holder's next acquisition adds no order from it.
+//   - [lockdep-per-process-graphs] Orders are recorded per process
+//     incarnation: a lock shared across processes keeps each process's
+//     orders in its own graph, and two processes' orders never mix into
+//     a false cycle.
+//   - [lockdep-report-caps] The report caps at 100 findings (counting the
+//     rest, "and N more") and the graph at 8192 recorded orders (the
+//     report says when the cap is reached); the order cap alone never
+//     fails a seed.
+//   - [lockdep-no-schedule-change] Detection doesn't schedule: the same
+//     seed gives the same fingerprint, steps and simulated time with it
+//     on and off.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
@@ -680,6 +724,7 @@ var (
 	flagVerbose    = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
 	flagParallel   = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
 	flagStrict     = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
+	flagLockdep    = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
 	flagKeep       = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON       = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle     = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)

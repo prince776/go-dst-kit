@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Features
+
+- Lock-order-inversion detection, experimental and off by default
+  (`Options.Lockdep`, `-dst.lockdep`): a seed whose goroutines took two
+  locks in opposite orders fails at its end with a `LockOrderError`
+  (kind `lockorder`), naming each order's first site -- a deadlock
+  another schedule could reach. The run itself is unchanged: same seed,
+  same schedule, on or off.
+
 ### Fixes
 
 - A seed that failed on its own and also made a data race in a worker

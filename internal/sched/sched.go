@@ -309,6 +309,11 @@ type Scheduler struct {
 
 	opts Options
 	rng  *rand.Rand
+	// lockObs watches the locks simulated goroutines take and release
+	// (internal/lockdep, via SetLockObserver): nil when the option is
+	// off. An observer runs within the step that took or released, and
+	// must keep the seed's schedule (LockObserver's doc).
+	lockObs LockObserver
 	// shuttingDown: Shutdown has begun (nothing starts any more).
 	shuttingDown bool
 	st           stalls // the stall watcher's
@@ -1095,6 +1100,12 @@ func (s *Scheduler) NewProcess(h *Host, name string) *Machine {
 	m := &Machine{ID: len(s.machines), Name: name, s: s, host: h}
 	h.procs = append(h.procs, m)
 	s.machines = append(s.machines, m)
+	if s.lockObs != nil {
+		// A crash or kill ends the machine's tasks where they are (they
+		// run no defers): the lock observer drops what they held
+		// (LockObserver's doc: keep the schedule).
+		m.OnCrash(func() { s.lockObs.MachineCrashed(m) })
+	}
 	return m
 }
 
@@ -1312,6 +1323,11 @@ func (t *Task) finish() {
 	}
 	t.state = finished
 	unregister(t)
+	if t.s.lockObs != nil {
+		// The goroutine is ending, holding what it may: its locks'
+		// bookkeeping goes with it (LockObserver's doc: keep the schedule).
+		t.s.lockObs.TaskEnd(t)
+	}
 	// The goroutine's g is about to be free for reuse, before the
 	// scheduler, taking the baton back, clears running: no goroutine may
 	// then match this task in HeldByCaller (a g is never 0).
@@ -1642,6 +1658,69 @@ func (s *Scheduler) InTask() bool { return s.cur != nil }
 // Running is the task holding the baton (nil between steps). Only the
 // scheduler's own goroutines may ask.
 func (s *Scheduler) Running() *Task { return s.cur }
+
+// LockKind says what a lock acquisition takes: a Mutex, an RWMutex's
+// write lock, or its read lock.
+type LockKind int
+
+const (
+	LockPlain LockKind = iota // a dst.Mutex
+	LockWrite                 // an RWMutex's write lock
+	LockRead                  // an RWMutex's read lock
+)
+
+// LockObserver watches the locks simulated goroutines take and release,
+// for lock-order detection (internal/lockdep is its one user). Set with
+// SetLockObserver while the option is on; nil: no observing, and the
+// Observe methods below are one nil check.
+//
+// Determinism: an observer runs on the scheduler's goroutine, within the
+// step that took or released the lock. The seed's schedule is the
+// observer's to keep: it must not draw (Rand, a choice, a fault point),
+// log, trace, yield, or touch the run's queues and events -- bookkeeping
+// only, so the same seed runs the same with an observer set as without.
+type LockObserver interface {
+	// Acquire reports a lock t has just taken: kind says which, tried
+	// whether it was a TryLock that succeeded (it adds no edge into the
+	// lock: it could not have blocked).
+	Acquire(t *Task, lock any, kind LockKind, tried bool)
+	// Release reports an unlock of lock, by t: who may be no task (a
+	// callback between steps) and not the holder's goroutine (Go lets
+	// another goroutine unlock it).
+	Release(t *Task, lock any)
+	// TaskEnd reports t's goroutine ending: it may hold locks (another
+	// goroutine may release them), and its bookkeeping goes with it.
+	TaskEnd(t *Task)
+	// MachineCrashed reports m's crash or kill (its Exit too): its
+	// goroutines run no more defers, so what they held is gone with them.
+	MachineCrashed(m *Machine)
+}
+
+// SetLockObserver sets the run's lock observer, before the run's
+// machines are made (each machine's crash hook goes on as it's made).
+// The observer must keep the seed's schedule (LockObserver's doc).
+func (s *Scheduler) SetLockObserver(o LockObserver) { s.lockObs = o }
+
+// ObserveLock reports that the running task (nil between steps) has
+// just taken lock: kind says which, tried whether it was a TryLock that
+// succeeded. dst's lock primitives call it after the acquisition, in the
+// simulated path only, and never for a callback between steps. A no-op
+// without an observer.
+func (s *Scheduler) ObserveLock(lock any, kind LockKind, tried bool) {
+	if s.lockObs != nil {
+		s.lockObs.Acquire(s.cur, lock, kind, tried)
+	}
+}
+
+// ObserveUnlock reports an unlock of lock by the running task (nil
+// between steps: a callback, or a goroutine of no run). dst's lock
+// primitives call it after the double-unlock check, whether or not the
+// caller is the holder. A no-op without an observer.
+func (s *Scheduler) ObserveUnlock(lock any) {
+	if s.lockObs != nil {
+		s.lockObs.Release(s.cur, lock)
+	}
+}
 
 // CallbackMachine is the machine whose callback the loop is running (a
 // timer it set, its context's deadline), or nil for the simulation's own

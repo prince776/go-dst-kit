@@ -52,8 +52,8 @@
 //   - [mount-ancestor-busy] Renaming a directory that holds a mount
 //     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
-// Depends on: dst, device, internal/devenv, internal/sched, device/simdisk,
-// device/simnet
+// Depends on: dst, device, internal/devenv, internal/sched, internal/lockdep,
+// device/simdisk, device/simnet
 package simworld
 
 import (
@@ -68,6 +68,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -122,6 +123,12 @@ type Options struct {
 	// Procs and CPUs are what the machines' Worlds report as GOMAXPROCS
 	// and NumCPU (0: 1, and at least Procs).
 	Procs, CPUs int
+	// Lockdep turns on lock-order-inversion detection for the run
+	// (internal/lockdep watches every dst.Mutex/dst.RWMutex take and
+	// release by simulated goroutines; LockdepReport collects the
+	// findings for the end of the seed). The run itself is unchanged:
+	// same seed, same schedule, on or off.
+	Lockdep bool
 }
 
 // Sim is one simulated run.
@@ -133,6 +140,7 @@ type Sim struct {
 	// Faults are the run's faults.
 	Faults   *injector.Faults
 	Net      device.Network
+	lockdep  *lockdep.Detector // the run's lock-order detection (Options.Lockdep); nil when off
 	hooks    *devenv.Hooks
 	machines map[string]*Machine
 	order    []*Machine
@@ -158,6 +166,12 @@ func New(opts Options) *Sim {
 	if s.hooks == nil {
 		s.hooks = &devenv.Hooks{}
 	}
+	if opts.Lockdep {
+		// Before any machine is made: each one's crash hook goes on as
+		// it's made (sched.NewProcess), and the fabric is next.
+		s.lockdep = lockdep.New()
+		s.S.SetLockObserver(s.lockdep)
+	}
 	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {
 		s.S.Logf("group %s: %s off this run", g.Group, strings.Join(g.Off, ", "))
@@ -180,6 +194,16 @@ func New(opts Options) *Sim {
 
 // Machines lists the machines in creation order.
 func (s *Sim) Machines() []*Machine { return s.order }
+
+// LockdepReport is the run's lock-order findings, rendered for the
+// end-of-seed failure, and "" when the run had none (or detection was
+// off). Read it after RunOn, before Release.
+func (s *Sim) LockdepReport() string {
+	if s.lockdep == nil {
+		return ""
+	}
+	return s.lockdep.Report()
+}
 
 // Result is the outcome of a run.
 type Result struct {
@@ -250,6 +274,6 @@ func (s *Sim) Release() bool {
 	if r, ok := s.Net.(device.Releaser); ok {
 		r.Release()
 	}
-	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
+	s.Faults, s.hooks, s.machines, s.order, s.lockdep = nil, nil, nil, nil, nil
 	return true
 }

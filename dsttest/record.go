@@ -106,6 +106,7 @@ func encodeErr(err error) *errRecord {
 		mis   *MisuseError
 		lim   *LimitError
 		race  *RaceError
+		lo    *LockOrderError
 	)
 	switch {
 	case errors.As(err, &inv):
@@ -130,6 +131,14 @@ func encodeErr(err error) *errRecord {
 		r.Type, r.Msg, r.Heap = "limit", lim.Message, lim.heap
 	case errors.As(err, &race): // made in the test's process: it crosses to a later run's workers
 		r.Type, r.Seed, r.Out = "race", race.Seed, race.Report
+	case errors.As(err, &lo): // last: a joined error's real failure (an earlier case) decides the Type; Text keeps both
+		// A typed real failure matched an earlier case (errors.As reaches
+		// it through Unwrap); one with no type of its own (h.Fail's plain
+		// error) leaves the record untyped -- the wire returns its text,
+		// and the kind stays "fail", as in the worker's own process.
+		if lo.err == nil {
+			r.Type, r.Msg = "lockorder", lo.Message
+		}
 	}
 	return r
 }
@@ -162,6 +171,8 @@ func (r *errRecord) decode() error {
 		kit = &LimitError{Message: r.Msg, heap: r.Heap}
 	case "race":
 		kit = &RaceError{Seed: r.Seed, Report: r.Out}
+	case "lockorder":
+		kit = &LockOrderError{Message: r.Msg}
 	default:
 		return textError(r.Text)
 	}
@@ -354,6 +365,31 @@ func (e *RaceError) Error() string {
 }
 
 func (e *RaceError) Unwrap() error { return e.err }
+
+// LockOrderError fails a seed whose lock-order detection (Options.Lockdep,
+// -dst.lockdep) found lock-order inversions: cycles of "acquired while
+// holding" orders between dst.Mutex and RWMutex instances, deadlocks a
+// schedule between the run's steps could reach even though this run didn't.
+// Message is lockdep's report, each cycle with its edges' first sites.
+//
+// When the seed also failed on its own (a deadlock, a check, a panic),
+// that failure decides the Kind and stays the seed's story: Unwrap returns
+// it and the message shows both, as RaceError does. Only an otherwise
+// clean seed's Kind is "lockorder".
+type LockOrderError struct {
+	Message string
+	err     error // the seed's own failure, if it had one
+}
+
+func (e *LockOrderError) Error() string {
+	msg := e.Message
+	if e.err != nil {
+		msg += "\nThe seed also failed: " + e.err.Error()
+	}
+	return msg
+}
+
+func (e *LockOrderError) Unwrap() error { return e.err }
 
 type EndedError struct {
 	Seed   uint64

@@ -91,6 +91,12 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
+	// Lockdep turns lock-order-inversion detection on for the sweep
+	// (experimental; -dst.lockdep): a seed whose goroutines took two
+	// locks in opposite orders fails at its end with a LockOrderError
+	// (Kind "lockorder"), a deadlock another schedule could reach. The
+	// run itself is unchanged: same seed, same schedule, on or off.
+	Lockdep bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

@@ -178,8 +178,10 @@ type Result struct {
 	TLog []string
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
-	// "race", "misuse", "limit", "ended" (the run ended its process);
-	// "fail" for any other error, "" for a pass.
+	// "race", "misuse", "limit", "ended" (the run ended its process),
+	// "lockorder" (lock-order detection found inversions; a seed that
+	// also failed on its own keeps its own kind, the cycles riding with
+	// the error); "fail" for any other error, "" for a pass.
 	Kind string
 
 	// What exploration and the determinism check read; they cross the
@@ -321,6 +323,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		StallWarn:     opts.stallAfter(opts.StallWarn),
 		BusyAfter:     opts.stallAfter(opts.BusyAfter),
 		StrictEscapes: opts.StrictEscapes || *flagStrict,
+		Lockdep:       opts.Lockdep || *flagLockdep,
 		Net:           settings.net(),
 		Faults:        opts.Faults,
 		FaultRun:      fault.Run{FaultPhase: opts.FaultPhase},
@@ -495,6 +498,17 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+	// Lock-order detection (Options.Lockdep): the findings the run
+	// collected fail the seed at its end. A seed that failed on its own
+	// keeps its failure: it decides the Kind, and the cycles travel with
+	// it, the message showing both ([lockdep-joins-seed-failure]).
+	if report := h.sim.LockdepReport(); report != "" {
+		if res.Err == nil {
+			res.Err = &LockOrderError{Message: report}
+		} else {
+			res.Err = &LockOrderError{Message: report, err: res.Err}
+		}
+	}
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
 	}

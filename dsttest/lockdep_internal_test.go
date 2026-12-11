@@ -1,0 +1,566 @@
+package dsttest
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/fault"
+)
+
+// The planted tests and safe twins of lock-order detection (Options.Lockdep,
+// -dst.lockdep), end to end: the laws are declared in this package's doc;
+// the detector's bookkeeping itself is unit-tested in internal/lockdep.
+// Each planted inversion is sequenced with channels so the run itself
+// never really deadlocks: the finding is of an order a schedule between
+// the run's steps could take, not one this schedule took.
+
+func lockdepOpts(on bool) Options {
+	return Options{Lockdep: on, Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}
+}
+
+// Verifies: [lockdep-reports-inversions]
+// Fails if: two goroutines taking two locks in opposite orders pass
+// without a finding, the finding doesn't name the cycle and where each
+// order was first taken, the Kind isn't "lockorder" (over the result's
+// encoding, as a worker's is), or the consistent-order twin reports.
+func TestLockdepPlantedInversion(t *testing.T) {
+	setup := func(planted bool) func(h *Harness) {
+		return func(h *Harness) {
+			var mu1, mu2 dst.Mutex
+			g1done := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				mu1.Lock()
+				mu2.Lock()
+				mu2.Unlock()
+				mu1.Unlock()
+				g1done.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				g1done.Recv()
+				if planted {
+					mu2.Lock() // the opposite order: a schedule between the
+					mu1.Lock() // two goroutines' steps deadlocks
+				} else {
+					mu1.Lock()
+					mu2.Lock()
+				}
+				mu1.Unlock()
+				mu2.Unlock()
+			})
+		}
+	}
+	res := RunSeed(1, lockdepOpts(true), setup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the inversion not reported: %v (kind %q)", res.Err, res.Kind)
+	}
+	if res.Kind != "lockorder" {
+		t.Errorf("kind %q, want lockorder", res.Kind)
+	}
+	for _, want := range []string{"lock order inversion", "dst.Mutex", "first taken by"} {
+		if !strings.Contains(lo.Error(), want) {
+			t.Errorf("the finding doesn't say %q:\n%s", want, lo)
+		}
+	}
+	// The safe twin: the same goroutines in a consistent order pass.
+	if res := RunSeed(1, lockdepOpts(true), setup(false), nil); res.Err != nil {
+		t.Fatalf("the consistent-order twin reported: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-reports-inversions]
+// Fails if: a cycle of three locks (each taken under the next) is not
+// reported with all three orders, or is reported when the third goroutine
+// follows the first two's order.
+func TestLockdepThreeCycle(t *testing.T) {
+	setup := func(closed bool) func(h *Harness) {
+		return func(h *Harness) {
+			var mu1, mu2, mu3 dst.Mutex
+			s1 := dst.MakeChan[bool](h.World(), 0)
+			s2 := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				mu1.Lock()
+				mu2.Lock()
+				mu2.Unlock()
+				mu1.Unlock()
+				s1.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				s1.Recv()
+				mu2.Lock()
+				mu3.Lock()
+				mu3.Unlock()
+				mu2.Unlock()
+				s2.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				s2.Recv()
+				if closed {
+					mu3.Lock()
+					mu1.Lock() // closes the cycle mu1->mu2->mu3->mu1
+					mu1.Unlock()
+					mu3.Unlock()
+				} else {
+					mu2.Lock()
+					mu3.Lock()
+					mu3.Unlock()
+					mu2.Unlock()
+				}
+			})
+		}
+	}
+	res := RunSeed(1, lockdepOpts(true), setup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the 3-cycle not reported: %v", res.Err)
+	}
+	if n := strings.Count(lo.Error(), "->"); n != 3 {
+		t.Errorf("the finding names %d orders, want 3:\n%s", n, lo)
+	}
+	if res := RunSeed(1, lockdepOpts(true), setup(false), nil); res.Err != nil {
+		t.Fatalf("the consistent-order twin reported: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-reports-inversions]
+// Fails if: the gate-lock pattern (A->B and B->A both always taken under
+// a third lock G) is not reported -- DESIGN's L4, a known false alarm
+// until an excuse mechanism lands -- or the gated workload deadlocks on
+// its own (with detection off it must pass: the run is safe).
+func TestLockdepGateLockFalseAlarm(t *testing.T) {
+	setup := func(h *Harness) {
+		var muA, muB, gate dst.Mutex
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			gate.Lock()
+			muA.Lock()
+			muB.Lock()
+			muB.Unlock()
+			muA.Unlock()
+			gate.Unlock()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			gate.Lock()
+			muB.Lock()
+			muA.Lock()
+			muA.Unlock()
+			muB.Unlock()
+			gate.Unlock()
+		})
+	}
+	// The gate serialises the two orders, so no schedule deadlocks: with
+	// detection off the run passes ...
+	if res := RunSeed(1, lockdepOpts(false), setup, nil); res.Err != nil {
+		t.Fatalf("the gated workload deadlocked on its own: %v", res.Err)
+	}
+	// ... and with it on the cycle is still reported: the known false
+	// alarm (L4) until O1's excuse mechanism.
+	res := RunSeed(1, lockdepOpts(true), setup, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the gate-lock pattern not reported (a known false alarm, L4): %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-reads-are-locks]
+// Fails if: two goroutines read-locking two RWMutexes in opposite orders
+// (a writer for one of them in the run) are not reported. The report is
+// conservative (DESIGN's L10): it would report this even with no writer,
+// a writer queueing between the two read locks deadlocking.
+func TestLockdepReadReadWithWriter(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var rw1, rw2 dst.RWMutex
+		done := dst.MakeChan[bool](h.World(), 2) // two waiters: the writer and the cycler
+		h.Go(func(w *dst.World) {
+			rw1.RLock()
+			rw2.RLock()
+			rw2.RUnlock()
+			rw1.RUnlock()
+			done.Send(true)
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) { // the writer: rw1 does see write locks
+			done.Recv()
+			rw1.Lock()
+			rw1.Unlock()
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			rw2.RLock()
+			rw1.RLock() // the opposite order under read locks
+			rw1.RUnlock()
+			rw2.RUnlock()
+		})
+	}, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the read-read cycle not reported: %v", res.Err)
+	}
+	if res.Kind != "lockorder" {
+		t.Errorf("kind %q, want lockorder", res.Kind)
+	}
+}
+
+// Verifies: [lockdep-recursive-read]
+// Fails if: a goroutine read-locking an RWMutex it already read-locks is
+// not reported as its own finding, is reported once per goroutine rather
+// than once per lock, or read-locking a second instance -- or re-locking
+// after an unlock -- is.
+func TestLockdepRecursiveRead(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var rw1, rw2 dst.RWMutex
+		h.Go(func(w *dst.World) {
+			rw1.RLock()
+			rw1.RLock()   // recursive: a writer arriving between the two
+			rw1.RUnlock() // deadlocks the goroutine
+			rw1.RUnlock()
+		})
+		h.Go(func(w *dst.World) { // safe twin: a second instance, and not nested
+			rw2.RLock()
+			rw2.RUnlock()
+			rw2.RLock()
+			rw2.RUnlock()
+		})
+		h.Go(func(w *dst.World) { // the same recursion again: one finding per lock
+			rw1.RLock()
+			rw1.RLock()
+			rw1.RUnlock()
+			rw1.RUnlock()
+		})
+	}, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the recursive read lock not reported: %v", res.Err)
+	}
+	if !strings.Contains(lo.Error(), "recursive read lock") {
+		t.Errorf("not the recursive-read finding:\n%s", lo)
+	}
+	if !strings.Contains(lo.Error(), "1 lock-order finding") {
+		t.Errorf("the finding not deduped to one per lock:\n%s", lo)
+	}
+}
+
+// Verifies: [lockdep-tryleaves-no-edge]
+// Fails if: an order closed only through a successful TryLock (which
+// could not have blocked) is reported, or an order taken under a
+// try-locked lock's outgoing edge is not.
+func TestLockdepTryLockSafe(t *testing.T) {
+	setup := func(blocking bool) func(h *Harness) {
+		return func(h *Harness) {
+			var mu1, mu2 dst.Mutex
+			var ok1 bool
+			done := dst.MakeChan[bool](h.World(), 0)
+			h.Go(func(w *dst.World) {
+				ok1 = mu1.TryLock()
+				if !ok1 {
+					h.Failf("TryLock failed where the lock was free")
+				}
+				mu2.Lock() // the edge out of the try-held mu1
+				mu2.Unlock()
+				if ok1 {
+					mu1.Unlock()
+				}
+				done.Send(true)
+			})
+			h.Go(func(w *dst.World) {
+				done.Recv()
+				mu2.Lock()
+				if blocking {
+					mu1.Lock() // closes a->b->a: a deadlock a schedule reaches
+				} else if !mu1.TryLock() { // free: succeeds, no edge into it
+					h.Failf("TryLock failed where the lock was free")
+				} else {
+					mu1.Unlock()
+				}
+				mu2.Unlock()
+			})
+		}
+	}
+	// The twin: both sides try or block only where the lock is free --
+	// no order closes through a try, and the run passes.
+	if res := RunSeed(1, lockdepOpts(true), setup(false), nil); res.Err != nil {
+		t.Fatalf("the TryLock-only order reported: %v", res.Err)
+	}
+	// The blocking twin: the same, but the last take blocks -- reported.
+	res := RunSeed(1, lockdepOpts(true), setup(true), nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the cycle through the try-held lock not reported: %v", res.Err)
+	}
+	if res.Kind != "lockorder" {
+		t.Errorf("kind %q, want lockorder", res.Kind)
+	}
+}
+
+// Verifies: [lockdep-joins-seed-failure]
+// Fails if: a seed that failed on its own takes the lock-order Kind, the
+// findings don't travel with it (Unwrap reaches the *LockOrderError, the
+// message shows both), or the record's encoding loses either side.
+func TestLockdepJoinSeedFailure(t *testing.T) {
+	setup := func(h *Harness) {
+		var mu1, mu2 dst.Mutex
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			mu1.Lock()
+			mu2.Lock()
+			mu2.Unlock()
+			mu1.Unlock()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			mu2.Lock()
+			mu1.Lock()
+			mu1.Unlock()
+			mu2.Unlock()
+		})
+		h.Final("boom", func(w *dst.World) error { return errors.New("boom") })
+	}
+	res := runSeed(1, lockdepOpts(true), setup, nil)
+	var lo *LockOrderError
+	var fe *FinalError
+	if !errors.As(res.Err, &lo) || !errors.As(res.Err, &fe) {
+		t.Fatalf("the failure and the findings must both be reachable: %v", res.Err)
+	}
+	if res.Kind != "final" {
+		t.Errorf("kind %q, want the seed's own failure's (final)", res.Kind)
+	}
+	msg := res.Err.Error()
+	for _, want := range []string{"lock order inversion", "boom", "The seed also failed"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the message doesn't show %q:\n%s", want, msg)
+		}
+	}
+	// Over the record's encoding (a worker's Result crosses it): the
+	// joined error keeps the real failure's Kind and both texts; a clean
+	// seed's stays a *LockOrderError whole.
+	joined := encodeErr(res.Err).decode()
+	if failureOf(joined).Kind != "final" {
+		t.Errorf("the encoded joined error's kind %q, want final", failureOf(joined).Kind)
+	}
+	if m := joined.Error(); !strings.Contains(m, "lock order inversion") || !strings.Contains(m, "boom") {
+		t.Errorf("the encoded joined error lost a side:\n%s", m)
+	}
+	clean := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var mu1, mu2 dst.Mutex
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			mu1.Lock()
+			mu2.Lock()
+			mu2.Unlock()
+			mu1.Unlock()
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			mu2.Lock()
+			mu1.Lock()
+			mu1.Unlock()
+			mu2.Unlock()
+		})
+	}, nil)
+	encoded := encodeErr(clean.Err).decode()
+	var clo *LockOrderError
+	if !errors.As(encoded, &clo) || clean.Kind != "lockorder" {
+		t.Fatalf("the clean seed's error didn't survive the encoding: %v (%q)", encoded, clean.Kind)
+	}
+	// A real failure with no type of its own (h.Fail's, say) decides the
+	// kind in-process and over the encoding alike: "fail", not
+	// "lockorder" -- the wrapper doesn't take a failure that isn't its.
+	plain := &LockOrderError{Message: "m", err: errors.New("x")}
+	if k := failureOf(plain).Kind; k != "fail" {
+		t.Errorf("the plain failure's in-process kind %q, want fail", k)
+	}
+	if k := failureOf(encodeErr(plain).decode()).Kind; k != "fail" {
+		t.Errorf("the plain failure's encoded kind %q, want fail", k)
+	}
+}
+
+// Verifies: [lockdep-kills-drop-state]
+// Fails if: a machine crashed while its goroutine holds locks (power
+// loss), or a process killed while one does, leaves the run failing: a
+// false cycle mixing the dead incarnation's orders with the restarted
+// one's, or corrupted bookkeeping. (The dropping itself -- the graph and
+// held sets going with the machine -- is internal/lockdep's
+// TestMachineCrashedDrops; what this shows is that both paths, the crash
+// and the kill, leave the run clean and the restart recording its own
+// fresh order.)
+func TestLockdepKillAndCrash(t *testing.T) {
+	for _, power := range []bool{false, true} { // a process kill; a machine crash
+		res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+			var muX, muY, muZ dst.Mutex
+			boots := 0
+			subject := func(w *dst.World) {
+				boots++
+				if boots == 1 {
+					muX.Lock()
+					muY.Lock()
+					muY.Unlock()
+					muX.Unlock() // the order X->Y, recorded
+					muZ.Lock()   // held at the crash: its goroutine runs no defers
+					w.Sleep(time.Hour)
+				} else {
+					muY.Lock() // the restarted incarnation's own order,
+					muX.Lock() // the opposite of the dead one's
+					muX.Unlock()
+					muY.Unlock()
+					w.Sleep(time.Hour)
+				}
+			}
+			if power {
+				a := h.Host("db1", subject)
+				h.Go(func(w *dst.World) {
+					w.Sleep(10 * time.Millisecond)
+					a.PowerOff()
+					a.PowerOn()
+					w.Sleep(10 * time.Millisecond)
+				})
+			} else {
+				a := h.Host("db1", func(w *dst.World) { w.Sleep(time.Hour) })
+				side := h.Process(a, "side", subject)
+				h.Go(func(w *dst.World) {
+					w.Sleep(10 * time.Millisecond)
+					side.Kill()
+					side.Restart()
+					w.Sleep(10 * time.Millisecond)
+				})
+			}
+		}, nil)
+		if res.Err != nil {
+			t.Errorf("power loss %v: the run failed: %v", power, res.Err)
+		}
+	}
+}
+
+// Verifies: [lockdep-holder-ends]
+// Fails if: a goroutine that ends while holding a lock (legal in Go:
+// another goroutine may release it later) makes the run fail or report a
+// finding of its own, or the later unlock by the other goroutine
+// corrupts what follows.
+func TestLockdepHolderEnds(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var mu1, mu2 dst.Mutex
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			mu1.Lock()
+			done.Send(true) // and returns holding it: the goroutine ends
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()  // the holder has returned by the time this runs on
+			mu1.Unlock() // another goroutine releases what it took
+			mu2.Lock()
+			mu2.Unlock()
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatalf("the ending holder corrupted the run: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-unlock-by-other]
+// Fails if: an unlock by another goroutine than the holder leaves the
+// lock in the holder's held set: the old holder's next acquisition then
+// adds a stale edge, and with the other goroutine's real mu2->mu1 order
+// a false cycle is reported. (Go allows the unlock; the held set must
+// drop the lock -- DESIGN's L8.)
+func TestLockdepUnlockByOther(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var mu1, mu2 dst.Mutex
+		handoff := dst.MakeChan[*dst.Mutex](h.World(), 0)
+		ack := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			mu1.Lock()
+			handoff.Send(&mu1) // hand the lock to another goroutine
+			ack.Recv()
+			mu2.Lock()   // with stale bookkeeping (mu1 still in this
+			mu2.Unlock() // goroutine's held set) this adds mu1->mu2:
+		}) // with g2's mu2->mu1 below, a false cycle
+		h.Go(func(w *dst.World) {
+			m, _ := handoff.Recv()
+			m.Unlock() // another goroutine unlocks: the held set must drop it
+			mu2.Lock()
+			mu1.Lock() // free: g2 just unlocked it. The real mu2->mu1 order.
+			mu1.Unlock()
+			mu2.Unlock()
+			ack.Send(true)
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatalf("the unlock by another goroutine corrupted the bookkeeping: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-per-process-graphs]
+// Fails if: a package-level lock shared by two hosts' processes records
+// the two processes' orders in one graph, mixing them into a false cycle
+// (each acquisition belongs to the acquiring task's own incarnation's
+// graph; no edge crosses hosts).
+func TestLockdepSharedLockAcrossProcesses(t *testing.T) {
+	res := RunSeed(1, lockdepOpts(true), func(h *Harness) {
+		var muA, muB dst.Mutex // shared by the two processes, as a package-level lock is
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Host("n1", func(w *dst.World) {
+			muA.Lock()
+			muB.Lock()
+			muB.Unlock()
+			muA.Unlock() // the order A->B in n1's process
+			done.Send(true)
+			w.Sleep(time.Hour)
+		})
+		h.Host("n2", func(w *dst.World) {
+			done.Recv()
+			muB.Lock()
+			muA.Lock()   // the opposite order in n2's process: sequenced
+			muA.Unlock() // after n1's, so neither really waits
+			muB.Unlock()
+			w.Sleep(time.Hour)
+		})
+	}, nil)
+	if res.Err != nil {
+		t.Fatalf("the two processes' orders mixed into a false cycle: %v", res.Err)
+	}
+}
+
+// Verifies: [lockdep-no-schedule-change]
+// Fails if: the same seed's run differs with detection on and off -- a
+// different fingerprint, step count or simulated time (the detector must
+// not draw, yield, log or touch the schedule; the golden check is the
+// determinism suite's, step 3).
+func TestLockdepNoScheduleChange(t *testing.T) {
+	setup := func(h *Harness) {
+		var muA, muB dst.Mutex
+		done := dst.MakeChan[bool](h.World(), 0)
+		h.Go(func(w *dst.World) {
+			for range 5 {
+				muA.Lock()
+				muB.Lock()
+				muB.Unlock()
+				muA.Unlock()
+			}
+			done.Send(true)
+		})
+		h.Go(func(w *dst.World) {
+			done.Recv()
+			for range 5 {
+				muA.Lock()
+				muB.Lock()
+				muB.Unlock()
+				muA.Unlock()
+			}
+		})
+	}
+	off := RunSeed(1, lockdepOpts(false), setup, nil)
+	on := RunSeed(1, lockdepOpts(true), setup, nil)
+	if off.Err != nil || on.Err != nil {
+		t.Fatalf("the workload failed: off %v, on %v", off.Err, on.Err)
+	}
+	if on.Fingerprint != off.Fingerprint || on.Steps != off.Steps || on.SimTime != off.SimTime {
+		t.Errorf("the schedule changed: off (%016x, %d steps, %v), on (%016x, %d steps, %v)",
+			off.Fingerprint, off.Steps, off.SimTime, on.Fingerprint, on.Steps, on.SimTime)
+	}
+}

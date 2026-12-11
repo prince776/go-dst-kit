@@ -101,6 +101,7 @@ func (m *Mutex) Lock() {
 				m.waiters.Add(-1)
 			}
 			m.holder.Store(s.Running())
+			s.ObserveLock(m, sched.LockPlain, false) // lock-order detection: bookkeeping, no schedule change
 			return
 		}
 	}
@@ -207,13 +208,17 @@ func simSchedSlow(cache *atomic.Pointer[sched.Scheduler], what string) *sched.Sc
 func (m *Mutex) TryLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
-			if !s.OnLoop() { // a callback between steps takes no scheduling point
+			loop := s.OnLoop()
+			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.Mutex", &m.obj)
 			}
 			if !m.mu.TryLock() {
 				return false
 			}
 			m.holder.Store(s.Running())
+			if !loop {
+				s.ObserveLock(m, sched.LockPlain, true) // no edge into it: it could not have blocked
+			}
 			return true
 		}
 	}
@@ -237,6 +242,7 @@ func (m *Mutex) Unlock() {
 			}
 			quiet = m.holder.Load() == nil && s.OnLoop()
 			m.holder.Store(nil)
+			s.ObserveUnlock(m) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
 		}
 	}
 	wake := s != nil && !quiet && m.waiters.Load() > 0 // the real World reads nothing here
@@ -279,6 +285,7 @@ func (m *RWMutex) Lock() {
 			}
 			m.writersWaiting.Add(-1)
 			m.writer.Store(s.Running())
+			s.ObserveLock(m, sched.LockWrite, false) // lock-order detection: bookkeeping, no schedule change
 			return
 		}
 	}
@@ -297,6 +304,7 @@ func (m *RWMutex) Unlock() {
 			wake = false // a callback's own lock
 		}
 		m.writer.Store(nil)
+		s.ObserveUnlock(m) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
 	}
 	m.mu.Unlock()
 	if wake {
@@ -322,6 +330,7 @@ func (m *RWMutex) RLock() {
 				s.ParkOnLock(m, "lock (read)", rwHeldElsewhere)
 				m.waiters.Add(-1)
 			}
+			s.ObserveLock(m, sched.LockRead, false) // a read lock counts as a lock: read-read cycles can deadlock once a writer queues
 			return
 		}
 	}
@@ -339,6 +348,9 @@ func (m *RWMutex) RUnlock() {
 		m.loopReaders.Add(-1)
 		wake = false // a callback's own read lock
 	}
+	if s != nil {
+		s.ObserveUnlock(m) // even on the loop: a callback releases what a goroutine took ([in-step-wakes])
+	}
 	m.mu.RUnlock()
 	if wake {
 		s.WakeAll(m) // m as a key only
@@ -351,7 +363,8 @@ func (m *RWMutex) RUnlock() {
 func (m *RWMutex) TryLock() bool {
 	if sched.Active() {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
-			if !s.OnLoop() { // a callback between steps takes no scheduling point
+			loop := s.OnLoop()
+			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.RWMutex", &m.obj)
 			}
 			if m.writersWaiting.Load() > 0 {
@@ -361,6 +374,9 @@ func (m *RWMutex) TryLock() bool {
 				return false
 			}
 			m.writer.Store(s.Running())
+			if !loop {
+				s.ObserveLock(m, sched.LockWrite, true) // no edge into it: it could not have blocked
+			}
 			return true
 		}
 	}
@@ -385,6 +401,8 @@ func (m *RWMutex) TryRLock() bool {
 			}
 			if loop {
 				m.loopReaders.Add(1)
+			} else {
+				s.ObserveLock(m, sched.LockRead, true) // no edge into it: it could not have blocked
 			}
 			return true
 		}
