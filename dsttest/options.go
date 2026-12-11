@@ -115,8 +115,10 @@ type Options struct {
 	// runs on for the others (bounded, and at the bound what was held
 	// is reported after all). Excused cycles are
 	// counted in the sweep's summary ("N excused"), an entry that
-	// excused nothing is reported once as stale (a note, not a failure),
-	// and a malformed entry fails the sweep before a seed runs.
+	// excused nothing in any seed is reported once as stale (a note, not
+	// a failure -- a seed that never reaches the cycle doesn't make the
+	// entry stale), and a malformed entry fails the sweep before a seed
+	// runs.
 	// Detection must be on for an excuse to apply.
 	LockdepExcuse []string
 	// LockdepMaxOrders is the per-run cap on recorded lock orders

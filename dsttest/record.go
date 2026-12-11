@@ -62,6 +62,7 @@ type resultRecord struct {
 	Run     runRecord     // R's unexported fields, but firstProgress
 	Lockdep lockdep.Stats // R's lockdep numbers (its unexported field doesn't cross JSON)
 	Stale   []string      // R's stale excuse entries (its unexported lockdepStale)
+	Used    []string      // R's used excuse entries (its unexported lockdepUsed)
 	Error   *errRecord
 	Notes   []noteRecord       // R.Notes, each value gob-encoded (its type kept)
 	Prog    []progressRecord   // R.firstProgress (a map JSON can't key)
@@ -282,6 +283,7 @@ func encodeResult(rr resultRecord) []byte {
 	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed}
 	rr.Lockdep = r.lockdep
 	rr.Stale = r.lockdepStale
+	rr.Used = r.lockdepUsed
 	rr.Error = encodeErr(rr.R.Err)
 	rr.R.Err = nil
 	for _, n := range rr.R.Notes {
@@ -312,6 +314,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	r, x := &rr.R, rr.Run
 	r.lockdep = rr.Lockdep
 	r.lockdepStale = rr.Stale
+	r.lockdepUsed = rr.Used
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {

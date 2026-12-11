@@ -742,12 +742,30 @@ func matchName(names []string, fn string) int {
 // nothing, each as written (for the sweep's note,
 // [lockdep-excuse-stale]): an excuse that matched no cycle is a typo or
 // a dead one, worth a look. nil when the run had no excuses or every
-// one excused something.
+// one excused something. An entry unused by this run is not yet stale:
+// the sweep's note is over the whole sweep, so the summary subtracts
+// the entries UsedExcuses lists from these.
 func (d *Detector) StaleExcuses() []string {
 	d.settle()
 	var out []string
 	for _, e := range d.excuses {
 		if !e.used {
+			out = append(out, strings.Join(e.names, " <-> "))
+		}
+	}
+	return out
+}
+
+// UsedExcuses is the entries of the run's excuse list that excused at
+// least one cycle, each as written: the sweep's stale note ([lockdep-
+// excuse-stale]) is the entries no seed in it used, so a seed's used
+// entries keep an entry another seed never reached from being reported
+// stale.
+func (d *Detector) UsedExcuses() []string {
+	d.settle()
+	var out []string
+	for _, e := range d.excuses {
+		if e.used {
 			out = append(out, strings.Join(e.names, " <-> "))
 		}
 	}

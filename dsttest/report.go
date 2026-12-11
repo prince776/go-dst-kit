@@ -196,9 +196,24 @@ type lockdepSummary struct {
 	Excused     int // every seed's excused cycles summed
 	Capped      int // seeds that reached the edge cap
 	FirstCapped uint64
-	Cap         int      // the edge cap the capped seeds hit
-	Stale       []string // the excuse entries that excused nothing in any seed
-	staleSeen   map[string]bool
+	Cap         int // the edge cap the capped seeds hit
+	// Stale are the excuse entries that excused nothing in any seed:
+	// add collects what each detection-on seed reported as unused, and
+	// finalize drops the entries any seed used -- a seed that never
+	// reaches the cycle doesn't make the entry stale.
+	Stale     []string
+	staleSeen map[string]bool // Stale, deduplicated in the seeds' order
+	used      map[string]bool // the entries any seed used
+}
+
+// finalize drops from Stale the entries some seed used: an entry a seed
+// never reaches (its cycle is seed-dependent) is not stale while another
+// seed excused it.
+func (s *lockdepSummary) finalize() {
+	if len(s.used) == 0 {
+		return
+	}
+	s.Stale = slices.DeleteFunc(s.Stale, func(e string) bool { return s.used[e] })
 }
 
 func (s *lockdepSummary) add(r Result) {
@@ -227,6 +242,12 @@ func (s *lockdepSummary) add(r Result) {
 			s.Stale = append(s.Stale, e)
 		}
 	}
+	for _, e := range r.lockdepUsed {
+		if s.used == nil {
+			s.used = map[string]bool{}
+		}
+		s.used[e] = true
+	}
 }
 
 // lockdepLines is Run's lockdep lines for a sweep when detection was on
@@ -245,6 +266,7 @@ func lockdepLines(rep Report) []string {
 	if !s.On {
 		return nil
 	}
+	s.finalize()
 	lines := []string{fmt.Sprintf("lockdep: %d seeds: max %d locks, %d orders in a seed; %d findings, %d excused", s.Seeds, s.MaxLocks, s.MaxOrders, s.Findings, s.Excused)}
 	if s.Capped > 0 {
 		lines = append(lines, fmt.Sprintf("lockdep: %d of %d seeds hit the cap of %d orders (first %d): later lock orders were not recorded, so inversions after that point may be missed; raise it with Options.LockdepMaxOrders or -dst.lockdepmax", s.Capped, s.Seeds, s.Cap, s.FirstCapped))

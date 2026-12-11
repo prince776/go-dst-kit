@@ -312,7 +312,10 @@ func TestLockdepExcuseThreeCycle(t *testing.T) {
 
 // Verifies: [lockdep-excuse-stale]
 // Fails if: an entry that excused nothing in the sweep is not reported,
-// is reported as a failure or more than once, or the sweep fails for it.
+// is reported as a failure or more than once, or the sweep fails for it;
+// or an entry some seeds used but others never reached is reported stale
+// (the note is over the whole sweep, including the seeds that ran in
+// workers).
 func TestLockdepExcuseStale(t *testing.T) {
 	opts := lockdepOpts(true)
 	opts.LockdepExcuse = []string{"dsttest.noSuchReader <-> dsttest.noSuchSender"}
@@ -332,6 +335,30 @@ func TestLockdepExcuseStale(t *testing.T) {
 	}
 	if !strings.Contains(stale[0], "dsttest.noSuchReader <-> dsttest.noSuchSender") {
 		t.Errorf("the stale note doesn't name the entry:\n%s", stale[0])
+	}
+	// An entry only some seeds reach is not stale: the seeds that never
+	// take the cycle don't make it stale, and the seeds that did count
+	// their use -- across the worker pipe, where the sweep runs seeds in
+	// worker processes.
+	multi := lockdepOpts(true)
+	multi.LockdepExcuse = []string{twoCycleExcuse}
+	multi.Seeds = 4
+	rep = Sweep(t, multi, func(h *Harness) {
+		if h.Seed()%2 == 1 {
+			lockdepTwoCycleSetup(false)(h)
+		}
+	})
+	if len(rep.Failed) != 0 {
+		t.Fatalf("the excused cycle failed a seed: %d failed", len(rep.Failed))
+	}
+	lines := lockdepLines(rep)
+	for _, l := range lines {
+		if strings.Contains(l, "stale") {
+			t.Errorf("an entry the odd seeds excused was reported stale:\n%s", l)
+		}
+	}
+	if joined := strings.Join(lines, "\n"); !strings.Contains(joined, "0 findings, 2 excused") {
+		t.Errorf("the sweep's counts are wrong, want \"0 findings, 2 excused\":\n%s", joined)
 	}
 }
 

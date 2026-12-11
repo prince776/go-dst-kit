@@ -225,10 +225,15 @@ type Result struct {
 	// and the edge cap's note are built from every seed's.
 	lockdep lockdep.Stats
 	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
-	// that excused nothing; the sweep's stale note reports each once.
+	// that excused nothing in it; the sweep's stale note reports an entry
+	// once only when no seed used it, so lockdepUsed goes alongside.
 	lockdepStale []string
-	stepLog      []sched.StepRecord // every step, when recorded (pinpoint)
-	checks       []string           // the Always and Final checks the harness registered
+	// lockdepUsed is the seed's excuse entries that excused at least one
+	// cycle: the sweep's stale note is over the whole sweep, and an entry
+	// any seed used is not stale.
+	lockdepUsed []string
+	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
 	downed []string
@@ -546,6 +551,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// both ([lockdep-joins-seed-failure]).
 	res.lockdep = h.sim.LockdepStats()
 	res.lockdepStale = h.sim.LockdepStaleExcuses()
+	res.lockdepUsed = h.sim.LockdepUsedExcuses()
 	if report := h.sim.LockdepReport(); report != "" {
 		if res.Err == nil {
 			res.Err = &LockOrderError{Message: report}

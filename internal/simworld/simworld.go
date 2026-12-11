@@ -234,13 +234,25 @@ func (s *Sim) LockdepStats() lockdep.Stats {
 
 // LockdepStaleExcuses is the run's excuse entries (Options.LockdepExcuse)
 // that excused nothing, for the sweep's stale note; nil when detection
-// was off, there were no excuses, or every one excused a cycle. Read it
-// after RunOn, before Release.
+// was off, there were no excuses, or every one excused a cycle. An
+// entry unused by this run is not yet stale: the sweep's note is over
+// the whole sweep, and LockdepUsedExcuses' entries are subtracted from
+// these. Read it after RunOn, before Release.
 func (s *Sim) LockdepStaleExcuses() []string {
 	if s.lockdep == nil {
 		return nil
 	}
 	return s.lockdep.StaleExcuses()
+}
+
+// LockdepUsedExcuses is the run's excuse entries that excused at least
+// one cycle: with LockdepStaleExcuses' it gives the sweep's stale note
+// its meaning over the whole sweep. Read it after RunOn, before Release.
+func (s *Sim) LockdepUsedExcuses() []string {
+	if s.lockdep == nil {
+		return nil
+	}
+	return s.lockdep.UsedExcuses()
 }
 
 // Result is the outcome of a run.
