@@ -97,11 +97,16 @@ type Options struct {
 	// a listener, a UDP socket -- is tracked, and a seed fails (kind
 	// "leak", a *LeakError) when, at its end, a handle was dropped
 	// while still open: nothing reaches it any more, so nobody can ever
-	// close it. The report names each one's kind, the name the program
-	// gave it, host, incarnation and open site. Handles a crash or kill
-	// dropped are never leaks (killed goroutines run no defers); a
-	// handle some goroutine or variable still reaches is never a leak
-	// here, closed or not (LeaksAtExit reports those at a clean exit).
+	// close it. It is judged at the seed's end and at the end of every
+	// process incarnation (exit, kill, crash, power loss, termination),
+	// two garbage collections each time, so a leak in an incarnation
+	// that later restarts is reported. The report names each one's
+	// kind, the name the program gave it, host, incarnation and open
+	// site. A handle a goroutine or variable still reaches when its
+	// process is killed or crashes is dropped by the crash, not a leak
+	// (killed goroutines run no defers), and one still reachable is
+	// never a leak, closed or not (LeaksAtExit reports those at a clean
+	// exit).
 	// Tracking never changes the schedule: same seed, same run, on or
 	// off, and the same seed gives the same report. A seed whose
 	// registry hit its cap (8192 handles at once) says so in its record

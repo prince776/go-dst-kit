@@ -80,7 +80,8 @@ func leakCheck(reg *resourcetrack.Registry, atExit bool) (string, leakStats) {
 	runtime.GC()
 	rs := reg.Stats()
 	st.Open, st.Closed, st.Capped, st.Cap = rs.Open, rs.Closed, rs.Capped, rs.Cap
-	unreachable := resourcetrack.Unreachable(reg.OpenEntries())
+	// The entries judged at incarnation ends, and the open ones now.
+	unreachable := resourcetrack.Unreachable(append(reg.LeakedEntries(), reg.OpenEntries()...))
 	var exits []resourcetrack.Finding
 	if atExit {
 		exits = resourcetrack.OpenAtExit(reg.ExitedEntries())

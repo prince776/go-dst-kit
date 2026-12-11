@@ -179,6 +179,9 @@ func New(opts Options) *Sim {
 		// as it's made (newProcess), and its World wraps its FS and Net
 		// from the registry (dst's newWorld).
 		s.resources = resourcetrack.New()
+		if opts.Leaks || opts.LeaksAtExit {
+			s.resources.JudgeEnds() // [leak-judged-at-end]
+		}
 	}
 	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {

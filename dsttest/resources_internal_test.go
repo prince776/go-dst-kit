@@ -203,7 +203,7 @@ func TestResourceTerminateSnapshot(t *testing.T) {
 		// it, and the scheduler runs one task at a time (the baton's
 		// channel handoffs order them), so no lock is needed.
 		runs := map[string]int{}
-		opts := Options{Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second, Clock: ClockOptions{Synchronized: true}, Leaks: true}
+		opts := Options{Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second, Clock: ClockOptions{Synchronized: true}, UseAfterClose: true} // tracking only: the drained incarnation's handle is open and unreachable at its end, which Leaks would report
 		res := runSeed(seed, opts, func(h *Harness) {
 			h0 = h
 			for _, kind := range []string{"drains", "ignores"} {

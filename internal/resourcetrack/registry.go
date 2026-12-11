@@ -39,6 +39,14 @@
 //     makes the entry read as unreachable; a handle the user still holds
 //     never reads as unreachable, however the device or the scheduler
 //     treats it.
+//   - [leak-judged-at-end] With JudgeEnds on, each incarnation's end
+//     (clean or not), before its entries are snapshotted or dropped,
+//     judges them after two garbage collections: those still open whose
+//     handle is already unreachable are recorded as leaked (once, and
+//     not again in the exit report); a handle still reachable at the end
+//     (a killed goroutine's frame holds it) is not judged, so a handle
+//     a crash dropped is not a leak. The recorded set is capped like the
+//     others.
 //   - [leak-cap] The registry caps what it keeps (maxOpenHandles): the
 //     open set, so that past the cap a handle is still made and works
 //     like any other but goes unregistered, and the exited set, so that
@@ -69,6 +77,7 @@
 package resourcetrack
 
 import (
+	"runtime"
 	"slices"
 	"sync"
 )
@@ -122,6 +131,10 @@ type Entry struct {
 	// Code is the process's exit code, set on the entries a clean end
 	// snapshots ([leak-at-exit]); zero otherwise.
 	Code int
+	// Leaked is set on an entry judged unreachable while open at its
+	// incarnation's end ([leak-judged-at-end]): reported as a leak
+	// already, so the exit report doesn't list it again.
+	Leaked bool
 }
 
 // Stats are a run's tracking numbers, for the end-of-seed summary.
@@ -141,6 +154,8 @@ type Registry struct {
 	exited      []*Entry       // clean ends' snapshotted entries kept for the report, at most maxOpenHandles, in ID order
 	exitedTotal int            // every entry the clean ends snapshotted, kept or not (Stats.Exited)
 	handled     map[any]int    // machine -> the incarnation whose end was handled, present once handled ([leak-at-exit])
+	judge       bool           // judge each incarnation's end for leaks (JudgeEnds)
+	leaked      []*Entry       // entries judged unreachable while open at an incarnation's end, at most maxOpenHandles
 	capped      bool           // Register refused at least one handle, or a snapshot left entries unkept
 	closed      int
 	nextID      int // IDs start at 1: a refused entry keeps 0, and never appears here
@@ -149,6 +164,61 @@ type Registry struct {
 // New makes a run's registry.
 func New() *Registry {
 	return &Registry{open: map[int]*Entry{}, handled: map[any]int{}, nextID: 1}
+}
+
+// JudgeEnds turns on the leak judgement at every incarnation end: before
+// SnapshotExited or Discard moves an incarnation's entries, the entries
+// that are still open and already unreachable are recorded as leaked
+// ([leak-judged-at-end]). Call it before the run.
+func (r *Registry) JudgeEnds() {
+	r.mu.Lock()
+	r.judge = true
+	r.mu.Unlock()
+}
+
+// judgeEnd records m's incarnation inc's open entries whose handle is
+// already unreachable, after two garbage collections (a sync.Pool's
+// victim cache survives one). Called with r.mu held, for an end not yet
+// handled; no collection when the incarnation has nothing open. A handle
+// still reachable (a killed goroutine's frame) is not judged: a crash
+// dropped it.
+func (r *Registry) judgeEnd(m any, inc int) {
+	if !r.judge {
+		return
+	}
+	var mine []*Entry
+	for _, e := range r.open {
+		if e.M == m && e.Inc == inc {
+			mine = append(mine, e)
+		}
+	}
+	if len(mine) == 0 {
+		return
+	}
+	runtime.GC()
+	runtime.GC()
+	slices.SortFunc(mine, func(a, b *Entry) int { return a.ID - b.ID })
+	for _, e := range mine {
+		if e.Alive() {
+			continue
+		}
+		e.Leaked = true
+		if len(r.leaked) < maxOpenHandles {
+			r.leaked = append(r.leaked, e)
+		} else {
+			r.capped = true
+		}
+	}
+}
+
+// LeakedEntries are the entries judged unreachable while open at an
+// incarnation's end, in ID order.
+func (r *Registry) LeakedEntries() []*Entry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := slices.Clone(r.leaked)
+	slices.SortFunc(out, func(a, b *Entry) int { return a.ID - b.ID })
+	return out
 }
 
 // Register adds e to the open set, reporting whether it took it: at the
@@ -203,6 +273,7 @@ func (r *Registry) SnapshotExited(m any, inc, code int) {
 		return
 	}
 	r.handled[m] = inc
+	r.judgeEnd(m, inc)
 	var take []*Entry
 	for id, e := range r.open {
 		if e.M == m && e.Inc == inc {
@@ -236,6 +307,7 @@ func (r *Registry) Discard(m any, inc int) {
 		return
 	}
 	r.handled[m] = inc
+	r.judgeEnd(m, inc)
 	for id, e := range r.open {
 		if e.M == m && e.Inc == inc {
 			delete(r.open, id)

@@ -33,7 +33,7 @@ type Finding struct {
 func Unreachable(open []*Entry) []Finding {
 	var es []*Entry
 	for _, e := range open {
-		if !e.Alive() {
+		if e.Leaked || !e.Alive() { // Leaked: judged unreachable at its incarnation's end
 			es = append(es, e)
 		}
 	}
@@ -46,7 +46,7 @@ func Unreachable(open []*Entry) []Finding {
 func OpenAtExit(exited []*Entry) []Finding {
 	var es []*Entry
 	for _, e := range exited {
-		if e.Code == 0 {
+		if e.Code == 0 && !e.Leaked { // a leaked one is reported as a leak already
 			es = append(es, e)
 		}
 	}

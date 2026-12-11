@@ -183,7 +183,11 @@ termination that drained; a start function returning is not an exit). An
 `Exit` runs no deferred functions, so a handle behind a pending
 `defer f.Close()` is reported: close before exiting. Goroutines still
 running at a clean exit are not reported yet. `-dst.useafterclose`
-only tracks so far. A handle that a crash or kill dropped is never a
+only tracks so far. A handle dropped while open is judged at the end of the seed and at
+the end of every process incarnation (two garbage collections each), so
+a leak in a process that later restarts, exits or crashes is reported;
+a handle that was still reachable when a crash or kill took its process
+is dropped by the crash, never a
 leak, and a handle a variable or goroutine still reaches is not one
 under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
 open at once) was hit, the seed's record and the sweep's summary say so;

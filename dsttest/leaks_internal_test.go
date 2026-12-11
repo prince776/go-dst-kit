@@ -281,18 +281,38 @@ var (
 	leakGlobal   dst.File
 )
 
+// holdThenSleep opens a file and a lock and keeps them live across a
+// long Sleep (a use after it), as a process that is working with them.
+//
+//go:noinline
+func holdThenSleep(w *dst.World) {
+	f, err := w.FS().OpenFile("held.dat", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return
+	}
+	unlock, err := dst.LockFile(w.FS(), "HELD")
+	if err != nil {
+		return
+	}
+	w.Sleep(time.Hour)
+	_ = f.Close()
+	_ = unlock()
+}
+
 // Verifies: [leaks-crash-quiet]
-// Handles a process leaked and then lost to a crash (kill -9) are not
+// Handles a process still held when it was killed (kill -9) are not
 // leaks: killed goroutines run no defers, the handles died with the
-// process. The same process left alive reports its leak.
-// Fails if: the killed process's seed reports the dropped handle, or,
-// the negative case, the same leak in a process that is not killed isn't
-// reported (a quiet that detects nothing).
+// process. The same process with those handles leaked beforehand is
+// reported ([leaks-judged-at-end]); and left alive with them held,
+// nothing is.
+// Fails if: the killed process's seed reports the handles it still held,
+// or, the negative case, handles it dropped before the kill are not
+// reported.
 func TestLeaksCrashQuiet(t *testing.T) {
 	for _, user := range []bool{false, true} {
 		dev := map[bool]string{false: "builtin", true: "user"}[user]
 		t.Run(dev, func(t *testing.T) {
-			run := func(kill bool) Result {
+			run := func(kill bool, body func(w *dst.World)) Result {
 				opts := Options{Faults: fault.Mix{}, FaultPhase: 300 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, Leaks: true}
 				var hostOpts []HostOption
 				if user {
@@ -303,10 +323,8 @@ func TestLeaksCrashQuiet(t *testing.T) {
 					boots := 0
 					host := h.Host("app", func(w *dst.World) {
 						boots++
-						if boots == 1 { // the first incarnation leaks; a restart doesn't
-							scenFile(w, true)
-							scenLock(w, true)
-							scenConn(w, true)
+						if boots == 1 { // the first incarnation only
+							body(w)
 						}
 						w.Sleep(time.Hour)
 					}, hostOpts...)
@@ -318,13 +336,92 @@ func TestLeaksCrashQuiet(t *testing.T) {
 					}
 				}, nil)
 			}
-			if res := run(true); res.Err != nil {
-				t.Errorf("handles a crash dropped were reported: %v", res.Err)
+			if res := run(true, holdThenSleep); res.Err != nil {
+				t.Errorf("handles a crash dropped while held were reported: %v", res.Err)
 			}
-			if res := run(false); asLeak(res.Err) == nil {
-				t.Errorf("the same leaks in a process nobody killed were not reported: %v", res.Err)
+			if res := run(false, holdThenSleep); res.Err != nil {
+				t.Errorf("handles held by a live process were reported: %v", res.Err)
+			}
+			leaky := func(w *dst.World) { scenFile(w, true); scenLock(w, true); scenConn(w, true) }
+			if res := run(true, leaky); asLeak(res.Err) == nil {
+				t.Errorf("handles leaked before the kill were not reported: %v", res.Err)
 			}
 		})
+	}
+}
+
+// Verifies: [leak-judged-at-end]
+// Handles that became unreachable while open are leaks whenever it
+// happened: a file leaked on an error path in an incarnation that later
+// exits with Exit(0), or is killed, or crashes with its host's power
+// loss, is reported under plain Leaks (not LeaksAtExit); the twins that
+// close it, or hold it until the end, are quiet; a handle reachable
+// at the crash stays dropped-by-the-crash, quiet.
+// Fails if: a handle leaked before the incarnation's end goes
+// unreported for any of the three ends, a twin is reported, or the
+// report differs between two runs of a seed or from a worker's.
+func TestLeaksJudgedAtIncarnationEnd(t *testing.T) {
+	ends := []struct {
+		name string
+		end  func(h *Harness, host *Host, w *dst.World)
+	}{
+		{"exit0", func(h *Harness, host *Host, w *dst.World) { w.Exit(0) }},
+		{"kill", func(h *Harness, host *Host, w *dst.World) {
+			h.Go(func(w *dst.World) { w.Sleep(time.Millisecond); host.Processes()[0].Kill() })
+		}},
+		{"powerloss", func(h *Harness, host *Host, w *dst.World) {
+			h.Go(func(w *dst.World) { w.Sleep(time.Millisecond); host.PowerOff() })
+		}},
+	}
+	for _, user := range []bool{false, true} {
+		dev := map[bool]string{false: "builtin", true: "user"}[user]
+		for _, e := range ends {
+			t.Run(dev+"/"+e.name, func(t *testing.T) {
+				run := func(body func(w *dst.World)) Result {
+					opts := Options{Faults: fault.Mix{}, FaultPhase: 300 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, Leaks: true}
+					var hostOpts []HostOption
+					if user {
+						opts.Network = func(env sim.Env) device.Network { return newYieldNet(env) }
+						hostOpts = append(hostOpts, RootDisk(func(env sim.Env) device.Disk { return &lockDisk{yieldDisk: newYieldDisk(env)} }))
+					}
+					return runSeed(1, opts, func(h *Harness) {
+						boots := 0
+						var host *Host
+						host = h.Host("app", func(w *dst.World) {
+							boots++
+							if boots == 1 {
+								body(w)
+								e.end(h, host, w)
+							}
+							w.Sleep(time.Hour)
+						}, hostOpts...)
+					}, nil)
+				}
+				bug := run(func(w *dst.World) { scenFile(w, true) })
+				le := asLeak(bug.Err)
+				if le == nil || !strings.Contains(le.Message, `file "wal.log", host app incarnation 0`) {
+					t.Fatalf("the file leaked before the %s was not reported: %v", e.name, bug.Err)
+				}
+				if again := run(func(w *dst.World) { scenFile(w, true) }); again.Err == nil || again.Err.Error() != bug.Err.Error() {
+					t.Errorf("one seed, two reports:\n%v\n---\n%v", bug.Err, again.Err)
+				}
+				if twin := run(func(w *dst.World) { scenFile(w, false) }); twin.Err != nil {
+					t.Errorf("the closing twin was reported: %v", twin.Err)
+				}
+				if e.name != "exit0" { // an Exit(0) ends the goroutine: nothing is held across it
+					held := run(func(w *dst.World) {
+						f, err := w.FS().OpenFile("held.dat", os.O_CREATE|os.O_RDWR, 0o644)
+						if err != nil {
+							return
+						}
+						w.Go(func() { w.Sleep(time.Hour); _ = f.Close() }) // held until the end
+					})
+					if held.Err != nil {
+						t.Errorf("a handle still held at the %s was reported: %v", e.name, held.Err)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -587,5 +684,41 @@ func TestLeaksCapReported(t *testing.T) {
 	_, plain := leakRun(1, false, false, func(h *Harness, w *dst.World) { scenFile(w, false) })
 	if l := strings.Join(leakLines(Report{Runs: 1, Results: []Result{plain}}), "\n"); strings.Contains(l, "cap") || plain.leaks.Capped {
 		t.Errorf("an uncapped run reports a cap: %s", l)
+	}
+}
+
+// Verifies: [leak-judged-at-end]
+// The report for a handle leaked before an incarnation's end is the same
+// in a worker process as in this one.
+// Fails if: the worker's seed isn't reported as a leak of the same text
+// and Signature as the in-process run's.
+func TestLeaksJudgedAtEndWorker(t *testing.T) {
+	if !execution.Supported() {
+		t.Skip("no worker processes here: seeds run in this process")
+	}
+	opts := Options{Parallel: 1, Faults: fault.Mix{}, FaultPhase: 300 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, Leaks: true}
+	setup := func(h *Harness) {
+		boots := 0
+		var host *Host
+		host = h.Host("app", func(w *dst.World) {
+			boots++
+			if boots == 1 {
+				scenFile(w, true)
+				scenLock(w, true)
+				h.Go(func(w *dst.World) { w.Sleep(time.Millisecond); host.Processes()[0].Kill() })
+			}
+			w.Sleep(time.Hour)
+		})
+	}
+	in := RunSeed(1, opts, setup, nil)
+	r := newRunner(t, opts, setup)
+	res := r.Run([]Path{{Seed: 1}}, variant{})
+	r.Close()
+	li, lw := asLeak(in.Err), asLeak(res[0].Err)
+	if li == nil || lw == nil || res[0].Kind != "leak" {
+		t.Fatalf("no leak report: in-process %v, worker %v (kind %q)", in.Err, res[0].Err, res[0].Kind)
+	}
+	if li.Message != lw.Message || Signature(in.Err) != Signature(res[0].Err) {
+		t.Errorf("worker and in-process reports differ:\n%s\n---\n%s", lw.Message, li.Message)
 	}
 }
