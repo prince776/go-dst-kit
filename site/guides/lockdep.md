@@ -1,12 +1,14 @@
 # Lock-order detection
 
-Deadlocks from taking two locks in opposite orders don't need a
-schedule that takes them in both orders at once — only one the steps
-*s* could. `-dst.lockdep` looks for those schedules while your test
-runs, and fails the seed at its end when it finds one. This page is how
-to turn it on, what a finding looks like, and how to read it. What the
-detector can and cannot see is in [Limits](/limits#lock-order-detection);
-how it works is in [the internals page](/internals/lockdep).
+Two goroutines taking the same two locks in opposite orders can
+deadlock, but only when their timing lines up, so a test can pass
+thousands of times with the bug in place. `-dst.lockdep` records the
+order in which each run takes its locks and fails the seed at its end
+when two orders form a cycle, even if this run never deadlocked. This
+page is how to turn it on, what a finding looks like, and how to read
+it. What the detector can and cannot see is in
+[Limits](/limits#lock-order-detection); how it works is in [the internals
+page](/internals/lockdep).
 
 It is experimental and off by default.
 
@@ -59,9 +61,10 @@ lockdep: 1 lock-order finding:
   story and the findings travel with it — `errors.As` finds the
   `*LockOrderError` either way.
 
-To fix one, usually one of the two orders changes: take the locks in
-one order everywhere, don't hold one while taking the other, or put the
-two under a lock that serialises them.
+To fix one, change one of the two orders: take the locks in one order
+everywhere, or don't hold one while taking the other. (A third lock
+taken around both also prevents the deadlock, but the detector still
+reports the cycle; see below.)
 
 ## When it reports something that can't happen
 

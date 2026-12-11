@@ -44,7 +44,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 - [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
 - [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
-- [Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md): Deadlocks from taking two locks in opposite orders don't need a schedule that takes them in both orders at once — only one the steps *s* could.
+- [Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md): Two goroutines taking the same two locks in opposite orders can deadlock, but only when their timing lines up, so a test can pass thousands of times with the bug in place.
 - [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
 - [Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md): go-dst-kit runs under Bazel's `go_test` (rules_go) like any Go test.
 
