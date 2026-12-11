@@ -90,6 +90,12 @@ type errRecord struct {
 	Out   string // EndedError's Output, RaceError's Report
 	Seed  uint64 // EndedError, RaceError
 	Heap  bool   // LimitError: the heap limit's
+	// Lockdep is a joined failure's findings' part: the seed's own
+	// failure decided the Type above, and its text (Text) ends with the
+	// findings after lockdepJoins -- this field carries the findings so
+	// the decode rejoins them with the *LockOrderError's type kept, as
+	// in-process ([lockdep-joins-seed-failure]).
+	Lockdep string
 }
 
 func encodeErr(err error) *errRecord {
@@ -143,6 +149,16 @@ func encodeErr(err error) *errRecord {
 			r.Type, r.Msg = "lockorder", lo.Message
 		}
 	}
+	if r.Type != "lockorder" && r.Type != "race" {
+		// A joined failure: the seed's own failure decided the Type (an
+		// earlier case, or none), so the findings' part would be lost with
+		// it -- it travels in its own field, and the decode rejoins the
+		// two with the *LockOrderError's type kept.
+		var joined *LockOrderError
+		if errors.As(err, &joined) && joined.err != nil {
+			r.Lockdep = joined.Message
+		}
+	}
 	return r
 }
 
@@ -177,7 +193,25 @@ func (r *errRecord) decode() error {
 	case "lockorder":
 		kit = &LockOrderError{Message: r.Msg}
 	default:
-		return textError(r.Text)
+		if r.Lockdep == "" {
+			return textError(r.Text)
+		}
+		// A joined failure whose real failure had no typed case (h.Fail's
+		// plain error, say): the text without the findings' part is the
+		// real failure's.
+		kit = textError(strings.TrimSuffix(r.Text, lockdepJoins+r.Lockdep))
+	}
+	if r.Lockdep != "" {
+		// The joined failure: kit is the seed's own failure, rejoined with
+		// the findings' part so errors.As finds both after the round trip
+		// as in-process, and the text is the whole error's.
+		inner := strings.TrimSuffix(r.Text, lockdepJoins+r.Lockdep)
+		if kit.Error() != inner {
+			// The real failure's text is not its type's fields alone (a
+			// wrapper's text around it): keep it whole under the type.
+			kit = &wrapped{text: inner, err: kit}
+		}
+		return &LockOrderError{Message: r.Lockdep, err: kit}
 	}
 	if kit.Error() == r.Text {
 		return kit

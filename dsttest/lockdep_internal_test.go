@@ -611,7 +611,8 @@ func TestLockdepTryLockSafe(t *testing.T) {
 // findings don't travel with it (Unwrap reaches the *LockOrderError, the
 // message shows both, the seed's own failure first), the joined failure's
 // Signature stops being the seed's own failure's, or the record's
-// encoding loses either side.
+// encoding loses either side or the *LockOrderError's type -- over the
+// wire, errors.As must find it as in-process.
 func TestLockdepJoinSeedFailure(t *testing.T) {
 	setup := func(h *Harness) {
 		var mu1, mu2 dst.Mutex
@@ -657,14 +658,41 @@ func TestLockdepJoinSeedFailure(t *testing.T) {
 		t.Errorf("the joined failure's signature %q, the seed's own %q:\n%s", j, s, msg)
 	}
 	// Over the record's encoding (a worker's Result crosses it): the
-	// joined error keeps the real failure's Kind and both texts; a clean
-	// seed's stays a *LockOrderError whole.
+	// joined error keeps the real failure's Kind and both texts, and
+	// errors.As finds the *LockOrderError as in-process -- the guide
+	// promises it either way.
 	joined := encodeErr(res.Err).decode()
 	if failureOf(joined).Kind != "final" {
 		t.Errorf("the encoded joined error's kind %q, want final", failureOf(joined).Kind)
 	}
 	if m := joined.Error(); !strings.Contains(m, "lock order inversion") || !strings.Contains(m, "boom") {
 		t.Errorf("the encoded joined error lost a side:\n%s", m)
+	}
+	var jlo *LockOrderError
+	if !errors.As(joined, &jlo) {
+		t.Errorf("the encoded joined error lost the *LockOrderError's type: %v", joined)
+	}
+	// And the crossing for real: RunSeed's Result arrives through the
+	// same encoding (RunPath), as a worker's does.
+	wire := RunSeed(1, lockdepOpts(true), setup, nil)
+	var wlo *LockOrderError
+	if !errors.As(wire.Err, &wlo) {
+		t.Errorf("over the wire the joined failure lost the *LockOrderError's type: %v (kind %q)", wire.Err, wire.Kind)
+	}
+	if !strings.Contains(wire.Err.Error(), "lock order inversion") || wire.Kind != "final" {
+		t.Errorf("over the wire the joined failure lost a side: kind %q\n%s", wire.Kind, wire.Err)
+	}
+	// A program-wrapped real failure under the join: the wrapper's text
+	// stays whole, and both types are still found.
+	wrapJoined := &LockOrderError{Message: "the findings", err: fmt.Errorf("ctx: %w", &InvariantError{Name: "n", Err: errors.New("inner")})}
+	wj := encodeErr(wrapJoined).decode()
+	var wjlo *LockOrderError
+	var wjin *InvariantError
+	if !errors.As(wj, &wjlo) || !errors.As(wj, &wjin) {
+		t.Errorf("the wrapped joined failure lost a type: %v", wj)
+	}
+	if m := wj.Error(); !strings.Contains(m, "ctx: ") || !strings.Contains(m, "inner") || !strings.Contains(m, "the findings") {
+		t.Errorf("the wrapped joined failure lost a text:\n%s", m)
 	}
 	clean := RunSeed(1, lockdepOpts(true), func(h *Harness) {
 		var mu1, mu2 dst.Mutex
