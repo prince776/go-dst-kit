@@ -39,10 +39,13 @@
 //     makes the entry read as unreachable; a handle the user still holds
 //     never reads as unreachable, however the device or the scheduler
 //     treats it.
-//   - [leak-cap] The registry caps the handles it holds open at once
-//     (maxOpenHandles): past the cap a handle is still made and works
-//     like any other, but goes unregistered, and the run records that
-//     the cap was hit (Stats.Capped) rather than growing without bound.
+//   - [leak-cap] The registry caps what it keeps (maxOpenHandles): the
+//     open set, so that past the cap a handle is still made and works
+//     like any other but goes unregistered, and the exited set, so that
+//     a clean end still counts every entry it snapshots (Stats.Exited
+//     is the true total) but keeps at most the cap's worth for the
+//     report. Either way the run records that the cap was hit
+//     (Stats.Capped) rather than growing without bound.
 //   - [leak-crash-drops] A process incarnation's unclean end (crash,
 //     kill, power loss) drops its open entries; other machines' and
 //     other incarnations' entries are untouched, and a restarted
@@ -75,17 +78,17 @@ const (
 	KindPacketConn = "packetconn"
 )
 
-// maxOpenHandles is a run's cap on handles held open at once: past it
-// handles go unregistered ([leak-cap]). An entry costs its map slot, its
-// strings and a few PCs (a few hundred bytes), so 8192 bound the
-// registry near a few MB while leaving room for any ordinary run's
-// working set. A var, so tests can run past a small cap
-// (SetMaxOpenForTest).
+// maxOpenHandles is a run's cap on what it keeps: the handles held open
+// at once and the exited entries kept for the report ([leak-cap]). An
+// entry costs its map slot, its strings and a few PCs (a few hundred
+// bytes), so 8192 bound the registry near a few MB while leaving room
+// for any ordinary run's working set. A var, so tests can run past a
+// small cap (SetMaxOpenForTest).
 var maxOpenHandles = 8192
 
-// SetMaxOpenForTest sets the open-handle cap, returning the old one
-// (lockdep's SetEdgeCapForTest's shape), so a test can watch the cap's
-// behaviour at a small number. Call it before the run, not during.
+// SetMaxOpenForTest sets the handle cap, returning the old one (lockdep's
+// SetEdgeCapForTest's shape), so a test can watch the cap's behaviour at
+// a small number. Call it before the run, not during.
 func SetMaxOpenForTest(n int) int {
 	old := maxOpenHandles
 	maxOpenHandles = n
@@ -120,20 +123,21 @@ type Entry struct {
 type Stats struct {
 	Open   int  // handles open now (not closed, not snapshotted)
 	Closed int  // handles closed over the run
-	Exited int  // handles snapshotted at clean ends
-	Capped bool // the cap was hit: some handles went unregistered
+	Exited int  // handles snapshotted at clean ends -- the true total; ExitedEntries keeps at most the cap's worth
+	Capped bool // the cap was hit: some handles went unregistered, or some exited entries were not kept
 }
 
 // Registry is one run's open-handle bookkeeping, safe for concurrent
 // use. dst's wrappers feed it; the detectors read it after the run.
 type Registry struct {
-	mu      sync.Mutex
-	open    map[int]*Entry // live handles, by ID
-	exited  []*Entry       // snapshotted at clean ends, in snapshot order
-	handled map[any]int    // machine -> the incarnation whose end was handled, present once handled ([leak-at-exit])
-	capped  bool           // Register refused at least one handle
-	closed  int
-	nextID  int // IDs start at 1: a refused entry keeps 0, and never appears here
+	mu          sync.Mutex
+	open        map[int]*Entry // live handles, by ID
+	exited      []*Entry       // clean ends' snapshotted entries kept for the report, at most maxOpenHandles, in ID order
+	exitedTotal int            // every entry the clean ends snapshotted, kept or not (Stats.Exited)
+	handled     map[any]int    // machine -> the incarnation whose end was handled, present once handled ([leak-at-exit])
+	capped      bool           // Register refused at least one handle, or a snapshot left entries unkept
+	closed      int
+	nextID      int // IDs start at 1: a refused entry keeps 0, and never appears here
 }
 
 // New makes a run's registry.
@@ -174,6 +178,12 @@ func (r *Registry) Closed(e *Entry) {
 // ([leak-at-exit]). Entries of other machines and earlier incarnations
 // are untouched; an incarnation whose end was already handled (crash
 // hook after a terminate's snapshot, a second Exit) changes nothing.
+//
+// The exited set is capped like the open set ([leak-cap]): every
+// snapshotted entry counts in Stats.Exited, but at most maxOpenHandles
+// are kept for the report -- the lowest IDs, so which entries survive
+// never depends on map order -- and the run records that the cap was
+// hit.
 func (r *Registry) SnapshotExited(m any, inc, code int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -183,11 +193,21 @@ func (r *Registry) SnapshotExited(m any, inc, code int) {
 		return
 	}
 	r.handled[m] = inc
+	var take []*Entry
 	for id, e := range r.open {
 		if e.M == m && e.Inc <= inc {
+			take = append(take, e)
+			delete(r.open, id)
+		}
+	}
+	slices.SortFunc(take, func(a, b *Entry) int { return a.ID - b.ID })
+	r.exitedTotal += len(take)
+	for _, e := range take {
+		if len(r.exited) < maxOpenHandles {
 			e.Code = code
 			r.exited = append(r.exited, e)
-			delete(r.open, id)
+		} else {
+			r.capped = true
 		}
 	}
 }
@@ -214,7 +234,7 @@ func (r *Registry) Discard(m any, inc int) {
 func (r *Registry) Stats() Stats {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return Stats{Open: len(r.open), Closed: r.closed, Exited: len(r.exited), Capped: r.capped}
+	return Stats{Open: len(r.open), Closed: r.closed, Exited: r.exitedTotal, Capped: r.capped}
 }
 
 // OpenEntries are the handles open now, sorted by ID.
@@ -231,7 +251,8 @@ func (r *Registry) OpenEntries() []*Entry {
 
 // ExitedEntries are the handles cleanly-ended incarnations left open,
 // sorted by ID (their Code is the exit code of the incarnation that
-// ended).
+// ended). At most maxOpenHandles are kept ([leak-cap]): Stats.Exited
+// counts every snapshotted entry, kept or not.
 func (r *Registry) ExitedEntries() []*Entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()

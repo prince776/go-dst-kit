@@ -10,8 +10,9 @@ type TrackingStats struct {
 	// Exited counts the handles a cleanly ended process left open,
 	// snapshotted at its end (Options.LeaksAtExit).
 	Exited int
-	// Capped reports the registry reached its entry limit: the totals
-	// are then floors, not counts ([leak-cap]).
+	// Capped reports the registry reached its entry limit: some handles
+	// went unregistered (those totals are then floors), or a clean end
+	// did not keep every entry it snapshotted ([leak-cap]).
 	Capped bool
 }
 

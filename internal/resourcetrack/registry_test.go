@@ -74,6 +74,75 @@ func TestRegistryCap(t *testing.T) {
 	}
 }
 
+// Verifies: [leak-cap]
+// The exited set is capped like the open set: every entry a clean end
+// snapshots counts in Stats.Exited, but at most the cap's worth is kept
+// for the report -- the lowest IDs, so which entries survive never
+// depends on map order -- and the run records that the cap was hit.
+// Fails if: Stats.Exited is not the true total of the snapshotted
+// entries; the kept set grows past the cap, or keeps the wrong entries
+// (not the lowest IDs); or the run does not record the cap. The
+// negative case: a fresh registry at the default cap keeps a snapshot
+// whole and records no cap.
+func TestRegistryExitedCap(t *testing.T) {
+	// The negative case first, at the default cap: an ordinary run's
+	// snapshot is kept whole.
+	big := resourcetrack.New()
+	m := new(int)
+	for range 3 {
+		if !big.Register(mkEntry(m, 0, resourcetrack.KindFile, "f")) {
+			t.Fatal("the default cap refused an ordinary entry")
+		}
+	}
+	big.SnapshotExited(m, 0, 2)
+	if st := big.Stats(); st.Open != 0 || st.Exited != 3 || st.Capped {
+		t.Errorf("a fresh registry's snapshot stats: %+v, want 3 exited, nothing open and no cap", st)
+	}
+
+	old := resourcetrack.SetMaxOpenForTest(2)
+	defer resourcetrack.SetMaxOpenForTest(old)
+	r := resourcetrack.New()
+	e1 := mkEntry(m, 0, resourcetrack.KindFile, "one")
+	e2 := mkEntry(m, 1, resourcetrack.KindFile, "two")
+	e3 := mkEntry(m, 1, resourcetrack.KindFile, "three")
+	if !r.Register(e1) {
+		t.Fatal("the first entry under a cap of 2 was refused")
+	}
+	// One entry kept: the first incarnation's clean end.
+	r.SnapshotExited(m, 0, 7)
+	if st := r.Stats(); st.Exited != 1 || st.Capped {
+		t.Errorf("stats after the first end: %+v, want 1 exited and no cap", st)
+	}
+	// Two more, then the next incarnation's clean end: the cap lets one
+	// of them into the report and records that the other could not.
+	if !r.Register(e2) || !r.Register(e3) {
+		t.Fatal("the next incarnation's entries were refused under the cap")
+	}
+	r.SnapshotExited(m, 1, 5)
+	if st := r.Stats(); st.Open != 0 || st.Exited != 3 || !st.Capped {
+		t.Errorf("stats past the exited cap: %+v, want 3 exited, nothing open and Capped", st)
+	}
+	ex := r.ExitedEntries()
+	if len(ex) != 2 {
+		t.Fatalf("the exited set has %d entries, want the 2 the cap keeps", len(ex))
+	}
+	if ex[0] != e1 || ex[1] != e2 || e1.Code != 7 || e2.Code != 5 {
+		t.Errorf("the exited set is %v with codes %d and %d, want e1 (7) then e2 (5): the cap keeps the lowest IDs", ex, e1.Code, e2.Code)
+	}
+	// A later end still counts its entry, and keeps nothing new.
+	e4 := mkEntry(m, 2, resourcetrack.KindConn, "four")
+	if !r.Register(e4) {
+		t.Fatal("the later entry was refused under the cap")
+	}
+	r.SnapshotExited(m, 2, 9)
+	if st := r.Stats(); st.Exited != 4 || !st.Capped {
+		t.Errorf("stats after the later end: %+v, want 4 exited and Capped", st)
+	}
+	if ex := r.ExitedEntries(); len(ex) != 2 {
+		t.Errorf("the exited set grew to %d past the cap of 2", len(ex))
+	}
+}
+
 // Verifies: [leak-at-exit] [leak-crash-drops]
 // A clean end snapshots an incarnation's open entries with its exit code;
 // an unclean end drops them; the first end-handling of an incarnation
