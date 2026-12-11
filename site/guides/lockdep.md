@@ -98,13 +98,20 @@ A name matches a function exactly, or as a suffix at a package
 boundary, so `mypkg.(*Stream).Read` matches
 `example.com/mod/mypkg.(*Stream).Read`.
 
-An entry excuses a cycle only when it covers the **whole** cycle: every
-recorded site of every one of the cycle's orders must match one of the
-entry's names, and every name must match a site. That way an excuse
+Every recorded order records a **pair** of functions: where the held
+lock was taken, and where the new one was. An entry excuses a cycle
+only when it covers the **whole** cycle: both functions of every
+recorded pair of every one of the cycle's orders must match one of the
+entry's names, and every name must match a function. That way an excuse
 never hides a different path that takes the same order — if the same
 two locks are taken in the same order from a function the entry doesn't
-name, the cycle is reported as usual. A cycle is judged against the
-run's last sites, so an order taken at any point in the run counts.
+name, or while holding a first lock a different function took, the
+cycle is reported as usual. In the example above, the `recv -> state`
+order is taken in `sendFlags`, but under the `recv` lock `sendWindowUpdate`
+holds — so the entry names it too; an entry naming only the takers
+would excuse any other function that holds `recv` and calls
+`sendFlags`. A cycle is judged against the run's last recorded pairs,
+so an order taken at any point in the run counts.
 
 An excused cycle doesn't fail its seed; the sweep's summary counts it
 (`0 findings, 1 excused`). An entry that excused nothing across the

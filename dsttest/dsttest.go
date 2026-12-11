@@ -686,13 +686,15 @@
 //     covers: the seed passes, and the sweep's summary counts the excused
 //     cycles. Without the entry the same cycle fails the seed.
 //   - [lockdep-excuse-every-site] An excuse covers a cycle only when
-//     every recorded site of every one of the cycle's orders matches one
-//     of the entry's names (exactly, or as a suffix at a package
-//     boundary) and every name matches a site: a cycle whose order is
-//     also taken from a function the entry doesn't name is reported as
-//     usual, and an edge that saw more sites than its bound is never
-//     excusable. An excuse never hides a different path that takes the
-//     same order.
+//     both functions of every recorded pair of every one of the cycle's
+//     orders match one of the entry's names (exactly, or as a suffix at
+//     a package boundary) and every name matches a function: each order
+//     records the pair -- where the held lock was taken, where the new
+//     one was -- so a cycle whose order is also taken from a function
+//     the entry doesn't name, or under a first lock a different function
+//     took, is reported as usual, and an edge that saw more pairs than
+//     its bound is never excusable. An excuse never hides a different
+//     path that takes the same order.
 //   - [lockdep-excuse-stale] An excuse entry that excused nothing across
 //     the whole sweep is reported once in the sweep's output (a note, as
 //     a plant's KnownBase reports its stale entries), not a failure.

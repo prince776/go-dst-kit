@@ -103,13 +103,17 @@ type Options struct {
 	// is the cycle's functions joined by " <-> " (two or more names; a
 	// name matches a function exactly or as a suffix at a package
 	// boundary, so "yamux.(*Stream).Read" matches
-	// "github.com/hashicorp/yamux.(*Stream).Read"). An entry excuses a
-	// cycle only when every recorded site of every one of the cycle's
-	// orders matches one of its names and every name matches a site, so
-	// it never hides a different path that takes the same order. Excused
-	// cycles are counted in the sweep's summary ("N excused"), an entry
-	// that excused nothing is reported once as stale (a note, not a
-	// failure), and a malformed entry fails the sweep before a seed runs.
+	// "github.com/hashicorp/yamux.(*Stream).Read"). Each recorded order
+	// records the pair of functions -- where the held lock was taken,
+	// where the new one was -- and an entry excuses a cycle only when
+	// both functions of every recorded pair of every one of the cycle's
+	// orders match one of its names and every name matches a function,
+	// so it never hides a different path that takes the same order (a
+	// first lock taken by another function is a different path, even
+	// when the same function takes the second). Excused cycles are
+	// counted in the sweep's summary ("N excused"), an entry that
+	// excused nothing is reported once as stale (a note, not a failure),
+	// and a malformed entry fails the sweep before a seed runs.
 	// Detection must be on for an excuse to apply.
 	LockdepExcuse []string
 	// LockdepMaxOrders is the per-run cap on recorded lock orders

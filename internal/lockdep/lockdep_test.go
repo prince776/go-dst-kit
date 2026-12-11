@@ -567,60 +567,105 @@ func TestCapCountsLiveEdges(t *testing.T) {
 }
 
 // Verifies: [lockdep-excuse-every-site]
-// Fails if: an edge that saw more sites than its bound stays excusable
-// (the dropped site could be outside the entry, so the cycle must be
-// reported), or an entry that excused nothing is not stale.
+// Fails if: an edge that saw more pairs than its bound stays excusable
+// (the dropped pair could be outside the entry, so a cycle through it
+// must be reported), a pair whose holder or taker the entry doesn't name
+// is excused (the holder's function is half of what an order records), a
+// pair captured without a name is excused, or an entry that excused
+// nothing is not stale.
 func TestExcuseSiteCapAndStale(t *testing.T) {
-	// A cycle whose one edge saw more than maxSites distinct sites is
-	// never excusable: a site the bound dropped could be outside the
-	// entry, so the whole cycle must be reported. The acquisitions here
-	// all go through the helper, so the recorded site is one function
-	// (the kit's frames and the helper's are hidden); the cap's
-	// bookkeeping is driven directly with distinct names, and the entry
-	// names the one recorded site, so only the "more sites" mark stands
-	// between the cycle and an excuse.
-	d, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"}, 0)
+	d, err := NewWithExcuses([]string{"fA <-> fB <-> fC <-> fD"}, 0)
+	if err != nil {
+		t.Fatalf("the entry must parse: %v", err)
+	}
+	// The pair rule, driven directly: both functions of every recorded
+	// pair must match one of the entry's names, and every name must
+	// match. A two-node cycle 1->2->1 with one pair per edge.
+	g := &graph{
+		adj:  map[int][]int{},
+		at:   map[[2]int]*edgeAt{},
+		held: map[*sched.Task][]heldLock{},
+		rec:  map[int]bool{},
+	}
+	cycle := []int{1, 2}
+	g.at[[2]int{1, 2}] = &edgeAt{pairs: []sitePair{{holder: "fA", taker: "fB"}}}
+	g.at[[2]int{2, 1}] = &edgeAt{pairs: []sitePair{{holder: "fC", taker: "fD"}}}
+	if !d.excuseCovers(&d.excuses[0], g, cycle) {
+		t.Errorf("an entry naming both ends of every pair: not covered")
+	}
+	// The holder end is part of the pair: a cycle whose order is taken by
+	// another function that holds the first lock (a helper called from
+	// two holders) is not covered by an entry naming only the real
+	// caller.
+	g.at[[2]int{1, 2}] = &edgeAt{pairs: []sitePair{{holder: "fOther", taker: "fB"}}}
+	if d.excuseCovers(&d.excuses[0], g, cycle) {
+		t.Errorf("a pair whose holder the entry doesn't name: covered")
+	}
+	g.at[[2]int{1, 2}] = &edgeAt{pairs: []sitePair{{holder: "fA", taker: "fOther"}}}
+	if d.excuseCovers(&d.excuses[0], g, cycle) {
+		t.Errorf("a pair whose taker the entry doesn't name: covered")
+	}
+	// Fail closed: a pair captured without a name (no frame outside the
+	// kit's and the runtime's) matches nothing, so the cycle is reported
+	// rather than excused by the edge's other pairs.
+	g.at[[2]int{1, 2}] = &edgeAt{pairs: []sitePair{{holder: "", taker: "fB"}}}
+	if d.excuseCovers(&d.excuses[0], g, cycle) {
+		t.Errorf("a pair with an unnamed holder: covered")
+	}
+	// The cap's effect: an edge marked "more pairs" is never excusable,
+	// even with every recorded pair matching (the dropped pair could be
+	// outside the entry).
+	g.at[[2]int{1, 2}] = &edgeAt{
+		pairs: []sitePair{{holder: "fA", taker: "fB"}, {holder: "fC", taker: "fD"}},
+		more:  true, // as a run past the bound leaves it
+	}
+	if d.excuseCovers(&d.excuses[0], g, cycle) {
+		t.Errorf("a cycle through a \"more pairs\" edge: covered")
+	}
+	// The cap's own rule: maxSites distinct pairs fit, the next marks the
+	// edge; a repeated pair counts once and never marks.
+	e := &edgeAt{}
+	for i := range maxSites {
+		e.addPair(fmt.Sprintf("h%d", i), fmt.Sprintf("t%d", i))
+	}
+	if e.more || len(e.pairs) != maxSites {
+		t.Fatalf("the edge marked before its bound: %+v", e)
+	}
+	e.addPair("h0", "t0")
+	if len(e.pairs) != maxSites || e.more {
+		t.Fatalf("a duplicate pair counted against the cap: %+v", e)
+	}
+	e.addPair("over", "pair")
+	if !e.more {
+		t.Fatalf("the edge past its pair bound not marked: %+v", e)
+	}
+	// The real pipeline records the pair: one sighting per edge, one pair
+	// each, both ends the acquisition's function. (A white-box
+	// acquisition happens entirely under testing.tRunner -- the kit's
+	// frames and this package's are hidden -- so both ends are that; the
+	// end-to-end covering cases are in dsttest.)
+	d2, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"}, 0)
 	if err != nil {
 		t.Fatalf("the entry must parse: %v", err)
 	}
 	a, b := lock(), lock()
 	ta, tb := task("ga"), task("gb")
-	acquire(d, ta, a)
-	acquire(d, ta, b) // the edge a->b, one site
-	acquire(d, tb, b)
-	acquire(d, tb, a) // closes the cycle: excusable but for the mark
-	g := d.graphs[incOf(ta)]
-	e := g.at[[2]int{nodeOf(a), nodeOf(b)}]
-	if e == nil || len(e.sites) != 1 {
-		t.Fatalf("the edge's recorded sites: %+v", e)
-	}
-	// The site cap's own rule: maxSites distinct names fit, the next
-	// marks the edge "more sites".
-	for i := 0; len(e.sites) < maxSites; i++ {
-		e.addSiteOf(fmt.Sprintf("site%d", i))
-	}
-	if e.more {
-		t.Fatalf("the edge marked before its bound: %+v", e)
-	}
-	e.addSiteOf("over")
-	if !e.more {
-		t.Fatalf("the edge past its site bound not marked: %+v", e)
-	}
-	// A fresh detector with the same entry and cycle, the edge's mark
-	// carried over (the run had really seen more sites than it kept):
-	// the cycle is reported, not excused.
-	d2, err := NewWithExcuses([]string{"testing.tRunner <-> testing.tRunner"}, 0)
-	if err != nil {
-		t.Fatalf("the entry must parse: %v", err)
-	}
 	acquire(d2, ta, a)
-	acquire(d2, ta, b)
+	acquire(d2, ta, b) // the edge a->b, one sighting
 	acquire(d2, tb, b)
-	acquire(d2, tb, a)
+	acquire(d2, tb, a) // closes the cycle
 	g2 := d2.graphs[incOf(ta)]
-	g2.at[[2]int{nodeOf(a), nodeOf(b)}].more = true // as a run past the bound leaves it
-	if d2.excused != 0 || d2.nAll != 1 {
-		t.Errorf("the cycle through a \"more sites\" edge: excused %d, findings %d (want 0, 1)", d2.excused, d2.nAll)
+	e2 := g2.at[[2]int{nodeOf(a), nodeOf(b)}]
+	if e2 == nil || len(e2.pairs) != 1 || e2.pairs[0] != (sitePair{holder: "testing.tRunner", taker: "testing.tRunner"}) {
+		t.Fatalf("the edge's recorded pairs: %+v", e2)
+	}
+	// The cycle is reported, not excused: its pairs are all inside the
+	// entry, so it is held as pending and judged at the report, where the
+	// entry's two names -- the same function, a match marking the first
+	// name only -- fail the every-name rule.
+	st := d2.Stats() // settles the pending cycle
+	if st.Excused != 0 || st.Findings != 1 {
+		t.Errorf("the white-box cycle: excused %d, findings %d (want 0, 1)", st.Excused, st.Findings)
 	}
 	// A stale entry: parsed, never matched.
 	d3, err := NewWithExcuses([]string{"lockdep.unusedA <-> lockdep.unusedB"}, 0)

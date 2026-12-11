@@ -25,7 +25,10 @@ func testLockdepExcuse(t *testing.T) {
 	dsttest.Run(t, dsttest.Options{
 		Lockdep: true,
 		LockdepExcuse: []string{
-			"mypkg.(*Stream).Read <-> mypkg.(*Stream).sendFlags",
+			// Read takes state -> recv; sendWindowUpdate holds recv and
+			// calls sendFlags, which takes state. The entry names both
+			// ends of both orders.
+			"mypkg.(*Stream).Read <-> mypkg.(*Stream).sendWindowUpdate <-> mypkg.(*Stream).sendFlags",
 		},
 	}, func(h *dsttest.Harness) {
 		// ... your hosts, processes and goroutines

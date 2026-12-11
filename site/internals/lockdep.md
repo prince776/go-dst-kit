@@ -45,23 +45,29 @@ failure's ([lockdep-joins-seed-failure]).
 
 `Options.LockdepExcuse` quiets the cycles an API contract keeps apart
 ([lockdep-excuse-passes]). Each edge records not just its first site but
-every distinct site (the function that took the second lock) up to a
-bound of 8; past the bound the edge is marked "more sites" and is never
-excusable, because an unchecked site could be one the entry doesn't
-name.
+every distinct site **pair** — where the held lock was taken, where the
+new one was — up to a bound of 8; past the bound the edge is marked
+"more pairs" and is never excusable, because an unchecked pair could be
+one the entry doesn't name. The holder's function is captured when its
+lock is acquired, and only excuses read the names: a run without them
+pays no stack capture for repeated orders.
 
-A cycle an entry covers is held back when it forms and re-judged only at
-the report, against the run's last sites: an excuse covers a cycle only
-when every recorded site of every one of its orders matches one of the
-entry's names and every name matches a site ([lockdep-excuse-every-site]).
+A cycle whose recorded pairs are all inside one entry is held back when
+it forms and re-judged only at the report, against the run's last
+pairs: an excuse covers a cycle only when both functions of every
+recorded pair of every one of its orders match one of the entry's names
+and every name matches a function ([lockdep-excuse-every-site]).
 Judging at the end is what makes the every-site rule real — a cycle is
 recorded the moment its last order forms, but a later acquisition can
-still add a site to one of its orders, and only then does the excuse's
-coverage become false. The still-covered cycles are counted excused in
-the sweep's summary; the rest fail the seed. An entry that excused
-nothing in the sweep is reported once as stale ([lockdep-excuse-stale]),
-and a malformed entry (fewer than two names, or an empty one) fails the
-sweep before a seed runs ([lockdep-excuse-malformed]).
+still add a pair to one of its orders (and then the excuse's coverage
+becomes false), and a later run of the seed can reach a function the
+entry names (and then the entry becomes complete). Pairs only ever
+accumulate outside an entry, so a cycle with one is a finding the
+moment it forms. The still-covered cycles are counted excused in the
+sweep's summary; the rest fail the seed. An entry that excused nothing
+in the sweep is reported once as stale ([lockdep-excuse-stale]), and a
+malformed entry (fewer than two names, or an empty one) fails the sweep
+before a seed runs ([lockdep-excuse-malformed]).
 
 ## Try-locks and read locks
 

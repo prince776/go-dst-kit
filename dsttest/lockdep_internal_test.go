@@ -130,6 +130,75 @@ func TestLockdepExcuseEverySite(t *testing.T) {
 	}
 }
 
+// pairState and pairRecv are the two locks of the both-ends test: the
+// second order goes through a helper, and two different functions hold
+// the first lock and call it (the guide's sendFlags shape: a helper
+// with many callers).
+var pairState, pairRecv dst.Mutex
+
+//go:noinline
+func pairTakeState() { // the helper: takes the state lock
+	pairState.Lock()
+	pairState.Unlock()
+}
+
+func pairReader() { // takes state -> recv
+	pairState.Lock()
+	pairRecv.Lock()
+	pairRecv.Unlock()
+	pairState.Unlock()
+}
+
+func pairSender() { // takes recv -> state, through the helper
+	pairRecv.Lock()
+	pairTakeState()
+	pairRecv.Unlock()
+}
+
+// pairOther takes the same order from a different holder of recv. The
+// nop gives its body a different shape from pairSender's: the compiler
+// merges two functions with identical bodies into one program counter,
+// and the holder must resolve to this function's own name.
+func pairOther() {
+	pairRecv.Lock()
+	pairTakeState()
+	pairRecv.Unlock()
+	pairNop()
+}
+
+//go:noinline
+func pairNop() {}
+
+// Verifies: [lockdep-excuse-every-site]
+// Fails if: an entry naming one caller of the helper and the helper
+// itself excuses the other caller's path through the same order (an
+// order records where the held lock was taken as well as where the new
+// one was, so an entry naming only the taker would excuse any function
+// that holds the first lock and reaches the helper), or the entry
+// naming every function of the cycle's pairs still fails the seed.
+func TestLockdepExcuseNamesBothEnds(t *testing.T) {
+	setup := func(h *Harness) {
+		h.Go(func(w *dst.World) { pairReader(); pairSender(); pairOther() })
+	}
+	// The entry naming one caller and the helper: the other caller's path
+	// through the same order is outside it, and the cycle is reported.
+	one := lockdepOpts(true)
+	one.LockdepExcuse = []string{"dsttest.pairReader <-> dsttest.pairTakeState"}
+	res := RunSeed(1, one, setup, nil)
+	var lo *LockOrderError
+	if !errors.As(res.Err, &lo) {
+		t.Fatalf("the entry naming one caller excused the other's path: %v (kind %q)", res.Err, res.Kind)
+	}
+	// The entry naming every function of the cycle's pairs: excused, the
+	// seed passes. (Without this the test above could pass on a shape no
+	// entry could ever excuse.)
+	all := lockdepOpts(true)
+	all.LockdepExcuse = []string{"dsttest.pairReader <-> dsttest.pairSender <-> dsttest.pairOther <-> dsttest.pairTakeState"}
+	if res := RunSeed(1, all, setup, nil); res.Err != nil {
+		t.Fatalf("the entry naming every function was not excused: %v", res.Err)
+	}
+}
+
 // threeA, threeB and threeC take the locks of a 3-cycle, each one order.
 var three1, three2, three3 dst.Mutex
 
@@ -1495,10 +1564,14 @@ func (s *yamuxStream) sendWindowUpdate() {
 // Verifies: [lockdep-excuse-passes]
 // Fails if: the yamux shape (Read's state->recv against
 // sendWindowUpdate's recv->state on one stream) is not reported without
-// an excuse, or with the excuse naming the two real functions still
-// fails the seed or isn't counted excused in the sweep's summary. The
-// excuse's names come from the report's own finding, so a capture
-// change that moved the sites would fail this.
+// an excuse, or with the excuse naming both ends of every order still
+// fails the seed or isn't counted excused in the sweep's summary, or an
+// excuse naming only the two takers (Read and sendFlags -- all the old
+// rule recorded) excuses the cycle: the recv->state order is taken by
+// sendFlags but held under sendWindowUpdate, and naming only the takers
+// would excuse any other function that holds recv and calls sendFlags.
+// The excusing entry's taker names come from the report's own finding,
+// so a capture change that moved the sites would fail this.
 func TestLockdepYamuxShape(t *testing.T) {
 	setup := func(h *Harness) {
 		s := &yamuxStream{}
@@ -1522,10 +1595,19 @@ func TestLockdepYamuxShape(t *testing.T) {
 	if !strings.Contains(lo.Error(), read) || !strings.Contains(lo.Error(), flags) {
 		t.Fatalf("the finding doesn't name the two sites %q and %q:\n%s", read, flags, lo)
 	}
-	// Excused by the names the report carried (by suffix, the package
-	// path left off), the seed passes and the sweep counts it.
+	// The takers-only entry -- the functions that took the second lock,
+	// all the old rule recorded -- must not excuse: the holder of the
+	// recv->state order is sendWindowUpdate, and the entry has to name it.
+	takers := lockdepOpts(true)
+	takers.LockdepExcuse = []string{read + " <-> " + flags}
+	if res := RunSeed(1, takers, setup, nil); res.Err == nil {
+		t.Errorf("the takers-only entry %q hid the cycle", takers.LockdepExcuse[0])
+	}
+	// Excused by the names covering both ends of every order (by suffix,
+	// the package path left off), the seed passes and the sweep counts it.
+	window := "dsttest.(*yamuxStream).sendWindowUpdate"
 	opts := lockdepOpts(true)
-	opts.LockdepExcuse = []string{read + " <-> " + flags}
+	opts.LockdepExcuse = []string{read + " <-> " + window + " <-> " + flags}
 	opts.Seeds = 1
 	rep := Sweep(t, opts, setup)
 	if len(rep.Failed) != 0 {

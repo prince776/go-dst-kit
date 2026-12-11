@@ -24,14 +24,17 @@
 //     bookkeeping holds no lock, so a lock a request is done with can be
 //     freed while the run goes on.
 //   - an excuse (Options.LockdepExcuse: function names joined by
-//     " <-> ") quiets a cycle it fully covers: every recorded site of
-//     every edge of the cycle matches one of the entry's names, and
-//     every name matches a site of the cycle. A cycle with any site
+//     " <-> ") quiets a cycle it fully covers: every recorded order of
+//     the cycle records the pair of functions -- where the held lock
+//     was taken, where the new one was -- and both functions of every
+//     recorded pair match one of the entry's names, with every name
+//     matching a function of the cycle's pairs. A cycle with any pair
 //     outside the entry is reported as usual, so an excuse never hides
-//     a different path that takes the same order; an excused cycle is
+//     a different path that takes the same order (another function
+//     holding the first lock is a different path); an excused cycle is
 //     counted ("excused"), not a finding, and doesn't fail the seed. An
 //     entry that excused nothing in the sweep is stale (a note, not a
-//     failure). An edge keeps every distinct site up to a cap; past it
+//     failure). An edge keeps every distinct pair up to a cap; past it
 //     the edge is never excusable.
 //   - an RLock counts as a lock: read-read cycles can deadlock once a
 //     writer queues, so they are reported (conservatively: an RWMutex
@@ -79,11 +82,11 @@ import (
 const (
 	maxFindings = 100 // findings kept and reported per run
 
-	// maxSites bounds how many distinct sites (functions that took the
-	// second lock) one edge keeps. Past it the edge is marked "more
-	// sites" and is never excusable ([lockdep-excuse-every-site]): an
-	// excuse names the sites it covers, and an unbounded set can't be
-	// checked against it.
+	// maxSites bounds how many distinct pairs (where the held lock was
+	// taken, where the new one was) one edge keeps. Past it the edge is
+	// marked "more pairs" and is never excusable
+	// ([lockdep-excuse-every-site]): an excuse names the pairs it
+	// covers, and an unbounded set can't be checked against it.
 	maxSites = 8
 
 	// pcDepth is how many frames a new edge's capture holds. The kit's
@@ -144,10 +147,12 @@ type Detector struct {
 	edgeCap int
 	excuses []excuse // the run's excuse list (Options.LockdepExcuse), nil: none
 	excused int      // cycles an excuse excused (counted, not findings)
-	// pending are the cycles an excuse covered when they formed, kept to
-	// re-judge at the report: a site taken afterwards (another path to
-	// the same order) shows the excuse didn't cover the whole cycle, and
-	// it is a finding after all ([lockdep-excuse-every-site]).
+	// pending are the cycles whose recorded pairs were all inside one
+	// excuse when they formed, kept to re-judge at the report: a pair
+	// taken afterwards (another path to the same order) shows the excuse
+	// didn't cover the whole cycle, and it is a finding after all; a name
+	// the run reaches afterwards completes the entry
+	// ([lockdep-excuse-every-site]).
 	pending []pendingCycle
 	// searches counts the cycle searches the run has run: one per
 	// acquisition that added a new edge, none for a repeat of a known
@@ -164,23 +169,24 @@ type Detector struct {
 }
 
 // excuse is one parsed LockdepExcuse entry: the function names it
-// covers. A cycle is excused by it when every recorded site of every
-// edge of the cycle matches one of these names, and every name matches
-// at least one site of the cycle ([lockdep-excuse-every-site]); an
-// entry that excused nothing in the run is stale ([lockdep-excuse-stale]).
+// covers. A cycle is excused by it when both functions of every
+// recorded pair of every edge of the cycle match one of these names,
+// and every name matches a function of a pair of the cycle
+// ([lockdep-excuse-every-site]); an entry that excused nothing in the
+// run is stale ([lockdep-excuse-stale]).
 type excuse struct {
 	names []string
 	used  bool // the entry excused at least one cycle this run
 }
 
-// pendingCycle is a cycle an excuse covered when it formed: its nodes
-// (rotated to the smallest), the graph it lives in, the excuse that
-// covered it and its rendered text, for the report's re-judging.
+// pendingCycle is a cycle whose recorded pairs were all inside one
+// excuse when it formed: its nodes, the graph it lives in and its
+// rendered text, for the report's re-judging against the run's last
+// pairs.
 type pendingCycle struct {
-	cycle  []int
-	g      *graph
-	excuse int    // index in d.excuses
-	text   string // the finding's text, if it has to be reported after all
+	cycle []int
+	g     *graph
+	text  string // the finding's text, if it has to be reported after all
 }
 
 // graph is one process incarnation's view. Locks can't be shared across
@@ -193,24 +199,40 @@ type graph struct {
 }
 
 // edgeAt is an edge's sightings: the task and PCs of the first
-// acquisition, then every distinct site (the function that took the
-// second lock) up to maxSites. An excuse must name every recorded site
-// of every edge of a cycle, so a site the cap dropped would make an
-// excuse hide a path it doesn't know: past the cap the edge is "more
-// sites" and never excusable ([lockdep-excuse-every-site]). The PCs
-// become "fn (file.go:line)" frames only when a finding is reported
-// (site), so a new edge's capture costs a runtime.Callers into a small
-// fixed slice, and the report never carries a raw address.
+// acquisition, then every distinct site pair -- where the held lock was
+// taken, where the new one was -- up to maxSites. An excuse must name
+// both ends of every recorded pair of every edge of a cycle, so a pair
+// the cap dropped would make an excuse hide a path it doesn't know:
+// past the cap the edge is "more pairs" and never excusable
+// ([lockdep-excuse-every-site]). The PCs become "fn (file.go:line)"
+// frames only when a finding is reported (site), so a new edge's capture
+// costs a runtime.Callers into a small fixed slice, and the report never
+// carries a raw address.
 type edgeAt struct {
 	by    string
 	pcs   []uintptr
-	sites []string // the distinct taking sites' function names, first first
-	more  bool     // a site past maxSites was seen (and dropped): the edge is never excusable
+	pairs []sitePair // the distinct (holder, taker) pairs, first first
+	more  bool       // a pair past maxSites was seen (and dropped): the edge is never excusable
+}
+
+// sitePair is one acquisition of an edge: where the held lock was taken
+// (the holder) and where the new lock was taken (the taker), as
+// function names. An entry's names match both ends
+// ([lockdep-excuse-every-site]). A pair with an empty component is
+// recorded like any other: an empty name matches nothing, so the edge
+// is unexcusable rather than excused by its other pairs.
+type sitePair struct {
+	holder string
+	taker  string
 }
 
 type heldLock struct {
 	node int
 	kind sched.LockKind
+	// fn is where this lock was taken (the taking function's name): the
+	// holder end of the pairs of edges taken under it. Captured only
+	// when the run has excuses (an excuse is the only reader); "" then.
+	fn string
 }
 
 // New makes a run's detector on the default edge cap
@@ -286,6 +308,18 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 	if node >= d.locks {
 		d.locks = node + 1
 	}
+	// An excuse matches the pair of functions of every recorded order,
+	// so with excuses this acquisition captures where it happens: the
+	// taker end of the edge's pairs, and the holder end of the edges
+	// taken under it. Without excuses nothing reads the names, and the
+	// capture is skipped: the run's path pays for it only when excuses
+	// exist.
+	var pcs []uintptr
+	var fn string
+	if d.excuses != nil {
+		pcs = capturePCs()
+		fn = siteFunc(pcs)
+	}
 	held := g.held[t]
 	for _, h := range held {
 		if h.node == node {
@@ -299,7 +333,7 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 			if kind == sched.LockRead && !tried {
 				d.recursiveRead(g, node, t)
 			}
-			g.held[t] = append(held, heldLock{node, kind})
+			g.held[t] = append(held, heldLock{node, kind, fn})
 			d.holders[node] = append(d.holders[node], t)
 			return
 		}
@@ -307,7 +341,7 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 	if !tried {
 		var targets []int
 		for _, h := range held {
-			if d.addEdge(g, h.node, node, t) {
+			if d.addEdge(g, h, node, t, pcs, fn) {
 				targets = append(targets, h.node)
 			}
 		}
@@ -321,7 +355,7 @@ func (d *Detector) Acquire(t *sched.Task, id uint64, kind sched.LockKind, tried 
 			}
 		}
 	}
-	g.held[t] = append(held, heldLock{node, kind})
+	g.held[t] = append(held, heldLock{node, kind, fn})
 	d.holders[node] = append(d.holders[node], t)
 }
 
@@ -470,22 +504,23 @@ func (d *Detector) MachineCrashed(m *sched.Machine) {
 	delete(d.graphs, m.Inc())
 }
 
-// addEdge records that "from was held when to was taken": the stack and
-// the task once, the first time the edge is seen, and the taking site's
-// function name for every sighting up to the site cap. It reports
-// whether the edge is new -- just added: a known edge reports false
-// however often it is seen, and past the run's edge cap nothing is
-// recorded (the report says so).
-func (d *Detector) addEdge(g *graph, from, to int, t *sched.Task) bool {
-	key := [2]int{from, to}
+// addEdge records that "h.node was held when to was taken": the stack
+// and the task once, the first time the edge is seen, and the
+// (holder, taker) pair for every sighting up to the pair cap, when the
+// run has excuses (only an excuse reads the pairs). It reports whether
+// the edge is new -- just added: a known edge reports false however
+// often it is seen, and past the run's edge cap nothing is recorded (the
+// report says so).
+func (d *Detector) addEdge(g *graph, h heldLock, to int, t *sched.Task, pcs []uintptr, fn string) bool {
+	key := [2]int{h.node, to}
 	if e, ok := g.at[key]; ok {
-		// A known edge: no new stack kept, but the taking site joins
-		// the edge's set (an excuse must name every one of them); past
+		// A known edge: no new stack kept, but the pair joins the edge's
+		// set (an excuse must name both ends of every one of them); past
 		// maxSites the edge is marked and never excusable
-		// ([lockdep-excuse-every-site]), so a marked edge's sightings
-		// are not even captured.
-		if !e.more {
-			e.addSite(capturePCs())
+		// ([lockdep-excuse-every-site]), so a marked edge's sightings are
+		// not even captured.
+		if d.excuses != nil && !e.more {
+			e.addPair(h.fn, fn)
 		}
 		return false
 	}
@@ -494,34 +529,34 @@ func (d *Detector) addEdge(g *graph, from, to int, t *sched.Task) bool {
 		return false
 	}
 	d.edges++
-	e := &edgeAt{by: t.String(), pcs: capturePCs()}
-	e.addSite(e.pcs)
+	if pcs == nil {
+		pcs = capturePCs() // the finding text names the edge's first site
+	}
+	e := &edgeAt{by: t.String(), pcs: pcs}
+	if d.excuses != nil {
+		e.addPair(h.fn, fn)
+	}
 	g.at[key] = e
-	g.adj[from] = append(g.adj[from], to)
+	g.adj[h.node] = append(g.adj[h.node], to)
 	return true
 }
 
-// addSite records the taking site's function name of one acquisition of
-// the edge, if it's new and the cap isn't reached.
-func (e *edgeAt) addSite(pcs []uintptr) {
-	e.addSiteOf(siteFunc(pcs))
-}
-
-// addSiteOf records one taking site's function name, if it's new and the
-// cap isn't reached; past the cap the edge is "more sites" and never
-// excusable.
-func (e *edgeAt) addSiteOf(fn string) {
-	if fn == "" {
-		return // no frame outside the kit and the runtime: nothing an excuse names
-	}
-	if slices.Contains(e.sites, fn) {
+// addPair records one acquisition of the edge as the pair (where the
+// held lock was taken, where the new one was), if it's new and the cap
+// isn't reached; past the cap the edge is "more pairs" and never
+// excusable. An empty component is recorded like any other: it matches
+// no name, so the edge is unexcusable rather than excused by its other
+// pairs.
+func (e *edgeAt) addPair(holder, taker string) {
+	p := sitePair{holder, taker}
+	if slices.Contains(e.pairs, p) {
 		return
 	}
-	if len(e.sites) >= maxSites {
+	if len(e.pairs) >= maxSites {
 		e.more = true
 		return
 	}
-	e.sites = append(e.sites, fn)
+	e.pairs = append(e.pairs, p)
 }
 
 // reportCycle keeps a cycle as a finding, once per run: the path (start
@@ -560,36 +595,61 @@ func (d *Detector) reportCycle(g *graph, path []int) {
 		fmt.Fprintf(&b, "L%d -> L%d, first taken by %s at %s", from, to, e.by, at(e.pcs))
 	}
 	text := b.String()
-	// An excuse that covers the cycle so far holds it as pending; the
-	// report re-judges it against the run's last sites
-	// ([lockdep-excuse-every-site]). Without one the cycle is a finding.
+	// An excuse with every recorded pair inside it holds the cycle as
+	// pending: the report re-judges it against the run's last pairs -- a
+	// pair taken afterwards can show the excuse didn't cover the whole
+	// order, and a name the run reaches afterwards can still complete the
+	// entry ([lockdep-excuse-every-site]). With no such excuse the cycle
+	// is a finding: pairs only ever accumulate outside an entry.
 	for i := range d.excuses {
-		if d.excuseCovers(&d.excuses[i], g, cycle) {
-			d.pending = append(d.pending, pendingCycle{cycle: cycle, g: g, excuse: i, text: text})
+		if d.excusePairsInside(&d.excuses[i], g, cycle) {
+			d.pending = append(d.pending, pendingCycle{cycle: cycle, g: g, text: text})
 			return
 		}
 	}
 	d.add(text)
 }
 
-// excuseCovers reports whether excuse e covers the whole cycle: every
-// recorded site of every edge matches one of the entry's names, and
-// every name matches at least one site of the cycle. An edge past its
-// site cap ("more sites") can never be checked fully, so no cycle
-// through it is excusable.
-func (d *Detector) excuseCovers(e *excuse, g *graph, cycle []int) bool {
-	used := make([]bool, len(e.names)) // the entry's names a site of the cycle matched
+// excusePairsInside reports whether both functions of every recorded
+// pair of every edge of the cycle match one of the entry's names --
+// the half of the every-site rule pairs can only ever fail, since
+// pairs accumulate: a cycle with a pair outside the entry is a finding
+// for good. The other half (every name matching a function of a pair)
+// can still complete as the run goes -- a named function may take its
+// part of the cycle only after the cycle closed -- so it is judged at
+// the report (excuseCovers, via settle). An edge past its pair cap
+// ("more pairs") can never be checked fully, so no cycle through it is
+// excusable.
+func (d *Detector) excusePairsInside(e *excuse, g *graph, cycle []int) bool {
 	for i := range cycle {
 		edge := g.at[[2]int{cycle[i], cycle[(i+1)%len(cycle)]}]
 		if edge == nil || edge.more {
-			return false // an unchecked site could be outside the entry
+			return false // an unchecked pair could be outside the entry
 		}
-		for _, s := range edge.sites {
-			j := matchName(e.names, s)
-			if j < 0 {
-				return false // a site outside the entry: the excuse would hide a path
+		for _, p := range edge.pairs {
+			if matchName(e.names, p.holder) < 0 || matchName(e.names, p.taker) < 0 {
+				return false // a pair outside the entry: the excuse would hide a path
 			}
-			used[j] = true
+		}
+	}
+	return true
+}
+
+// excuseCovers reports whether excuse e covers the whole cycle: both
+// functions of every recorded pair of every edge match one of the
+// entry's names, and every name matches a function of a pair of the
+// cycle. Judged at the report, against the run's last pairs
+// ([lockdep-excuse-every-site]).
+func (d *Detector) excuseCovers(e *excuse, g *graph, cycle []int) bool {
+	if !d.excusePairsInside(e, g, cycle) {
+		return false
+	}
+	used := make([]bool, len(e.names)) // the entry's names a function of the cycle matched
+	for i := range cycle {
+		edge := g.at[[2]int{cycle[i], cycle[(i+1)%len(cycle)]}]
+		for _, p := range edge.pairs {
+			used[matchName(e.names, p.holder)] = true
+			used[matchName(e.names, p.taker)] = true
 		}
 	}
 	return !slices.Contains(used, false) // every name must excuse something
@@ -649,10 +709,12 @@ func (d *Detector) add(text string) {
 // found (up to the cap; Report counts the rest).
 func (d *Detector) Findings() []string { return d.findings }
 
-// settle re-judges the pending cycles against the run's last sites: an
-// excuse covered each when it formed, but a site taken afterwards (a
-// path to the same order the entry doesn't name) means it never covered
-// the whole cycle, and the cycle is a finding after all
+// settle re-judges the pending cycles against the run's last pairs:
+// every recorded pair was inside one excuse when the cycle formed, but
+// a pair taken afterwards (a path to the same order the entry doesn't
+// name) means it never covered the whole cycle, and a name the run
+// reaches afterwards completes the entry; the cycle is a finding or
+// excused at the report, whichever the run's record says
 // ([lockdep-excuse-every-site]). The cycles still covered are counted
 // excused, and their entries marked used. Idempotent: Report, Stats and
 // StaleExcuses all settle first.
@@ -663,8 +725,15 @@ func (d *Detector) settle() {
 	pending := d.pending
 	d.pending = nil
 	for _, p := range pending {
-		if d.excuseCovers(&d.excuses[p.excuse], p.g, p.cycle) {
-			d.excuses[p.excuse].used = true
+		covered := -1
+		for i := range d.excuses {
+			if d.excuseCovers(&d.excuses[i], p.g, p.cycle) {
+				covered = i
+				break
+			}
+		}
+		if covered >= 0 {
+			d.excuses[covered].used = true
 			d.excused++
 		} else {
 			d.add(p.text)
@@ -785,11 +854,13 @@ func (d *Detector) findCycle(g *graph, start int, targets []int) []int {
 	return dfs(start)
 }
 
-// capturePCs is the acquisition's program counters: where an edge was
-// first taken, as PCs and nothing else. Taken once per edge, the first
-// time it's seen; the frames become text only when a finding is
-// reported (site), so the capture is a runtime.Callers into a fixed
-// slice -- no debug.Stack text on the run's path.
+// capturePCs is the acquisition's program counters: where a lock was
+// taken, as PCs and nothing else. A new edge keeps its first capture
+// for the finding's text; a run with excuses captures every acquisition
+// (the excuse matches the taking functions' names). The frames become
+// text only when a finding is reported (site), so the capture is a
+// runtime.Callers into a fixed slice -- no debug.Stack text on the run's
+// path.
 func capturePCs() []uintptr {
 	var pcs [pcDepth]uintptr
 	n := runtime.Callers(0, pcs[:])
@@ -818,8 +889,9 @@ func site(pcs []uintptr) string {
 }
 
 // siteFunc is pcs' taking site's function name (the same frame site
-// renders, without the file:line): what an excuse's names match. ""
-// when the capture holds no frame outside the kit and the runtime.
+// renders, without the file:line): the taker end of the pairs an
+// excuse's names match. "" when the capture holds no frame outside the
+// kit and the runtime.
 func siteFunc(pcs []uintptr) string {
 	frs := runtime.CallersFrames(pcs)
 	for {
@@ -843,15 +915,13 @@ func at(pcs []uintptr) string {
 }
 
 // kitFrames are the packages whose frames are hidden above the user's
-// code (internal/sched's libraryPackages, plus this one). The white-box
-// tests' acquire helper is hidden by its exact name too: a synthetic
-// task's acquisition goes through it, and the site's real user code is
-// the test's own function, not the helper (the helper's frame matches
-// this entry exactly, so the package prefix above doesn't swallow it).
+// code (internal/sched's libraryPackages, plus dst's, simworld's and
+// this one). The package prefix swallows this package's own frames too,
+// the white-box tests' included: a synthetic task's acquisition shows
+// its runner (testing.tRunner) as the site, not the test function.
 var kitFrames = []string{
 	"github.com/prince776/go-dst-kit/internal/sched.",
 	"github.com/prince776/go-dst-kit/internal/lockdep.",
-	"github.com/prince776/go-dst-kit/internal/lockdep.acquire",
 	"github.com/prince776/go-dst-kit/dst.",
 	"github.com/prince776/go-dst-kit/internal/simworld.",
 }

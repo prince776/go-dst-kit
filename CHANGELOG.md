@@ -18,11 +18,11 @@
   default) is the sweep's `Options.LockdepMaxOrders` (`-dst.lockdepmax`),
   and the cap's note names the knob. `Options.LockdepExcuse` quiets the
   cycles an API contract keeps apart: each entry names the cycle's
-  functions (joined by ` <-> `), and excuses a cycle only when every
-  recorded site of every one of its orders matches, so an excuse never
-  hides a different path to the same order; excused cycles are counted
-  in the summary, and an entry that excused nothing is reported once as
-  stale.
+  functions (joined by ` <-> `), and excuses a cycle only when both ends
+  of every one of its orders' recorded pairs match -- where the held
+  lock was taken, where the new one was -- so an excuse never hides a
+  different path to the same order; excused cycles are counted in the
+  summary, and an entry that excused nothing is reported once as stale.
 
 ### Fixes
 
