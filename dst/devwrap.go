@@ -631,3 +631,88 @@ func (k *devPacketConn) readFromUDPAddrPort(b []byte) (n int, addr netip.AddrPor
 func (k *devPacketConn) writeToUDPAddrPort(b []byte, addr netip.AddrPort) (int, error) {
 	return devWrite(k.s, b, func(kb []byte) (int, error) { return WriteToUDPAddrPort(k.inner, kb, addr) }, false)
 }
+
+// The std types' own methods a wrapper always has (*net.TCPConn's,
+// *net.TCPListener's, *net.UDPConn's, *os.File's), each the dst helper on
+// the inner handle, on the device side: a device without one answers
+// errors.ErrUnsupported (or fs's), as the helper does. (A raw assertion
+// on one of these is true on every wrapper; without BD it is the
+// device's own answer. The built-in devices have them all.)
+
+//go:norace
+func (k *devConn) SetLinger(sec int) (err error) {
+	k.s.Device(func() { err = SetLinger(k.inner, sec) })
+	return
+}
+
+//go:norace
+func (k *devConn) SetNoDelay(b bool) (err error) {
+	k.s.Device(func() { err = SetNoDelay(k.inner, b) })
+	return
+}
+
+//go:norace
+func (k *devConn) SetKeepAlive(b bool) (err error) {
+	k.s.Device(func() { err = SetKeepAlive(k.inner, b) })
+	return
+}
+
+//go:norace
+func (k *devConn) SetKeepAlivePeriod(d time.Duration) (err error) {
+	k.s.Device(func() { err = SetKeepAlivePeriod(k.inner, d) })
+	return
+}
+
+//go:norace
+func (k *devConn) SetKeepAliveConfig(c net.KeepAliveConfig) (err error) {
+	k.s.Device(func() { err = SetKeepAliveConfig(k.inner, c) })
+	return
+}
+
+//go:norace
+func (k *devConn) SetReadBuffer(n int) (err error) {
+	k.s.Device(func() { err = SetReadBuffer(k.inner, n) })
+	return
+}
+
+//go:norace
+func (k *devConn) SetWriteBuffer(n int) (err error) {
+	k.s.Device(func() { err = SetWriteBuffer(k.inner, n) })
+	return
+}
+
+//go:norace
+func (k *devListener) SetDeadline(t time.Time) (err error) {
+	k.s.Device(func() { err = SetAcceptDeadline(k.inner, t) })
+	return
+}
+
+//go:norace
+func (k *devPacketConn) SetReadBuffer(n int) (err error) {
+	k.s.Device(func() { err = SetReadBuffer(k.inner, n) })
+	return
+}
+
+//go:norace
+func (k *devPacketConn) SetWriteBuffer(n int) (err error) {
+	k.s.Device(func() { err = SetWriteBuffer(k.inner, n) })
+	return
+}
+
+//go:norace
+func (k *devFile) Chmod(mode fs.FileMode) (err error) {
+	k.s.Device(func() { err = FileChmod(k.inner, mode) })
+	return
+}
+
+//go:norace
+func (k *devFile) Readdirnames(n int) (names []string, err error) {
+	k.s.Device(func() { names, err = Readdirnames(k.inner, n) })
+	return
+}
+
+//go:norace
+func (k *devFile) Readdir(n int) (infos []fs.FileInfo, err error) {
+	k.s.Device(func() { infos, err = Readdir(k.inner, n) })
+	return
+}

@@ -95,7 +95,26 @@ func raceAtAlways(op func(unsafe.Pointer), p unsafe.Pointer) {
 	if !raceSim || p == nil { // BD: tried at depths no kit goroutine is at
 		return
 	}
+	if raceLoopSeen && isLoopG() {
+		return // BD-2: the loop, at depth 0, makes no program edge
+	}
 	raceTry(op, p, 0, raceMaxDepth)
+}
+
+// raceLoopSeen (BD-2, the default; DST_BD_LOOPHIDDEN=1 is BD-1's hidden
+// loop): the loop's (and the watcher's) own sync is seen, as B's was: a
+// real lock between two runs' loops orders their accesses. The loop
+// still never acquires a task's clock: its program-edge annotations are
+// skipped (isLoopG), and everything it shares with a task's goroutine or
+// an executor is hidden on their side.
+var raceLoopSeen = os.Getenv("DST_BD_LOOPHIDDEN") != "1"
+
+//go:norace
+func isLoopG() bool {
+	runtime.RaceDisable()
+	_, ok := loops.Load(goid.Cheap())
+	runtime.RaceEnable()
+	return ok
 }
 
 func raceTry(op func(unsafe.Pointer), p unsafe.Pointer, from, to int) {
@@ -132,7 +151,7 @@ func RaceReleaseMerge(p unsafe.Pointer) { raceReleaseAt(runtime.RaceReleaseMerge
 // never holds any task's history (Design BD, as A and D: the executors
 // take the loop's clock, loopTok, at each request).
 func raceLoopEnter() {
-	if raceSim {
+	if raceSim && !raceLoopSeen {
 		for range raceLoopDepth {
 			runtime.RaceDisable()
 		}
@@ -145,6 +164,10 @@ func raceLoopLeave() {}
 // level (exactly raceLoopDepth).
 func raceLoopRelease(p unsafe.Pointer) {
 	if !raceSim {
+		return
+	}
+	if raceLoopSeen {
+		runtime.RaceRelease(p)
 		return
 	}
 	raceAtDepth(raceLoopDepth, runtime.RaceRelease, p)

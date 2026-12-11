@@ -227,24 +227,27 @@ func (fakePacketConnM1) WriteString(s string) (int, error) { return 0, nil }
 
 // Verifies: the wrappers' optional method set is the inner's.
 // Fails if: a variant lacks a method its inner has, has one its inner
-// lacks, or has a (ii) method (reached through the helpers only).
+// lacks; lacks a method of the std type it stands for (always there,
+// routed through the dst helper); or has another optional method (a dst
+// helper only).
 func TestDevVarParity(t *testing.T) {
 	type probe struct {
-		name string
-		has  func(any) bool
+		name   string
+		has    func(any) bool
+		always int // 0: as the inner; 1: always (the std type's own method); 2: never (a dst helper's only)
 	}
 	{
 		probes := []probe{
-			{"ReaderFrom", func(x any) bool { _, ok := x.(io.ReaderFrom); return ok }},
-			{"WriterTo", func(x any) bool { _, ok := x.(io.WriterTo); return ok }},
-			{"StringWriter", func(x any) bool { _, ok := x.(io.StringWriter); return ok }},
-			{"CloseWrite", func(x any) bool { _, ok := x.(interface{ CloseWrite() error }); return ok }},
-			{"CloseRead", func(x any) bool { _, ok := x.(interface{ CloseRead() error }); return ok }},
-			{"SetLinger(int) error", func(x any) bool { _, ok := x.(interface{ SetLinger(int) error }); return ok }},
-			{"SetNoDelay(bool) error", func(x any) bool { _, ok := x.(interface{ SetNoDelay(bool) error }); return ok }},
-			{"SetKeepAlive(bool) error", func(x any) bool { _, ok := x.(interface{ SetKeepAlive(bool) error }); return ok }},
-			{"SetReadBuffer(int) error", func(x any) bool { _, ok := x.(interface{ SetReadBuffer(int) error }); return ok }},
-			{"SetWriteBuffer(int) error", func(x any) bool { _, ok := x.(interface{ SetWriteBuffer(int) error }); return ok }},
+			{"ReaderFrom", func(x any) bool { _, ok := x.(io.ReaderFrom); return ok }, 0},
+			{"WriterTo", func(x any) bool { _, ok := x.(io.WriterTo); return ok }, 0},
+			{"StringWriter", func(x any) bool { _, ok := x.(io.StringWriter); return ok }, 0},
+			{"CloseWrite", func(x any) bool { _, ok := x.(interface{ CloseWrite() error }); return ok }, 0},
+			{"CloseRead", func(x any) bool { _, ok := x.(interface{ CloseRead() error }); return ok }, 0},
+			{"SetLinger(int) error", func(x any) bool { _, ok := x.(interface{ SetLinger(int) error }); return ok }, 1},
+			{"SetNoDelay(bool) error", func(x any) bool { _, ok := x.(interface{ SetNoDelay(bool) error }); return ok }, 1},
+			{"SetKeepAlive(bool) error", func(x any) bool { _, ok := x.(interface{ SetKeepAlive(bool) error }); return ok }, 1},
+			{"SetReadBuffer(int) error", func(x any) bool { _, ok := x.(interface{ SetReadBuffer(int) error }); return ok }, 1},
+			{"SetWriteBuffer(int) error", func(x any) bool { _, ok := x.(interface{ SetWriteBuffer(int) error }); return ok }, 1},
 		}
 		inners := []net.Conn{
 			fakeConnM0{},
@@ -283,7 +286,11 @@ func TestDevVarParity(t *testing.T) {
 		for m, in := range inners {
 			w := devConnVariant(&devConn{inner: in})
 			for _, p := range probes {
-				if got, want := p.has(w), p.has(in); got != want {
+				want := p.has(in)
+				if p.always > 0 {
+					want = p.always == 1
+				}
+				if got := p.has(w); got != want {
 					t.Errorf("Conn mask %d: %s: wrapper %v, inner %v", m, p.name, got, want)
 				}
 			}
@@ -294,12 +301,13 @@ func TestDevVarParity(t *testing.T) {
 	}
 	{
 		probes := []probe{
-			{"ReaderFrom", func(x any) bool { _, ok := x.(io.ReaderFrom); return ok }},
-			{"WriterTo", func(x any) bool { _, ok := x.(io.WriterTo); return ok }},
-			{"StringWriter", func(x any) bool { _, ok := x.(io.StringWriter); return ok }},
-			{"Chmod(fs.FileMode) error", func(x any) bool { _, ok := x.(interface{ Chmod(fs.FileMode) error }); return ok }},
-			{"Fdatasync() error", func(x any) bool { _, ok := x.(interface{ Fdatasync() error }); return ok }},
-			{"Readdirnames(int) ([]string, error)", func(x any) bool { _, ok := x.(interface{ Readdirnames(int) ([]string, error) }); return ok }},
+			{"ReaderFrom", func(x any) bool { _, ok := x.(io.ReaderFrom); return ok }, 0},
+			{"WriterTo", func(x any) bool { _, ok := x.(io.WriterTo); return ok }, 0},
+			{"StringWriter", func(x any) bool { _, ok := x.(io.StringWriter); return ok }, 0},
+			{"Chmod(fs.FileMode) error", func(x any) bool { _, ok := x.(interface{ Chmod(fs.FileMode) error }); return ok }, 1},
+			{"Readdirnames(int) ([]string, error)", func(x any) bool { _, ok := x.(interface{ Readdirnames(int) ([]string, error) }); return ok }, 1},
+			{"Fdatasync() error", func(x any) bool { _, ok := x.(interface{ Fdatasync() error }); return ok }, 2},
+			{"Preallocate(int64, int64) error", func(x any) bool { _, ok := x.(interface{ Preallocate(int64, int64) error }); return ok }, 2},
 		}
 		inners := []File{
 			fakeFileM0{},
@@ -314,7 +322,11 @@ func TestDevVarParity(t *testing.T) {
 		for m, in := range inners {
 			w := devFileVariant(&devFile{inner: in})
 			for _, p := range probes {
-				if got, want := p.has(w), p.has(in); got != want {
+				want := p.has(in)
+				if p.always > 0 {
+					want = p.always == 1
+				}
+				if got := p.has(w); got != want {
 					t.Errorf("File mask %d: %s: wrapper %v, inner %v", m, p.name, got, want)
 				}
 			}
@@ -325,14 +337,14 @@ func TestDevVarParity(t *testing.T) {
 	}
 	{
 		probes := []probe{
-			{"StringWriter", func(x any) bool { _, ok := x.(io.StringWriter); return ok }},
-			{"SetReadBuffer(int) error", func(x any) bool { _, ok := x.(interface{ SetReadBuffer(int) error }); return ok }},
+			{"StringWriter", func(x any) bool { _, ok := x.(io.StringWriter); return ok }, 0},
+			{"SetReadBuffer(int) error", func(x any) bool { _, ok := x.(interface{ SetReadBuffer(int) error }); return ok }, 1},
 			{"ReadFromUDP([]byte) (int, *net.UDPAddr, error)", func(x any) bool {
 				_, ok := x.(interface {
 					ReadFromUDP([]byte) (int, *net.UDPAddr, error)
 				})
 				return ok
-			}},
+			}, 2},
 		}
 		inners := []net.PacketConn{
 			fakePacketConnM0{},
@@ -341,7 +353,11 @@ func TestDevVarParity(t *testing.T) {
 		for m, in := range inners {
 			w := devPacketConnVariant(&devPacketConn{inner: in})
 			for _, p := range probes {
-				if got, want := p.has(w), p.has(in); got != want {
+				want := p.has(in)
+				if p.always > 0 {
+					want = p.always == 1
+				}
+				if got := p.has(w); got != want {
 					t.Errorf("PacketConn mask %d: %s: wrapper %v, inner %v", m, p.name, got, want)
 				}
 			}
