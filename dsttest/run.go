@@ -180,21 +180,13 @@ type Result struct {
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
 	// "race", "misuse", "limit", "ended" (the run ended its process),
-	// "lockorder" (lock-order detection found inversions; a seed that
-	// also failed on its own keeps its own kind, the cycles riding with
-	// the error); "fail" for any other error, "" for a pass.
+	// "leak" (leak detection found handles) or "lockorder" (lock-order
+	// detection found inversions); a seed that also failed on its own
+	// keeps its own kind, the findings riding with the error; "fail" for
+	// any other error, "" for a pass.
 	Kind string
 	// What exploration and the determinism check read; they cross the
 	// worker pipe in a runRecord.
-	//
-	// detection is the detection flags the run had by flag (a replay is
-	// a fresh process and needs them; [replay-command]): "-dst.lockdep"
-	// when detection was on by it, "-dst.lockdepmax=N" when the cap was
-	// set by it. Every replay line -- go test, Bazel, the corpus, the
-	// JSON output, the bundle -- appends what this recorded; Options'
-	// own Lockdep and LockdepMaxOrders the test sets itself, so they
-	// are not here. Unexported: every reader is inside the kit.
-	detection   []string
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
 	expect      []string // the names the setup declared with Sometimes
 	// forked is how many of Path's forks the run reached (a fork whose
@@ -219,6 +211,23 @@ type Result struct {
 	// pair, "s:HEX" a state, "g:NAME at level N" a progress level; empty
 	// for a fresh seed or a sweep's run.
 	via string
+	// detection is the detection flags the run had by flag (a replay is
+	// a fresh process and needs them; [replay-command]): "-dst.leaks",
+	// "-dst.leaksatexit", "-dst.useafterclose", "-dst.lockdep",
+	// "-dst.lockdepmax=N". Every replay line -- go test, Bazel, the
+	// corpus, the JSON output, the bundle -- appends what this recorded;
+	// Options' own settings the test makes itself, so they are not here.
+	detection []string
+	// leaks is the seed's leak-detection numbers (Options.Leaks), zero
+	// with On false when detection was off. It crosses the worker pipe
+	// in a resultRecord: the sweep's summary line and the cap's note are
+	// built from every seed's.
+	leaks leakStats
+	// uac is the seed's use-after-close record (Options.UseAfterClose),
+	// reporting only: nothing in it fails the seed, changes its Kind or
+	// its Signature. On is false when recording was off. It crosses the
+	// worker pipe in a resultRecord.
+	uac uacStats
 	// lockdep is the seed's lock-order-detection numbers
 	// (Options.Lockdep), zero with On false when detection was off. It
 	// crosses the worker pipe in a resultRecord: the sweep's summary line
@@ -361,6 +370,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if opts.Network != nil {
 		newNet = func(env *devenv.Env) device.Network { return opts.Network(env) }
 	}
+	// LeaksAtExit implies Leaks: its report includes the unreachable
+	// handles' ([leaks-at-exit-reports]). UseAfterClose alone only tracks.
+	leaksAtExit := opts.LeaksAtExit || *flagLeaksAtExit
+	leaksOn := opts.Leaks || *flagLeaks || leaksAtExit
 	h.sim = simworld.New(simworld.Options{
 		Hooks:            hooks,
 		NewNet:           newNet,
@@ -371,6 +384,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		StallWarn:        opts.stallAfter(opts.StallWarn),
 		BusyAfter:        opts.stallAfter(opts.BusyAfter),
 		StrictEscapes:    opts.StrictEscapes || *flagStrict,
+		Leaks:            leaksOn,
+		LeaksAtExit:      leaksAtExit,
+		UseAfterClose:    opts.UseAfterClose || *flagUseAfterClose,
 		Lockdep:          opts.Lockdep || *flagLockdep,
 		LockdepExcuse:    opts.LockdepExcuse,
 		LockdepMaxOrders: lockdepMaxOrders(opts),
@@ -548,15 +564,6 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
-	// The detection flags the run had by flag, recorded for the replay
-	// lines ([replay-command]): a replay is a fresh process, and Options'
-	// own Lockdep and LockdepMaxOrders the test sets itself.
-	if *flagLockdep {
-		res.detection = append(res.detection, "-dst.lockdep")
-	}
-	if n := *flagLockdepMax; n != 0 {
-		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
-	}
 	// Lock-order detection (Options.Lockdep): the run's numbers go into
 	// the seed's record (the sweep's summary line and the edge cap's note
 	// are built from them), and the findings the run collected fail the
@@ -567,11 +574,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	res.lockdepStale = h.sim.LockdepStaleExcuses()
 	res.lockdepUsed = h.sim.LockdepUsedExcuses()
 	if report := h.sim.LockdepReport(); report != "" {
-		if res.Err == nil {
-			res.Err = &LockOrderError{Message: report}
-		} else {
-			res.Err = &LockOrderError{Message: report, err: res.Err}
-		}
+		res.Err = joinFinding(res.Err, "lockorder", report)
 	}
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
@@ -588,12 +591,53 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	}
 	res.checks = append(res.checks, h.failChecks...)
 	res.downed = h.downed
+	// The detection flags the run had by flag, recorded for the replay
+	// lines ([replay-command]): a replay is a fresh process, and
+	// the Options' own settings the test makes itself.
+	if *flagLeaks {
+		res.detection = append(res.detection, "-dst.leaks")
+	}
+	if *flagLeaksAtExit {
+		res.detection = append(res.detection, "-dst.leaksatexit")
+	}
+	if *flagUseAfterClose {
+		res.detection = append(res.detection, "-dst.useafterclose")
+	}
+	if *flagLockdep {
+		res.detection = append(res.detection, "-dst.lockdep")
+	}
+	if n := *flagLockdepMax; n != 0 {
+		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
+	}
+	if opts.UseAfterClose || *flagUseAfterClose {
+		res.uac = uacStats{On: true, Report: h.sim.Resources().UACRecord()}
+	}
+	// Leak detection ([leaks-unreachable-while-open]): the end is judged
+	// before Release, which drops the scheduler's pending timers: a
+	// handle only a pending callback reaches (w.AfterFunc(idle, func(){
+	// f.Close() }), the reaper idiom) is still reachable, as it is at an
+	// incarnation's end ([leak-judged-at-end]). A run the watchdog
+	// aborts (Release false, below) isn't judged: its last goroutine may
+	// still be running, and its report is dropped.
+	var leakReport string
+	var leakSt leakStats
+	if leaksOn {
+		leakReport, leakSt = leakCheck(h.sim.Resources(), leaksAtExit)
+	}
 	// The Result is complete: parked goroutines keep shells ([released-runs-hollow]).
 	if h.sim.Release() {
 		for _, fn := range h.onRelease {
 			fn()
 		}
 		h.release()
+		if leaksOn {
+			res.leaks = leakSt
+			if leakReport != "" {
+				res.Err = joinFinding(res.Err, "leak", leakReport)
+				res.Kind = failureOf(res.Err).Kind
+				res.TLog = tlog
+			}
+		}
 	}
 	return res
 }
@@ -626,7 +670,44 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	for _, d := range rep.Nondeterministic {
 		t.Logf("%v", d) // the test judges the report; where the runs differed, as Run says ([nondeterminism-located])
 	}
+	r.surface(rep, true)
 	return r.done(rep)
+}
+
+// surface gives the detectors' output of a report to the user, as Run
+// does for its own: the leak, use-after-close and lock-order summary
+// lines, and with
+// -dst.json the seed records (use_after_close among them). Sweep,
+// Explore and Plants call it for the report they return; Run has its
+// own copy of the lines in its report order ([uac-reports-not-fails]).
+// Plants passes stale false: each of its sweeps runs with a different
+// plant, so an excuse a planted cycle uses is unused in the base sweep
+// and would be called stale there when it is not.
+func (r *runner) surface(rep Report, stale bool) {
+	r.t.Helper()
+	for _, line := range surfaceLines(rep, stale) {
+		r.t.Logf("%s", line)
+	}
+	if *flagJSON != "" {
+		if err := writeJSON(*flagJSON, r.t.Name(), runCall(r.t), rep, nil); err != nil {
+			r.t.Errorf("dsttest: -dst.json: %v", err)
+		}
+	}
+}
+
+// surfaceLines is surface's text: the leak, use-after-close and
+// lock-order lines, without the stale-excuse notes when stale is false.
+func surfaceLines(rep Report, stale bool) []string {
+	var out []string
+	out = append(out, leakLines(rep)...)
+	out = append(out, uacLines(rep)...)
+	for _, line := range lockdepLines(rep) {
+		if !stale && strings.HasPrefix(line, lockdepStalePrefix) {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 func (r *runner) sweep() Report {
@@ -719,8 +800,11 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
-		for _, line := range lockdepLines(Report{Runs: 1, Results: []Result{r}}) {
-			t.Logf("%s", line)
+		one := Report{Runs: 1, Results: []Result{r}}
+		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one)} {
+			for _, line := range lines {
+				t.Logf("%s", line)
+			}
 		}
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
@@ -757,6 +841,12 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	}
 	if run.shard.on() {
 		t.Logf("%s: the %d seeds of %d from %d that are this shard's", run.shard, rep.Runs, run.opts.Seeds, rep.FirstSeed)
+	}
+	for _, line := range leakLines(rep) {
+		t.Logf("%s", line)
+	}
+	for _, line := range uacLines(rep) {
+		t.Logf("%s", line)
 	}
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps%s", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps, cappedBy)
 	if len(rep.Coverage) > 0 {

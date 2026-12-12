@@ -107,7 +107,8 @@ A World's network returns `net.Conn`, `net.Listener` and
 in a simulation. Use the `dst` helper of the same name instead
 (`dst.CloseWrite(c)`, `dst.SetNoDelay(c, true)`, `dst.ReadFromUDP(pc, b)`,
 `dst.SetAcceptDeadline(ln, t)`): each calls the socket's own method when
-it has one and returns `errors.ErrUnsupported` when it doesn't.
+it has one, or the method of what the socket wraps, and returns
+`errors.ErrUnsupported` when it doesn't.
 
 - **Accepted, with no effect in a simulation:** `SetNoDelay`,
   `SetReadBuffer`, `SetWriteBuffer`, and `SetLinger` with any value but
@@ -219,6 +220,78 @@ sweep's silence or report doesn't mean what you'd hope:
   never fails a seed.
 - **You have to turn it on.** Detection is opt-in, so by default a
   sweep reports no lock findings at all.
+
+## Leak detection and what its tracking costs
+
+With `-dst.leaks` (or `Options.Leaks`), every handle a simulated process
+opens through its World's filesystem or network is tracked, and a seed
+fails (kind `leak`) when a handle was dropped while still open, so that
+nobody can ever close it. With `-dst.leaksatexit` a seed also fails for
+handles still open when a process exited cleanly (`w.Exit(0)`, or a
+termination that drained; a start function returning is not an exit). An
+`Exit` runs no deferred functions, so a handle behind a pending
+`defer f.Close()` is reported: close before exiting. Goroutines still
+running at a clean exit are not reported yet. `-dst.useafterclose`
+records use after close and never fails a seed: a call that reaches the
+inner handle through `dst.As` or `Unwrap` skips its hook, and a `Close`
+through the unwrapped handle is invisible. A handle dropped while open is judged at the end of the seed and at
+the end of every process incarnation (two garbage collections each), so
+a leak in a process that later restarts, exits or crashes is reported;
+a handle that was still reachable when a crash or kill took its process
+is dropped by the crash, never a
+leak, and a handle a variable or goroutine still reaches is not one
+under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
+open at once) was hit, the seed's record and the sweep's summary say so;
+the cap alone fails nothing.
+
+The wrappers cost a tracking-on run these things:
+
+- **Raw interface assertions on optional methods fail.** Code you
+  don't control that writes `c.(interface{ SetNoDelay(bool) error })`
+  (or one for `Fdatasync`, `Chmod`, the UDP helpers, a listener's
+  `SetDeadline`, ...) sees the assertion fail with tracking on, where
+  tracking off it succeeds — a different path, possibly a different
+  schedule. *Fix:* convert the assertion to the `dst` helper of the
+  same name (`dst.SetNoDelay(c, true)`): it works through the wrapper.
+- **The `FS` and `Net` values have the wrapper's method set.** The
+  tracked filesystem has fewer methods than the one under it (the
+  working-directory layer's `Chmod`, `Link`, `Walk` and the rest are
+  reached through `Unwrap`), so `w.FS().(dst.Linker)` succeeds with
+  tracking off and fails on. *Fix:* use the `dst` helper (`dst.Link`).
+- **A device's `ReadFrom` and `WriteTo` receive wrappers.** When
+  `io.Copy` hands a tracked conn to your device's `ReadFrom`, the
+  argument is the wrapper, so a zero-copy fast path that asserts
+  `r.(*myConn)` stops matching. *Fix:* `dst.As[*myConn](r)`.
+- **Not tracked:** `dst.NetPipe` and `dst.Pipe` (in-memory, no device),
+  and an `fs.File` that a device's own `DirFS` hands out when it isn't a
+  `dst.File`. A lock has no use-after-close record: a double unlock is
+  not recorded.
+- **Assertions on a concrete type never match.** `f.(*os.File)` or an
+  assertion on your device's concrete file type fails: with tracking
+  on, the handle is a wrapper type. `dst.As[*myType](h)` reaches the
+  device's concrete type through the wrapper.
+- **Handle identities are cosmetic.** `%T` of a handle shows a wrapper
+  type, and panic stacks and bundle text show the wrapper's frames.
+  Read the handle's data, not its type; no fix needed.
+- **A handle closed through `As` is invisible.** Unwrapping to the
+  inner handle and closing that directly bypasses the record, which
+  then still reports the handle open — a false leak at exit. *Fix:*
+  close the handle the World gave you; the wrappers forward `Close`.
+- **`-dst.leaks` can change the schedule of code that depends on the
+  garbage collector.** Judging a process's end runs two full
+  collections, which empty every `sync.Pool`; code whose path depends on
+  a pool's contents (a library's pooled buffers), weak pointers,
+  finalizers or cleanups can take another path with `-dst.leaks` on.
+  `-dst.useafterclose` alone runs no collection and changes nothing.
+  *Fix:* `dst.Pool` in simulated code, which is simulated and
+  unaffected; `-dst.freshpools` for libraries, which starts each seed
+  with empty pools so the run with `-dst.leaks` is repeatable.
+- **The method list is a snapshot of Go 1.25.** A future Go release
+  that adds a new optional method on a handle type isn't reachable
+  through the wrappers until the kit grows its list (methods of the
+  base interfaces are covered automatically). *Fix:* none for now; a
+  kit update adds the method, and its parity tests fail loudly until
+  it does.
 
 ## Overhead in production
 

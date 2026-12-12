@@ -34,7 +34,7 @@ func (m *Machine) newProcess(sm *sched.Machine, name, startDir string) *Process 
 	// (dst.Chdir), so a user-written device gets it for free.
 	fsys := worldhook.CwdFS(m.fs, startDir).(dst.FS)
 	p.resetCwd = fsys.(interface{ ResetCwd() }).ResetCwd
-	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
+	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus, Resources: s.resources}).(*dst.World)
 	sm.OnCrash(func() {
 		if !sm.Killed() {
 			return // a power loss: the host's devices hear of it from Crash
@@ -45,6 +45,23 @@ func (m *Machine) newProcess(sm *sched.Machine, name, startDir string) *Process 
 			}
 		}
 	})
+	if s.resources != nil {
+		// The incarnation's end, for the handle registry: a clean end
+		// (World.Exit) snapshots its open handles for the report, an
+		// unclean one (crash, kill, power loss) drops them -- killed
+		// goroutines run no defers, so their closes never come
+		// ([leak-at-exit], [leak-crash-drops]). Restart runs the hooks
+		// before it bumps the incarnation, so Exited still reports this
+		// one's end.
+		sm.OnCrash(func() {
+			inc := sm.Incarnation
+			if code, ok := sm.Exited(); ok {
+				s.resources.SnapshotExited(sm, inc, code)
+			} else {
+				s.resources.Discard(sm, inc)
+			}
+		})
+	}
 	m.Procs = append(m.Procs, p)
 	return p
 }

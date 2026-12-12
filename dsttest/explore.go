@@ -75,7 +75,9 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	if r.skip {
 		return r.replayed()
 	}
-	return r.done(r.explore())
+	rep := r.explore()
+	r.surface(rep, true)
+	return r.done(rep)
 }
 
 func (r *runner) explore() Report {

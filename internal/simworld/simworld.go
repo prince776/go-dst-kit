@@ -52,8 +52,8 @@
 //   - [mount-ancestor-busy] Renaming a directory that holds a mount
 //     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
-// Depends on: dst, device, internal/devenv, internal/sched, internal/lockdep,
-// device/simdisk, device/simnet
+// Depends on: dst, device, internal/devenv, internal/resourcetrack,
+// internal/sched, internal/lockdep, device/simdisk, device/simnet
 package simworld
 
 import (
@@ -69,6 +69,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/lockdep"
+	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -123,6 +124,17 @@ type Options struct {
 	// Procs and CPUs are what the machines' Worlds report as GOMAXPROCS
 	// and NumCPU (0: 1, and at least Procs).
 	Procs, CPUs int
+	// Leaks, LeaksAtExit and UseAfterClose turn on resource tracking for
+	// the run: internal/resourcetrack's registry is made, and each
+	// process's World wraps its FS and Net so every handle they make is
+	// registered, and each process incarnation's end is recorded. The
+	// runner's detectors read the registry (dsttest's leaks and
+	// use-after-close). Tracking itself changes nothing the program or
+	// the scheduler sees; Leaks' judging adds garbage collections
+	// (dsttest's [leak-no-schedule-change]).
+	Leaks         bool
+	LeaksAtExit   bool
+	UseAfterClose bool
 	// Lockdep turns on lock-order-inversion detection for the run
 	// (internal/lockdep watches every dst.Mutex/dst.RWMutex take and
 	// release by simulated goroutines; LockdepReport collects the
@@ -148,12 +160,17 @@ type Sim struct {
 	cpus  int
 	S     *sched.Scheduler
 	// Faults are the run's faults.
-	Faults   *injector.Faults
-	Net      device.Network
-	lockdep  *lockdep.Detector // the run's lock-order detection (Options.Lockdep); nil when off
-	hooks    *devenv.Hooks
-	machines map[string]*Machine
-	order    []*Machine
+	Faults *injector.Faults
+	Net    device.Network
+	// resources is the run's handle tracking (Options.Leaks, LeaksAtExit,
+	// UseAfterClose); nil when tracking is off. Unlike lockdep's detector
+	// it survives Release: the entries stay readable after it (the
+	// leaks scan itself runs before Release, which drops pending timers).
+	resources *resourcetrack.Registry
+	lockdep   *lockdep.Detector // the run's lock-order detection (Options.Lockdep); nil when off
+	hooks     *devenv.Hooks
+	machines  map[string]*Machine
+	order     []*Machine
 }
 
 // New starts a simulation.
@@ -175,6 +192,16 @@ func New(opts Options) *Sim {
 	s.hooks = opts.Hooks
 	if s.hooks == nil {
 		s.hooks = &devenv.Hooks{}
+	}
+	if opts.Leaks || opts.LeaksAtExit || opts.UseAfterClose {
+		// Before any machine is made: each process's crash hook goes on
+		// as it's made (newProcess), and its World wraps its FS and Net
+		// from the registry (dst's newWorld).
+		s.resources = resourcetrack.New()
+		if opts.Leaks || opts.LeaksAtExit {
+			s.resources.JudgeEnds() // [leak-judged-at-end]
+		}
+		s.resources.UAC = opts.UseAfterClose // [uac-recorded]
 	}
 	if opts.Lockdep {
 		// Before any machine is made: each one's crash hook goes on as
@@ -210,6 +237,12 @@ func New(opts Options) *Sim {
 
 // Machines lists the machines in creation order.
 func (s *Sim) Machines() []*Machine { return s.order }
+
+// Resources is the run's handle registry (nil when tracking was off),
+// for the detectors at the seed's end. It survives Release (unlike
+// lockdep's detector, whose report is read before): the entries stay
+// readable after it.
+func (s *Sim) Resources() *resourcetrack.Registry { return s.resources }
 
 // LockdepReport is the run's lock-order findings, rendered for the
 // end-of-seed failure, and "" when the run had none (or detection was
@@ -324,6 +357,7 @@ func (s *Sim) Release() bool {
 	if r, ok := s.Net.(device.Releaser); ok {
 		r.Release()
 	}
+	// s.resources stays: the detectors read it after Release (Resources).
 	s.Faults, s.hooks, s.machines, s.order, s.lockdep = nil, nil, nil, nil, nil
 	return true
 }

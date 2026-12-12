@@ -13,8 +13,8 @@ import (
 // is, so a reader ignores the fields it doesn't know.
 const JSONSchema = 2
 
-// SeedRecord is one line of -dst.json: one seed run of a Run call. A Run
-// call writes one per run, in the order of Report.Results, then one
+// SeedRecord is one line of -dst.json: one seed run of a Run, Sweep,
+// Explore or Plants call. Such a call writes one per run, in the order of Report.Results, then one
 // SummaryRecord. -dst.json=FILE appends the lines to FILE; -dst.json=-
 // writes them to standard output, among go test's own lines (each record
 // is one line starting with `{"kind":`).
@@ -22,7 +22,7 @@ type SeedRecord struct {
 	Kind   string `json:"kind"`   // "seed"
 	Schema int    `json:"schema"` // JSONSchema
 	Test   string `json:"test"`   // the test's name
-	Call   int    `json:"call"`   // which Run call in the test (0 is the first)
+	Call   int    `json:"call"`   // which call in the test (0 is the first)
 	Index  int    `json:"index"`  // position in the sweep (0 is the first run)
 	Seed   uint64 `json:"seed"`
 	Path   string `json:"path"` // the seed, with its forks for an exploration: -dst.path's value
@@ -43,12 +43,18 @@ type SeedRecord struct {
 	Coverage  map[string]int  `json:"coverage,omitempty"`
 	Features  map[string]bool `json:"features,omitempty"`
 	NilWorlds []NilWorld      `json:"nil_worlds,omitempty"` // dst.Or sites
+	// UseAfterClose lists the run's use-after-close groups
+	// (-dst.useafterclose, reporting only: the outcome is unchanged), in
+	// a fixed order: the same seed writes the same list. Absent without
+	// events. An additive field: JSONSchema stays 2.
+	UseAfterClose []JSONUseAfterClose `json:"use_after_close,omitempty"`
 }
 
 // JSONFailure is why a run failed. Kind is one of: always, final (a
 // check: Check names it), stuck, unfinished, deadlock, escape, panic,
-// race, ended (the process ended), misuse, limit, lockorder (lock-order
-// detection found inversions), or fail (h.Fail, and any other error).
+// race, leak (Options.Leaks), ended (the process ended), misuse, limit,
+// lockorder (lock-order detection found inversions), or fail (h.Fail,
+// and any other error).
 // Message is the error, as the report prints it (lines and all).
 type JSONFailure struct {
 	Kind    string `json:"kind"`
@@ -56,7 +62,7 @@ type JSONFailure struct {
 	Message string `json:"message"`
 }
 
-// SummaryRecord is the last line a Run call writes to -dst.json.
+// SummaryRecord is the last line a Run, Sweep, Explore or Plants call writes to -dst.json.
 // Failures counts the "fail" seed records; OK is true when the call found
 // nothing wrong (Report.OK).
 type SummaryRecord struct {
@@ -104,7 +110,7 @@ func writeJSON(path, test string, call int, rep Report, bundles map[string]strin
 		p := r.Path.String()
 		rec := SeedRecord{Kind: "seed", Schema: JSONSchema, Test: test, Call: call, Index: i, Seed: r.Seed, Path: p,
 			Outcome: "pass", Replay: replayCommand(test, r.Path, r.detection), Bundle: bundles[p], Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
+			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds, UseAfterClose: jsonUAC(r)}
 		if r.Err != nil {
 			f := failureOf(r.Err)
 			rec.Outcome = "fail"

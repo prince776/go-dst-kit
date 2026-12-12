@@ -67,6 +67,11 @@ jobs:
       # move a history, with it on or off.
       - if: matrix.go == 'stable' && matrix.shard == 'rest'
         run: go test -count=1 ./internal/determinism -args -dst.lockdep
+      # And with leak and use-after-close detection on: tracking only
+      # watches (the two collections at an incarnation end aside, which
+      # the golden's programs don't observe).
+      - if: matrix.go == 'stable' && matrix.shard == 'rest'
+        run: go test -count=1 ./internal/determinism -args -dst.leaks -dst.leaksatexit -dst.useafterclose
       # The tests -race can't run (//go:build !race: the real path's
       # allocation counts, misuse the race detector would report first),
       # in every package that has one.

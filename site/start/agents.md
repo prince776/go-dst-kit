@@ -50,7 +50,7 @@ agent reads an `AGENTS.md` file, add this section to it:
 
 ```md
 ## Simulation tests (go-dst-kit)
-- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (the flags reach `dsttest.Run`, not `Sweep` or `Plants`); each failing seed's record has `replay` and `bundle`.
+- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (`-dst.seeds` and its siblings reach `dsttest.Run`, not `Sweep` or `Plants`; `-dst.json` reaches all four); each failing seed's record has `replay` and `bundle`.
 - Debug: `dst explain -json BUNDLE`, then `dst trace -json -around 20 BUNDLE`, then the replay command.
 - Never make a failure pass by weakening a check, narrowing faults or lowering seeds.
 - API: `go doc github.com/prince776/go-dst-kit/dsttest`; docs: the site's llms-full.txt.
@@ -73,7 +73,7 @@ your module.
 ## Output an agent can parse
 
 With `-dst.json=-`, the test writes one JSON record per seed and a
-summary per `Run` call, mixed in with `go test`'s own output. Each
+summary per `Run` (or `Sweep`, `Explore`, `Plants`) call, mixed in with `go test`'s own output. Each
 record is a single line that starts with `{"kind":`. Here is a failing
 seed's record from [chapter 6](/tutorial/6-a-failing-seed)'s planted
 bug, pretty-printed:

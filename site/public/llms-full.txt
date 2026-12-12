@@ -905,7 +905,7 @@ agent reads an `AGENTS.md` file, add this section to it:
 
 ```md
 ## Simulation tests (go-dst-kit)
-- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (the flags reach `dsttest.Run`, not `Sweep` or `Plants`); each failing seed's record has `replay` and `bundle`.
+- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (`-dst.seeds` and its siblings reach `dsttest.Run`, not `Sweep` or `Plants`; `-dst.json` reaches all four); each failing seed's record has `replay` and `bundle`.
 - Debug: `dst explain -json BUNDLE`, then `dst trace -json -around 20 BUNDLE`, then the replay command.
 - Never make a failure pass by weakening a check, narrowing faults or lowering seeds.
 - API: `go doc github.com/prince776/go-dst-kit/dsttest`; docs: the site's llms-full.txt.
@@ -928,7 +928,7 @@ your module.
 ## Output an agent can parse
 
 With `-dst.json=-`, the test writes one JSON record per seed and a
-summary per `Run` call, mixed in with `go test`'s own output. Each
+summary per `Run` (or `Sweep`, `Explore`, `Plants`) call, mixed in with `go test`'s own output. Each
 record is a single line that starts with `{"kind":`. Here is a failing
 seed's record from [chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md)'s planted
 bug, pretty-printed:
@@ -5157,6 +5157,223 @@ Next: [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md).
 
 ---
 
+<!-- page: guides/leaks.md -->
+
+# Leak detection
+
+A file, a connection or a listener that a process opens and then loses
+without closing it holds a file descriptor, a lock or a port for as long
+as the process lives. The bug hides because the leak is on a path a normal
+run never takes: an error return, a retry, a restart. `-dst.leaks` tracks
+every handle a simulated process opens and fails the seed when one was
+dropped while still open, so that nobody can ever close it. This page is
+how to turn it on, what a finding looks like and how to read it, and
+what a clean exit means to `-dst.leaksatexit`. What the detector can and
+cannot see is in [Limits](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs);
+how it works is in [the internals page](https://go-dst-kit.prince776.dev/internals/leaks.md).
+
+It is experimental and off by default.
+
+## Turning it on
+
+The flag, for a sweep you run by hand:
+
+```console
+$ go test -dst.leaks ./...
+```
+
+or in the test itself, so CI and everyone else gets it:
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		Leaks: true,
+		// ... your faults and phases
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+Tracking only watches: the wrappers never wait, yield or draw a random
+number, and with `-dst.useafterclose` alone the run is the same, step for
+step. With `-dst.leaks` there is one exception: judging a process's end
+runs two full garbage collections, which empty every `sync.Pool`. Code
+whose path depends on the collector (a library's pooled buffers, weak
+pointers, finalizers) can run differently with leak detection on than
+off. `-dst.freshpools` starts every seed with empty pools, so the same
+seed gives the same run every time with `-dst.leaks` on. Simulated code
+should use `dst.Pool`, which is not affected.
+
+## What counts as a leak
+
+**A leak is a handle that became unreachable while it was still open.**
+Nothing in the program can name it any more, so nothing can ever close
+it. A handle that something still reaches, a variable, a struct field, a
+goroutine's frame, is not a leak under `-dst.leaks`, closed or not.
+
+What it tracks is whatever a simulated process opens through its World:
+files (`Open`, `Create`, `OpenFile`, temp files, `DirFS` opens), advisory
+file locks (`dst.LockFile`), connections, listeners and UDP sockets (`dst.NetPipe` and `dst.Pipe`
+are not tracked),
+whether the filesystem and network are the built-in ones or
+[your own](https://go-dst-kit.prince776.dev/guides/devices.md).
+
+The seed is judged at its end, and again at the end of every process
+incarnation (an `Exit`, a termination, a kill, a crash, a power loss), so
+a handle leaked in a process that later restarted is reported too.
+
+## What a finding looks like
+
+A seed with leaks fails with a `LeakError`, kind `leak`. This one is
+from a process running the function below, whose error path forgets the
+close:
+
+```go
+// appendEntry forgets to close the file on its error path.
+func appendEntry(w *dst.World, entry []byte) error {
+	f, err := w.FS().OpenFile("wal.log", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(entry); err != nil {
+		return err // the handle is dropped open
+	}
+	return f.Close()
+}
+```
+```text
+leak: leaked handles (unreachable while open, so nothing can ever close them): 1 handles; first: file opened in example.com/store.appendEntry
+unreachable while open (nobody can close them):
+  file "wal.log", host db incarnation 0, opened at example.com/store.appendEntry (/src/store/store.go:14)
+```
+
+Each line is one finding: the kind (`file`, `lock`, `conn`, `listener`,
+`packetconn`), **the name your program gave it** (the path, the address,
+the lock's name; for an accepted connection, the listener's address and
+the accept's number), the host and the process incarnation that opened
+it, and the function and file:line that opened it. Equal findings are
+one line with a count (`(x4)`), and the lines are sorted by site, never
+by address or by the order things happened, so one seed always gives the
+same text.
+
+When the seed also failed on its own, the seed's own failure comes first
+and the findings follow it. Its kind and its signature stay the seed's
+own, and `errors.As` finds the `*LeakError` either way.
+
+To fix one, close the handle on every path out of the function that
+owns it: `defer f.Close()` right after the open succeeds is the usual
+cure.
+
+## The liveness gotcha
+
+"Unreachable" is what the garbage collector says, and the compiler decides
+how long a variable lives: **a handle is unreachable from its last use,
+not from the end of its function.** A process that opens a file, uses it
+and then waits for an hour has a leak during the hour, even though the
+variable is still in scope:
+
+```go
+func waitForever(w *dst.World, wait time.Duration) {
+	f, err := w.FS().OpenFile("held.dat", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write([]byte("x")) // f's last use
+	w.Sleep(wait)               // from here on nothing reaches f: it is a leak
+	runtime.KeepAlive(f)        // a use after the wait keeps it reachable
+}
+```
+If the handle is meant to stay open (a long-lived connection held by a
+goroutine), something must still hold it: a struct field the program
+keeps, or a use after the wait. A test that wants to hold a handle across
+a wait must really use it afterwards: `_ = f` is no use at all, and the
+compiler drops it.
+
+## Open at a clean exit
+
+`-dst.leaksatexit` is stricter: it also fails a seed for handles a process
+opened that were **still open when it exited cleanly**, reachable or not.
+This catches "forgot to close in shutdown" while the handle is still
+held by a global.
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		LeaksAtExit: true, // implies Leaks
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+It implies `-dst.leaks`. A **clean exit** is `w.Exit(0)`, or a
+termination (SIGTERM) whose process drained: every goroutine returned. Not
+clean, and so not reported: `w.Exit` with another code, a kill, a crash,
+a power loss, a termination that ran out of grace. A start function
+returning is not an exit: a process ends by one of those, not by its
+start function returning.
+
+`w.Exit` runs no deferred functions, like `os.Exit`. So a handle behind a
+pending `defer f.Close()` is open at `Exit(0)` and is reported: close
+before exiting. Goroutines still running at a clean exit are not
+reported yet.
+
+## Use after close (reporting only)
+
+`-dst.useafterclose` records, and never fails a seed:
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		UseAfterClose: true, // reports; never fails a seed
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+- a call that **starts after another goroutine closed** the handle (a
+  lifecycle race), with the closing site and the using site;
+- a **double `Close`** from a different goroutine than the first;
+- a use or a second `Close` **in the goroutine that closed it**, counted
+  apart as "same goroutine": a plain bug rather than a race, or, for
+  a second `Close`, the `defer f.Close()` plus an explicit `f.Close()`
+  idiom that checks the error.
+
+A shutdown idiom that is not blocked at the `Close` can still show up:
+a proxy whose two copy halves each close both connections records a
+double close from another goroutine every time. Expect some noise and
+read the groups by site.
+
+An operation already blocked in the handle when `Close` ran is never
+reported: closing a listener to stop its `Accept`, or a reader loop that
+ends when its connection is closed, is how programs shut down. The seed's
+record carries the counts and the sites, the sweep's summary lists the
+counts per kind and the first sites, and `-dst.json` carries the groups.
+`Run`, `Sweep`, `Explore` and `Plants` all print and write them.
+Because it is noisy by nature, it is reporting only until the numbers
+say which kinds are precise enough to fail on.
+
+## When it reports something unexpected
+
+- **A handle is closed through `dst.As`.** Unwrapping to the inner handle
+  and closing it directly bypasses the record, which still reports the
+  handle open. Close the handle the World gave you.
+- **A hand-written test holds a handle with `_ = f`.** See the liveness
+  gotcha above: use the handle after the wait.
+- **The registry's cap.** At 8192 handles open at once the registry stops
+  taking new ones: they work as usual, but go untracked. The seed's record
+  and the sweep's summary say so, and the cap alone fails no seed.
+
+## What it costs
+
+A seed the watchdog aborted is not judged: its last goroutine may still
+be running.
+
+On an example with a process terminated and restarted every few hundred
+milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to
+10.5 ms), nearly all of it the two garbage collections at the end of
+the run and of each incarnation. `-dst.useafterclose` was within noise of
+off on that example (about 5%) and on a larger system's whole test suite. The cost of `-dst.leaks` grows with the live
+heap and with the number of incarnation ends that have handles open.
+Without `-dst.leaks` a seed's fingerprint and step count are the same
+with the options on or off; with it they are too, unless the code
+depends on pool contents or the collector (see "Turning it on").
+
+---
+
 <!-- page: guides/lockdep.md -->
 
 # Lock-order detection
@@ -6129,7 +6346,8 @@ A World's network returns `net.Conn`, `net.Listener` and
 in a simulation. Use the `dst` helper of the same name instead
 (`dst.CloseWrite(c)`, `dst.SetNoDelay(c, true)`, `dst.ReadFromUDP(pc, b)`,
 `dst.SetAcceptDeadline(ln, t)`): each calls the socket's own method when
-it has one and returns `errors.ErrUnsupported` when it doesn't.
+it has one, or the method of what the socket wraps, and returns
+`errors.ErrUnsupported` when it doesn't.
 
 - **Accepted, with no effect in a simulation:** `SetNoDelay`,
   `SetReadBuffer`, `SetWriteBuffer`, and `SetLinger` with any value but
@@ -6241,6 +6459,78 @@ sweep's silence or report doesn't mean what you'd hope:
   never fails a seed.
 - **You have to turn it on.** Detection is opt-in, so by default a
   sweep reports no lock findings at all.
+
+## Leak detection and what its tracking costs
+
+With `-dst.leaks` (or `Options.Leaks`), every handle a simulated process
+opens through its World's filesystem or network is tracked, and a seed
+fails (kind `leak`) when a handle was dropped while still open, so that
+nobody can ever close it. With `-dst.leaksatexit` a seed also fails for
+handles still open when a process exited cleanly (`w.Exit(0)`, or a
+termination that drained; a start function returning is not an exit). An
+`Exit` runs no deferred functions, so a handle behind a pending
+`defer f.Close()` is reported: close before exiting. Goroutines still
+running at a clean exit are not reported yet. `-dst.useafterclose`
+records use after close and never fails a seed: a call that reaches the
+inner handle through `dst.As` or `Unwrap` skips its hook, and a `Close`
+through the unwrapped handle is invisible. A handle dropped while open is judged at the end of the seed and at
+the end of every process incarnation (two garbage collections each), so
+a leak in a process that later restarts, exits or crashes is reported;
+a handle that was still reachable when a crash or kill took its process
+is dropped by the crash, never a
+leak, and a handle a variable or goroutine still reaches is not one
+under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
+open at once) was hit, the seed's record and the sweep's summary say so;
+the cap alone fails nothing.
+
+The wrappers cost a tracking-on run these things:
+
+- **Raw interface assertions on optional methods fail.** Code you
+  don't control that writes `c.(interface{ SetNoDelay(bool) error })`
+  (or one for `Fdatasync`, `Chmod`, the UDP helpers, a listener's
+  `SetDeadline`, ...) sees the assertion fail with tracking on, where
+  tracking off it succeeds — a different path, possibly a different
+  schedule. *Fix:* convert the assertion to the `dst` helper of the
+  same name (`dst.SetNoDelay(c, true)`): it works through the wrapper.
+- **The `FS` and `Net` values have the wrapper's method set.** The
+  tracked filesystem has fewer methods than the one under it (the
+  working-directory layer's `Chmod`, `Link`, `Walk` and the rest are
+  reached through `Unwrap`), so `w.FS().(dst.Linker)` succeeds with
+  tracking off and fails on. *Fix:* use the `dst` helper (`dst.Link`).
+- **A device's `ReadFrom` and `WriteTo` receive wrappers.** When
+  `io.Copy` hands a tracked conn to your device's `ReadFrom`, the
+  argument is the wrapper, so a zero-copy fast path that asserts
+  `r.(*myConn)` stops matching. *Fix:* `dst.As[*myConn](r)`.
+- **Not tracked:** `dst.NetPipe` and `dst.Pipe` (in-memory, no device),
+  and an `fs.File` that a device's own `DirFS` hands out when it isn't a
+  `dst.File`. A lock has no use-after-close record: a double unlock is
+  not recorded.
+- **Assertions on a concrete type never match.** `f.(*os.File)` or an
+  assertion on your device's concrete file type fails: with tracking
+  on, the handle is a wrapper type. `dst.As[*myType](h)` reaches the
+  device's concrete type through the wrapper.
+- **Handle identities are cosmetic.** `%T` of a handle shows a wrapper
+  type, and panic stacks and bundle text show the wrapper's frames.
+  Read the handle's data, not its type; no fix needed.
+- **A handle closed through `As` is invisible.** Unwrapping to the
+  inner handle and closing that directly bypasses the record, which
+  then still reports the handle open — a false leak at exit. *Fix:*
+  close the handle the World gave you; the wrappers forward `Close`.
+- **`-dst.leaks` can change the schedule of code that depends on the
+  garbage collector.** Judging a process's end runs two full
+  collections, which empty every `sync.Pool`; code whose path depends on
+  a pool's contents (a library's pooled buffers), weak pointers,
+  finalizers or cleanups can take another path with `-dst.leaks` on.
+  `-dst.useafterclose` alone runs no collection and changes nothing.
+  *Fix:* `dst.Pool` in simulated code, which is simulated and
+  unaffected; `-dst.freshpools` for libraries, which starts each seed
+  with empty pools so the run with `-dst.leaks` is repeatable.
+- **The method list is a snapshot of Go 1.25.** A future Go release
+  that adds a new optional method on a handle type isn't reachable
+  through the wrappers until the kit grows its list (methods of the
+  base interfaces are covered automatically). *Fix:* none for now; a
+  kit update adds the method, and its parity tests fail loudly until
+  it does.
 
 ## Overhead in production
 
@@ -6858,7 +7148,7 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LockOrderError`, classified by `IsDeadlock` and `Signature`.
+`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
@@ -8910,6 +9200,165 @@ See also [Related work](https://go-dst-kit.prince776.dev/related-work.md#shrinki
 
 ---
 
+<!-- page: internals/leaks.md -->
+
+# Leak detection
+
+This page explains what `-dst.leaks`, `-dst.leaksatexit` and
+`-dst.useafterclose` do while a run goes: the registry of handles, the
+wrappers that feed it, how a leak is decided, and why the run itself is
+unchanged. For how to turn them on and read a finding, see
+[Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md); for what they cannot see, see
+[Limits](https://go-dst-kit.prince776.dev/limits.md).
+
+## The registry
+
+Every handle the World's filesystem or network gives simulated code gets
+an **entry** in a per-run registry (`internal/resourcetrack`): its kind
+(file, lock, connection, listener, packet connection), the name the
+program asked for, the host and task that opened it, the process
+incarnation, and the open site as program counters, symbolized only when
+a report is rendered. There is no registry in the real World:
+production code gets the standard library's types exactly.
+
+An entry never refers to its handle. The handle the program holds is a
+wrapper, and the entry holds a closure over a **weak pointer** to that
+wrapper (`weak.Pointer`). So tracking keeps nothing alive, and an entry
+reads as unreachable once the garbage collector has collected the
+wrapper. Closing the handle removes the entry from the open set.
+
+## The wrappers
+
+Tracking sits at the World boundary: the simulated World's `FS` and `Net`
+are wrapped (`dst`'s `trackFS` and `trackNet`) before the program sees
+them, whatever device is below. Built-in and user-written devices go
+through the same wrapping, so no device carries a hook or an annotation
+([the built-ins get no special treatment](https://go-dst-kit.prince776.dev/guides/custom-devices.md)).
+
+A wrapper must change nothing the program can see, or tracking would move
+the schedule it is watching. So:
+
+- **Names come from the program's own arguments**: the path, the
+  address, the dir and pattern of a temp file; an accepted connection is
+  the listener's address and an ordinal. The wrapper never calls the
+  device to ask for a name, because a device method may take a lock and
+  yield.
+- **The method set matches the inner handle's.** Standard code asserts
+  optional interfaces (`io.ReaderFrom`, `io.WriterTo`, `io.StringWriter`,
+  `CloseWrite`, `CloseRead`) and takes another path when they are missing.
+  So each kind has **generated variants**, one type per combination of
+  those interfaces the inner implements (32 for a connection, 8 for a
+  file, 2 for a packet connection, 1 for a listener), as `httpsnoop` does
+  for `http.ResponseWriter`. They are generated from one table
+  (`go generate ./dst`); a parity test checks every combination by
+  reflection and a staleness test fails if the generated file is behind.
+  The kit's other optional methods (socket setters, `Fdatasync`, ...) are
+  reached through `dst.As`, which the wrappers' `Unwrap` supports.
+- **Every method is an explicit forward.** That one place per call is where
+  the use-after-close hook sits, as the first statement of each forward
+  (`Close` is the one interception: it unregisters, then forwards).
+- **Every way to open is covered**: `Open`, `Create`, `OpenFile`,
+  `CreateTemp`, the `DirFS` the filesystem hands out, `LockFile`, and
+  `Listen`, `Dial`, `DialContext`, `ListenPacket` on the network.
+
+A lock is not a handle but an unlock function; the entry's liveness is a
+weak pointer to a small holder the returned function captures, and
+calling the function counts as close.
+
+## When a leak is decided
+
+A leak is a handle that became **unreachable while open**. The registry
+judges at two moments:
+
+1. **At the end of a seed**, once the run is over and before it is
+   released (Release drops the scheduler's pending timers, and a handle
+   that only a pending timer callback reaches, the idle-reaper idiom
+   `w.AfterFunc(idle, func() { f.Close() })`, is not a leak),
+   `runtime.GC()` runs twice (a
+   `sync.Pool`'s victim cache survives one collection), and every open
+   entry whose weak pointer is nil is a leak.
+2. **At the end of every process incarnation**, before its entries are
+   moved or dropped. A clean end (`w.Exit(0)`, a termination that
+   drained) snapshots the incarnation's open entries; an unclean one
+   (kill, crash, power loss) drops them, because killed goroutines run no
+   defers and the handles died with the process. Before either, the
+   registry runs two collections (only when the incarnation has anything
+   open) and records the entries that are already unreachable as leaks. A
+   handle still reachable at a crash, say a killed goroutine's frame holds
+   it, is *dropped by the crash*, not a leak.
+
+`-dst.leaksatexit` additionally reports the snapshot of the clean ends
+(exit code 0), reachable or not, and leaves out those already reported as
+leaks.
+
+The compiler's liveness decides what is reachable: a variable the code
+never reads again is dead from its last use, which is why a handle that
+is last used before a long wait is reported (the guide's liveness gotcha).
+
+## The cap
+
+A registry keeps at most 8192 open entries, and as many exited and leaked
+ones. Past the cap a handle still works and is simply untracked; the seed's
+record and the sweep's summary note it, and the cap alone fails no seed.
+
+## Determinism
+
+Tracking itself never waits, yields, draws a random number or calls a
+device, so the same seed has the same fingerprint, steps and simulated
+time with `-dst.useafterclose` on or off, and with `-dst.leaks` on or off
+for code that doesn't observe the collector (a differential test over a
+user-written disk and network whose every method yields checks it).
+The exception is the judging itself: the two `runtime.GC()` calls at each
+incarnation end that has handles open empty every process-wide
+`sync.Pool`, so code whose path depends on a pool's contents (a library's
+pooled buffers), on weak pointers, finalizers or cleanups can take
+another path with `-dst.leaks` on. The collections can't be dropped: the
+verdict needs them. `-dst.freshpools` is the existing tool for
+pool-sensitive programs: with it, the runner runs two collections before
+each seed in a worker, so every seed starts with empty pools whatever
+the worker ran before, and a `-dst.leaks` run is repeatable (it does not
+make the run equal to the run without `-dst.leaks`: the collections
+inside the run still happen). A replay is a fresh process, so it starts
+with empty pools as well. Within one build, the collector is precise and
+the program's state at a given point is a function of the seed, so the
+same seed makes the same unreachable set (a different Go version or a
+`-N -l` or `-cover` build can change what the compiler keeps live). The report is a pure function of
+the findings, sorted by open site, name, kind, host and incarnation
+(never by an ID, an address or the order they happened in), with equal
+findings merged. A worker process gives the same text as the test
+process.
+
+## Use after close
+
+The hook at the head of each forwarding method reads one flag when
+recording is off. With it on, a call that **starts** on a handle already
+closed is recorded; the first `Close` remembers its task and site. An
+operation already blocked inside the handle when it was closed never
+reaches the hook again, so the shutdown idiom is quiet by construction.
+Events are grouped by kind, operation, handle kind and both sites, with a
+count; the groups kept per seed are capped and the counts are not.
+Accessors that work on a closed handle in the standard library (`Name`,
+`LocalAddr`, `RemoteAddr`, `Addr`) are not hooked. It reports and never
+fails a seed. A call that reaches the inner handle through `dst.As` skips
+the hook, and a `Close` through the unwrapped handle is invisible.
+
+## Failing a seed
+
+The shape follows the other detectors: the findings are a `LeakError`
+(kind `leak`); a seed that also failed on its own keeps its failure first,
+its kind and its signature, and the findings are joined after it. When
+lock-order detection (`-dst.lockdep`) and leak detection both fail one
+seed, both findings are in the one error, the lock-order findings first
+and the leaks after, `errors.As` finds each type, and with no failure of
+the seed's own the kind is `lockorder`, the first detector's; the two
+detectors share one join, split and wire shape (`dsttest/findings.go`),
+so a third adds a row. The
+record crosses the worker pipe, and a replay line carries `-dst.leaks` and
+`-dst.leaksatexit` when the run had them by flag, because a replay is a
+fresh process.
+
+---
+
 <!-- page: internals/lockdep.md -->
 
 # Lock-order detection
@@ -9305,7 +9754,7 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LockOrderError`, classified by `IsDeadlock` and `Signature`.
+`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
@@ -9488,10 +9937,13 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
+| `-dst.leaks` | off | fail a seed that dropped handles while they were still open (files, advisory locks, connections, listeners, UDP sockets): nothing reaches them, so nobody can close them; the report gives each one's kind, name, host, incarnation and open site (`Options.Leaks`, experimental) |
+| `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly (`w.Exit(0)`, or a termination that drained), reachable or not; implies `-dst.leaks` (`Options.LeaksAtExit`) |
+| `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
 | `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
 | `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders for the sweep (experimental, `Options.LockdepMaxOrders`): `0` is the default, 32768; a seed that reaches the cap says so (the sweep's note names this knob), and raising it is for sweeps whose runs take far more distinct orders than the default ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md#large-lock-graphs)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
-| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
+| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
 ## The corpus
 
@@ -9512,7 +9964,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 
 ### JSON records
 
-Each line `-dst.json` writes is one JSON object. A `Run` call writes a
+Each line `-dst.json` writes is one JSON object. A `Run`, `Sweep`,
+`Explore` or `Plants` call (each plant's sweep is one) writes a
 `"kind":"seed"` record for every run, in run order, then one
 `"kind":"summary"`. Every record carries `"schema"`, which changes only
 when a field changes meaning or goes away. A reader should ignore fields
@@ -9521,21 +9974,23 @@ it doesn't know. With `-`, pick out the lines that start with
 
 | Seed record field | Is |
 |---|---|
-| `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
+| `test`, `call`, `index` | the test, which call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit`, `lockorder` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `leak`, `ended`, `misuse`, `limit`, `lockorder` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
 | `coverage`, `features`, `nil_worlds` | its marker counts (`Sometimes`, `Mark`, the runner's), feature settings and `dst.Or` sites |
+| `use_after_close` | with `-dst.useafterclose` and at least one event: the seed's groups, each with `kind`, `op`, `handle_kind`, `name`, `host`, `incarnation`, `close_site`, `use_site` and `count`, in a fixed order. Reporting only: the outcome is unchanged ([guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
 outcome as `a` and `b`), `never_happened` (behaviours `Sometimes`
 declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go
 types are [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
-and `dsttest.SummaryRecord`.
+and `dsttest.SummaryRecord`. The `use_after_close` field and the `leak` failure
+kind are additions, so the schema stays 2.
 
 ## Options
 
@@ -10880,9 +11335,45 @@ over workers.
   finding starts at the edge whose site reads smallest, so one cycle has
   one signature whichever lock a seed took first, and the same cycle taken
   by several processes or by restarted incarnations is one finding.
+- Lock-order and leak detection can fail the same seed: both findings
+  show in the one error (the seed's own failure first, then the
+  lock-order findings, then the leaks), `errors.As` finds each type, and
+  the kind and signature are the same in the process and across a
+  worker's pipe.
+- Leak detection (experimental): `Options.Leaks` / `-dst.leaks` fails a
+  seed (kind `leak`, `*dsttest.LeakError`) for handles a process
+  dropped while still open; `Options.LeaksAtExit` / `-dst.leaksatexit`
+  also fails it for handles still open at a clean exit. A leak is judged
+  at the seed's end and at the end of every process incarnation, so a leak
+  before a restart, an exit or a crash is reported. The replay line
+  carries the flags a run had by flag. Judging runs two full garbage
+  collections at each incarnation end with handles open, which empty
+  `sync.Pool`s: code that depends on pool contents can take another path
+  with it on (`-dst.freshpools` makes the run repeatable). Guide: Leak
+  detection.
+- Use-after-close recording (experimental): `Options.UseAfterClose` /
+  `-dst.useafterclose` records a call that starts on a handle another
+  goroutine already closed, a double `Close`, and same-goroutine uses
+  (counted apart), with the closing and using sites. It never fails a
+  seed and never changes its Kind or Signature; the sweep's summary and
+  `-dst.json` (`use_after_close`) carry the counts and sites. `Sweep`,
+  `Explore` and `Plants` print the leak, use-after-close and lock-order summary lines (Plants without the stale-excuse note, which a per-plant sweep can't judge)
+  and write `-dst.json`'s records, as `Run` does (they wrote nothing
+  before); the seed records gain `use_after_close` and the failure kind
+  `leak`, both additions, so `JSONSchema` stays 2.
 
 ### Fixes
 
+- The `dst` network helpers (CloseWrite, CloseRead, SetLinger,
+  SetNoDelay, the SetKeepAlive family, SetReadBuffer, SetWriteBuffer,
+  the UDP read/write helpers, SetAcceptDeadline) checked only for the
+  method on the conn, listener or packet conn itself. A user wrapper
+  with an `Unwrap() any` and no methods of its own got
+  `errors.ErrUnsupported` even when the conn it wrapped had the method.
+  They now fall back to `dst.As` and reach the first `T` in the Unwrap
+  chain, direct assertion first (`[as-unwraps]`). This can change an
+  adopter's run with every tracking option off: a call that used to
+  return `errors.ErrUnsupported` now reaches the wrapped conn's method.
 - A seed that failed on its own and also made a data race in a worker
   process reported only the race. The `RaceError` now wraps the seed's
   own failure: `errors.As` finds both, and the message shows both.
@@ -13407,7 +13898,8 @@ OnceFunc, OnceValue, OnceValues, Cond, Pool, Timer, Ticker, WithCancel,
 WithCancelCause, WithTimeout, WithTimeoutCause, WithDeadline, WithDeadlineCause,
 NotifyContext, AfterDone, WithWorld, FromContext, Rand, N, MathRand,
 CryptoReader, CryptoText, Pipe, NetPipe, DialTimeout, Inject, Do, Call, Buggify
-Depends on: internal/sched (the simulator's engine)
+Depends on: internal/resourcetrack, internal/sched (the simulator's engine),
+internal/worldhook
 
 VARIABLES
 
@@ -15686,6 +16178,61 @@ Verified:
     goroutine of the run (a host's boot code included), fails the run with an
     *InvariantError named name, and name is registered: a plant whose Checks
     name it is caught by it, and one naming another check is not.
+  - [leak-no-schedule-change] Tracking itself doesn't schedule: the World's
+    tracking wrappers forward verbatim and never wait or yield, so with
+    UseAfterClose alone on, and with Leaks and LeaksAtExit on for a program
+    whose behaviour doesn't depend on the garbage collector, the same seed gives
+    the same fingerprint, steps and simulated time as with them off. The one
+    exception is Leaks and LeaksAtExit's judging: its two collections at each
+    incarnation end that has handles open empty the process-wide sync.Pools,
+    so a program whose path depends on a pool's contents (a library's pooled
+    buffers, weak pointers, finalizers, cleanups) can take another path with
+    them on. -dst.freshpools ([pools-emptied-between-seeds]) is the tool for
+    pool-sensitive programs: it starts every seed with empty pools, so a seed
+    with Leaks on is repeatable.
+  - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks),
+    a seed in which a process dropped a handle (file, file lock, connection,
+    listener, packet connection) while it was still open -- nothing reaches it,
+    so nobody can close it -- fails at its end with a *LeakError, kind "leak",
+    naming the handle's kind, the name the program gave, its host, incarnation
+    and open function; a handle still reachable (a variable, a goroutine's
+    frame) is not one, and the safe twin that closes it passes, on the built-in
+    devices and on user-written ones alike; so is one only a pending timer
+    callback reaches (an idle reaper). The end is judged with two garbage
+    collections before the run is released (Release drops pending timers),
+    and each incarnation's end is judged the same way before its handles are
+    dropped or snapshotted ([leak-judged-at-end]): a leak before a restart,
+    an Exit or a crash is a leak.
+  - [leaks-crash-quiet] Handles a crash, kill or power loss dropped are never
+    leaks.
+  - [leaks-at-exit-reports] With Options.LeaksAtExit (or -dst.leaksatexit),
+    which implies Leaks, a handle still open when its process exited cleanly
+    (w.Exit(0), a termination that drained), reachable or not and behind an
+    unrun defer too, fails the seed; w.Exit with another code and kills are not
+    clean, and Leaks alone doesn't report them.
+  - [findings-join-in-order] A seed both lock-order detection and leak detection
+    fail shows both in one error: the seed's own failure first when it had one
+    (its Kind and Signature are the seed's own), then the lock-order findings,
+    then the leaks; errors.As finds every part, and Kind, Signature and text are
+    the same in this process, over a record's encoding and over a worker's pipe.
+  - [leaks-deterministic] The same seed gives the same leak report, the same
+    text and the same Signature, in this process and in a worker's: findings are
+    sorted by open site, name, kind, host and incarnation and equal ones merged
+    with a count; kind "leak" crosses the worker pipe.
+  - [leaks-joins-seed-failure] A seed that fails on its own and also leaks keeps
+    its own failure first: the Kind, the Signature and errors.As are the seed's
+    own, the findings ride in the message; the replay line carries the detection
+    flags the run had by flag.
+  - [leaks-report-caps] A seed whose handle registry hit its cap records it,
+    and the sweep's summary line says so; the cap alone fails no seed.
+  - [uac-shutdown-quiet] With Options.UseAfterClose (or -dst.useafterclose) the
+    shutdown idioms are never recorded: an operation already blocked in a handle
+    when it was closed (a listener closed to stop its Accept, a reader loop
+    ended by its conn's Close) is not a use after close.
+  - [uac-reports-not-fails] Use-after-close is reporting only: a seed with
+    recorded events keeps its fingerprint, steps, Kind and Signature, the record
+    (counts per kind, the groups with the closing and using sites) crosses the
+    worker pipe, and shows in the sweep's lines and -dst.json.
   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep), a seed
     whose goroutines took two locks in opposite orders (or a cycle of three or
     more) fails at the seed's end with a *LockOrderError, kind "lockorder",
@@ -16616,10 +17163,46 @@ type JSONFailure struct {
 	Message string `json:"message"`
 }
     JSONFailure is why a run failed. Kind is one of: always, final (a check:
-    Check names it), stuck, unfinished, deadlock, escape, panic, race, ended
-    (the process ended), misuse, limit, lockorder (lock-order detection found
-    inversions), or fail (h.Fail, and any other error). Message is the error,
-    as the report prints it (lines and all).
+    Check names it), stuck, unfinished, deadlock, escape, panic, race,
+    leak (Options.Leaks), ended (the process ended), misuse, limit, lockorder
+    (lock-order detection found inversions), or fail (h.Fail, and any other
+    error). Message is the error, as the report prints it (lines and all).
+
+type JSONUseAfterClose struct {
+	Kind       string `json:"kind"`
+	Op         string `json:"op"`
+	HandleKind string `json:"handle_kind"`
+	Name       string `json:"name"`
+	Host       string `json:"host,omitempty"`
+	Inc        int    `json:"incarnation,omitempty"`
+	CloseSite  string `json:"close_site"`
+	UseSite    string `json:"use_site"`
+	Count      int    `json:"count"`
+}
+    JSONUseAfterClose is one use-after-close group of a seed, in -dst.json
+    (reporting only: the seed's outcome is unchanged).
+
+type LeakError struct {
+	Message string
+	// Has unexported fields.
+}
+    LeakError fails a seed whose leak detection (Options.Leaks, -dst.leaks;
+    Options.LeaksAtExit, -dst.leaksatexit) found handles: files, locks,
+    connections, listeners or packet connections a process opened through its
+    World and then dropped while still open, so that nobody can ever close
+    them (Leaks), or that were still open when their process exited cleanly
+    (LeaksAtExit). Message is the report: each finding on its line with its
+    kind, the name the program asked for, the host and incarnation and the open
+    site, in an order that doesn't vary between runs of the seed.
+
+    When the seed also failed on its own (a deadlock, a check, a panic),
+    that failure decides the Kind and stays the seed's story: Unwrap returns it,
+    the message shows both with the seed's own failure first, and the failure's
+    Signature stays its own. Only an otherwise clean seed's Kind is "leak".
+
+func (e *LeakError) Error() string
+
+func (e *LeakError) Unwrap() error
 
 type LimitError struct {
 	Message string
@@ -16727,6 +17310,60 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
+	// Leaks turns leak detection on for the sweep (experimental;
+	// -dst.leaks): every handle a process opens through its World's
+	// filesystem or network -- a file, an advisory lock, a connection,
+	// a listener, a UDP socket -- is tracked, and a seed fails (kind
+	// "leak", a *LeakError) when, at its end, a handle was dropped
+	// while still open: nothing reaches it any more, so nobody can ever
+	// close it. It is judged at the seed's end and at the end of every
+	// process incarnation (exit, kill, crash, power loss, termination),
+	// two garbage collections each time, so a leak in an incarnation
+	// that later restarts is reported. The report names each one's
+	// kind, the name the program gave it, host, incarnation and open
+	// site. A handle a goroutine or variable still reaches when its
+	// process is killed or crashes is dropped by the crash, not a leak
+	// (killed goroutines run no defers), and one still reachable is
+	// never a leak, closed or not (LeaksAtExit reports those at a clean
+	// exit).
+	// Tracking itself never changes the schedule, and the same seed
+	// gives the same report. One exception: the judging runs two full
+	// garbage collections at each incarnation end that has handles
+	// open, and those empty every process-wide sync.Pool, so code whose
+	// behaviour depends on the collector (a library's pooled buffers,
+	// weak pointers, finalizers, cleanups) can take another path with
+	// Leaks on than off. FreshPools (-dst.freshpools) starts each seed
+	// with empty pools, which makes a Leaks run repeatable; use dst.Pool
+	// in simulated code. A seed whose
+	// registry hit its cap (8192 handles at once) says so in its record
+	// and the sweep's summary; the cap alone fails nothing.
+	Leaks bool
+	// LeaksAtExit additionally fails a seed (kind "leak") for handles a
+	// process created that were still open when it exited cleanly
+	// (-dst.leaksatexit), reachable or not; it implies Leaks. A clean
+	// exit is w.Exit(0) or a termination (SIGTERM) that drained; not
+	// w.Exit with another code, and not a kill, crash or power loss. A
+	// process doesn't exit when its start function returns. An Exit runs
+	// no deferred functions, so a handle behind a pending
+	// "defer f.Close()" is reported: close before exiting.
+	LeaksAtExit bool
+	// UseAfterClose records use after close (experimental;
+	// -dst.useafterclose), reporting only: it never fails a seed and
+	// never changes its Kind or Signature. A call that starts on a
+	// handle already closed is recorded with the closing and the using
+	// site: by another goroutine (a lifecycle race), or by the same
+	// goroutine (a plain bug, or the defer-plus-explicit-Close idiom),
+	// counted apart; so is a second
+	// Close, from another goroutine or the same one. An operation
+	// already blocked in the handle when Close ran is never recorded
+	// (the shutdown idiom: closing a listener to stop its Accept, a
+	// reader loop ended by its conn's Close). The seed's record has the
+	// counts and groups, the sweep's summary lists the counts per kind
+	// and the first sites, and -dst.json carries the groups. Known blind
+	// spots: a call reached through dst.As or Unwrap skips the hook, and
+	// a Close through the unwrapped handle is invisible. Same seed, same
+	// record; the run's schedule is unchanged (no collection runs).
+	UseAfterClose bool
 	// Lockdep turns lock-order-inversion detection on for the sweep
 	// (experimental; -dst.lockdep): a seed whose goroutines took two
 	// locks in opposite orders fails at its end with a LockOrderError
@@ -17151,9 +17788,10 @@ type Result struct {
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
 	// "race", "misuse", "limit", "ended" (the run ended its process),
-	// "lockorder" (lock-order detection found inversions; a seed that
-	// also failed on its own keeps its own kind, the cycles riding with
-	// the error); "fail" for any other error, "" for a pass.
+	// "leak" (leak detection found handles) or "lockorder" (lock-order
+	// detection found inversions); a seed that also failed on its own
+	// keeps its own kind, the findings riding with the error; "fail" for
+	// any other error, "" for a pass.
 	Kind string
 
 	// Has unexported fields.
@@ -17181,7 +17819,7 @@ type SeedRecord struct {
 	Kind   string `json:"kind"`   // "seed"
 	Schema int    `json:"schema"` // JSONSchema
 	Test   string `json:"test"`   // the test's name
-	Call   int    `json:"call"`   // which Run call in the test (0 is the first)
+	Call   int    `json:"call"`   // which call in the test (0 is the first)
 	Index  int    `json:"index"`  // position in the sweep (0 is the first run)
 	Seed   uint64 `json:"seed"`
 	Path   string `json:"path"` // the seed, with its forks for an exploration: -dst.path's value
@@ -17202,12 +17840,17 @@ type SeedRecord struct {
 	Coverage  map[string]int  `json:"coverage,omitempty"`
 	Features  map[string]bool `json:"features,omitempty"`
 	NilWorlds []NilWorld      `json:"nil_worlds,omitempty"` // dst.Or sites
+	// UseAfterClose lists the run's use-after-close groups
+	// (-dst.useafterclose, reporting only: the outcome is unchanged), in
+	// a fixed order: the same seed writes the same list. Absent without
+	// events. An additive field: JSONSchema stays 2.
+	UseAfterClose []JSONUseAfterClose `json:"use_after_close,omitempty"`
 }
-    SeedRecord is one line of -dst.json: one seed run of a Run call. A Run call
-    writes one per run, in the order of Report.Results, then one SummaryRecord.
-    -dst.json=FILE appends the lines to FILE; -dst.json=- writes them to
-    standard output, among go test's own lines (each record is one line starting
-    with `{"kind":`).
+    SeedRecord is one line of -dst.json: one seed run of a Run, Sweep,
+    Explore or Plants call. Such a call writes one per run, in the order of
+    Report.Results, then one SummaryRecord. -dst.json=FILE appends the lines to
+    FILE; -dst.json=- writes them to standard output, among go test's own lines
+    (each record is one line starting with `{"kind":`).
 
 type Settings struct {
 	PCTDepth   int    // 0: uniform scheduling; else PCT with this depth
@@ -17286,9 +17929,9 @@ type SummaryRecord struct {
 	SimNS            int64            `json:"sim_ns"`
 	WallNS           int64            `json:"wall_ns"`
 }
-    SummaryRecord is the last line a Run call writes to -dst.json. Failures
-    counts the "fail" seed records; OK is true when the call found nothing wrong
-    (Report.OK).
+    SummaryRecord is the last line a Run, Sweep, Explore or Plants call writes
+    to -dst.json. Failures counts the "fail" seed records; OK is true when the
+    call found nothing wrong (Report.OK).
 
 type T struct {
 	// Has unexported fields.

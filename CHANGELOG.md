@@ -28,9 +28,45 @@
   finding starts at the edge whose site reads smallest, so one cycle has
   one signature whichever lock a seed took first, and the same cycle taken
   by several processes or by restarted incarnations is one finding.
+- Lock-order and leak detection can fail the same seed: both findings
+  show in the one error (the seed's own failure first, then the
+  lock-order findings, then the leaks), `errors.As` finds each type, and
+  the kind and signature are the same in the process and across a
+  worker's pipe.
+- Leak detection (experimental): `Options.Leaks` / `-dst.leaks` fails a
+  seed (kind `leak`, `*dsttest.LeakError`) for handles a process
+  dropped while still open; `Options.LeaksAtExit` / `-dst.leaksatexit`
+  also fails it for handles still open at a clean exit. A leak is judged
+  at the seed's end and at the end of every process incarnation, so a leak
+  before a restart, an exit or a crash is reported. The replay line
+  carries the flags a run had by flag. Judging runs two full garbage
+  collections at each incarnation end with handles open, which empty
+  `sync.Pool`s: code that depends on pool contents can take another path
+  with it on (`-dst.freshpools` makes the run repeatable). Guide: Leak
+  detection.
+- Use-after-close recording (experimental): `Options.UseAfterClose` /
+  `-dst.useafterclose` records a call that starts on a handle another
+  goroutine already closed, a double `Close`, and same-goroutine uses
+  (counted apart), with the closing and using sites. It never fails a
+  seed and never changes its Kind or Signature; the sweep's summary and
+  `-dst.json` (`use_after_close`) carry the counts and sites. `Sweep`,
+  `Explore` and `Plants` print the leak, use-after-close and lock-order summary lines (Plants without the stale-excuse note, which a per-plant sweep can't judge)
+  and write `-dst.json`'s records, as `Run` does (they wrote nothing
+  before); the seed records gain `use_after_close` and the failure kind
+  `leak`, both additions, so `JSONSchema` stays 2.
 
 ### Fixes
 
+- The `dst` network helpers (CloseWrite, CloseRead, SetLinger,
+  SetNoDelay, the SetKeepAlive family, SetReadBuffer, SetWriteBuffer,
+  the UDP read/write helpers, SetAcceptDeadline) checked only for the
+  method on the conn, listener or packet conn itself. A user wrapper
+  with an `Unwrap() any` and no methods of its own got
+  `errors.ErrUnsupported` even when the conn it wrapped had the method.
+  They now fall back to `dst.As` and reach the first `T` in the Unwrap
+  chain, direct assertion first (`[as-unwraps]`). This can change an
+  adopter's run with every tracking option off: a call that used to
+  return `errors.ErrUnsupported` now reaches the wrapped conn's method.
 - A seed that failed on its own and also made a data race in a worker
   process reported only the race. The `RaceError` now wraps the seed's
   own failure: `errors.As` finds both, and the message shows both.

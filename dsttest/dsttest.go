@@ -671,6 +671,71 @@
 //     with an *InvariantError named name, and name is registered: a
 //     plant whose Checks name it is caught by it, and one naming another
 //     check is not.
+//   - [leak-no-schedule-change] Tracking itself doesn't schedule: the
+//     World's tracking wrappers forward verbatim and never wait or
+//     yield, so with UseAfterClose alone on, and with Leaks and
+//     LeaksAtExit on for a program whose behaviour doesn't depend on
+//     the garbage collector, the same seed gives the same fingerprint,
+//     steps and simulated time as with them off. The one exception is
+//     Leaks and LeaksAtExit's judging: its two collections at each
+//     incarnation end that has handles open empty the process-wide
+//     sync.Pools, so a program whose path depends on a pool's contents
+//     (a library's pooled buffers, weak pointers, finalizers, cleanups)
+//     can take another path with them on. -dst.freshpools
+//     ([pools-emptied-between-seeds]) is the tool for pool-sensitive
+//     programs: it starts every seed with empty pools, so a seed with
+//     Leaks on is repeatable.
+//   - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks),
+//     a seed in which a process dropped a handle (file, file lock,
+//     connection, listener, packet connection) while it was still open
+//     -- nothing reaches it, so nobody can close it -- fails at its end
+//     with a *LeakError, kind "leak", naming the handle's kind, the name
+//     the program gave, its host, incarnation and open function; a
+//     handle still reachable (a variable, a goroutine's frame) is not
+//     one, and the safe twin that closes it passes, on the built-in
+//     devices and on user-written ones alike; so is one only a pending
+//     timer callback reaches (an idle reaper). The end is judged with
+//     two garbage collections before the run is released (Release
+//     drops pending timers), and each
+//     incarnation's end is judged the same way before its handles are
+//     dropped or snapshotted ([leak-judged-at-end]): a leak before a
+//     restart, an Exit or a crash is a leak.
+//   - [leaks-crash-quiet] Handles a crash, kill or power loss dropped
+//     are never leaks.
+//   - [leaks-at-exit-reports] With Options.LeaksAtExit (or
+//     -dst.leaksatexit), which implies Leaks, a handle still open when
+//     its process exited cleanly (w.Exit(0), a termination that
+//     drained), reachable or not and behind an unrun defer too, fails
+//     the seed; w.Exit with another code and kills are not clean, and
+//     Leaks alone doesn't report them.
+//   - [findings-join-in-order] A seed both lock-order detection and leak
+//     detection fail shows both in one error: the seed's own failure first
+//     when it had one (its Kind and Signature are the seed's own), then
+//     the lock-order findings, then the leaks; errors.As finds every
+//     part, and Kind, Signature and text are the same in this process,
+//     over a record's encoding and over a worker's pipe.
+//   - [leaks-deterministic] The same seed gives the same leak report,
+//     the same text and the same Signature, in this process and in a
+//     worker's: findings are sorted by open site, name, kind, host and
+//     incarnation and equal ones merged with a count; kind "leak"
+//     crosses the worker pipe.
+//   - [leaks-joins-seed-failure] A seed that fails on its own and also
+//     leaks keeps its own failure first: the Kind, the Signature and
+//     errors.As are the seed's own, the findings ride in the message;
+//     the replay line carries the detection flags the run had by flag.
+//   - [leaks-report-caps] A seed whose handle registry hit its cap
+//     records it, and the sweep's summary line says so; the cap alone
+//     fails no seed.
+//   - [uac-shutdown-quiet] With Options.UseAfterClose (or
+//     -dst.useafterclose) the shutdown idioms are never recorded: an
+//     operation already blocked in a handle when it was closed (a
+//     listener closed to stop its Accept, a reader loop ended by its
+//     conn's Close) is not a use after close.
+//   - [uac-reports-not-fails] Use-after-close is reporting only: a seed
+//     with recorded events keeps its fingerprint, steps, Kind and
+//     Signature, the record (counts per kind, the groups with the
+//     closing and using sites) crosses the worker pipe, and shows in the
+//     sweep's lines and -dst.json.
 //   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a
@@ -816,20 +881,23 @@ import (
 )
 
 var (
-	flagSeed       = flag.Uint64("dst.seed", 0, "run only this seed")
-	flagPath       = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
-	flagSeeds      = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
-	flagFirst      = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
-	flagVerbose    = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
-	flagParallel   = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
-	flagStrict     = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
-	flagLockdep    = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
-	flagLockdepMax = flag.Int("dst.lockdepmax", 0, "the per-run cap on recorded lock orders for the sweep (experimental; Options.LockdepMaxOrders): 0 is the default (32768); raise it when a sweep's note says a seed reached the cap")
-	flagKeep       = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
-	flagJSON       = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
-	flagBundle     = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
-	flagBreakAt    = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
-	flagInProcess  = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
-	flagFreshPools = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
-	flagBudget     = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
+	flagSeed          = flag.Uint64("dst.seed", 0, "run only this seed")
+	flagPath          = flag.String("dst.path", "", `run only this path (a seed with forks, as failures print it: 17/"marker"#2:99)`)
+	flagSeeds         = flag.Int("dst.seeds", 0, "number of seeds for Run, the test's sweep (overrides its Options.Seeds; Sweep and Plants keep theirs)")
+	flagFirst         = flag.String("dst.first", "", `first seed of Run's sweep: a number, or "random" for a fresh one (printed)`)
+	flagVerbose       = flag.Bool("dst.v", false, "print the event log (with -dst.seed or -dst.path)")
+	flagParallel      = flag.Int("dst.parallel", 0, "worker processes running seeds at once (default GOMAXPROCS, fewer where a quarter of memory holds fewer 512 MiB workers)")
+	flagStrict        = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
+	flagLeaks         = flag.Bool("dst.leaks", false, "fail a seed for handles a process opened and dropped while still open, unreachable so nobody can close them (experimental; Options.Leaks)")
+	flagLeaksAtExit   = flag.Bool("dst.leaksatexit", false, "also fail a seed for handles still open when a process exited cleanly (w.Exit(0), a drained termination); implies -dst.leaks (Options.LeaksAtExit)")
+	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "report use after close, never failing a seed (experimental; Options.UseAfterClose): a call that starts on a handle another goroutine already closed, a double Close, and same-goroutine uses counted apart; counts and sites in the sweep summary and -dst.json")
+	flagLockdep       = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
+	flagLockdepMax    = flag.Int("dst.lockdepmax", 0, "the per-run cap on recorded lock orders for the sweep (experimental; Options.LockdepMaxOrders): 0 is the default (32768); raise it when a sweep's note says a seed reached the cap")
+	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
+	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
+	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
+	flagBreakAt       = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
+	flagInProcess     = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
+	flagFreshPools    = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
+	flagBudget        = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
 )

@@ -159,7 +159,7 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LockOrderError`, classified by `IsDeadlock` and `Signature`.
+`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 

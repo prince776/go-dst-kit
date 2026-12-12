@@ -17,6 +17,11 @@ type Spec struct {
 	Epoch   time.Time // simulated time zero
 	FS      any       // a dst.FS, or nil
 	Net     any       // a dst.Net, or nil
+	// Resources is the run's resource registry (an
+	// *internal/resourcetrack.Registry): a simulated World with one wraps
+	// its FS and Net so every handle they make is tracked
+	// (internal/resourcetrack). nil: no tracking.
+	Resources any
 	// Devices are the World's named devices (dst.Device), by name.
 	Devices map[string]any
 	// Process is a real World's process name (dst.ProcessName); a

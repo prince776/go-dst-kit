@@ -91,6 +91,60 @@ type Options struct {
 	// StrictEscapes fails a run at a blocked warning (-dst.strict). Never
 	// at a busy one, which depends on the machine's speed.
 	StrictEscapes bool
+	// Leaks turns leak detection on for the sweep (experimental;
+	// -dst.leaks): every handle a process opens through its World's
+	// filesystem or network -- a file, an advisory lock, a connection,
+	// a listener, a UDP socket -- is tracked, and a seed fails (kind
+	// "leak", a *LeakError) when, at its end, a handle was dropped
+	// while still open: nothing reaches it any more, so nobody can ever
+	// close it. It is judged at the seed's end and at the end of every
+	// process incarnation (exit, kill, crash, power loss, termination),
+	// two garbage collections each time, so a leak in an incarnation
+	// that later restarts is reported. The report names each one's
+	// kind, the name the program gave it, host, incarnation and open
+	// site. A handle a goroutine or variable still reaches when its
+	// process is killed or crashes is dropped by the crash, not a leak
+	// (killed goroutines run no defers), and one still reachable is
+	// never a leak, closed or not (LeaksAtExit reports those at a clean
+	// exit).
+	// Tracking itself never changes the schedule, and the same seed
+	// gives the same report. One exception: the judging runs two full
+	// garbage collections at each incarnation end that has handles
+	// open, and those empty every process-wide sync.Pool, so code whose
+	// behaviour depends on the collector (a library's pooled buffers,
+	// weak pointers, finalizers, cleanups) can take another path with
+	// Leaks on than off. FreshPools (-dst.freshpools) starts each seed
+	// with empty pools, which makes a Leaks run repeatable; use dst.Pool
+	// in simulated code. A seed whose
+	// registry hit its cap (8192 handles at once) says so in its record
+	// and the sweep's summary; the cap alone fails nothing.
+	Leaks bool
+	// LeaksAtExit additionally fails a seed (kind "leak") for handles a
+	// process created that were still open when it exited cleanly
+	// (-dst.leaksatexit), reachable or not; it implies Leaks. A clean
+	// exit is w.Exit(0) or a termination (SIGTERM) that drained; not
+	// w.Exit with another code, and not a kill, crash or power loss. A
+	// process doesn't exit when its start function returns. An Exit runs
+	// no deferred functions, so a handle behind a pending
+	// "defer f.Close()" is reported: close before exiting.
+	LeaksAtExit bool
+	// UseAfterClose records use after close (experimental;
+	// -dst.useafterclose), reporting only: it never fails a seed and
+	// never changes its Kind or Signature. A call that starts on a
+	// handle already closed is recorded with the closing and the using
+	// site: by another goroutine (a lifecycle race), or by the same
+	// goroutine (a plain bug, or the defer-plus-explicit-Close idiom),
+	// counted apart; so is a second
+	// Close, from another goroutine or the same one. An operation
+	// already blocked in the handle when Close ran is never recorded
+	// (the shutdown idiom: closing a listener to stop its Accept, a
+	// reader loop ended by its conn's Close). The seed's record has the
+	// counts and groups, the sweep's summary lists the counts per kind
+	// and the first sites, and -dst.json carries the groups. Known blind
+	// spots: a call reached through dst.As or Unwrap skips the hook, and
+	// a Close through the unwrapped handle is invisible. Same seed, same
+	// record; the run's schedule is unchanged (no collection runs).
+	UseAfterClose bool
 	// Lockdep turns lock-order-inversion detection on for the sweep
 	// (experimental; -dst.lockdep): a seed whose goroutines took two
 	// locks in opposite orders fails at its end with a LockOrderError

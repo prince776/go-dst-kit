@@ -2346,3 +2346,29 @@ func TestLockdepOneFindingPerCycle(t *testing.T) {
 		t.Errorf("two processes took cycles through different functions: %d findings, want 2", res.lockdep.Findings)
 	}
 }
+
+// Verifies: [lockdep-excuse-stale]
+// Fails if: Plants' per-sweep summary (surface with stale false) prints
+// the stale-excuse note -- each plant's sweep runs a different plant, so
+// an excuse only a planted cycle uses would be called stale in the base
+// sweep -- or Sweep's (stale true) leaves it out.
+func TestSurfacePlantsOmitStale(t *testing.T) {
+	rep := Report{Results: []Result{{Seed: 1, lockdep: lockdep.Stats{On: true}, lockdepStale: []string{"pkg.a <-> pkg.b"}}}}
+	has := func(lines []string) bool {
+		for _, l := range lines {
+			if strings.HasPrefix(l, lockdepStalePrefix) {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(surfaceLines(rep, true)) {
+		t.Errorf("Sweep's summary lost the stale note:\n%s", strings.Join(surfaceLines(rep, true), "\n"))
+	}
+	if has(surfaceLines(rep, false)) {
+		t.Errorf("Plants' summary prints the stale note:\n%s", strings.Join(surfaceLines(rep, false), "\n"))
+	}
+	if len(surfaceLines(rep, false)) == 0 {
+		t.Errorf("Plants' summary dropped the lockdep line too")
+	}
+}

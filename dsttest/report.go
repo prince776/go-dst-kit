@@ -258,6 +258,9 @@ func (s *lockdepSummary) add(r Result) {
 // per excuse entry that excused nothing in the sweep, as a plant's
 // KnownBase reports its stale entries ([lockdep-excuse-stale]). nil when
 // detection was off.
+// lockdepStalePrefix starts a stale excuse's note (Plants leaves it out).
+const lockdepStalePrefix = "lockdep: the excuse "
+
 func lockdepLines(rep Report) []string {
 	var s lockdepSummary
 	for _, r := range rep.Results {
@@ -272,7 +275,7 @@ func lockdepLines(rep Report) []string {
 		lines = append(lines, fmt.Sprintf("lockdep: %d of %d seeds hit the cap of %d orders (first %d): later lock orders were not recorded, so inversions after that point may be missed; raise it with Options.LockdepMaxOrders or -dst.lockdepmax", s.Capped, s.Seeds, s.Cap, s.FirstCapped))
 	}
 	for _, e := range s.Stale {
-		lines = append(lines, fmt.Sprintf("lockdep: the excuse %q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
+		lines = append(lines, fmt.Sprintf(lockdepStalePrefix+"%q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
 	}
 	return lines
 }
@@ -339,4 +342,42 @@ func SumNotes[N ~int | ~int32 | ~int64 | ~uint | ~uint32 | ~uint64 | ~float64](r
 		sum += v
 	}
 	return sum
+}
+
+// leakLines is Run's leak-detection lines for a sweep when detection was
+// on for any of its seeds: one summary line (seeds checked, handles
+// leaked or left open at a clean exit, over how many seeds), and -- when
+// a seed's registry hit its cap -- the note that handles past it went
+// untracked, once per sweep whether the seeds failed or not
+// ([leaks-report-caps]). nil when detection was off.
+func leakLines(rep Report) []string {
+	var seeds, leaked, exit, bad, capped int
+	var firstCapped uint64
+	capN := 0
+	for _, r := range rep.Results {
+		if !r.leaks.On {
+			continue
+		}
+		seeds++
+		leaked += r.leaks.Leaked
+		exit += r.leaks.Exit
+		if r.leaks.Leaked+r.leaks.Exit > 0 {
+			bad++
+		}
+		if r.leaks.Capped {
+			capped++
+			if capped == 1 {
+				firstCapped = r.Seed
+			}
+			capN = r.leaks.Cap
+		}
+	}
+	if seeds == 0 {
+		return nil
+	}
+	lines := []string{fmt.Sprintf("leaks: %d seeds: %d handles leaked, %d open at a clean exit, in %d seeds", seeds, leaked, exit, bad)}
+	if capped > 0 {
+		lines = append(lines, fmt.Sprintf("leaks: %d of %d seeds hit the registry's cap of %d handles (first %d): handles opened past it were not tracked, so leaks among them may be missed; the cap alone fails no seed", capped, seeds, capN, firstCapped))
+	}
+	return lines
 }
