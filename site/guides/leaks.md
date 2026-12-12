@@ -143,7 +143,10 @@ and use-after-close, so the report reads the same.
   `w.Go`: that goroutine hands out what the operation hands out. A
   long-lived server goroutine of the fake that answers requests over a
   channel has no call to belong to, so what it registers belongs to its
-  own machine and is registered at once. This is a limit.
+  own machine and is registered at once. This is a limit. So is a
+  goroutine the operation started, once the call has returned: a server
+  loop a fake starts lazily in its first call serves later calls as its
+  own.
 - **The value must not be tiny.** With tracking on, `Opened` fails the
   run with a misuse error when the value is zero-size, or has no pointers
   and is under 16 bytes: Go allocates such values together with others,

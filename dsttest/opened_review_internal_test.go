@@ -275,6 +275,101 @@ func TestOpenedOnOpGoroutine(t *testing.T) {
 	}
 }
 
+// lazyFake starts its server loop lazily, inside its first op ("start on
+// first use"), and serves every later request from that loop.
+type lazyFake struct {
+	started bool
+	req     dst.Chan[dst.Chan[*aReader]]
+}
+
+func (f *lazyFake) Open(ctx context.Context, key string) (openedprog.Reader, error) {
+	w := dst.FromContext(ctx)
+	if !f.started {
+		f.started = true
+		f.req = dst.MakeChan[dst.Chan[*aReader]](w, 0)
+		w.Go(func() { // the server loop, started inside the first op
+			for {
+				rep, ok := f.req.Recv()
+				if !ok {
+					return
+				}
+				r := &aReader{}
+				r.track = dst.Opened(w, "blob reader", "srv", r)
+				rep.Send(r)
+			}
+		})
+	}
+	rep := dst.MakeChan[*aReader](w, 1)
+	f.req.Send(rep)
+	r, _ := rep.Recv()
+	return r, nil
+}
+
+// Verifies: [opened-delivery]
+// A goroutine an op started shares that op's Call only while the Call is
+// open. A fake's server loop started lazily inside its first op outlives
+// that Call: whether the first call was discarded (FailAfter) or delivered,
+// what the loop opens for later calls is registered at once under the
+// loop's own owner, so the readers the program drops on later calls are
+// reported (3 more), not lost with the first Call's state.
+// Fails if: the three later readers are not reported after a discarded
+// first call, or the delivered first call's reader plus the three are not
+// all reported (4).
+func TestOpenedLazyServerGoroutine(t *testing.T) {
+	for _, firstFails := range []bool{true, false} {
+		fk := &lazyFake{}
+		rg := newRig('A', false, 0)
+		opts := openedOpts()
+		opts.Faults = fault.Enable(fault.Points)
+		if firstFails {
+			opts.Points = map[string]Point{"first.": {FailAfter: 1}}
+		}
+		_, res := openedRun(1, rg, opts, func(h *Harness) {
+			h.Host("app", func(w *dst.World) {
+				_, _ = dst.Call(w, bgCtx(w), "first.open", dst.Errors{}, func(ctx context.Context) (openedprog.Reader, error) { return fk.Open(ctx, "k0") })
+				later := storeFunc{w, fk.Open}
+				for i := 0; i < 3; i++ {
+					_ = openedprog.ReadFirst(bgCtx(w), later, "k1", true) // drops each reader
+				}
+				w.Sleep(time.Hour)
+			})
+		})
+		want := map[bool]string{true: "3 handles dropped", false: "4 handles dropped"}[firstFails]
+		if le := asLeak(res.Err); le == nil || !strings.Contains(le.Message, want) || !strings.Contains(le.Message, "host app incarnation 0") {
+			t.Errorf("first call discarded=%v: want %q at host app, got %v", firstFails, want, res.Err)
+		}
+	}
+}
+
+// Verifies: [opened-site]
+// Two Call layers in one goroutine (an outer wrapper around an inner one)
+// still report the program's line as the open site: the stack the fake sees
+// is longer than the capture, so the caller's stack, captured at the Call,
+// follows it.
+// Fails if: the site is a wrapper's frame, not openedprog.ReadFirst.
+func TestOpenedTwoLayerSite(t *testing.T) {
+	for _, r := range openedRigNames {
+		rg := newRig(r.layout, r.svc, 0)
+		t.Run(rg.name, func(t *testing.T) {
+			_, res := openedRun(1, rg, openedOpts(), func(h *Harness) {
+				h.Host("app", func(w *dst.World) {
+					inner := rg.store(w)
+					outer := storeFunc{w, func(ctx context.Context, key string) (openedprog.Reader, error) {
+						return dst.Call(w, ctx, "outer.open", dst.Errors{}, func(ctx context.Context) (openedprog.Reader, error) {
+							return inner.Open(ctx, key)
+						})
+					}}
+					_ = openedprog.ReadFirst(bgCtx(w), outer, "k1", true)
+					w.Sleep(time.Hour)
+				})
+			})
+			if le := asLeak(res.Err); le == nil || !strings.Contains(le.Message, "openedprog.ReadFirst") {
+				t.Errorf("the site of a reader behind two Call layers: %v", res.Err)
+			}
+		})
+	}
+}
+
 // Verifies: [opened-tiny]
 // With tracking on, Opened fails the run with a misuse error naming the
 // type when the value is zero-size, or pointer-free and under 16 bytes

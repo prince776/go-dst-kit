@@ -122,7 +122,10 @@ Four things are special, all for a fake behind a `dst.Call`:
   detector is on, and an entry opened inside the operation, or in a
   goroutine the operation started with `w.Go`, takes them. Where no
   program task runs (a device's timer callback), the owner is the World's
-  own machine, reported under its host.
+  own machine, reported under its host. A goroutine shares the call only
+  while it is open: after the call delivered or discarded its result (a
+  server loop started lazily by a fake's first call), it registers at
+  once, as its own.
   With no detector on, `Call` captures nothing and allocates nothing more
   than before.
 - **Delivery.** An entry opened inside a `Call` is parked on the call and

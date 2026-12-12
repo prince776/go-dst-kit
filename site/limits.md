@@ -245,7 +245,8 @@ doesn't mean what you'd hope:
   call whose result never reached the caller is not registered, and one
   returned with an error counts as delivered. `Opened` must run in the
   operation or a goroutine it started with `w.Go`; a long-lived server
-  goroutine of the fake has no call to belong to. A zero-size or tiny
+  goroutine of the fake has no call to belong to, nor has a goroutine
+  that outlives the call that started it. A zero-size or tiny
   pointer-free value is refused with a misuse error.
 - **A registry holds at most 8192 open handles.** Past that, handles work
   but go untracked. The seed's record and the sweep's summary say so, and

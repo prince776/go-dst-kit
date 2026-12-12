@@ -5391,7 +5391,10 @@ and use-after-close, so the report reads the same.
   `w.Go`: that goroutine hands out what the operation hands out. A
   long-lived server goroutine of the fake that answers requests over a
   channel has no call to belong to, so what it registers belongs to its
-  own machine and is registered at once. This is a limit.
+  own machine and is registered at once. This is a limit. So is a
+  goroutine the operation started, once the call has returned: a server
+  loop a fake starts lazily in its first call serves later calls as its
+  own.
 - **The value must not be tiny.** With tracking on, `Opened` fails the
   run with a misuse error when the value is zero-size, or has no pointers
   and is under 16 bytes: Go allocates such values together with others,
@@ -6565,7 +6568,8 @@ doesn't mean what you'd hope:
   call whose result never reached the caller is not registered, and one
   returned with an error counts as delivered. `Opened` must run in the
   operation or a goroutine it started with `w.Go`; a long-lived server
-  goroutine of the fake has no call to belong to. A zero-size or tiny
+  goroutine of the fake has no call to belong to, nor has a goroutine
+  that outlives the call that started it. A zero-size or tiny
   pointer-free value is refused with a misuse error.
 - **A registry holds at most 8192 open handles.** Past that, handles work
   but go untracked. The seed's record and the sweep's summary say so, and
@@ -9423,7 +9427,10 @@ Four things are special, all for a fake behind a `dst.Call`:
   detector is on, and an entry opened inside the operation, or in a
   goroutine the operation started with `w.Go`, takes them. Where no
   program task runs (a device's timer callback), the owner is the World's
-  own machine, reported under its host.
+  own machine, reported under its host. A goroutine shares the call only
+  while it is open: after the call delivered or discarded its result (a
+  server loop started lazily by a fake's first call), it registers at
+  once, as its own.
   With no detector on, `Call` captures nothing and allocates nothing more
   than before.
 - **Delivery.** An entry opened inside a `Call` is parked on the call and
@@ -15396,7 +15403,9 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker
     Opened must run in the operation or in a goroutine it started with World.Go:
     a long-lived server goroutine of the fake that answers requests over a
     channel has no Call to belong to, so what it registers belongs to its own
-    machine and is registered at once (a limit).
+    machine and is registered at once (a limit). So does a goroutine an op
+    started once that op's Call has delivered or discarded its result: a server
+    loop a fake starts lazily in its first op serves later calls as its own.
 
     v must not be zero-size, nor pointer-free and under 16 bytes: Go allocates
     such values together with others, so one dropped would never read as

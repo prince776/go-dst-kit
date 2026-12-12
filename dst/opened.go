@@ -50,7 +50,10 @@ type Tracker struct{ c *trackClose }
 // Opened must run in the operation or in a goroutine it started with
 // World.Go: a long-lived server goroutine of the fake that answers
 // requests over a channel has no Call to belong to, so what it registers
-// belongs to its own machine and is registered at once (a limit).
+// belongs to its own machine and is registered at once (a limit). So does a
+// goroutine an op started once that op's Call has delivered or discarded its
+// result: a server loop a fake starts lazily in its first op serves later
+// calls as its own.
 //
 // v must not be zero-size, nor pointer-free and under 16 bytes: Go
 // allocates such values together with others, so one dropped would never
@@ -127,6 +130,13 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker {
 		o = ownerOfTask(t)
 		if c, _ := t.Call().(*stepping); c != nil {
 			trk = c.trk
+			if c.inherited && trk.top().state != callOpen {
+				// A goroutine an op started, outliving that op's Call (a
+				// fake's server loop started lazily by its first call):
+				// the Call has delivered or discarded its result, so what
+				// it opens now is its own, registered at once.
+				trk = nil
+			}
 		}
 	case w.m != nil:
 		// No program task runs (a device's timer callback): the resource
@@ -138,9 +148,7 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker {
 	}
 	if trk != nil {
 		o = trk.origin
-		if t.ID != o.taskID { // the op runs for another task: the caller's stack follows
-			pcs = append(pcs, trk.pcs...)
-		}
+		pcs = append(pcs, trk.pcs...) // the caller's stack follows (the 16 frames above may not reach it)
 	}
 	tc := &trackClose{th: trackHandle{reg: reg, m: o.m}, viaCall: true, skipOwn: true}
 	tc.entry = newEntry(o, kind, name, v, pcs, true)
@@ -278,11 +286,7 @@ func (k *callTrack) add(tc *trackClose) {
 // stackPCs is the running goroutine's capture with the caller's stack
 // after it, when the running goroutine is not the caller's.
 func (k *callTrack) stackPCs() []uintptr {
-	pcs := openPCs()
-	if cur := sched.CurrentTask(); cur == nil || cur.ID != k.origin.taskID {
-		pcs = append(pcs, k.pcs...)
-	}
-	return pcs
+	return append(openPCs(), k.pcs...)
 }
 
 // markDelivered is the service side saying its reply carries a result.
@@ -346,9 +350,7 @@ func (t *trackClose) reown(k *callTrack) {
 	o, e := k.origin, t.entry
 	e.M, e.Host, e.Inc, e.Task = o.m, hostName(o.m), o.inc, o.taskName
 	t.th.m = o.m
-	if cur := sched.CurrentTask(); cur == nil || cur.ID != o.taskID {
-		e.PCs = append(e.PCs[:len(e.PCs):len(e.PCs)], k.pcs...)
-	}
+	e.PCs = append(e.PCs[:len(e.PCs):len(e.PCs)], k.pcs...)
 }
 
 // currentCallTrack is the running task's Call state, nil outside a Call
@@ -367,7 +369,7 @@ func currentCallTrack() *callTrack {
 // no stops, no steps.
 func inheritCall(w *World, child *sched.Task) {
 	if cur := w.s.Running(); cur != nil {
-		if c, _ := cur.Call().(*stepping); c != nil && c.trk != nil {
+		if c, _ := cur.Call().(*stepping); c != nil && c.trk != nil && c.trk.top().state == callOpen {
 			child.SetCall(&stepping{point: c.point, trk: c.trk, inherited: true})
 		}
 	}
