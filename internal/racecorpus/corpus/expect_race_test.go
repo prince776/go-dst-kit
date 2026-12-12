@@ -19,15 +19,34 @@ var expect = map[string]expectation{
 	"1/racy/pool-write-after-put": {caught: true, fa: false},  // added (stage 8b, [race-pool-edge])
 	"1/safe/pool-put-then-get":    {caught: false, fa: false}, // added (stage 8b, [race-pool-edge])
 	// stage 8b's audit of dst's other edges (audit.go):
-	"1/safe/timer-reset-then-recv":                       {caught: false, fa: false}, // moved: FA until [race-timer-chan-edge] (stage 8c)
-	"1/racy/timer-write-after-reset":                     {caught: true, fa: false},
-	"1/safe/ticker-reset-then-recv":                      {caught: false, fa: false}, // moved: FA until [race-timer-chan-edge] (stage 8c)
-	"1/safe/timer-reset-then-select":                     {caught: false, fa: false},
-	"1/racy/timer-write-after-reset-select":              {caught: true, fa: false},
-	"1/racy/after-write-after-arm":                       {caught: true, fa: false},
-	"1/racy/tick-write-after-arm":                        {caught: true, fa: false},
-	"1/racy/ticker-write-after-reset":                    {caught: true, fa: false},
-	"1/safe/chan-trysend-tryrecv":                        {caught: false, fa: false},
+	"1/safe/timer-reset-then-recv":          {caught: false, fa: false}, // moved: FA until [race-timer-chan-edge] (stage 8c)
+	"1/racy/timer-write-after-reset":        {caught: true, fa: false},
+	"1/safe/ticker-reset-then-recv":         {caught: false, fa: false}, // moved: FA until [race-timer-chan-edge] (stage 8c)
+	"1/safe/timer-reset-then-select":        {caught: false, fa: false},
+	"1/racy/timer-write-after-reset-select": {caught: true, fa: false},
+	"1/racy/after-write-after-arm":          {caught: true, fa: false},
+	"1/racy/tick-write-after-arm":           {caught: true, fa: false},
+	"1/racy/ticker-write-after-reset":       {caught: true, fa: false},
+	"1/safe/chan-trysend-tryrecv":           {caught: false, fa: false},
+	// the review's fixes (reviewfix.go, REVIEW-A 2026-12-12):
+	"1/racy/deadline-ctx-done-then-read":                     {caught: true, fa: false}, // A-B1 (rule L)
+	"1/racy/deadline-ctx-cause-then-read":                    {caught: true, fa: false},
+	"1/racy/deadline-afterdone-then-read":                    {caught: true, fa: false},
+	"1/racy/deadline-std-child-then-read":                    {caught: true, fa: false},
+	"1/safe/afterdone-registrar-write":                       {caught: false, fa: false}, // A-S1
+	"1/safe/afterdone-registrar-write-done-first":            {caught: false, fa: false},
+	"1/safe/afterdone-registrar-write-deadline":              {caught: false, fa: false},
+	"1/racy/afterdone-registrar-write-after":                 {caught: true, fa: false},
+	"1/racy/wg-add-from-zero-vs-wait":                        {caught: true, fa: false}, // A-S2
+	"1/safe/wg-add-then-wait":                                {caught: false, fa: false},
+	"1/racy/chan-close-vs-send":                              {caught: true, fa: false}, // A-S3
+	"1/racy/chan-close-vs-select-send":                       {caught: true, fa: false},
+	"1/safe/chan-send-then-close":                            {caught: false, fa: false},
+	"1/safe/structchan-buffered-two-sends":                   {caught: false, fa: false}, // A-S4
+	"1/racy/structchan-write-after-send":                     {caught: true, fa: false},
+	"1/safe/chan-unbuffered-recv-before-send-receiver-parks": {caught: false, fa: false}, // A-N1
+	"1/safe/chan-unbuffered-recv-before-send-sender-parks":   {caught: false, fa: false},
+
 	"1/safe/afterdone-cancel":                            {caught: false, fa: false},
 	"1/racy/afterdone-write-after-cancel":                {caught: true, fa: false},
 	"1/safe/pipe-write-read":                             {caught: false, fa: false},

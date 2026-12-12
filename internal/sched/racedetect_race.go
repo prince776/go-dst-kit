@@ -39,8 +39,10 @@ package sched
 // before anything runs. Without the switch every hook returns at once.
 
 import (
+	"fmt"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"sync"
 	"time"
 	"unsafe"
@@ -56,10 +58,18 @@ var raceSim = os.Getenv(RaceEnv) == "1"
 // a goroutine whose sync is hidden, it starts with an empty clock, and
 // every timer callback then races with the process's init (time.Now's
 // read of startNano vs time.init). So fire one timer at init, from the
-// main goroutine, with sync seen. (A worker runs with GOMAXPROCS 1; with
-// more, another P's context could still be made hidden.)
+// main goroutine, with sync seen.
+//
+// So the worker's race context per P is made with sync seen, race
+// detection pins GOMAXPROCS to 1 in a process with the switch on, as a
+// worker gets by default ([worker-gomaxprocs]): with more Ps, another
+// P's context could be made from a hidden goroutine, and its timer
+// callbacks would look unordered with init (REVIEW-A N7). A simulation
+// runs on one goroutine at a time; only the garbage collector loses
+// parallelism.
 func init() {
 	if raceSim {
+		runtime.GOMAXPROCS(1)
 		t := time.NewTimer(time.Nanosecond)
 		<-t.C
 	}
@@ -71,14 +81,71 @@ func RaceSim() bool { return raceSim }
 
 const raceMaxDepth = 6
 
+// raceDepthCheck: in the kit's own test binaries (the main module is the
+// kit's), the hidden depth of each goroutine is tracked, and an annotation
+// made deeper than raceMaxDepth fails loudly (raceTry) instead of being
+// skipped. The depth is a static property of the kit's code (a device's
+// own code runs at depth 0, so nesting devices doesn't deepen it), so the
+// kit's tests and gates are where a deeper nesting would show. Users'
+// binaries don't pay for the tracking.
+var raceDepthCheck = raceSim && kitBinary()
+
+func kitBinary() bool {
+	bi, ok := debug.ReadBuildInfo()
+	return ok && bi.Main.Path == "github.com/prince776/go-dst-kit"
+}
+
+// raceDepths is each goroutine's hidden depth (goid -> *int), with
+// raceDepthCheck only.
+var raceDepths sync.Map
+
+//go:norace
+func raceDepthAdd(n int) {
+	g := goid.Cheap()
+	v, ok := raceDepths.Load(g)
+	if !ok {
+		v, _ = raceDepths.LoadOrStore(g, new(int))
+	}
+	d := v.(*int)
+	*d += n
+	if *d == 0 {
+		raceDepths.Delete(g)
+	}
+}
+
+// raceDepthReset starts a kit goroutine's tracked depth at 0: goid.Cheap
+// is the g's address, which the runtime reuses once a goroutine exits,
+// and a task's goroutine exits hidden.
+//
+//go:norace
+func raceDepthReset() {
+	if raceDepthCheck {
+		raceDepths.Delete(goid.Cheap())
+	}
+}
+
+//go:norace
+func raceDepth() int {
+	if v, ok := raceDepths.Load(goid.Cheap()); ok {
+		return *v.(*int)
+	}
+	return 0
+}
+
 func raceOff() {
 	if raceSim {
 		runtime.RaceDisable()
+		if raceDepthCheck {
+			raceDepthAdd(1)
+		}
 	}
 }
 
 func raceOn() {
 	if raceSim {
+		if raceDepthCheck {
+			raceDepthAdd(-1)
+		}
 		runtime.RaceEnable()
 	}
 }
@@ -141,6 +208,11 @@ var fireGs sync.Map
 func RaceLoop() bool { return raceSim && isLoopG() }
 
 func raceTry(op func(unsafe.Pointer), p unsafe.Pointer, from, to int) {
+	if raceDepthCheck {
+		if d := raceDepth(); d > to {
+			panic(fmt.Sprintf("go-dst-kit bug: a race annotation made at hidden depth %d, past raceMaxDepth (%d): it would be skipped, an edge lost ([race-depth-bounded])", d, to))
+		}
+	}
 	for k := from; k <= to; k++ {
 		for range k {
 			runtime.RaceEnable()
@@ -220,6 +292,77 @@ func (s *Scheduler) raceTaskJoin(t *Task) {
 	}
 }
 
+// taskRace is a task's race state (Task.r): nothing without -race, so a
+// Task is main's size there.
+type taskRace struct {
+	blockedFn func() string  // a reason built only when read (Chan's Send, Recv), with blocked == ""
+	reborn    bool           // the first task of a restarted machine's incarnation
+	devDepth  int            // the device calls the task is inside (devcall.go)
+	acq       unsafe.Pointer // what the task acquires first (SpawnAfter), or nil
+}
+
+// raceBlocked sets the reason built only when read (nil: none).
+//
+//go:norace
+func (t *Task) raceBlocked(f func() string) { t.r.blockedFn = f }
+
+//go:norace
+func (t *Task) raceBlockedFn() func() string { return t.r.blockedFn }
+
+//go:norace
+func (t *Task) raceSetAcq(p unsafe.Pointer) { t.r.acq = p }
+
+// DevInside reports whether the running task is inside a device call.
+//
+//go:norace
+func (s *Scheduler) DevInside() bool { return s.cur != nil && s.cur.r.devDepth > 0 }
+
+// DevEnter and DevLeave are internal/devmark's Depth: a device call by
+// the running task (if any) starts and ends. DevEnter returns the task,
+// for DevLeave: the call may end after the task has stopped being the
+// running one (its goroutine exiting under a crash runs the defer).
+//
+//go:norace
+func (s *Scheduler) DevEnter() any {
+	t := s.cur
+	if t == nil {
+		return nil
+	}
+	t.r.devDepth++
+	return t
+}
+
+//go:norace
+func (s *Scheduler) DevLeave(v any) {
+	if t, _ := v.(*Task); t != nil {
+		t.r.devDepth--
+	}
+}
+
+// ProgEnter and ProgLeave bracket the program's code called back from
+// inside a device call (devmark.Prog): ProgEnter sets the running task's
+// device-call depth to 0 and returns what it was, ProgLeave restores it.
+// A goroutine the callback starts is the program's (a parallel walk's
+// workers), and a device call the callback makes counts from 0 again.
+//
+//go:norace
+func (s *Scheduler) ProgEnter() int {
+	t := s.cur
+	if t == nil {
+		return 0
+	}
+	d := t.r.devDepth
+	t.r.devDepth = 0
+	return d
+}
+
+//go:norace
+func (s *Scheduler) ProgLeave(d int) {
+	if t := s.cur; t != nil {
+		t.r.devDepth = d
+	}
+}
+
 // machineRace is a machine's race state: tok gathers the clock of every
 // task of the machine at each handoff; a restart's first task acquires it.
 // A process restarts after its previous incarnation died (the kit's crash
@@ -237,13 +380,13 @@ func raceRestarted(m *Machine) { m.r.reborn = raceSim }
 func raceRebornSpawn(t *Task) {
 	if m := t.Machine; m != nil && m.r.reborn {
 		m.r.reborn = false
-		t.reborn = true
+		t.r.reborn = true
 	}
 }
 
 // raceReborn runs as the task's goroutine starts (depth 0, as raceFirst).
 func raceReborn(t *Task) {
-	if t.reborn {
+	if t.r.reborn {
 		runtime.RaceAcquire(unsafe.Pointer(&t.Machine.r.tok))
 	}
 }
@@ -274,6 +417,7 @@ func raceSpawned(t *Task) {
 //
 //go:norace
 func raceFirst(p unsafe.Pointer) {
+	raceDepthReset()
 	if raceSim {
 		runtime.RaceAcquire(p)
 	}
@@ -285,8 +429,8 @@ func raceFirst(p unsafe.Pointer) {
 //
 //go:norace
 func raceFirstAcq(t *Task) {
-	if raceSim && t.raceAcq != nil {
-		runtime.RaceAcquire(t.raceAcq)
+	if raceSim && t.r.acq != nil {
+		runtime.RaceAcquire(t.r.acq)
 	}
 }
 
@@ -322,6 +466,18 @@ func raceGoing(p unsafe.Pointer) {
 //     the same edge: resetTimer's release, the timer's run acquiring it,
 //     then sendTime's send (runtime/time.go, time/sleep.go). A tick
 //     dropped for a full channel carries nothing, as in Go.
+//   - addr is the channel's own word, as the runtime's c.raceaddr()
+//     (runtime/chan.go): a send records a read of it and a close a write
+//     (chansend's racereadpc, closechan's racewritepc, selectgo's
+//     racereadpc for each send case it polls), so a close unordered with
+//     a send is a race, as Go reports it (RaceAddr; dst records them on
+//     the program's goroutine).
+//   - A buffered channel of a zero-size element keeps one sync object for
+//     every slot, closeTok, as Go's racenotify does (runtime/chan.go:
+//     with elemsize 0, qp is c.buf, which is c.raceaddr(), close's
+//     release address too): every send and receive acquires it and
+//     releases into it, so each is ordered after every earlier one (and
+//     a woken waiter merges its clock in too, as racenotify's sg half).
 type chanRace struct {
 	slots    []byte
 	freed    []unsafe.Pointer
@@ -329,7 +485,33 @@ type chanRace struct {
 	sendx    uint64
 	recvx    uint64
 	closeTok byte
+	addr     byte
 	timerTok unsafe.Pointer
+}
+
+// RaceAddr is the channel's own word (chanRace.addr), for dst's
+// recording of a send's read and a close's write.
+//
+//go:norace
+func (c *Chan[T]) RaceAddr() unsafe.Pointer { return unsafe.Pointer(&c.r.addr) }
+
+// zeroSlots: a buffered channel of a zero-size element (one sync object,
+// closeTok, for every slot).
+//
+//go:norace
+func (c *Chan[T]) zeroSlots() bool {
+	var z T
+	return c.size > 0 && unsafe.Sizeof(z) == 0
+}
+
+// zeroNotify is racenotify for a zero-size element: acquire the one
+// object, then release into it.
+//
+//go:norace
+func (c *Chan[T]) zeroNotify() {
+	q := unsafe.Pointer(&c.r.closeTok)
+	RaceAcquire(q)
+	RaceReleaseMerge(q)
 }
 
 // waiterRace is a waiter's race state: tok, the timer token of the value
@@ -375,6 +557,13 @@ func (c *Chan[T]) raceSendTo(r *Waiter[T]) {
 	}
 	c.raceInit()
 	i := c.r.sendx % uint64(c.size)
+	if c.zeroSlots() {
+		c.zeroNotify()      // the sender's half; the receiver merges in at its wake (RaceWoke)
+		RaceReleaseMerge(p) // the receiver acquires the sender's clock, the object's included
+		c.r.sendx++
+		c.r.recvx++
+		return
+	}
 	RaceAcquire(c.r.freed[i])
 	RaceReleaseMerge(p)
 	c.r.freed[i] = p // r's clock, with the send's: the receive's
@@ -391,6 +580,12 @@ func (c *Chan[T]) raceSendBuf() {
 	}
 	c.raceInit()
 	i := c.r.sendx % uint64(c.size)
+	if c.zeroSlots() && c.Kind&ChanTimer == 0 {
+		c.zeroNotify()
+		c.r.toks = append(c.r.toks, nil) // nothing per value: the one object holds it
+		c.r.sendx++
+		return
+	}
 	RaceAcquire(c.r.freed[i]) // the receive C before
 	tok := unsafe.Pointer(&c.r.slots[i])
 	if c.Kind&ChanTimer != 0 {
@@ -410,6 +605,12 @@ func (c *Chan[T]) raceRecvBuf() {
 		return
 	}
 	c.raceInit()
+	if c.zeroSlots() && c.Kind&ChanTimer == 0 {
+		c.zeroNotify()
+		c.r.toks = c.r.toks[1:]
+		c.r.recvx++
+		return
+	}
 	RaceAcquire(c.r.toks[0])
 	c.r.toks[0] = nil
 	c.r.toks = c.r.toks[1:]
@@ -445,7 +646,11 @@ func (c *Chan[T]) raceMoveIn(sw *Waiter[T]) {
 	}
 	p := unsafe.Pointer(sw)
 	RaceReleaseMerge(p)
-	c.r.toks = append(c.r.toks, p)
+	if c.zeroSlots() {
+		c.r.toks = append(c.r.toks, nil) // the sender merges in at its wake (RaceWoke)
+	} else {
+		c.r.toks = append(c.r.toks, p)
+	}
 	c.r.sendx++
 }
 
@@ -483,6 +688,9 @@ func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {
 	RaceAcquire(unsafe.Pointer(w))
 	if w.r.tok != nil {
 		RaceAcquire(w.r.tok) // a timer's value: its arming ([race-timer-chan-edge])
+	}
+	if c.zeroSlots() {
+		RaceReleaseMerge(unsafe.Pointer(&c.r.closeTok)) // racenotify's sg half: the waiter's clock into the one object
 	}
 }
 
@@ -639,6 +847,7 @@ func (s *Scheduler) fireGo(what, who string, owner Inc, fn func(), tok, chain un
 //
 //go:norace
 func raceFireRun(f *raceFire) {
+	raceDepthReset()
 	runtime.RaceDisable()
 	f.g = goid.Cheap()
 	fireGs.Store(f.g, struct{}{})

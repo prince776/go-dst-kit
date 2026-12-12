@@ -3,7 +3,6 @@ package dst
 import (
 	"math"
 	"time"
-	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -30,8 +29,8 @@ type Timer struct {
 	real *time.Timer
 	w    *World
 	ev   sched.Timer
-	fn   func() // AfterFunc
-	name string // AfterFunc's goroutine name, read on the arming task (race detection)
+	r    timerRace // race detection's (nothing without -race)
+	fn   func()    // AfterFunc
 }
 
 // NewTimer is time.NewTimer.
@@ -59,7 +58,7 @@ func (w *World) AfterFunc(d time.Duration, fn func()) *Timer {
 	if sched.RaceSim() {
 		// Race detection: the goroutine's name is fn's, and its body is
 		// device code when a device's World or a device call starts it.
-		t.name = funcName(fn)
+		t.r.setName(funcName(fn))
 		t.fn = devGoBody(w, fn)
 	}
 	if w.s.Owns() {
@@ -93,10 +92,12 @@ func (t *Timer) arm(d time.Duration) {
 		// Race detection: arming happens before the callback (Fire's
 		// SpawnAfter acquires it), or before the receive of the value
 		// Fire sends ([race-timer-chan-edge]), as resetTimer's release
-		// in Go. The callback's name was read on the task that made the
-		// timer (AfterFunc), so the loop never reads the program's
-		// closure.
-		sched.RaceRelease(unsafe.Pointer(t))
+		// in Go. The token is this arming's own: a later Reset arms a
+		// fresh one, so a fired value or callback not yet taken keeps
+		// its arming's clock ([race-timer-token-per-arm]). The
+		// callback's name was read on the task that made the timer
+		// (AfterFunc), so the loop never reads the program's closure.
+		t.r.setTok(raceArmToken())
 	}
 	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
 }
@@ -114,13 +115,13 @@ func (f *timerFire) Fire() {
 		if sched.RaceSim() {
 			// The callback acquires what arm released, as its task's
 			// first act: no closure of ours runs below it.
-			t.w.s.SpawnAfter(t.w.m, "AfterFunc "+t.name, t.fn, unsafe.Pointer(t))
+			t.w.s.SpawnAfter(t.w.m, "AfterFunc "+t.r.nameOf(), t.fn, t.r.token())
 			return
 		}
 		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), t.fn)
 		return
 	}
-	t.C.sim.TrySendTimer(t.w.Now(), unsafe.Pointer(t)) // the value carries the arming ([race-timer-chan-edge])
+	t.C.sim.TrySendTimer(t.w.Now(), t.r.token()) // the value carries the arming ([race-timer-chan-edge])
 }
 
 // Stop is (*time.Timer).Stop. In a simulated World, as in Go 1.23+, no
@@ -161,6 +162,7 @@ type Ticker struct {
 	real *time.Ticker
 	w    *World
 	d    time.Duration
+	r    tickerRace // race detection's (nothing without -race)
 	ev   sched.Timer
 }
 
@@ -186,10 +188,11 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 // armed is a ticker's arming, from the task that made or reset it: under
 // race detection it happens before the receive of every tick it sends
 // ([race-timer-chan-edge]), as newTimer's and resetTimer's release in Go
-// (a tick's own re-arm, on the loop, releases nothing).
+// (a tick's own re-arm, on the loop, releases nothing). Each arming has a
+// token of its own ([race-timer-token-per-arm]).
 func (t *Ticker) armed() {
 	if sched.RaceSim() {
-		sched.RaceRelease(unsafe.Pointer(t))
+		t.r.setTok(raceArmToken())
 	}
 }
 
@@ -211,7 +214,7 @@ type tickFire Ticker
 
 func (f *tickFire) Fire() {
 	t := (*Ticker)(f)
-	t.C.sim.TrySendTimer(t.w.Now(), unsafe.Pointer(t)) // the tick carries the arming ([race-timer-chan-edge])
+	t.C.sim.TrySendTimer(t.w.Now(), t.r.token()) // the tick carries the arming ([race-timer-chan-edge])
 	t.arm()
 }
 

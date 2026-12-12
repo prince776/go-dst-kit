@@ -764,12 +764,9 @@ type Task struct {
 	state      state
 	killed     bool
 	blocked    string
-	blockedFn  func() string  // under race detection: a reason built only when read (Chan's Send, Recv), with blocked == ""
-	reborn     bool           // race detection: the first task of a restarted machine's incarnation
-	devDepth   int            // race detection: the device calls the task is inside (devcall.go)
-	raceAcq    unsafe.Pointer // race detection: what the task acquires first (SpawnAfter), or nil
-	sleepTimer Timer          // the wake-up of the current Sleep (Interrupt stops it)
-	steps      uint64         // steps this task ran (a run past its limits names the busiest)
+	r          taskRace // race detection's state (nothing without -race)
+	sleepTimer Timer    // the wake-up of the current Sleep (Interrupt stops it)
+	steps      uint64   // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)
@@ -1212,12 +1209,12 @@ func (s *Scheduler) Verbose() bool { return s.opts.Logf != nil }
 //
 //go:norace
 func (s *Scheduler) Fail(err error) {
-	raceOff() // race detection: the kit's sync hidden (nothing without it)
+	raceOff() // race detection: the kit's sync hidden, the Unlock's too (nothing without it)
 	s.failMu.Lock()
-	defer s.failMu.Unlock()
 	if s.failure == nil {
 		s.failure = err
 	}
+	s.failMu.Unlock()
 	raceOn()
 }
 
@@ -1225,10 +1222,10 @@ func (s *Scheduler) Fail(err error) {
 //
 //go:norace
 func (s *Scheduler) Err() error {
-	raceOff() // race detection: the kit's sync hidden (nothing without it)
+	raceOff() // race detection: the kit's sync hidden, the Unlock's too (nothing without it)
 	s.failMu.Lock()
-	defer s.failMu.Unlock()
 	r := s.failure
+	s.failMu.Unlock()
 	raceOn()
 	return r
 }
@@ -1267,6 +1264,12 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 	return s.spawn(i, name, s.cur, fn, nil)
 }
 
+// SpawnForAfter is SpawnFor whose task's first act, under race detection,
+// acquires tok (dst's AfterDone: the registration's edge).
+func (s *Scheduler) SpawnForAfter(i Inc, name string, fn func(), tok unsafe.Pointer) *Task {
+	return s.spawn(i, name, s.cur, fn, tok)
+}
+
 // spawn makes the task. For a dead incarnation, or once Shutdown has
 // begun, it is born finished and killed and its goroutine never starts
 // ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or
@@ -1285,7 +1288,8 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func(), acq unsaf
 		raceOn()
 		return t
 	}
-	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable, raceAcq: acq}
+	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable}
+	t.raceSetAcq(acq)
 	if s.pctRng != nil {
 		t.prio = 1 + s.pctRng.Float64()
 	}
@@ -2533,6 +2537,7 @@ func (s *Scheduler) Run(done func() bool) error {
 	s.callerGoid.Store(goid.Cheap())
 	ended := make(chan struct{})
 	go func() {
+		raceDepthReset()
 		defer close(ended)
 		defer s.raceLoopWake() // its last clock, for the caller
 		defer func() {
@@ -3104,8 +3109,8 @@ func (t *Task) why() string {
 	if t.blocked == sleeping {
 		return fmt.Sprintf("sleep until %v", t.sleepUntil)
 	}
-	if t.blocked == "" && t.blockedFn != nil {
-		return t.blockedFn()
+	if f := t.raceBlockedFn(); t.blocked == "" && f != nil {
+		return f()
 	}
 	return t.blocked
 }

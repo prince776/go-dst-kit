@@ -35,56 +35,9 @@ import (
 //     depth is the task's own (another task that runs meanwhile is
 //     outside), and with no task running a call counts nothing.
 
-// DevInside reports whether the running task is inside a device call.
-//
-//go:norace
-func (s *Scheduler) DevInside() bool { return s.cur != nil && s.cur.devDepth > 0 }
-
-// DevEnter and DevLeave are internal/devmark's Depth: a device call by
-// the running task (if any) starts and ends. DevEnter returns the task,
-// for DevLeave: the call may end after the task has stopped being the
-// running one (its goroutine exiting under a crash runs the defer).
-//
-//go:norace
-func (s *Scheduler) DevEnter() any {
-	t := s.cur
-	if t == nil {
-		return nil
-	}
-	t.devDepth++
-	return t
-}
-
-//go:norace
-func (s *Scheduler) DevLeave(v any) {
-	if t, _ := v.(*Task); t != nil {
-		t.devDepth--
-	}
-}
-
-// ProgEnter and ProgLeave bracket the program's code called back from
-// inside a device call (devmark.Prog): ProgEnter sets the running task's
-// device-call depth to 0 and returns what it was, ProgLeave restores it.
-// A goroutine the callback starts is the program's (a parallel walk's
-// workers), and a device call the callback makes counts from 0 again.
-//
-//go:norace
-func (s *Scheduler) ProgEnter() int {
-	t := s.cur
-	if t == nil {
-		return 0
-	}
-	d := t.devDepth
-	t.devDepth = 0
-	return d
-}
-
-//go:norace
-func (s *Scheduler) ProgLeave(d int) {
-	if t := s.cur; t != nil {
-		t.devDepth = d
-	}
-}
+// DevInside, DevEnter, DevLeave, ProgEnter and ProgLeave are in
+// racedetect_race.go: the depth is race detection's state (Task.r), and
+// without -race they do nothing.
 
 // DevAfter is AtFor for a device's own timer (sim.Env.After) under race
 // detection (DESIGN-RACE §4.7, fireGo in racedetect_race.go): the

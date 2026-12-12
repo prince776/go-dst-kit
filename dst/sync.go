@@ -650,6 +650,11 @@ func (g *WaitGroup) Add(delta int) {
 				s.WakeAll(g) // g as a key only
 			}
 			sched.RaceOn()
+			if sched.RaceSim() && delta > 0 && n == int64(delta) {
+				// Race detection: the first Add from 0 reads the sema word,
+				// as sync's does ([race-wg-add-wait]).
+				raceReadWord(g.semaWord())
+			}
 			return
 		}
 		if g.waiters.Load() > 0 {
@@ -722,6 +727,13 @@ func (g *WaitGroup) Wait() {
 			prev := g.s.Swap(s)
 			for g.n.Load() != 0 {
 				checkShared(s, "dst.WaitGroup", false, prev, g.s.Load())
+				if sched.RaceSim() && g.waiters.Load() == 0 {
+					// Race detection: the first waiter to block writes the
+					// sema word, as sync's Wait does ([race-wg-add-wait]).
+					sched.RaceOn()
+					raceWriteWord(g.semaWord())
+					sched.RaceOff()
+				}
 				g.park(s)
 				if g.n.Load() != 0 {
 					// Woken at zero, and an Add came before this Wait
@@ -738,6 +750,10 @@ func (g *WaitGroup) Wait() {
 	}
 	g.wg.Wait()
 }
+
+// semaWord is the word race detection records sync.WaitGroup's sema
+// accesses on: g.wg's, which a simulation never touches otherwise.
+func (g *WaitGroup) semaWord() unsafe.Pointer { return unsafe.Pointer(&g.wg) }
 
 // park waits for a wake-up, counted as a waiter until it returns. A
 // killed goroutine stays parked for good and counted (it runs no defers).

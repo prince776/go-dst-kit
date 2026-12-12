@@ -24,6 +24,19 @@ func RaceLoop() bool                    { return false }
 
 type schedRace struct{}
 
+type taskRace struct{}
+
+func (t *Task) raceBlocked(f func() string)  {}
+func (t *Task) raceBlockedFn() func() string { return nil }
+func (t *Task) raceSetAcq(p unsafe.Pointer)  {}
+
+// The device-call depth is race detection's (racedetect_race.go).
+func (s *Scheduler) DevInside() bool { return false }
+func (s *Scheduler) DevEnter() any   { return nil }
+func (s *Scheduler) DevLeave(v any)  {}
+func (s *Scheduler) ProgEnter() int  { return 0 }
+func (s *Scheduler) ProgLeave(d int) {}
+
 func (s *Scheduler) raceLoopWake()            {}
 func (s *Scheduler) raceWatchGoing()          {}
 func (s *Scheduler) raceWatchFirst()          {}
@@ -38,6 +51,7 @@ func (s *Scheduler) RaceIOWrite()        {}
 func (s *Scheduler) RaceIORead()         {}
 
 func raceSpawned(t *Task)        {}
+func raceDepthReset()            {}
 func raceFirst(p unsafe.Pointer) {}
 func raceFirstAcq(t *Task)       {}
 func raceGoing(p unsafe.Pointer) {}
@@ -48,6 +62,7 @@ type waiterRace struct{}
 
 func (c *Chan[T]) TrySendTimer(v T, tok unsafe.Pointer) bool { return c.TrySend(v) }
 func (c *Chan[T]) raceDrainBuf()                             {}
+func (c *Chan[T]) RaceAddr() unsafe.Pointer                  { return nil }
 
 func (c *Chan[T]) raceSendTo(r *Waiter[T])          {}
 func (c *Chan[T]) raceSendBuf()                     {}

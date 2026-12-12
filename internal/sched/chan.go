@@ -244,9 +244,9 @@ func (c *Chan[T]) Send(v T) {
 		// Race detection: the reason is built only when read (a deadlock
 		// report), so a wait formats nothing: fmt's pooled state would be
 		// shared between tasks inside their hidden regions.
-		w.t.blockedFn = func() string { return fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size) }
+		w.t.raceBlocked(func() string { return fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size) })
 		s.Park("")
-		w.t.blockedFn = nil
+		w.t.raceBlocked(nil)
 	} else {
 		s.Park(fmt.Sprintf("send on %s (buffer %d/%d)", c, len(c.buf), c.size))
 	}
@@ -274,9 +274,9 @@ func (c *Chan[T]) Recv() (T, bool) {
 	c.recvq = append(c.recvq, w)
 	w.racePark()
 	if raceSim && w.t != nil {
-		w.t.blockedFn = func() string { return fmt.Sprintf("receive from %s (empty)", c) } // as in Send
+		w.t.raceBlocked(func() string { return fmt.Sprintf("receive from %s (empty)", c) }) // as in Send
 		s.Park("")
-		w.t.blockedFn = nil
+		w.t.raceBlocked(nil)
 	} else {
 		s.Park(fmt.Sprintf("receive from %s (empty)", c))
 	}

@@ -136,8 +136,12 @@ func (o Op[T]) fire(v T, ok bool) {
 func (o Op[T]) isNil() bool     { return o.c.sim == nil }
 func (o Op[T]) isDefault() bool { return false }
 
+// ready polls the case, as selectgo's first pass: for a send, with
+// selectgo's read of the channel under race detection
+// ([race-chan-close-send]).
 func (o Op[T]) ready() bool {
 	if o.send {
+		raceReadWord(o.c.sim.RaceAddr())
 		return o.c.sim.SendReady()
 	}
 	return o.c.sim.RecvReady()

@@ -73,7 +73,7 @@ func (c Chan[T]) Send(v T) {
 	switch {
 	case c.sim != nil:
 		c.sendable("send on")
-		chanValueSent(&v) // race detection: the send reads the value, as chansend records
+		raceReadWord(c.sim.RaceAddr()) // race detection: chansend's read of the channel ([race-chan-close-send])
 		c.sim.Send(v)
 	case c.rw != nil:
 		c.rw <- v
@@ -88,9 +88,7 @@ func (c Chan[T]) Send(v T) {
 func (c Chan[T]) Recv() (T, bool) {
 	switch {
 	case c.sim != nil:
-		v, ok := c.sim.Recv()
-		chanValueReceived(&v) // race detection: the receive writes it, as selectgo records
-		return v, ok
+		return c.sim.Recv()
 	case c.ro != nil:
 		v, ok := <-c.ro
 		return v, ok
@@ -105,6 +103,7 @@ func (c Chan[T]) Close() {
 	switch {
 	case c.sim != nil:
 		c.sendable("close of")
+		raceWriteWord(c.sim.RaceAddr()) // race detection: closechan's write of the channel ([race-chan-close-send])
 		c.sim.Close()
 	case c.rw != nil:
 		close(c.rw)
@@ -124,7 +123,7 @@ func (c Chan[T]) TrySend(v T) bool {
 		if !c.sim.Sched().YieldOn("chan", c.sim.ObjID()) {
 			return false // a goroutine of no run ([foreign-caller-survives])
 		}
-		chanValueSent(&v)
+		raceReadWord(c.sim.RaceAddr())
 		return c.sim.TrySend(v)
 	case c.rw != nil:
 		select {
@@ -148,11 +147,7 @@ func (c Chan[T]) TryRecv() (v T, ok, received bool) {
 		if !c.sim.Sched().YieldOn("chan", c.sim.ObjID()) {
 			return v, false, false // a goroutine of no run ([foreign-caller-survives])
 		}
-		v, ok, received = c.sim.TryRecv()
-		if received {
-			chanValueReceived(&v)
-		}
-		return v, ok, received
+		return c.sim.TryRecv()
 	case c.ro != nil:
 		select {
 		case v, ok = <-c.ro:

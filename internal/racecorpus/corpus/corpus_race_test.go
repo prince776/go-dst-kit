@@ -144,7 +144,7 @@ func report(t *testing.T, results []*result) {
 	for _, g := range []struct {
 		name string
 		in   func(c corpusCase) bool
-	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added in stage 8 (dst.Pool, timer channels, the audit)", func(c corpusCase) bool { return c.kind == "1e" }}} {
+	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added since (stage 8: dst.Pool, timer channels, the audit; the review's fixes)", func(c corpusCase) bool { return c.kind == "1e" }}} {
 		n, r, k, f := 0, 0, 0, 0
 		for _, x := range results {
 			if !g.in(x.c) {
@@ -562,4 +562,55 @@ func edgeCases(t *testing.T, pick func(name string) bool) {
 	if n == 0 {
 		t.Fatal("no case picked")
 	}
+}
+
+// Verifies: [race-loop-no-task-clock] (the corpus's deadline cases)
+// Fails if: a task that used a deadline context (Done, Cause, AfterDone, a
+// std child) before its deadline has its write unreported against a later
+// task's read; or a plain -race reference disagrees. (Hand-broken: the
+// deadline's cancel back on the loop -> all four missed.)
+func TestRaceDeadlineRuleL(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/deadline-") })
+}
+
+// Verifies: [race-afterdone-edge]
+// Fails if: an AfterDone callback isn't ordered after its registration
+// (the safe cases' false alarm: the registrar's earlier write), or a
+// write after the registration isn't reported; or a plain -race reference
+// disagrees. (Hand-broken: the spawned callback not acquiring the
+// registration's token -> safe/afterdone-registrar-write-done-first's
+// false alarm, 3 of 3 seeds; the other safe cases are ordered by the std
+// context's lazy Done taking its mutex.)
+func TestRaceAfterDoneEdge(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/afterdone-registrar") })
+}
+
+// Verifies: [race-wg-add-wait]
+// Fails if: a WaitGroup's Add from 0 unordered with a Wait that blocks
+// isn't reported, or an Add ordered before the Wait is; or a plain -race
+// reference disagrees. (Hand-broken: Add's read of the sema word off ->
+// the racy case missed.)
+func TestRaceWaitGroupAddWait(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/wg-") })
+}
+
+// Verifies: [race-chan-close-send]
+// Fails if: a close unordered with a send (plain or a select's send arm)
+// isn't reported, or a send ordered before the close is; or a plain -race
+// reference disagrees. (Hand-broken: Close's write of the channel's word
+// off -> both racy cases missed.)
+func TestRaceChanCloseSend(t *testing.T) {
+	edgeCases(t, func(name string) bool {
+		return strings.Contains(name, "/chan-close-vs") || strings.Contains(name, "/chan-send-then-close")
+	})
+}
+
+// Verifies: [race-zero-size-slots]
+// Fails if: on a buffered channel of a zero-size element, a send isn't
+// ordered after every earlier send (the semaphore idiom's false alarm,
+// which plain -race doesn't report), or a write after a send isn't
+// reported; or a plain -race reference disagrees. (Hand-broken: per-slot
+// edges for zero-size elements -> the safe case's false alarm.)
+func TestRaceZeroSizeSlots(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/structchan-") })
 }

@@ -184,10 +184,17 @@ var raceCases = []raceCase{
 		ch := dst.MakeChan[int](w, 0)
 		wait2(w, func() { b.x = 1; ch.Send(1) }, func() { ch.Recv(); _ = b.x })
 	}},
-	{"safe/chan-unbuffered-recv-before-send-completes", false, func(w *dst.World) {
+	// The receive happens before the send completes, whichever side
+	// parks first (each order forced, so each edge is taken in every seed).
+	{"safe/chan-unbuffered-recv-before-send-receiver-parks", false, func(w *dst.World) {
 		b := &box{}
 		ch := dst.MakeChan[int](w, 0)
-		wait2(w, func() { b.x = 1; ch.Recv() }, func() { ch.Send(1); _ = b.x })
+		wait2(w, func() { b.x = 1; ch.Recv() }, func() { w.Sleep(time.Millisecond); ch.Send(1); _ = b.x })
+	}},
+	{"safe/chan-unbuffered-recv-before-send-sender-parks", false, func(w *dst.World) {
+		b := &box{}
+		ch := dst.MakeChan[int](w, 0)
+		wait2(w, func() { w.Sleep(time.Millisecond); b.x = 1; ch.Recv() }, func() { ch.Send(1); _ = b.x })
 	}},
 	{"safe/chan-buffered-send-recv", false, func(w *dst.World) {
 		b := &box{}

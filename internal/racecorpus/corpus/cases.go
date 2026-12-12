@@ -618,6 +618,7 @@ func allCases() []corpusCase {
 	for _, c := range auditCases { // dst.Pool and the audit of dst's other edges (stage 8b)
 		out = append(out, corpusCase{name: "1/" + c.name, kind: "1e", racy: c.racy, real: true, prog: c.prog})
 	}
+	out = append(out, reviewFixCases()...) // the review's fixes (REVIEW-A, 2026-12-12)
 	out = append(out, coreCases...)
 	out = append(out, deviceCases...)
 	out = append(out, leakCases(builtinDisk, "builtin")...)

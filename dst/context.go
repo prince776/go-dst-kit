@@ -340,21 +340,39 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 	}
 	if c := simCtxOf(ctx); c != nil {
 		nilFunc(f == nil, "AfterDone")
-		inc := c.w.m.Inc()
-		name := ""
 		if sched.RaceSim() {
-			name = funcName(f) // on the caller's task, not the canceller's: the kit never reads the program's closure from another task (race detection)
-			f = devGoBody(c.w, f)
+			return afterDoneRace(c, f)
 		}
+		inc := c.w.m.Inc()
 		return c.AfterFunc(func() {
-			if name == "" {
-				name = funcName(f)
-			}
 			// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
-			c.w.s.SpawnFor(inc, "AfterDone "+name, f)
+			c.w.s.SpawnFor(inc, "AfterDone "+funcName(f), f)
 		})
 	}
 	return afterDoneStd(ctx, f)
+}
+
+// afterDoneRace is AfterDone's simulated path under race detection. f's
+// name is read on the registering task, not the canceller's (the kit never
+// reads the program's closure from another task), and f is ordered after
+// the registration as Go orders it ([race-afterdone-edge]): Go's
+// context.AfterFunc registers under the parent's mutex, and the cancel
+// takes that mutex before its go f() ($GOROOT/src/context/context.go:
+// AfterFunc, cancelCtx.cancel), so f happens after every registration on
+// the context and after the canceller. Here the registration
+// release-merges into the context's token (the address of its children
+// map, a sync address only), which f's goroutine acquires first; it is
+// spawned by the canceller, whose clock it gets too.
+func afterDoneRace(c *simCtx, f func()) (stop func() bool) {
+	inc := c.w.m.Inc()
+	name := funcName(f)
+	f = devGoBody(c.w, f)
+	tok := unsafe.Pointer(&c.children)
+	sched.RaceReleaseMerge(tok)
+	return c.AfterFunc(func() {
+		// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
+		c.w.s.SpawnForAfter(inc, "AfterDone "+name, f, tok)
+	})
 }
 
 // afterDoneSync is AfterDone with f run synchronously, inside whatever

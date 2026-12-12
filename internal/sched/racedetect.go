@@ -34,6 +34,39 @@ package sched
 //     the device's later calls that take that lock); for a built-in and
 //     a user-written device alike. Without race detection a device's
 //     timer is a plain scheduler timer on the loop.
+//   - [race-afterdone-edge] With race detection on, a dst.AfterDone
+//     callback happens after its registration (and after every earlier
+//     registration on the context) and after the cancel, as
+//     context.AfterFunc's in Go; a write after the registration still
+//     races with it.
+//   - [race-wg-add-wait] With race detection on, a WaitGroup's Add from 0
+//     unordered with a Wait that blocks is reported, as Go reports it on
+//     the sema word (sync/waitgroup.go); an Add ordered before the Wait
+//     isn't.
+//   - [race-chan-close-send] With race detection on, a channel's close
+//     unordered with a send (plain, TrySend or a select's send arm it
+//     polls) is reported, as Go reports it on the channel's own word
+//     (runtime/chan.go raceaddr); a send ordered before the close isn't.
+//   - [race-zero-size-slots] With race detection on, a buffered channel
+//     of a zero-size element keeps one sync object for every slot, as Go's
+//     racenotify does: each send and receive is ordered after every
+//     earlier one (a semaphore's users aren't reported against each
+//     other), and a write after a send still races.
+//   - [race-timer-token-per-arm] With race detection on, each arming of a
+//     timer or ticker (NewTimer, Reset, AfterFunc, NewTicker) has a token
+//     of its own: a value or callback it fired, not yet taken, carries
+//     that arming's clock even if the timer is Reset meanwhile, as in
+//     Go, where the fired timer's run acquired it already.
+//   - [race-depth-bounded] In the kit's own test binaries with race
+//     detection on, a race annotation made at a hidden depth past the
+//     bound raceTry searches (raceMaxDepth) panics as a kit bug instead of
+//     being skipped; at the bound it takes effect.
+//   - [race-gomaxprocs-pinned] A process with race detection on runs
+//     with GOMAXPROCS 1, whatever its environment says, so the runtime's
+//     per-P timer race context is made with sync seen at init.
+//   - [race-off-main-path] Without -race, the types race detection
+//     touches are main's size and the World operations it touches
+//     allocate what main's do (dst's TestRaceOffMainPath).
 //   - [race-loop-locks] With race detection on, a callback between steps
 //     (an AfterStep check, a device's timer) taking and releasing a
 //     program's dst.Mutex or dst.RWMutex never breaks Go's order between
