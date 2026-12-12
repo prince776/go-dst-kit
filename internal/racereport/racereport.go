@@ -29,11 +29,13 @@
 //  5. Otherwise kept: the program's race.
 //
 // Verified:
-//   - [race-std-by-module] A frame is the standard library's when its
-//     package is in none of the judging binary's modules (its build
-//     information), whatever the module's name or the file paths: a
-//     module named without a dot, built with -trimpath or judged with no
-//     GOROOT, is the program's, and its races are kept.
+//   - [race-std-by-module] A frame is the standard library's only when
+//     its package is in no module the binary's build information names,
+//     its path has no dot, and its first element is the standard
+//     library's (or its file is under GOROOT): a module named without a
+//     dot, built with -trimpath or judged with no GOROOT, is the
+//     program's, and its races are kept, whether the build information
+//     names every module, only a test binary's main module, or none.
 //   - [race-adapter-frames] The kit's integration adapters
 //     (integration/..., such as dsthttp and dstgrpc) stand where net/http
 //     and grpc stand in the real program: their frames are passed over
@@ -146,9 +148,10 @@ func funcPkg(fn string) string {
 // goroot is this binary's GOROOT source directory, for Std's fallback.
 var goroot = filepath.ToSlash(filepath.Join(runtime.GOROOT(), "src")) + "/"
 
-// modules are this binary's modules (debug.ReadBuildInfo: the main module
-// and every dependency), for Std: a package in none of them is the
-// standard library's. nil when the binary has no build information.
+// modules are the modules this binary's build information names (the
+// main module and the dependencies it records), for Std. It may be
+// partial: a test binary records only its main module, and a
+// workspace's other modules aren't dependencies.
 var modules = buildModules()
 
 func buildModules() []string {
@@ -163,32 +166,48 @@ func buildModules() []string {
 	return out
 }
 
-// Std reports whether f is the standard library's or the runtime's: its
-// package is in none of the binary's modules (the main module and its
-// dependencies, from the build information), whatever the module's name
-// (a module named without a dot, "app") and wherever its files are
-// (-trimpath, Bazel's relative paths, an unknown GOROOT) (REVIEW-B F5).
-// Without build information, the package path's first element having no
-// dot, and its file not outside GOROOT, decide.
+// stdRoots are the standard library's top-level package path elements
+// (Go 1.27's $GOROOT/src, plus "main" never; "vendor" for its vendored
+// packages, "cmd" for the toolchain's).
+var stdRoots = map[string]bool{
+	"archive": true, "arena": true, "bufio": true, "builtin": true, "bytes": true, "cmd": true, "cmp": true,
+	"compress": true, "container": true, "context": true, "crypto": true, "database": true, "debug": true,
+	"embed": true, "encoding": true, "errors": true, "expvar": true, "flag": true, "fmt": true, "go": true,
+	"hash": true, "html": true, "image": true, "index": true, "internal": true, "io": true, "iter": true,
+	"log": true, "maps": true, "math": true, "mime": true, "net": true, "os": true, "path": true,
+	"plugin": true, "reflect": true, "regexp": true, "runtime": true, "simd": true, "slices": true,
+	"sort": true, "strconv": true, "strings": true, "structs": true, "sync": true, "syscall": true,
+	"testing": true, "text": true, "time": true, "unicode": true, "unique": true, "unsafe": true,
+	"uuid": true, "vendor": true, "weak": true,
+}
+
+// Std reports whether f is the standard library's or the runtime's
+// (REVIEW-B F5), whatever a module is named (without a dot: "app") and
+// wherever its files are (-trimpath, Bazel's relative paths, an unknown
+// GOROOT):
+//
+//   - a package of a module the binary's build information names isn't;
+//   - nor one whose path's first element has a dot (only the standard
+//     library's paths have none);
+//   - a dotless path is the standard library's when its first element is
+//     one of the standard library's (stdRoots), or its file is under
+//     GOROOT (a package newer than stdRoots); else it is a module named
+//     without a dot ("main" and "command-line-arguments" included).
 func (f Frame) Std() bool {
 	pkg := f.Pkg()
-	if modules != nil {
-		for _, m := range modules {
-			if pkg == m || strings.HasPrefix(pkg, m+"/") {
-				return false
-			}
+	for _, m := range modules {
+		if pkg == m || strings.HasPrefix(pkg, m+"/") {
+			return false
 		}
-		return true
 	}
 	first, _, _ := strings.Cut(pkg, "/")
 	if strings.Contains(first, ".") {
 		return false
 	}
-	file := filepath.ToSlash(f.File)
-	if !strings.HasPrefix(file, "/") && !(len(file) > 2 && file[1] == ':') {
+	if stdRoots[first] {
 		return true
 	}
-	return runtime.GOROOT() == "" || strings.HasPrefix(file, goroot)
+	return runtime.GOROOT() != "" && strings.HasPrefix(filepath.ToSlash(f.File), goroot)
 }
 
 // Access is one side of a race: what it did ("Write", "Previous read",

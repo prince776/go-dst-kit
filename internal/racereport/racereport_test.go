@@ -1,6 +1,7 @@
 package racereport
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -28,19 +29,36 @@ func init() {
 // empty, reads as the standard library's, so a race between two of its
 // goroutines is placed in the kit's code and dropped; or a standard
 // library frame (sync, runtime, a vendored x/ package) reads as a
-// module's. (Before the fix, Std's "no dot, not an absolute path"
-// heuristic: the trimpath program race dropped as kit-code.)
+// module's; with the build information naming app and the kit, naming
+// only another main module (a test binary records nothing else: an
+// adopter's run, where the kit isn't listed), or missing. (Before the
+// fix, Std's "no dot, not an absolute path" heuristic: the trimpath
+// program race dropped as kit-code. Hand-broken: a package the build
+// information doesn't name read as std -> the kit's and app's frames read
+// as std with only raft's module named: raft's run with -dst.race failed
+// on 57 races with no owner.)
 func TestStdByModule(t *testing.T) {
 	saved := modules
 	defer func() { modules = saved }()
-	modules = []string{"app", kit}
+	// The build information names app and the kit; names only another
+	// main module (a test binary's, an adopter's: the kit, a workspace
+	// module, isn't recorded); or is missing.
+	for _, mods := range [][]string{{"app", kit}, {"github.com/hashicorp/raft"}, nil} {
+		modules = mods
+		stdByModule(t, mods)
+	}
+}
+
+func stdByModule(t *testing.T, mods []string) {
 	for _, f := range []Frame{
+		{Func: kit + "/dst.(*WaitGroup).Go.func1", File: "dst/sync.go"},
+		{Func: "main.main", File: "main.go"},
 		{Func: "app/store.(*Store).Put", File: "app/store/store.go"},         // -trimpath
 		{Func: "app/store.(*Store).Get", File: "/home/u/app/store/store.go"}, // absolute, GOROOT unknown or not
 		{Func: "app.main", File: "app/main.go"},
 	} {
 		if f.Std() {
-			t.Errorf("%s (%s) reads as the standard library's", f.Func, f.File)
+			t.Errorf("modules %q: %s (%s) reads as the standard library's", mods, f.Func, f.File)
 		}
 	}
 	for _, f := range []Frame{
@@ -49,7 +67,7 @@ func TestStdByModule(t *testing.T) {
 		{Func: "vendor/golang.org/x/net/http2/hpack.(*Decoder).Write", File: "vendor/golang.org/x/net/http2/hpack/hpack.go"},
 	} {
 		if !f.Std() {
-			t.Errorf("%s reads as a module's", f.Func)
+			t.Errorf("modules %q: %s reads as a module's", mods, f.Func)
 		}
 	}
 	// The whole verdict: a race between two of app's goroutines, built
@@ -77,7 +95,7 @@ Goroutine 8 (finished) created at:
       internal/sched/sched.go:1298 +0x45c
 ==================
 `
-	check(t, "trimpath dotless module", one(t, rep), want{true, 5, Program})
+	check(t, fmt.Sprintf("trimpath dotless module (modules %q)", mods), one(t, rep), want{true, 5, Program})
 }
 
 // recorded is the testdata's reports by case name, as text.
