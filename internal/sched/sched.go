@@ -2569,6 +2569,7 @@ func (s *Scheduler) loop(done func() bool) error {
 	defer s.looping.Store(false)
 	enterLoop(g, s)
 	defer leaveLoop(g)
+	racePlantRun()
 	for !s.failed() && !done() {
 		if s.opts.MaxSteps > 0 && s.steps >= s.opts.MaxSteps {
 			s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %d steps (t=%v); busiest: %s", s.opts.MaxSteps, s.now, s.busiest())})
@@ -2657,6 +2658,7 @@ func (s *Scheduler) loop(done func() bool) error {
 				s.wakeSpinners()
 			}
 			s.spinStep = false
+			racePlantStep()
 			s.afterStep()
 			continue
 		}
@@ -2732,6 +2734,7 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 		case <-stop:
 			return
 		case now := <-tick.C:
+			racePlantWatch()
 			t, g := s.running.Load(), s.stepGen.Load()
 			if t == nil || g != gen || g%2 == 1 { // odd: handed over, not yet taken
 				gen, since, first, looked, busy = g, now, sample{}, false, false

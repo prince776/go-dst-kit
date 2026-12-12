@@ -92,6 +92,7 @@ func (m *Mutex) Lock() {
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
 			if s.OnLoop() {
 				loopLock(s, "dst.Mutex", m.mu.TryLock(), m.holder.Load())
+				m.loopAcquired()
 				m.holder.Store(nil)
 				sched.RaceOn()
 				return
@@ -228,7 +229,13 @@ func (m *Mutex) TryLock() bool {
 			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.Mutex", &m.obj)
 			}
-			if !m.tryLockSeen() {
+			if loop {
+				if !m.mu.TryLock() { // hidden: the loop's acquire is loopAcquired's
+					sched.RaceOn()
+					return false
+				}
+				m.loopAcquired()
+			} else if !m.tryLockSeen() {
 				sched.RaceOn()
 				return false
 			}
@@ -254,6 +261,7 @@ func (m *Mutex) Unlock() {
 	var s *sched.Scheduler
 	quiet := false // a callback's own lock: waking would change the schedule
 	wake := false
+	merge := false // race detection: the run's loop releases by merging (raceLoopUnlock)
 	if sched.Active() {
 		sched.RaceOff()
 		if s = simSchedSlow(&m.s, "dst.Mutex"); s != nil {
@@ -272,13 +280,60 @@ func (m *Mutex) Unlock() {
 				s.ObserveUnlock(&m.lock)
 			}
 			wake = !quiet && m.waiters.Load() > 0 // the real World reads nothing here
+			merge = sched.RaceLoop()
 		}
 		sched.RaceOn()
 	}
-	m.mu.Unlock()
+	if merge {
+		m.raceLoopUnlock()
+	} else {
+		m.mu.Unlock()
+	}
 	if wake {
 		s.WakeOne(m) // m as a key only
 	}
+}
+
+// Race detection on a primitive's loop path (DESIGN-RACE §4.2, rule L).
+// Two kinds of goroutine take a lock's loop path (Scheduler.OnLoop): the
+// run's loop, and a device timer's fire goroutine, which passes for the
+// loop for scheduling only (§4.7). For race detection they differ
+// (sched.RaceLoop):
+//
+//   - The loop never acquires a task's clock: its lock is taken hidden
+//     (no acquire). Its Unlock must not erase the previous holder's
+//     release either: sync.Mutex.Unlock's release is a release STORE on
+//     the mutex's address (internal/sync/mutex.go: Unlock's
+//     race.Release(unsafe.Pointer(m)); $GOROOT/src/runtime/race.go,
+//     RaceRelease: "equivalent to atomic_store(memory_order_release)").
+//     Seen, it would set the lock's clock to the loop's, which holds no
+//     task's history, and the next task's Lock would miss the task that
+//     held it before. So the loop merges its clock into the lock's
+//     (RaceReleaseMerge) and the Unlock's own release is hidden.
+//   - A fire goroutine's sync is Go's: after the hidden try-lock it
+//     acquires the lock, as Go's Lock does (internal/sync/mutex.go:
+//     race.Acquire(unsafe.Pointer(m)) in Lock, TryLock, lockSlow), and
+//     its Unlock is Go's.
+//
+// The address is the sync.Mutex's: its first field is internal/sync's
+// Mutex (after a zero-size noCopy), whose methods annotate their own
+// address, so &m.mu is the address Go's runtime uses.
+
+// loopAcquired is the acquire of a lock taken on the loop path (hidden):
+// none on the run's loop (sched.RaceAcquire returns early there, rule L),
+// Go's on a fire goroutine. Called with the caller's sync hidden.
+func (m *Mutex) loopAcquired() {
+	sched.RaceAcquire(unsafe.Pointer(&m.mu))
+}
+
+// raceLoopUnlock is the run's loop's Unlock under race detection: its
+// clock merged into the lock's, the Unlock's own release store hidden.
+// The merge comes first: nothing touches m once it is released.
+func (m *Mutex) raceLoopUnlock() {
+	sched.RaceOff()
+	sched.RaceReleaseMerge(unsafe.Pointer(&m.mu))
+	m.mu.Unlock()
+	sched.RaceOn()
 }
 
 // RWMutex is sync.RWMutex for code that runs in a World. As in Go, once a
@@ -302,6 +357,7 @@ func (m *RWMutex) Lock() {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
 				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.writer.Load())
+				m.loopAcquired(true)
 				m.writer.Store(nil)
 				sched.RaceOn()
 				return
@@ -335,6 +391,64 @@ func (m *RWMutex) seen(op func() bool) bool {
 	return ok
 }
 
+// The loop path's race detection for an RWMutex, as for a Mutex
+// (Mutex.loopAcquired, Mutex.raceLoopUnlock), on the addresses Go's
+// sync.RWMutex annotates ($GOROOT/src/sync/rwmutex.go: Unlock releases
+// (a store) readerSem; RUnlock release-merges writerSem; Lock acquires
+// readerSem and writerSem; RLock acquires readerSem).
+
+// rwLayout mirrors sync.RWMutex's fields ($GOROOT/src/sync/rwmutex.go,
+// type RWMutex) for the addresses of its semaphores. Its size is pinned
+// against sync's in TestRWMutexRaceLayout, and the loop-path race test
+// (TestRaceLoopLocks) fails if an address is wrong.
+type rwLayout struct {
+	w           sync.Mutex
+	writerSem   uint32
+	readerSem   uint32
+	readerCount atomic.Int32
+	readerWait  atomic.Int32
+}
+
+func (m *RWMutex) sems() (readerSem, writerSem unsafe.Pointer) {
+	l := (*rwLayout)(unsafe.Pointer(&m.mu))
+	return unsafe.Pointer(&l.readerSem), unsafe.Pointer(&l.writerSem)
+}
+
+// loopAcquired is the acquire of a lock (write: Lock) or read lock taken
+// on the loop path, hidden: none on the run's loop (rule L), Go's on a
+// fire goroutine.
+func (m *RWMutex) loopAcquired(write bool) {
+	r, w := m.sems()
+	sched.RaceAcquire(r)
+	if write {
+		sched.RaceAcquire(w)
+	}
+}
+
+// tryOnLoop is a try-lock: seen off the loop path; on it, hidden with
+// loopAcquired's acquire.
+func (m *RWMutex) tryOnLoop(loop bool, op func() bool, write bool) bool {
+	if !loop {
+		return m.seen(op)
+	}
+	if !op() {
+		return false
+	}
+	m.loopAcquired(write)
+	return true
+}
+
+// raceLoopUnlock is the run's loop's Unlock: its clock merged into
+// readerSem's, the Unlock's own release store hidden. (RUnlock's release
+// is already a merge, Go's, kept.)
+func (m *RWMutex) raceLoopUnlock() {
+	r, _ := m.sems()
+	sched.RaceOff()
+	sched.RaceReleaseMerge(r)
+	m.mu.Unlock()
+	sched.RaceOn()
+}
+
 // Unlock is (*sync.RWMutex).Unlock.
 func (m *RWMutex) Unlock() {
 	s, wake := m.beforeRelease()
@@ -357,7 +471,15 @@ func (m *RWMutex) Unlock() {
 			// goroutine's hold of the lock ([lockdep-callback-releases]).
 			s.ObserveUnlock(&m.lock)
 		}
+		merge := sched.RaceLoop()
 		sched.RaceOn()
+		if merge {
+			m.raceLoopUnlock()
+			if wake {
+				s.WakeAll(m)
+			}
+			return
+		}
 	}
 	m.mu.Unlock()
 	if wake {
@@ -373,6 +495,7 @@ func (m *RWMutex) RLock() {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
 				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.writer.Load())
+				m.loopAcquired(false)
 				m.loopReaders.Add(1)
 				sched.RaceOn()
 				return
@@ -441,7 +564,7 @@ func (m *RWMutex) TryLock() bool {
 				sched.RaceOn()
 				return false // a parked writer: sync's would hold the lock's writer half
 			}
-			if !m.seen(m.mu.TryLock) {
+			if !m.tryOnLoop(loop, m.mu.TryLock, true) {
 				sched.RaceOn()
 				return false
 			}
@@ -472,7 +595,7 @@ func (m *RWMutex) TryRLock() bool {
 				sched.RaceOn()
 				return false // a parked writer, which sync's would see
 			}
-			if !m.seen(m.mu.TryRLock) {
+			if !m.tryOnLoop(loop, m.mu.TryRLock, false) {
 				sched.RaceOn()
 				return false
 			}
@@ -615,6 +738,7 @@ func (g *WaitGroup) Wait() {
 		sched.RaceOff()
 		if s := g.s.Load(); s != nil && s.OnLoop() {
 			if g.n.Load() == 0 {
+				sched.RaceAcquire(unsafe.Pointer(g)) // none on the run's loop (rule L); Go's on a fire goroutine
 				sched.RaceOn()
 				return // nothing to wait for
 			}

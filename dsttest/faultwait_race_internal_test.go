@@ -119,6 +119,11 @@ type fwCase struct {
 	name string
 	racy bool
 	run  func(seed uint64) Result
+	// devPair: the case's race is reported with both sides device code
+	// (the filter's rule 1 drops it), and no report of the case's has a
+	// side that isn't: a fake's own state raced on by two calls' ops,
+	// as a device's internals (DESIGN-RACE §13).
+	devPair bool
 }
 
 // fwHosts are two hosts the built-in link.cut cuts between, each
@@ -148,15 +153,19 @@ type fwStore struct {
 	vals map[string]int
 }
 
-// fwCall: two hosts call a fake service (a host of its own, so each op
-// runs on the service's serve goroutine), each op writing the fake's
-// map, under its lock when guarded; each caller hands the op a value it
-// wrote just before the call and reads one the op wrote after it returns
-// (the request and the reply).
-func fwCall(seed uint64, guarded bool) Result {
+// fwCall: two hosts call a fake service (with hosted, a host of its own,
+// so each op runs on the service's serve goroutine; else in the
+// caller's), each op writing the fake's map, under its lock when
+// guarded; each caller hands the op a value it wrote just before the
+// call and reads one the op wrote after it returns (the request and the
+// reply). With peek, host b also reads the fake's map itself, unlocked
+// (the program against the fake's state).
+func fwCall(seed uint64, hosted, guarded, peek bool) Result {
 	s := &fwStore{vals: map[string]int{}}
 	return runSeed(seed, Options{FaultPhase: 200 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond}, func(h *Harness) {
-		h.Service("store", func(w *dst.World) { w.Sleep(time.Second) })
+		if hosted {
+			h.Service("store", func(w *dst.World) { w.Sleep(time.Second) })
+		}
 		for _, name := range []string{"a", "b"} {
 			h.Host(name, func(w *dst.World) {
 				for k := range 5 {
@@ -171,6 +180,9 @@ func fwCall(seed uint64, guarded bool) Result {
 						return 0, nil
 					})
 					_ = req.out
+					if peek && name == "b" {
+						_ = s.vals["a"]
+					}
 					w.Sleep(5 * time.Millisecond)
 				}
 			})
@@ -179,11 +191,15 @@ func fwCall(seed uint64, guarded bool) Result {
 }
 
 var fwCases = []fwCase{
-	{"safe/user-fault", false, func(seed uint64) Result { return fwRun(seed, false) }},
-	{"racy/user-fault-read-by-program", true, func(seed uint64) Result { return fwRun(seed, true) }},
-	{"safe/user-fault-reads-device", false, fwPeek},
-	{"safe/service-call-guarded", false, func(seed uint64) Result { return fwCall(seed, true) }},
-	{"racy/service-call-unguarded", true, func(seed uint64) Result { return fwCall(seed, false) }},
+	{"safe/user-fault", false, func(seed uint64) Result { return fwRun(seed, false) }, false},
+	{"racy/user-fault-read-by-program", true, func(seed uint64) Result { return fwRun(seed, true) }, false},
+	{"safe/user-fault-reads-device", false, fwPeek, false},
+	{"safe/service-call-guarded", false, func(seed uint64) Result { return fwCall(seed, true, true, false) }, false},
+	{"safe/call-guarded", false, func(seed uint64) Result { return fwCall(seed, false, true, false) }, false},
+	{"racy/service-call-read-by-program", true, func(seed uint64) Result { return fwCall(seed, true, true, true) }, false},
+	{"racy/call-read-by-program", true, func(seed uint64) Result { return fwCall(seed, false, true, true) }, false},
+	{"device-pair/service-call-unguarded", false, func(seed uint64) Result { return fwCall(seed, true, false, false) }, true},
+	{"device-pair/call-unguarded", false, func(seed uint64) Result { return fwCall(seed, false, false, false) }, true},
 }
 
 const fwCaseEnv = "DST_FAULTWAIT_CASE"
@@ -235,14 +251,19 @@ func fwSides(block string) []string {
 }
 
 // Verifies: [race-kit-callbacks]
+// Verifies: [race-fake-is-device]
 // Fails if: a test's own fault (next to a built-in one) whose methods
 // share state, or whose Wait and Choose read a user disk's state while
 // the program uses the disk, has a report with a side that isn't device
 // code (one the filter would keep: a false alarm); or the program
-// reading the fault's state unsynced goes unreported; or a fake
-// service's ops on dst.Call's serve goroutines, guarded by a dst.Mutex,
-// are reported, or unguarded go unreported (the request and the reply
-// order the caller and its op). (Measured before Wait was marked:
+// reading the fault's state unsynced goes unreported; or a fake's ops
+// run by dst.Call (on a service host's serve goroutine, or the caller's
+// without one), guarded by a dst.Mutex, are reported against their
+// callers (the request and the reply order the caller and its op), or
+// the program reading the fake's state unlocked goes unreported, or a
+// report of the fake's own unguarded state (two ops) has a side that
+// isn't device code or goes unreported (fakes are devices, DESIGN-RACE
+// §13: [race-fake-is-device]). (Measured before Wait was marked:
 // safe/user-fault-reads-device reported Wait, unmarked, against the
 // disk's OpenFile, device code, in every seed.)
 func TestRaceKitCallbacks(t *testing.T) {
@@ -279,7 +300,7 @@ func TestRaceKitCallbacks(t *testing.T) {
 				continue
 			}
 			files, _ := filepath.Glob(logBase + ".*")
-			mine, other := 0, 0
+			mine, other, devPairs := 0, 0, 0
 			for _, f := range files {
 				b, _ := os.ReadFile(f)
 				os.Remove(f)
@@ -288,13 +309,18 @@ func TestRaceKitCallbacks(t *testing.T) {
 						continue
 					}
 					sides, dev := fwSides(block), fwDevice(block)
+					ours := len(sides) == 2 && len(dev) == 2 &&
+						(strings.Contains(sides[0], "faultwait_race_internal_test.go") || strings.Contains(sides[1], "faultwait_race_internal_test.go"))
 					// Device code on both sides is the filter's to drop
 					// (DESIGN-RACE §4.8 rule 1): not the case's.
-					if len(sides) == 2 && len(dev) == 2 && !(dev[0] && dev[1]) &&
-						(strings.Contains(sides[0], "faultwait_race_internal_test.go") || strings.Contains(sides[1], "faultwait_race_internal_test.go")) {
+					switch {
+					case ours && !(dev[0] && dev[1]):
 						mine++
 						t.Logf("%s: %s (device %v)  vs  %s (device %v)", label, sides[0], dev[0], sides[1], dev[1])
-					} else {
+					case ours && strings.Contains(sides[0], "faultwait_race_internal_test.go") && strings.Contains(sides[1], "faultwait_race_internal_test.go"):
+						devPairs++
+						other++
+					default:
 						other++
 					}
 				}
@@ -305,6 +331,9 @@ func TestRaceKitCallbacks(t *testing.T) {
 			}
 			if !c.racy && mine > 0 {
 				t.Errorf("%s: %d reports with the case's access in a safe program", label, mine)
+			}
+			if c.devPair && devPairs == 0 {
+				t.Errorf("%s: the fake's own race (its ops on both sides, device code) went unreported: the filter's rule 1 must see it to drop it", label)
 			}
 		}
 	}

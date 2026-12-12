@@ -238,10 +238,24 @@ func TestDevicePathsProbe(t *testing.T) {
 				ctx, cancel := dst.WithCancel(w, context.Background())
 				dst.AfterDone(ctx, func() { dpCapture("program goroutine: AfterDone") })
 				cancel()
+				// A fake behind dst.Call (a device, DESIGN-RACE §13): its op
+				// in the caller's goroutine, and behind a service host in the
+				// serve goroutine; goroutines and timers it starts.
+				dst.Call(w, context.Background(), "fake.get", dst.Errors{}, func(ctx context.Context) (int, error) {
+					dpCapture("fake op")
+					w.Go(func() { dpCapture("fake goroutine: World.Go") })
+					w.AfterFunc(time.Millisecond, func() { dpCapture("fake goroutine: AfterFunc") })
+					return 0, nil
+				})
+				dst.Call(w, context.Background(), "store.get", dst.Errors{}, func(ctx context.Context) (int, error) {
+					dpCapture("fake op on a service host")
+					return 0, nil
+				})
 				w.Sleep(time.Second)
 			}, dsttest.RootDisk(mkDisk("root")), dsttest.Mount("wal", dsttest.Disk(mkDisk("wal"))),
 				dsttest.Mount("nd", dsttest.Disk(mkDisk("nd")), dsttest.Named("nd")),
 				dsttest.Device("tool", func(env sim.Env) dpTool { dpCapture("tool construction"); return dpTool{} }))
+			h.Service("store", func(w *dst.World) { w.Sleep(time.Second) })
 			h.Host("svc", func(w *dst.World) {
 				svcW = w
 				w.Sleep(time.Second)

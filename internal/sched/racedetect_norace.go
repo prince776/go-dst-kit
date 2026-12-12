@@ -20,6 +20,7 @@ func RaceOn()                           {}
 func RaceAcquire(p unsafe.Pointer)      {}
 func RaceRelease(p unsafe.Pointer)      {}
 func RaceReleaseMerge(p unsafe.Pointer) {}
+func RaceLoop() bool                    { return false }
 
 type schedRace struct{}
 
@@ -63,3 +64,7 @@ func (s *Scheduler) raceSetQueue(key any, q []*Task) {}
 
 // RaceBuild is whether this is a -race build.
 const RaceBuild = false
+
+func racePlantRun()   {}
+func racePlantStep()  {}
+func racePlantWatch() {}

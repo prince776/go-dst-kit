@@ -150,6 +150,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	if err := lockdepConfigErr(opts); err != nil {
 		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
 	}
+	if err := raceConfigErr(opts); err != nil {
+		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
+	}
 	r := &runner{t: t, opts: opts, setup: setup, failed: treeFailed(t, execution.IsWorker())}
 	key := runnerKey{t.Name(), realTB(t)}
 	runnersMu.Lock()
@@ -162,7 +165,10 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		if name == t.Name() && want == n {
 			checkPriorMet(name, want)
 			r.heapLimit = execution.WorkerHeap()
-			raceQuietT(t) // race detection: the filter, not testing, judges the worker's races
+			if err := raceQuietT(t); err != nil { // race detection: the filter, not testing, judges the worker's races
+				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
+				os.Exit(3)
+			}
 			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
 				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
 				os.Exit(3)

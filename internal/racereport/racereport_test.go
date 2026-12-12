@@ -251,6 +251,13 @@ func TestRuleKit(t *testing.T) {
 	check(t, "harness-pair", one(t, hp), want{false, 4, Harness})
 	hTwin := editIn(t, hp, "Read at", kit+"/dsttest.TestWorkload.scenario.func2.4.4()\n      /src/go-dst-kit/dsttest/workload_test.go", "example.com/app.work()\n      /src/app/work.go")
 	check(t, "harness twin (one program file)", one(t, hTwin), want{true, 5, Program})
+	// Both in an adopter's test files (decided in build stage 6, B):
+	// dropped too. Test code may rely on the simulation running one
+	// goroutine at a time; production stand-ins (an FSM, a log store)
+	// belong in non-test files to be checked (measured on raft's harness:
+	// 85 kept reports, 21 pairs, all harness code relying on it).
+	adopter := edit(t, edit(t, hp, kit+"/dsttest.TestWorkload", "example.com/app.TestFSM"), "/src/go-dst-kit/dsttest/workload_test.go", "/src/app/fsm_test.go")
+	check(t, "adopter's test files", one(t, adopter), want{false, 4, Harness})
 	// A device timer's access, on the fire goroutine the scheduler made,
 	// against the program's: the kit goroutine is not rule 4's for a
 	// device-code access.

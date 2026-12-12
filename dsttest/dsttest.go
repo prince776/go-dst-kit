@@ -775,6 +775,14 @@
 //   - [race-history-zero] With race detection on, a worker runs with
 //     GORACE's history_size=0 ahead of the user's own GORACE (which may
 //     raise it) and its race log in the worker's own TMPDIR.
+//   - [race-testing-field] Race detection's verdict reaches into the
+//     testing package (testing.common's unexported lastRaceErrors and
+//     parent, so testing doesn't fail a worker's T for the reports the
+//     filter drops). This Go's testing package has them; one without them
+//     fails a sweep asking for race detection once, before any seed or
+//     worker starts, with "race detection (-dst.race) isn't supported
+//     with this Go version's testing package" and the reason, never a
+//     panic.
 //   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a

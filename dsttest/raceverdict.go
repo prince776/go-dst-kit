@@ -338,29 +338,76 @@ func withoutRace(err error) error {
 // (Failed calls checkRaces, which fails the test on any new report)
 // would turn the kit's dropped reports into a failed T, which dsttest
 // takes for the seed's ([outer-tb-flip]). It sets
-// testing.common.lastRaceErrors to the most it can hold; a testing
-// package without that field panics, loudly.
-func raceQuietT(tb testing.TB) {
+// testing.common.lastRaceErrors to the most it can hold. A testing
+// package without that field never gets here: the sweep failed before
+// any seed (raceConfigErr, [race-testing-field]); the error is for a tb
+// that isn't a test's own (it never is in a worker).
+func raceQuietT(tb testing.TB) error {
 	if !raceVerdictOn() {
-		return
+		return nil
+	}
+	if why := raceTestingErr(raceTestingType); why != "" {
+		return raceUnsupported(why)
 	}
 	v := reflect.ValueOf(realTB(tb))
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
-		panic("dsttest: race detection can't reach the test's testing.common")
+		return fmt.Errorf("race detection can't reach the test's testing.common (a %T)", tb)
 	}
 	cur := v.Elem().FieldByName("common")
 	for cur.IsValid() && cur.Kind() == reflect.Struct {
 		f := cur.FieldByName("lastRaceErrors")
-		if !f.IsValid() || f.Type() != reflect.TypeOf(atomic.Int64{}) {
-			panic("dsttest: race detection needs testing.common.lastRaceErrors (an atomic.Int64); this Go's testing package has none")
-		}
 		(*atomic.Int64)(unsafe.Pointer(f.UnsafeAddr())).Store(math.MaxInt64)
 		p := cur.FieldByName("parent")
-		if !p.IsValid() || p.IsNil() {
-			return
+		if p.IsNil() {
+			return nil
 		}
 		cur = p.Elem()
 	}
+	return nil
+}
+
+// raceTestingType is the testing package's T, whose common raceQuietT
+// reaches (a variable for the tests of raceConfigErr).
+var raceTestingType = reflect.TypeOf((*testing.T)(nil)).Elem()
+
+// raceTestingErr is why the testing package's T (ty) can't host race
+// detection's verdict, "" if it can: raceQuietT needs testing.common's
+// unexported lastRaceErrors (an atomic.Int64) and parent (a *common),
+// which a Go release may rename or drop ([race-testing-field]).
+func raceTestingErr(ty reflect.Type) string {
+	if ty.Kind() != reflect.Struct {
+		return "testing.T isn't a struct"
+	}
+	c, ok := ty.FieldByName("common")
+	if !ok || c.Type.Kind() != reflect.Struct {
+		return "testing.T has no field common (a struct)"
+	}
+	if f, ok := c.Type.FieldByName("lastRaceErrors"); !ok || f.Type != reflect.TypeOf(atomic.Int64{}) {
+		return "testing.common has no field lastRaceErrors (an atomic.Int64)"
+	}
+	if f, ok := c.Type.FieldByName("parent"); !ok || f.Type != reflect.PointerTo(c.Type) {
+		return "testing.common has no field parent (a *testing.common)"
+	}
+	return ""
+}
+
+func raceUnsupported(why string) error {
+	return fmt.Errorf("race detection (-dst.race) isn't supported with this Go version's testing package: %s", why)
+}
+
+// raceConfigErr is why a sweep asking for race detection can't have it
+// in its workers, checked before any seed or worker starts (newRunner),
+// so an unsupported testing package fails the sweep once, never a worker
+// with a panic ([race-testing-field]). nil without race detection in the
+// workers (not asked for, or no -race build: raceNote says so).
+func raceConfigErr(o Options) error {
+	if !raceInWorkers(o) {
+		return nil
+	}
+	if why := raceTestingErr(raceTestingType); why != "" {
+		return raceUnsupported(why)
+	}
+	return nil
 }
 
 // raceSummary is a sweep's race-detection numbers over its seeds.

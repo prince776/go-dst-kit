@@ -3,8 +3,11 @@ package dst
 import (
 	"context"
 	"errors"
-	"github.com/prince776/go-dst-kit/internal/points"
 	"time"
+
+	"github.com/prince776/go-dst-kit/internal/devmark"
+	"github.com/prince776/go-dst-kit/internal/points"
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // Decision is what a fault point decided for one call.
@@ -149,7 +152,23 @@ func (e Errors) after() error {
 // caller's host doesn't (the reply is dropped, the effect still lands). For a call with no
 // service host (callSim), op gets the caller's ctx.
 //
+// Race detection (dsttest's Options.Race) treats a fake as a device: op
+// is device code, with the same rules as a device's call, wherever it
+// runs (the caller's goroutine, or a service host's), and goroutines and
+// timers op starts are device goroutines. A fake that keeps a caller's
+// slice is the fake's own semantics, as a device that doesn't copy.
+//
 // In the real World Call just returns op(ctx).
+//
+// Verified:
+//   - [race-fake-is-device] With race detection on, a fake's op run by
+//     Call, with or without a service host, is device code: two calls'
+//     ops racing on the fake's own state are a device pair (the filter
+//     drops it, as a device's internals), the program reading the fake's
+//     state unsynchronised is reported against the op, and the caller's
+//     writes before the call and reads after it are ordered with the op
+//     (the request and the reply); the same logic as a fake and as a
+//     user-written device gets the same verdicts (internal/racecorpus).
 func Call[T any](w *World, ctx context.Context, name string, errs Errors, op func(ctx context.Context) (T, error)) (T, error) {
 	if w.s == nil { // the real World: small enough to inline, so op(ctx) is the call
 		return op(ctx)
@@ -429,6 +448,15 @@ func runOp[T any](w *World, opCtx context.Context, c *stepping, op func(ctx cont
 	}
 	prev := t.SetCall(c)
 	defer t.SetCall(prev)
+	if sched.RaceSim() {
+		// Race detection: a fake is a device (DESIGN-RACE §13). The op runs
+		// as device code, inside the device marker with the task's device
+		// depth counted (so goroutines and timers it starts are device
+		// goroutines), on the caller's goroutine or, behind a service host,
+		// the serve goroutine; the fault decision, the latency and Call's
+		// bookkeeping around it stay the kit's.
+		return devmark.Ret1x2(w.s, op, opCtx)
+	}
 	return op(opCtx)
 }
 

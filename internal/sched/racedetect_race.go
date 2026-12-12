@@ -38,6 +38,7 @@ package sched
 import (
 	"os"
 	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -103,15 +104,37 @@ func raceReleaseAt(op func(unsafe.Pointer), p unsafe.Pointer) {
 	raceTry(op, p, 0, raceMaxDepth)
 }
 
-// isLoopG reports whether the caller is a scheduler's loop goroutine.
+// isLoopG reports whether the caller is a scheduler's loop goroutine FOR
+// RACE DETECTION (rule L): its sync is seen and it never acquires a
+// task's clock. A device timer's fire goroutine passes for the loop for
+// scheduling (it is in loops: OnLoop, CurrentLoop) but is not one here:
+// its sync is Go's, seen both ways (DESIGN-RACE §4.7), so it is in
+// fireGs too and isLoopG is false on it.
 //
 //go:norace
 func isLoopG() bool {
 	runtime.RaceDisable()
-	_, ok := loops.Load(goid.Cheap())
+	g := goid.Cheap()
+	_, ok := loops.Load(g)
+	if ok {
+		_, fire := fireGs.Load(g)
+		ok = !fire
+	}
 	runtime.RaceEnable()
 	return ok
 }
+
+// fireGs holds the device timers' fire goroutines while they run
+// (goid.Cheap() -> struct{}): in loops for scheduling, not loops for race
+// detection (isLoopG).
+var fireGs sync.Map
+
+// RaceLoop reports whether the caller is a run's loop goroutine for race
+// detection (isLoopG): under the switch, the real loop only, never a
+// device timer's fire goroutine, which only passes for the loop for
+// scheduling (Scheduler.OnLoop). A primitive's loop path asks it to keep
+// the loop's releases from erasing a task's (dst.Mutex.Unlock).
+func RaceLoop() bool { return raceSim && isLoopG() }
 
 func raceTry(op func(unsafe.Pointer), p unsafe.Pointer, from, to int) {
 	for k := from; k <= to; k++ {
@@ -471,11 +494,14 @@ func (s *Scheduler) raceSetQueue(key any, q []*Task) {
 //     to endTok as it ends, for Run's caller (raceRunJoined), as every
 //     task's goes to joinTok.
 //
-// Meanwhile the fire goroutine passes for the loop (OnLoop, CurrentLoop,
-// loopOrCaller, isLoopG): the callback may use what a loop callback may,
-// and the program-edge annotations' acquires return early on it, as on
-// the loop. Nothing is drawn, yielded or logged, and the loop goes on only
-// once the callback has returned: no seed moves.
+// Meanwhile the fire goroutine passes for the loop FOR SCHEDULING
+// (OnLoop, CurrentLoop, loopOrCaller): the callback may use what a loop
+// callback may. It is NOT the loop for race detection (isLoopG, RaceLoop
+// are false on it: fireGs): the program-edge annotations' acquires run on
+// it as on a task, and a dst.Mutex it takes is acquired as Go's Lock
+// does, so its sync is Go's both ways. Nothing is drawn, yielded or
+// logged, and the loop goes on only once the callback has returned: no
+// seed moves.
 
 // raceFire is one device timer's fire.
 type raceFire struct {
@@ -504,6 +530,7 @@ func (s *Scheduler) fireGo(t *devTimer) {
 	runtime.RaceDisable() // the hand-off is the kit's own: the loop takes nothing from the callback
 	ok := <-f.done
 	loops.Delete(f.g)
+	fireGs.Delete(f.g)
 	s.loopGoid.Store(loop)
 	runtime.RaceEnable()
 	if !ok {
@@ -519,6 +546,7 @@ func (s *Scheduler) fireGo(t *devTimer) {
 func raceFireRun(f *raceFire) {
 	runtime.RaceDisable()
 	f.g = goid.Cheap()
+	fireGs.Store(f.g, struct{}{})
 	f.s.loopGoid.Store(f.g)
 	loops.Store(f.g, f.s)
 	f.done <- f.s.fireCall(f)
@@ -549,3 +577,34 @@ func (s *Scheduler) fireCall(f *raceFire) bool {
 
 // RaceBuild is whether this is a -race build.
 const RaceBuild = true
+
+// RacePlant holds planted kit races for the race corpus's truly
+// concurrent kit cases (internal/racecorpus's corpus, kind 3-conc): hooks
+// the run's loop calls as it starts and after each step, and the stall
+// watcher at each tick. Test-only and internal: nothing in the kit sets
+// them, and they exist only in a -race build (racedetect_norace.go has
+// no hooks). Set before any run starts.
+var RacePlant struct {
+	RunStart, LoopStep, Watch func()
+}
+
+//go:norace
+func racePlantRun() {
+	if f := RacePlant.RunStart; f != nil {
+		f()
+	}
+}
+
+//go:norace
+func racePlantStep() {
+	if f := RacePlant.LoopStep; f != nil {
+		f()
+	}
+}
+
+//go:norace
+func racePlantWatch() {
+	if f := RacePlant.Watch; f != nil {
+		f()
+	}
+}

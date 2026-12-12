@@ -24,6 +24,14 @@ package sched
 //     the device's later calls that take that lock); for a built-in and
 //     a user-written device alike. Without race detection a device's
 //     timer is a plain scheduler timer on the loop.
+//   - [race-loop-locks] With race detection on, the run's loop (a
+//     callback between steps) taking and releasing a program's dst.Mutex
+//     or dst.RWMutex never breaks Go's order between two tasks' critical
+//     sections under it: the loop acquires no task's clock and its
+//     release merges into the lock's instead of replacing it. A device
+//     timer's fire goroutine, which passes for the loop for scheduling
+//     only, takes and releases such a lock as Go does (RaceLoop is false
+//     on it).
 
 // RaceEnv is the environment variable that turns race detection under
 // simulation on for a process (RaceSim): set to "1" by dsttest for the
