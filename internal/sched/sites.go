@@ -180,7 +180,8 @@ func pairKey(a, b uint64) uint64 {
 // World), at the first frame outside go-dst-kit: "file.go:LINE
 // (pkg.Func)". It is a record only: no step, no draw, nothing in the
 // fingerprint.
-func (s *Scheduler) noteNilWorldSync(fromCtx bool) {
+func (s *Scheduler) NoteNilWorld(fromCtx bool) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	site := nilWorldSite()
 	if s.nilWorlds == nil {
 		s.nilWorlds = map[string]int{}
@@ -197,6 +198,7 @@ func (s *Scheduler) noteNilWorldSync(fromCtx bool) {
 		}
 	}
 	s.nilWorlds[site]++
+	raceOn()
 }
 
 // NilWorldSite is a site where a nil World fell back, and how often;

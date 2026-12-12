@@ -406,7 +406,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	h.inject = injector.NewLoop(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
 	if l, ok := dst.As[device.LatencyReporter](h.sim.Net); ok {
 		if sched.RaceSim() {
-			devmark.Call(h.sim.S, func() { h.settings.MinLatency, h.settings.MeanLatency = l.Latency() }) // race POC AW: as device code
+			h.settings.MinLatency, h.settings.MeanLatency = devmark.Ret0x2(h.sim.S, l.Latency) // race POC AW: as device code
 		} else {
 			h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
 		}

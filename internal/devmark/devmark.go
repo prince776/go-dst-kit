@@ -49,3 +49,30 @@ func Go(fn func()) { fn() }
 //
 //go:noinline
 func Prog(fn func()) { fn() }
+
+// Call2, Ret0, Ret1, Ret2 and Ret0x2 are Call for a function of the
+// kit's call sites with its arguments and results (race POC AW3): the
+// call sites pass a method value, not a closure of their own, so that
+// with the switch off (where they call the device directly instead) their
+// function has main's closures, and main's closure names in a stack.
+func Call2[A, B any](d Depth, f func(A, B), a A, b B) { Call(d, func() { f(a, b) }) }
+
+func Ret0[R any](d Depth, f func() R) (r R) {
+	Call(d, func() { r = f() })
+	return
+}
+
+func Ret1[A, R any](d Depth, f func(A) R, a A) (r R) {
+	Call(d, func() { r = f(a) })
+	return
+}
+
+func Ret2[A, B, R any](d Depth, f func(A, B) R, a A, b B) (r R) {
+	Call(d, func() { r = f(a, b) })
+	return
+}
+
+func Ret0x2[R, S any](d Depth, f func() (R, S)) (r R, s S) {
+	Call(d, func() { r, s = f() })
+	return
+}

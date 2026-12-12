@@ -427,7 +427,7 @@ func (h *Harness) block(from, to string) {
 		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
 	if sched.RaceSim() {
-		devmark.Call(h.sim.S, func() { h.sim.Net.Block(from, to) }) // race POC AW: as device code
+		devmark.Call2(h.sim.S, h.sim.Net.Block, from, to) // race POC AW: as device code
 	} else {
 		h.sim.Net.Block(from, to)
 	}
@@ -529,9 +529,7 @@ func (h *Harness) Link(from, to string) LinkInfo {
 	if !sched.RaceSim() {
 		return lr.Link(from, to)
 	}
-	var li LinkInfo
-	devmark.Call(h.sim.S, func() { li = lr.Link(from, to) }) // race POC AW: as device code
-	return li
+	return devmark.Ret2(h.sim.S, lr.Link, from, to) // race POC AW: as device code
 }
 
 // intervals converts the scheduler's spans (true durations) to times on

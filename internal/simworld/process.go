@@ -41,7 +41,7 @@ func (m *Machine) newProcess(sm *sched.Machine, name, startDir string) *Process 
 		}
 		for _, c := range m.parts {
 			if w, ok := dst.As[sim.ProcessWatcher](c.Value); ok {
-				if !m.devHook(c, func() { w.ProcessGone(name) }) {
+				if !m.devHookGone(c, w, name) {
 					w.ProcessGone(name)
 				}
 			}

@@ -24,6 +24,7 @@ import (
 
 func isAW3(f racereport.Frame) bool      { return strings.HasSuffix(f.File, "/dst/aw3_race_test.go") }
 func aw3Both(a, b racereport.Frame) bool { return isAW3(a) && isAW3(b) }
+
 // aw3Same: both sides are one function of the case's (the planted
 // callback-vs-callback pair), not, say, the callback against the
 // program's setup before it armed the timer.

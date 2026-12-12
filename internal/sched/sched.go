@@ -1142,8 +1142,11 @@ func (m *Machine) Host() *Host { return m.host }
 // while Run runs: a callback between steps (a timer, a hook a timer
 // triggers, an invariant). With HeldByCaller and CurrentTask it says
 // whether a goroutine is within a step of the run. Any goroutine may ask.
-func (s *Scheduler) onLoopSync() bool {
-	return s.looping.Load() && s.loopGoid.Load() == goid.Cheap()
+func (s *Scheduler) OnLoop() bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
+	r := s.looping.Load() && s.loopGoid.Load() == goid.Cheap()
+	raceOn()
+	return r
 }
 
 // NextID returns a fresh identifier for diagnostics (channel numbers etc.).
@@ -1185,29 +1188,36 @@ func (s *Scheduler) TraceString(str string) {
 }
 
 // Logf writes a verbose line, if enabled.
-func (s *Scheduler) logfSync(format string, args ...any) {
+func (s *Scheduler) Logf(format string, args ...any) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if s.opts.Logf != nil {
 		s.opts.Logf("%12v %s", s.now, fmt.Sprintf(format, args...))
 	}
+	raceOn()
 }
 
 // Verbose reports whether Logf output goes anywhere.
 func (s *Scheduler) Verbose() bool { return s.opts.Logf != nil }
 
 // Fail ends the run with err (the first failure wins).
-func (s *Scheduler) failSync(err error) {
+func (s *Scheduler) Fail(err error) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
 	if s.failure == nil {
 		s.failure = err
 	}
+	raceOn()
 }
 
 // Err returns the run's failure, if any.
-func (s *Scheduler) errSync() error {
+func (s *Scheduler) Err() error {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	s.failMu.Lock()
 	defer s.failMu.Unlock()
-	return s.failure
+	r := s.failure
+	raceOn()
+	return r
 }
 
 func (s *Scheduler) failed() bool { return s.Err() != nil }
@@ -1412,7 +1422,8 @@ func (e *PanicError) Error() string {
 // running state.
 //
 //go:norace
-func (s *Scheduler) currentSync() *Task {
+func (s *Scheduler) Current() *Task {
+	raceOff()          // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
@@ -1424,6 +1435,7 @@ func (s *Scheduler) currentSync() *Task {
 	t := s.running.Load()
 	if t == nil || t.goidShared.Load() != goid.Cheap() {
 		s.stranger()
+		raceOn()
 		return nil
 	}
 	if s.hooking {
@@ -1437,7 +1449,9 @@ func (s *Scheduler) currentSync() *Task {
 		// on its behalf earlier in this step.
 		s.raise(&MisuseError{msg: "a World operation was made on behalf of " + t.Name + " by another goroutine earlier in its step", Stack: callerStack()})
 	}
-	return t
+	r := t
+	raceOn()
+	return r
 }
 
 const hookMisuse = "a crash hook (OnCrash: a component's ProcessGone, Crash) made a World operation that waits or yields: a hook may only release state (non-blocking channel operations, Cond.Broadcast)"
@@ -1494,22 +1508,29 @@ func (s *Scheduler) stranger() {
 // run's goroutines write but atomics, so another run's goroutine may ask.
 //
 //go:norace
-func (s *Scheduler) ownsSync() bool {
+func (s *Scheduler) Owns() bool {
+	raceOff()          // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if s.over.Load() { // the run is over: a goroutine of it stops here
 		if t := CurrentTask(); t != nil && t.s == s {
 			s.halt(t)
 		}
 	}
 	if s.HeldByCaller() || s.OnLoop() {
-		return true
+		r := true
+		raceOn()
+		return r
 	}
 	if !s.looping.Load() {
 		if t := CurrentTask(); t == nil || t.s == s {
-			return true
+			r := true
+			raceOn()
+			return r
 		}
 	}
 	s.stranger()
-	return false
+	r := false
+	raceOn()
+	return r
 }
 
 // Reads is Owns for a read of the run's state (a clock, a stream, a
@@ -1517,11 +1538,16 @@ func (s *Scheduler) ownsSync() bool {
 // in a live run, first ([foreign-reads-fail]).
 //
 //go:norace
-func (s *Scheduler) readsSync() bool {
+func (s *Scheduler) Reads() bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if t := s.running.Load(); t != nil && t.goidShared.Load() == goid.Cheap() && !s.over.Load() {
-		return true
+		r := true
+		raceOn()
+		return r
 	}
-	return s.Owns()
+	r := s.Owns()
+	raceOn()
+	return r
 }
 
 // handOff gives the baton back to the loop (unless the run was aborted).
@@ -1606,15 +1632,23 @@ func (e *MisuseError) Error() string { return e.msg + "\n" + e.Stack }
 // scheduler's goroutines used (a package-level lock shared by parallel
 // seeds). It compares goroutine identities (goid: a few nanoseconds on
 // amd64 and arm64, runtime.Stack elsewhere).
-func (s *Scheduler) heldByCallerSync() bool {
+func (s *Scheduler) HeldByCaller() bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.running.Load()
-	return t != nil && t.goidShared.Load() == goid.Cheap()
+	r := t != nil && t.goidShared.Load() == goid.Cheap()
+	raceOn()
+	return r
 }
 
 // Live reports whether goroutines of this run may still run: some are
 // alive and Run hasn't returned (an aborted run's parked goroutines stay
 // alive, but never run again). Any goroutine may ask.
-func (s *Scheduler) liveSync() bool { return s.live.Load() > 0 && !s.ended.Load() }
+func (s *Scheduler) Live() bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
+	r := s.live.Load() > 0 && !s.ended.Load()
+	raceOn()
+	return r
+}
 
 // Misuse fails the run with msg as a misuse of the World, from the
 // running task, which it ends: it returns only to a goroutine of no run
@@ -1863,10 +1897,12 @@ func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 // AtomicWrote tells the scheduler that the task holding the baton wrote
 // with an atomic operation whose AtomicPoint said it only reads (a
 // compare-and-swap that swapped): it isn't spinning.
-func (s *Scheduler) atomicWroteSync() {
+func (s *Scheduler) AtomicWrote() {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if t := s.cur; t != nil && s.HeldByCaller() {
 		t.spinEpoch = 0
 	}
+	raceOn()
 }
 
 // wakeSoftSpinners makes AtomicPoint's spinners runnable, and reports
@@ -1992,13 +2028,16 @@ func (s *Scheduler) wakeSpinners() {
 // parked, is killed, or whose machine is dead.
 //
 //go:norace
-func (s *Scheduler) readySync(t *Task) {
+func (s *Scheduler) Ready(t *Task) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if t.state != parked || t.killed || t.Machine.dead {
+		raceOn()
 		return
 	}
 	t.state = runnable
 	s.runnable = append(s.runnable, t)
 	s.noteWoke("", t)
+	raceOn()
 }
 
 // noteWoke records, in a run that records its steps, that t became
@@ -2053,7 +2092,8 @@ func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Sche
 // WakeOne readies the longest-waiting live task parked on key.
 //
 //go:norace
-func (s *Scheduler) wakeOneSync(key any) bool {
+func (s *Scheduler) WakeOne(key any) bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	q := s.queueOf(key)
 	for len(q) > 0 {
 		t := q[0]
@@ -2062,11 +2102,15 @@ func (s *Scheduler) wakeOneSync(key any) bool {
 			s.setQueue(key, q)
 			s.Ready(t)
 			t.wokenBy = key // until it runs: a kill before then passes it on
-			return true
+			r := true
+			raceOn()
+			return r
 		}
 	}
 	s.setQueue(key, q)
-	return false
+	r := false
+	raceOn()
+	return r
 }
 
 // queueOf is the tasks parked on key, in order.
@@ -2082,9 +2126,11 @@ func (s *Scheduler) queueOf(key any) []*Task {
 // WakeAll readies every task parked on key.
 //
 //go:norace
-func (s *Scheduler) wakeAllSync(key any) {
+func (s *Scheduler) WakeAll(key any) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	for s.WakeOne(key) {
 	}
+	raceOn()
 }
 
 //go:norace
@@ -2116,8 +2162,11 @@ func (t Timer) Stop() bool {
 // ready tasks and use the non-blocking channel operations, nothing else.
 //
 //go:norace
-func (s *Scheduler) atSync(when time.Duration, fn func()) Timer {
-	return s.AtFor(Inc{}, when, fn)
+func (s *Scheduler) At(when time.Duration, fn func()) Timer {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
+	r := s.AtFor(Inc{}, when, fn)
+	raceOn()
+	return r
 }
 
 // AtFor is At for a callback incarnation i set (a timer of its, a
@@ -2125,9 +2174,12 @@ func (s *Scheduler) atSync(when time.Duration, fn func()) Timer {
 // clock doesn't move to it ([dead-runs-nothing]).
 //
 //go:norace
-func (s *Scheduler) atForSync(i Inc, when time.Duration, fn func()) Timer {
+func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if !s.Owns() {
-		return Timer{} // never fires
+		r := Timer{} // never fires
+		raceOn()
+		return r
 	}
 	if when < s.now {
 		when = s.now
@@ -2135,7 +2187,9 @@ func (s *Scheduler) atForSync(i Inc, when time.Duration, fn func()) Timer {
 	s.seq++
 	e := &event{at: when, seq: s.seq, fn: fn, owner: i}
 	heap.Push(&s.events, e)
-	return Timer{e}
+	r := Timer{e}
+	raceOn()
+	return r
 }
 
 // A Firer is a timer callback held as a value (a pointer whose type has
@@ -2146,9 +2200,12 @@ type Firer interface{ Fire() }
 // AtFire is AtFor with the callback f.Fire.
 //
 //go:norace
-func (s *Scheduler) atFireSync(i Inc, when time.Duration, f Firer) Timer {
+func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if !s.Owns() {
-		return Timer{} // never fires
+		r := Timer{} // never fires
+		raceOn()
+		return r
 	}
 	if when < s.now {
 		when = s.now
@@ -2156,7 +2213,9 @@ func (s *Scheduler) atFireSync(i Inc, when time.Duration, f Firer) Timer {
 	s.seq++
 	e := &event{at: when, seq: s.seq, f: f, owner: i}
 	heap.Push(&s.events, e)
-	return Timer{e}
+	r := Timer{e}
+	raceOn()
+	return r
 }
 
 // sleepWake is a sleeping task's wake-up, as a Firer.
@@ -2168,28 +2227,35 @@ func (w *sleepWake) Fire() { t := (*Task)(w); t.s.Ready(t) }
 // Sleep parks the current task for d of virtual time.
 //
 //go:norace
-func (s *Scheduler) sleepSync(d time.Duration) {
+func (s *Scheduler) Sleep(d time.Duration) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return
 	}
 	if d <= 0 {
 		s.Yield()
+		raceOn()
 		return
 	}
 	t.sleepTimer = s.AtFire(t.Machine.Inc(), SatAdd(s.now, d), (*sleepWake)(t))
 	t.sleepUntil = SatAdd(s.now, d)
 	s.Park(sleeping)
+	raceOn()
 }
 
 // Interrupt ends t's Sleep now, if t is sleeping: its Sleep returns
 // early. Anything else t is blocked on, it leaves alone.
-func (s *Scheduler) interruptSync(t *Task) {
+func (s *Scheduler) Interrupt(t *Task) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if t.state != parked || t.blocked != sleeping {
+		raceOn()
 		return
 	}
 	t.sleepTimer.Stop()
 	s.Ready(t)
+	raceOn()
 }
 
 // Crash kills every task of m: they never run again, their deferred

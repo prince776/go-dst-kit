@@ -198,7 +198,7 @@ func (h *Harness) Timeline() Timeline {
 			name := devT{m, i}.Name()
 			var tl []device.Period
 			if sched.RaceSim() {
-				devmark.Call(h.sim.S, func() { tl = sr.Timeline() }) // race POC AW: as device code
+				tl = devmark.Ret0(h.sim.S, sr.Timeline) // race POC AW: as device code
 			} else {
 				tl = sr.Timeline()
 			}
@@ -228,7 +228,7 @@ func (h *Harness) Timeline() Timeline {
 	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
 		var tl []device.Period
 		if sched.RaceSim() {
-			devmark.Call(h.sim.S, func() { tl = sr.Timeline() })
+			tl = devmark.Ret0(h.sim.S, sr.Timeline)
 		} else {
 			tl = sr.Timeline()
 		}

@@ -137,15 +137,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 			}
 			return simdisk.New(env, o)
 		}
-		var d device.Disk
-		devmark.Call(s.S, func() {
-			if opts.NewDisk != nil {
-				d = opts.NewDisk(env, dir)
-				return
-			}
-			d = simdisk.New(env, o)
-		})
-		return d
+		return newDiskDev(s.S, opts.NewDisk, env, dir, o)
 	}
 	m.Disks, m.Dirs = []device.Disk{newDisk("", opts.Disk)}, []string{""}
 	m.fs = m.Disks[0]
@@ -207,7 +199,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	// hears each event after the others ([lifecycle-order]).
 	var att device.HostNet
 	if sched.RaceSim() {
-		devmark.Call(s.S, func() { att = s.Net.Attach(hostView{m}) }) // race POC AW: device code
+		att = devmark.Ret1(s.S, s.Net.Attach, sim.Host(hostView{m})) // race POC AW: device code
 	} else {
 		att = s.Net.Attach(hostView{m})
 	}
@@ -396,6 +388,27 @@ func (m *Machine) Down() bool { return m.down }
 func (m *Machine) SimDisk(i int) *simdisk.Disk {
 	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
+}
+
+// newDiskDev makes a host's disk as device code (race POC AW), under the
+// switch: a helper, so AddMachine has main's closures without it.
+func newDiskDev(s *sched.Scheduler, nd func(*devenv.Env, string) device.Disk, env *devenv.Env, dir string, o simdisk.Options) (d device.Disk) {
+	devmark.Call(s, func() {
+		if nd != nil {
+			d = nd(env, dir)
+			return
+		}
+		d = simdisk.New(env, o)
+	})
+	return
+}
+
+// devHookGone is devHook for ProcessGone(name).
+func (m *Machine) devHookGone(c Comp, w sim.ProcessWatcher, name string) bool {
+	if !sched.RaceSim() {
+		return false
+	}
+	return m.devHook(c, func() { w.ProcessGone(name) })
 }
 
 // devHook runs a lifecycle hook of the host's component c (Crash,

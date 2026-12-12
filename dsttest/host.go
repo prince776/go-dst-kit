@@ -525,7 +525,7 @@ func (m *Host) OpenFiles() []string {
 	for _, d := range m.m.Disks {
 		if ol, ok := dst.As[device.OpenFileLister](d); ok {
 			if sched.RaceSim() {
-				devmark.Call(m.h.sim.S, func() { names = append(names, ol.OpenFiles()...) }) // race POC AW: as device code
+				names = append(names, devmark.Ret0(m.h.sim.S, ol.OpenFiles)...) // race POC AW: as device code
 			} else {
 				names = append(names, ol.OpenFiles()...)
 			}

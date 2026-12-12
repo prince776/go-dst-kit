@@ -218,6 +218,19 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 	}})
 }
 
+// chooseDev and injectDev are inject's Choose and Inject as device code
+// (race POC AW), under the switch only: helpers, so that without it inject
+// has main's closures (and their names in a stack).
+func (l *Loop) chooseDev(f *scheduled, sys fault.System, r *rand.Rand) (on []fault.Target) {
+	devmark.Call(l.s, func() { on = f.inj.Choose(sys, r) })
+	return
+}
+
+func (l *Loop) injectDev(c Cause, f *scheduled, on []fault.Target, r *rand.Rand) (u fault.Undo) {
+	l.As(c, func() { devmark.Call(l.s, func() { u = f.inj.Inject(on, r) }) })
+	return
+}
+
 // inject does one injection of f, from stream r, on what Choose picks in
 // sys; a dropped one still chooses (its draws are made) but injects
 // nothing. An injection inside another (a boot during an injection's
@@ -226,7 +239,7 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, class string) bool {
 	var on []fault.Target
 	if sched.RaceSim() {
-		devmark.Call(l.s, func() { on = f.inj.Choose(sys, r) }) // race POC AW: faults act on devices, as device code
+		on = l.chooseDev(f, sys, r) // race POC AW: faults act on devices, as device code
 	} else {
 		on = f.inj.Choose(sys, r)
 	}
@@ -238,10 +251,10 @@ func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, c
 	prevOut := l.out
 	l.out = out
 	var u fault.Undo
-	if sched.RaceSim() {
-		l.As(c, func() { devmark.Call(l.s, func() { u = f.inj.Inject(on, r) }) }) // race POC AW
-	} else {
+	if !sched.RaceSim() {
 		l.As(c, func() { u = f.inj.Inject(on, r) })
+	} else {
+		u = l.injectDev(c, f, on, r) // race POC AW
 	}
 	l.out = prevOut
 	if out.refused && !out.acted {

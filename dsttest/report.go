@@ -53,9 +53,7 @@ func (h *Harness) describe() []string {
 	var out []string
 	if d, ok := dst.As[sim.Describer](h.sim.Net); ok {
 		if sched.RaceSim() {
-			var desc string
-			devmark.Call(h.sim.S, func() { desc = d.Describe() }) // race POC AW: as device code
-			out = append(out, "network: "+desc)
+			out = append(out, "network: "+devmark.Ret0(h.sim.S, d.Describe)) // race POC AW: as device code
 		} else {
 			out = append(out, "network: "+d.Describe())
 		}
@@ -64,9 +62,7 @@ func (h *Harness) describe() []string {
 		for i, disk := range m.m.Disks {
 			if d, ok := dst.As[sim.Describer](disk); ok {
 				if sched.RaceSim() {
-					var desc string
-					devmark.Call(h.sim.S, func() { desc = d.Describe() })
-					out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+desc)
+					out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+devmark.Ret0(h.sim.S, d.Describe))
 				} else {
 					out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
 				}
