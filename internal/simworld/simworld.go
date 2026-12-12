@@ -52,7 +52,7 @@
 //   - [mount-ancestor-busy] Renaming a directory that holds a mount
 //     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
-// Depends on: dst, device, internal/devenv, internal/resourcetrack,
+// Depends on: dst, device, internal/devenv, internal/devmark, internal/resourcetrack,
 // internal/sched, internal/lockdep, device/simdisk, device/simnet
 package simworld
 
@@ -67,11 +67,13 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // Epoch is what a simulated World's clock reads at the start of a run,
@@ -227,9 +229,14 @@ func New(opts Options) *Sim {
 	fw := worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: fabric, Epoch: s.start, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	env := devenv.NewEnv(s.S, fabric, fw, "fabric", "", "network", "net/", s.hooks)
 	env.Defaults = opts.Net
-	if opts.NewNet != nil {
+	switch {
+	case sched.RaceSim() && opts.NewNet != nil: // race detection: the fabric's construction is device code
+		s.Net = devmark.Ret1(s.S, opts.NewNet, env)
+	case sched.RaceSim():
+		s.Net = devmark.Ret2(s.S, simnet.New, sim.Env(env), opts.Net)
+	case opts.NewNet != nil:
 		s.Net = opts.NewNet(env)
-	} else {
+	default:
 		s.Net = simnet.New(env, opts.Net)
 	}
 	return s
@@ -349,13 +356,21 @@ func (s *Sim) Release() bool {
 	for _, m := range s.order {
 		for _, p := range m.parts {
 			if r, ok := p.Value.(device.Releaser); ok {
-				r.Release()
+				if sched.RaceSim() && m.isDevice(p) {
+					devmark.Call(nil, r.Release) // race detection: device code (after the run: no task)
+				} else {
+					r.Release()
+				}
 			}
 		}
 		m.sim, m.Start, m.Procs, m.Comps, m.parts, m.devices = nil, nil, nil, nil, nil, nil
 	}
 	if r, ok := s.Net.(device.Releaser); ok {
-		r.Release()
+		if sched.RaceSim() {
+			devmark.Call(nil, r.Release)
+		} else {
+			r.Release()
+		}
 	}
 	// s.resources stays: the detectors read it after Release (Resources).
 	s.Faults, s.hooks, s.machines, s.order, s.lockdep = nil, nil, nil, nil, nil

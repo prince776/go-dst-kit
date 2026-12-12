@@ -35,6 +35,7 @@ func (s *Scheduler) RaceIORead()          {}
 
 func raceSpawned(t *Task)        {}
 func raceFirst(p unsafe.Pointer) {}
+func raceFirstAcq(t *Task)       {}
 func raceGoing(p unsafe.Pointer) {}
 
 type chanRace struct{}

@@ -12,6 +12,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/fault/faults"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -425,7 +426,11 @@ func (h *Harness) block(from, to string) {
 		}
 		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
-	h.sim.Net.Block(from, to)
+	if sched.RaceSim() {
+		devmark.Call2(h.sim.S, h.sim.Net.Block, from, to) // race detection: device code
+	} else {
+		h.sim.Net.Block(from, to)
+	}
 }
 
 // Heal ends every partition.
@@ -436,7 +441,11 @@ func (h *Harness) Heal() {
 			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 		}
 	}
-	h.sim.Net.Heal()
+	if sched.RaceSim() {
+		devmark.Call(h.sim.S, h.sim.Net.Heal) // race detection: device code
+	} else {
+		h.sim.Net.Heal()
+	}
 }
 
 // Interval is a stretch of a run in true time, as Harness.Now reads it.
@@ -516,6 +525,9 @@ func (h *Harness) Link(from, to string) LinkInfo {
 	lr, ok := dst.As[device.LinkReporter](h.sim.Net)
 	if !ok {
 		return LinkInfo{}
+	}
+	if sched.RaceSim() {
+		return devmark.Ret2(h.sim.S, lr.Link, from, to) // race detection: device code
 	}
 	return lr.Link(from, to)
 }

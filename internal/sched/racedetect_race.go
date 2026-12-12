@@ -249,6 +249,17 @@ func raceFirst(p unsafe.Pointer) {
 	}
 }
 
+// raceFirstAcq is a task's acquire of what SpawnAfter gave it (a timer's
+// arming), right after raceFirst: the field was written before the go
+// statement, which raceFirst's acquire orders.
+//
+//go:norace
+func raceFirstAcq(t *Task) {
+	if raceSim && t.raceAcq != nil {
+		runtime.RaceAcquire(t.raceAcq)
+	}
+}
+
 // raceGoing releases the starter's clock at p before it starts a kit
 // goroutine (the watcher, the sampler) that begins with raceFirst(p).
 func raceGoing(p unsafe.Pointer) {

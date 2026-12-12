@@ -764,10 +764,12 @@ type Task struct {
 	state      state
 	killed     bool
 	blocked    string
-	blockedFn  func() string // under race detection: a reason built only when read (Chan's Send, Recv), with blocked == ""
-	reborn     bool          // race detection: the first task of a restarted machine's incarnation
-	sleepTimer Timer         // the wake-up of the current Sleep (Interrupt stops it)
-	steps      uint64        // steps this task ran (a run past its limits names the busiest)
+	blockedFn  func() string  // under race detection: a reason built only when read (Chan's Send, Recv), with blocked == ""
+	reborn     bool           // race detection: the first task of a restarted machine's incarnation
+	devDepth   int            // race detection: the device calls the task is inside (devcall.go)
+	raceAcq    unsafe.Pointer // race detection: what the task acquires first (SpawnAfter), or nil
+	sleepTimer Timer          // the wake-up of the current Sleep (Interrupt stops it)
+	steps      uint64         // steps this task ran (a run past its limits names the busiest)
 	goid       uint64
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)
@@ -1229,7 +1231,17 @@ func (s *Scheduler) failed() bool { return s.Err() != nil }
 // Spawn starts fn as a new task on machine m. It runs when the seed picks
 // it; Spawn itself doesn't yield.
 func (s *Scheduler) Spawn(m *Machine, name string, fn func()) *Task {
-	return s.spawn(m.Inc(), name, s.cur, fn)
+	return s.spawn(m.Inc(), name, s.cur, fn, nil)
+}
+
+// SpawnAfter is Spawn for a timer's callback (dst's AfterFunc) under race
+// detection: the task's first act acquires tok, which the timer's arming
+// released (Go's timer edge: runtime/time.go releases in newTimer and
+// Reset, and the callback acquires it). Without race detection it is
+// Spawn. No closure of the caller's runs below fn: the callback's stack
+// is the one Spawn gives.
+func (s *Scheduler) SpawnAfter(m *Machine, name string, fn func(), tok unsafe.Pointer) *Task {
+	return s.spawn(m.Inc(), name, s.cur, fn, tok)
 }
 
 // SpawnRoot is Spawn with no parent: work that belongs to no task -- a
@@ -1238,14 +1250,14 @@ func (s *Scheduler) Spawn(m *Machine, name string, fn func()) *Task {
 // call on one), which the run reports as leftover work of its own rather
 // than the spawner's.
 func (s *Scheduler) SpawnRoot(m *Machine, name string, fn func()) *Task {
-	return s.spawn(m.Inc(), name, nil, fn)
+	return s.spawn(m.Inc(), name, nil, fn, nil)
 }
 
 // SpawnFor is Spawn for incarnation i, from a callback that incarnation
 // set (a timer's AfterFunc, a context's AfterDone): if i has died since,
 // the goroutine never starts.
 func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
-	return s.spawn(i, name, s.cur, fn)
+	return s.spawn(i, name, s.cur, fn, nil)
 }
 
 // spawn makes the task. For a dead incarnation, or once Shutdown has
@@ -1255,17 +1267,18 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 //
 // Under race detection the kit's work here, the go statement included,
 // is hidden from the race detector: the child gets the spawner's clock
-// by raceSpawned only.
+// by raceSpawned only, and then what it acquires at acq (SpawnAfter), if
+// not nil.
 //
 //go:norace
-func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
+func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func(), acq unsafe.Pointer) *Task {
 	raceOff()
 	if !s.Owns() {
 		t := &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true} // never starts
 		raceOn()
 		return t
 	}
-	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable}
+	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable, raceAcq: acq}
 	if s.pctRng != nil {
 		t.prio = 1 + s.pctRng.Float64()
 	}
@@ -1300,6 +1313,7 @@ func (t *Task) String() string {
 
 func (t *Task) main(fn func(), labels context.Context) {
 	raceFirst(unsafe.Pointer(t))     // the spawner's clock (raceSpawned)
+	raceFirstAcq(t)                  // a timer callback's arming (SpawnAfter)
 	raceReborn(t)                    // a restarted process's first task: its earlier incarnations' clocks
 	raceOff()                        // the task's goroutine runs the kit hidden; only fn runs with its sync seen
 	pprof.SetGoroutineLabels(labels) // the stall watcher finds the run's goroutines by it

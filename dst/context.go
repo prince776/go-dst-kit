@@ -341,6 +341,7 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 		name := ""
 		if sched.RaceSim() {
 			name = funcName(f) // on the caller's task, not the canceller's: the kit never reads the program's closure from another task (race detection)
+			f = devGoBody(c.w, f)
 		}
 		return c.AfterFunc(func() {
 			if name == "" {

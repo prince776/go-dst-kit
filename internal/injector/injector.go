@@ -12,7 +12,7 @@
 // every injection that acted (Env); the targets report into the current
 // injection (Acted, Refused).
 //
-// Depends on: fault, internal/sched
+// Depends on: fault, internal/devmark, internal/sched
 package injector
 
 import (
@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -198,10 +199,18 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 		l.As(c, func() {
 			if u.Do != nil {
 				l.env.Logf("inject: %s ends", c.Fault)
-				u.Do()
+				if sched.RaceSim() {
+					devmark.Call(l.s, u.Do) // race detection: a fault acts as device code
+				} else {
+					u.Do()
+				}
 			}
 			if u.Next != nil {
-				l.undo(c, u.Next())
+				if sched.RaceSim() {
+					l.undo(c, devmark.Ret0(l.s, u.Next))
+				} else {
+					l.undo(c, u.Next())
+				}
 			}
 		})
 	}})
@@ -213,7 +222,12 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 // power-on) has its own outcome and cause; the outer one's resume after
 // it ([nested-injection]). It reports whether anything was injected.
 func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, class string) bool {
-	on := f.inj.Choose(sys, r)
+	var on []fault.Target
+	if sched.RaceSim() {
+		on = devmark.Ret2(l.s, f.inj.Choose, sys, r) // race detection: a fault acts as device code
+	} else {
+		on = f.inj.Choose(sys, r)
+	}
 	if drop || len(on) == 0 {
 		return false
 	}
@@ -222,7 +236,13 @@ func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, c
 	prevOut := l.out
 	l.out = out
 	var u fault.Undo
-	l.As(c, func() { u = f.inj.Inject(on, r) })
+	l.As(c, func() {
+		if sched.RaceSim() {
+			u = devmark.Ret2(l.s, f.inj.Inject, on, r)
+		} else {
+			u = f.inj.Inject(on, r)
+		}
+	})
 	l.out = prevOut
 	if out.refused && !out.acted {
 		if out.by != "" {

@@ -352,6 +352,9 @@ func (w *World) GoNamed(name string, fn func()) {
 	nilFunc(fn == nil, "World.GoNamed")
 	w.deadUse("start a goroutine")
 	w.s.Current()
+	if sched.RaceSim() {
+		fn = devGoBody(w, fn)
+	}
 	w.s.Spawn(w.m, name, fn)
 	w.s.Yield()
 }

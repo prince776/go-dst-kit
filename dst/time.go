@@ -56,6 +56,12 @@ func (w *World) AfterFunc(d time.Duration, fn func()) *Timer {
 	nilFunc(fn == nil, "World.AfterFunc")
 	w.deadUse("start a timer")
 	t := &Timer{w: w, fn: fn}
+	if sched.RaceSim() {
+		// Race detection: the goroutine's name is fn's, and its body is
+		// device code when a device's World or a device call starts it.
+		t.name = funcName(fn)
+		t.fn = devGoBody(w, fn)
+	}
 	if w.s.Owns() {
 		t.arm(d)
 	}
@@ -84,12 +90,10 @@ func (t *Timer) arm(d time.Duration) {
 	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
 	if t.fn != nil && sched.RaceSim() {
-		// Race detection: arming happens before the callback; and the
-		// callback's name is read here, on the task, so the loop never
-		// reads the program's closure.
-		if t.name == "" {
-			t.name = funcName(t.fn)
-		}
+		// Race detection: arming happens before the callback (Fire's
+		// SpawnAfter acquires it). The callback's name was read on the
+		// task that made the timer (AfterFunc), so the loop never reads
+		// the program's closure.
 		sched.RaceRelease(unsafe.Pointer(t))
 	}
 	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
@@ -105,13 +109,13 @@ type timerFire Timer
 func (f *timerFire) Fire() {
 	t := (*Timer)(f)
 	if t.fn != nil {
-		fn, name := t.fn, t.name
 		if sched.RaceSim() {
-			fn = func() { sched.RaceAcquire(unsafe.Pointer(t)); t.fn() }
-		} else {
-			name = funcName(t.fn)
+			// The callback acquires what arm released, as its task's
+			// first act: no closure of ours runs below it.
+			t.w.s.SpawnAfter(t.w.m, "AfterFunc "+t.name, t.fn, unsafe.Pointer(t))
+			return
 		}
-		t.w.s.Spawn(t.w.m, "AfterFunc "+name, fn)
+		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), t.fn)
 		return
 	}
 	t.C.sim.TrySend(t.w.Now())

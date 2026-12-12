@@ -3,6 +3,7 @@ package modelprobe
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"regexp"
 	"runtime"
 	"strings"
@@ -48,23 +49,67 @@ var (
 // line numbers, offsets, arguments or goroutine ids: an edited file moves
 // its lines).
 func chain(s string) string {
+	c, _ := chainMarks(s, false)
+	return c
+}
+
+// devmarkPkg is internal/devmark's frames' prefix (race detection's
+// marker frames: devmark.Call, Go and Prog, and the helpers that call
+// Call).
+const devmarkPkg = "github.com/prince776/go-dst-kit/internal/devmark."
+
+// chainMarks is chain, and with drop set it leaves out internal/devmark's
+// frames and counts the markers among them (Call, Go, Prog).
+func chainMarks(s string, drop bool) (string, int) {
 	var out []string
+	marks, skipFile := 0, false
 	for _, l := range strings.Split(s, "\n") {
 		t := strings.TrimSpace(l)
 		if t == "" {
 			continue
 		}
 		if strings.HasPrefix(l, "\t") && strings.Contains(t, ".go:") {
+			if skipFile {
+				skipFile = false
+				continue
+			}
 			f := offRE.ReplaceAllString(t, "")
 			out = append(out, "  @"+f[strings.LastIndex(f, "/")+1:])
 			continue
 		}
 		if strings.Contains(t, "(") || strings.HasPrefix(t, "created by") {
-			out = append(out, gidRE.ReplaceAllString(argsRE.ReplaceAllString(t, ""), "goroutine N"))
+			fn := argsRE.ReplaceAllString(t, "")
+			if drop && strings.HasPrefix(fn, devmarkPkg) {
+				switch strings.TrimPrefix(fn, devmarkPkg) {
+				case "Call", "Go", "Prog":
+					marks++
+				}
+				skipFile = true
+				continue
+			}
+			out = append(out, gidRE.ReplaceAllString(fn, "goroutine N"))
 		}
 	}
-	return strings.Join(out, "\n")
+	return strings.Join(out, "\n"), marks
 }
+
+// stackOut writes a stack under its header as chain does. With race
+// detection on (the probe's child), the stack's marker frames are set
+// aside, so the rest compares with main's, and a count of them other
+// than want is written as a line of its own, which main's output never
+// has: a path that lost its marker, or code marked that isn't a device's,
+// fails the probe.
+func stackOut(out *strings.Builder, header string, want int, stack string) {
+	c, marks := chainMarks(stack, raceOnHere())
+	fmt.Fprintf(out, "%s\n%s\n", header, c)
+	if raceOnHere() && marks != want {
+		fmt.Fprintf(out, "MARKERS %s: %d marker frames with race detection on, want %d\n", header, marks, want)
+	}
+}
+
+// raceOnHere reports whether this is the probe's child, which runs with
+// race detection on.
+func raceOnHere() bool { return os.Getenv(childEnv) != "" }
 
 // Verifies: [race-stacks-same]
 // Fails if: a frame of a panic's stack (from a device's timer, a fault's
@@ -104,7 +149,10 @@ func TestStacksProbe(t *testing.T) {
 				msg = r.Err.Error()
 			}
 			first, _, _ := strings.Cut(msg, "\n")
-			fmt.Fprintf(&out, "STACK %s: %s\n%s\n", mode, first, chain(msg))
+			// Marker frames with race detection on: a fault's act is
+			// inside Inject's device call, and a crash hook inside
+			// that and its own; a device's timer is the loop's.
+			stackOut(&out, fmt.Sprintf("STACK %s: %s", mode, first), map[string]int{"timer": 0, "fault": 1, "hook": 2}[mode], msg)
 		}
 		// A parked task's goroutine dump: this run's tasks only.
 		dsttest.RunSeed(1, dsttest.Options{}, func(h *dsttest.Harness) {
@@ -123,8 +171,8 @@ func stacksParked(w *dst.World, out *strings.Builder) {
 	w.Go(func() { ids = append(ids, goroutineID()); ch.Recv() })
 	w.Go(func() { ids = append(ids, goroutineID()); w.Sleep(time.Hour) })
 	w.Sleep(time.Millisecond)
-	for _, g := range goroutinesNamed(ids) {
-		fmt.Fprintf(out, "PARKED\n%s\n", chain(g))
+	for _, g := range parkedNamed(ids) {
+		stackOut(out, "PARKED", 0, g)
 	}
 	mu.Unlock()
 	ch.Send(1)
@@ -136,6 +184,27 @@ func goroutineID() string {
 	buf = buf[:runtime.Stack(buf, false)]
 	id, _, _ := strings.Cut(strings.TrimPrefix(string(buf), "goroutine "), " ")
 	return id
+}
+
+// parkedNamed is goroutinesNamed once each of them is parked: a task that
+// handed the baton on may still be on its way to wait for it again
+// (Scheduler.handOff, not yet Task.awaitBaton) when the dump is taken,
+// on main as here, so wait (a bounded while) for each to be there.
+func parkedNamed(ids []string) []string {
+	var gs []string
+	for range 10000 {
+		gs = goroutinesNamed(ids)
+		parked := true
+		for _, g := range gs {
+			_, rest, _ := strings.Cut(g, "\n")
+			parked = parked && strings.HasPrefix(rest, "github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton")
+		}
+		if parked {
+			break
+		}
+		runtime.Gosched()
+	}
+	return gs
 }
 
 // goroutinesNamed is the stacks of the goroutines with these ids, in the

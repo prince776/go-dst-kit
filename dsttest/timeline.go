@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -194,7 +196,13 @@ func (h *Harness) Timeline() Timeline {
 				continue
 			}
 			name := devT{m, i}.Name()
-			for _, sp := range sr.Timeline() {
+			var tl []device.Period
+			if sched.RaceSim() {
+				tl = devmark.Ret0(h.sim.S, sr.Timeline) // race detection: device code
+			} else {
+				tl = sr.Timeline()
+			}
+			for _, sp := range tl {
 				target := name
 				if sp.Target != "" {
 					target += "/" + sp.Target
@@ -218,7 +226,13 @@ func (h *Harness) Timeline() Timeline {
 		}
 	}
 	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
-		for _, sp := range sr.Timeline() {
+		var tl []device.Period
+		if sched.RaceSim() {
+			tl = devmark.Ret0(h.sim.S, sr.Timeline) // race detection: device code
+		} else {
+			tl = sr.Timeline()
+		}
+		for _, sp := range tl {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)
 			} else {

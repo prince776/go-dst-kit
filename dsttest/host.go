@@ -13,6 +13,7 @@ import (
 	"github.com/prince776/go-dst-kit/device/simnet"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 	"github.com/prince776/go-dst-kit/sim"
@@ -523,7 +524,11 @@ func (m *Host) OpenFiles() []string {
 	var names []string
 	for _, d := range m.m.Disks {
 		if ol, ok := dst.As[device.OpenFileLister](d); ok {
-			names = append(names, ol.OpenFiles()...)
+			if sched.RaceSim() {
+				names = append(names, devmark.Ret0(m.h.sim.S, ol.OpenFiles)...) // race detection: device code
+			} else {
+				names = append(names, ol.OpenFiles()...)
+			}
 		}
 	}
 	slices.Sort(names)

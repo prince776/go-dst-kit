@@ -31,5 +31,19 @@
 //   - [race-stacks-same] The stacks a failure shows are main's, function
 //     by function and file by file: a panic in a device's timer, in a
 //     fault's act and in a device's crash hook, and the goroutine dump of
-//     parked tasks (a Mutex, a channel receive, a Sleep).
+//     parked tasks (a Mutex, a channel receive, a Sleep). With race
+//     detection on, the parked tasks' and the device timer's stacks have
+//     no marker frame (internal/devmark), and the fault's and the hook's
+//     only theirs, set aside before comparing.
+//   - [race-device-paths-same] The stack shown on every path by which the
+//     kit calls into a device (construction and attach, lifecycle hooks,
+//     a fault's Choose, Inject and Undo, the harness's network calls,
+//     Latency, StopFaults, Describe, Timeline, OpenFiles, Release) or
+//     starts a goroutine (World.Go, AfterFunc and AfterDone on a device's
+//     World, from inside a device call, and the program's own) is main's,
+//     for a user-written disk and network wrapping the built-in ones, a
+//     named device and a fault of the test's own. With race detection on
+//     it is main's plus marker frames, exactly one per device call the
+//     path is inside and one for a device goroutine's body, and none on
+//     the program's code or a named device's.
 package modelprobe
