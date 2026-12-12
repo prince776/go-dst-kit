@@ -118,6 +118,15 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker {
 	if v == nil || w.s == nil {
 		return Tracker{}
 	}
+	if sched.RaceSim() {
+		// A fake's resource, behind dst.Call: its methods are the fake's
+		// (device) code to race detection ([race-device-package]).
+		if t := sched.CurrentTask(); t != nil {
+			if _, ok := t.Call().(*stepping); ok {
+				w.s.RaceNoteDevice(v)
+			}
+		}
+	}
 	reg := w.registry()
 	if reg == nil {
 		return Tracker{}

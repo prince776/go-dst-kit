@@ -11,8 +11,10 @@ import (
 // reaches through dst.As rather than through dst.FS: Writes reads a
 // counter its files' writes keep (the device's own state), and Peek
 // writes into the caller's buffer. No marker wraps a call through dst.As,
-// so race detection knows them as the device's only by their package
-// ([race-device-package]).
+// so race detection knows them as the device's by their type (a method
+// of a run's device type: [race-device-package]). Its files have the
+// same two capabilities (capFile), reached through dst.As on the
+// World's file: the handle's type is the run's too.
 type CapDisk struct {
 	device.Disk
 	writes int
@@ -50,3 +52,14 @@ func (f *capFile) Write(p []byte) (int, error) {
 	f.d.writes++
 	return f.File.Write(p)
 }
+
+// Writes is the disk's write count, a capability of the file handle the
+// disk handed out (reached through dst.As on the World's file).
+//
+//go:noinline
+func (f *capFile) Writes() int { return f.d.writes }
+
+// PeekFile writes the file's tag into p.
+//
+//go:noinline
+func (f *capFile) PeekFile(p []byte) { copy(p, "file") }

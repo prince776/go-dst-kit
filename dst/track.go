@@ -56,6 +56,16 @@ func (th *trackHandle) race() *sched.Scheduler {
 	return th.s
 }
 
+// noteDevice records a handle a device handed out (the wrapper's inner)
+// as one of the run's device values, with race detection on: its type's
+// methods, reached through dst.As past the wrapper with no marker, are
+// device code ([race-device-package]). Nothing otherwise.
+func (th *trackHandle) noteDevice(v any) {
+	if s := th.race(); s != nil {
+		s.RaceNoteDevice(v)
+	}
+}
+
 // owner is who a handle belongs to: the process incarnation and the task
 // that holds it.
 type owner struct {

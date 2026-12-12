@@ -40,7 +40,9 @@ package sched
 
 import (
 	"fmt"
+	"github.com/prince776/go-dst-kit/internal/devtypes"
 	"os"
+	"reflect"
 	"runtime"
 	"runtime/debug"
 	"sync"
@@ -254,6 +256,12 @@ type schedRace struct {
 	// in go:norace code isn't instrumented. Keys with no waiter are
 	// removed, so it holds the keys being waited on now.
 	queues []raceQueue
+	// devTypes are the names of the device types the World layer met in
+	// this run (RaceNoteDevice): the handles devices hand out, a fake's
+	// Opened resources, and what each wraps. devSeen dedups by concrete
+	// type. Neither holds a device's value.
+	devSeen  map[reflect.Type]bool
+	devTypes map[string]bool
 }
 
 func (s *Scheduler) raceWatchGoing() { raceGoing(unsafe.Pointer(&s.r.watchTok)) }
@@ -930,4 +938,36 @@ func racePlantWatch() {
 	if f := RacePlant.Watch; f != nil {
 		f()
 	}
+}
+
+// RaceNoteDevice records v's type, a device's own value the World layer
+// met (a handle a device handed out, a fake's Opened resource), and the
+// types it wraps (devtypes.Add), so that race detection's filter counts
+// their methods as device code ([race-device-package]); once per
+// concrete type, keeping no reference to v (a leak detector must still
+// see it dropped). It is the kit's bookkeeping, hidden from the race
+// detector. Nothing with race detection off.
+func (s *Scheduler) RaceNoteDevice(v any) {
+	if !raceSim || v == nil {
+		return
+	}
+	raceOff()
+	t := reflect.TypeOf(v)
+	if !s.r.devSeen[t] {
+		if s.r.devSeen == nil {
+			s.r.devSeen, s.r.devTypes = map[reflect.Type]bool{}, map[string]bool{}
+		}
+		s.r.devSeen[t] = true
+		devtypes.Add(s.r.devTypes, v)
+	}
+	raceOn()
+}
+
+// RaceDeviceTypes is the type names RaceNoteDevice recorded, unsorted.
+func (s *Scheduler) RaceDeviceTypes() []string {
+	out := make([]string, 0, len(s.r.devTypes))
+	for n := range s.r.devTypes {
+		out = append(out, n)
+	}
+	return out
 }

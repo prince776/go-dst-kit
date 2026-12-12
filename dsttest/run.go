@@ -238,9 +238,9 @@ type Result struct {
 	// with On false when it had none. It crosses the worker pipe in the
 	// result record.
 	race raceStats
-	// devPkgs is the run's devices' packages (race detection's filter:
+	// devTypes is the run's device types (race detection's filter:
 	// [race-device-package]), set in a race pass only.
-	devPkgs []string
+	devTypes []string
 	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
 	// that excused nothing in it; the sweep's stale note reports an entry
 	// once only when no seed used it, so lockdepUsed goes alongside.
@@ -633,7 +633,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// aborts (Release false, below) isn't judged: its last goroutine may
 	// still be running, and its report is dropped.
 	if opts.racePass {
-		res.devPkgs = h.sim.DevicePkgs()
+		res.devTypes = h.sim.DeviceTypes()
 	}
 	var leakReport string
 	var leakSt leakStats

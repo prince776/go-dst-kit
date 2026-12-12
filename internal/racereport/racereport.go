@@ -10,11 +10,13 @@
 //
 // Whose code made an access is read from its stack by position: the
 // first marker frame (internal/devmark) below the access, scanning from
-// the top, says whether it is device code. One exception reads a package:
-// an access whose first frame outside the standard library and the kit
-// is in a package of one of the run's devices (Rules.Devices) is device
-// code too, so a device's own capability the program reaches through
-// dst.As, which no marker wraps, is judged as the device's. A built-in
+// the top, says whether it is device code. One exception reads names: an
+// access made inside a method of one of the run's device types
+// (Rules.DeviceTypes: each device's type and the types it wraps) is
+// device code too, so a device's own capability the program reaches
+// through dst.As, which no marker wraps, is judged as the device's. Other
+// code in a device's package (a function, another type's method) stays
+// the program's. A built-in
 // device (device/simdisk, device/simnet) and a user-written one are judged
 // the same; device/ is not "the kit" here.
 //
@@ -87,14 +89,19 @@
 //     device's (another module's package) above the markers gets the same
 //     class, rule and placement.
 //   - [race-device-package] An access with no device marker whose first
-//     frame outside the standard library and the kit is in a package of
-//     Rules.Devices (a device's capability the program called through
-//     dst.As) is device code: named by that frame, placed at the first
-//     frame below it outside the standard library, the kit and the
-//     device packages; with a marker of the program's (devmark.Prog)
-//     above it, the same. A frame of a device package lower in the stack,
-//     below a program frame (a device calling the program back), changes
-//     nothing; with Devices empty, the access is the program's.
+//     frame outside the standard library and the kit is in a device
+//     type's package, and is, or is called (through frames of the
+//     device types' packages only) by, a method of one of
+//     Rules.DeviceTypes (a device's capability the program called
+//     through dst.As, a helper it calls), is device code: named by that
+//     first frame, placed at the first frame below the method outside the
+//     standard library, the kit and the device types' methods; with a
+//     marker of the program's (devmark.Prog) above it, the same. Code in
+//     a device's package that no device method called (a function of the
+//     program's beside the device) is the program's, as is a device
+//     method's frame lower in the stack below a program frame (a device
+//     calling the program back); with DeviceTypes empty, every such
+//     access is the program's.
 //   - [race-report-parses] The parser reads this Go's reports field by
 //     field (each access's operation, goroutine and frames; each
 //     goroutine's state and creation stack; a lost stack): a live report
@@ -477,20 +484,44 @@ type Rules struct {
 	// User are the kit module's subtrees, relative to Kit, whose code is
 	// a program's or a device's, not the kit's ("device", "examples").
 	User []string
-	// Devices are the package paths of the run's devices (its disks, its
-	// network, its named devices), the package under test excluded:
-	// frames in them are device code ([race-device-package]).
-	Devices []string
+	// DeviceTypes are the run's device types, each "package/path.Name"
+	// (no pointer, no type arguments): its disks', its network's and its
+	// named devices', and the types each wraps (its Unwrap chain, its
+	// embedded fields). Their methods are device code
+	// ([race-device-package]).
+	DeviceTypes []string
 }
 
-// devicePkg reports whether f is in one of ru.Devices' packages.
+// devicePkg reports whether f is in the package of one of ru.DeviceTypes.
 func (ru Rules) devicePkg(f Frame) bool {
-	if len(ru.Devices) == 0 {
+	if len(ru.DeviceTypes) == 0 {
 		return false
 	}
 	pkg := f.Pkg()
-	for _, d := range ru.Devices {
-		if pkg == d {
+	for _, d := range ru.DeviceTypes {
+		if i := strings.LastIndexByte(d, '.'); i > 0 && pkg == d[:i] {
+			return true
+		}
+	}
+	return false
+}
+
+// deviceMethod reports whether f is a method of one of ru.DeviceTypes, a
+// closure in one or its method value's wrapper ("pkg.(*T).M",
+// "pkg.T.M.func1", "pkg.(*T[...]).M-fm").
+func (ru Rules) deviceMethod(f Frame) bool {
+	for _, d := range ru.DeviceTypes {
+		i := strings.LastIndexByte(d, '.')
+		if i <= 0 {
+			continue
+		}
+		rest, ok := strings.CutPrefix(f.Func, d[:i]+".")
+		if !ok {
+			continue
+		}
+		rest = strings.TrimPrefix(rest, "(*")
+		rest, ok = strings.CutPrefix(rest, d[i+1:])
+		if ok && rest != "" && strings.ContainsRune(".)[", rune(rest[0])) {
 			return true
 		}
 	}
@@ -652,25 +683,13 @@ func (ru Rules) place(a Access) Side {
 		return s
 	}
 	// A device's capability reached without a marker (dst.As): its first
-	// frame outside std and the kit is in a device's package.
+	// frame outside std and the kit is in a device type's package, and a
+	// device type's method is it or calls it from that package.
 	top := len(a.Frames)
 	if i >= 0 {
 		top = i
 	}
-	for k, f := range a.Frames[:top] {
-		if f.Std() || HandOff(f) || ru.KitFrame(f) || ru.Adapter(f) {
-			continue
-		}
-		if !ru.devicePkg(f) {
-			break
-		}
-		s := Side{Device: true, Owner: "device", Top: f}
-		for _, g := range a.Frames[k+1:] {
-			if !g.Std() && !ru.KitFrame(g) && !ru.devicePkg(g) {
-				s.Call = g
-				break
-			}
-		}
+	if s, ok := ru.capability(a.Frames[:top]); ok {
 		return s
 	}
 	handoff := len(a.Frames) > 0 && HandOff(a.Frames[0])
@@ -704,6 +723,43 @@ func (ru Rules) place(a Access) Side {
 	// unattributed, so it can't be dropped as the kit's; named by its first
 	// adapter frame if it has one (R2-2), else nothing.
 	return Side{Owner: "program", Top: firstAdapter}
+}
+
+// capability reads frames (an access's, above any marker) for a device's
+// capability: the first frame outside std and the kit (adapters passed
+// over) is in a device type's package, and it or a frame below it, before
+// the first frame outside std, the kit and those packages, is a device
+// type's method. The side is named by the first frame, placed at the
+// first frame below the method that is neither std's, the kit's nor a
+// device method's.
+func (ru Rules) capability(frames []Frame) (Side, bool) {
+	first := -1
+	for k, f := range frames {
+		if f.Std() || HandOff(f) || ru.KitFrame(f) || ru.Adapter(f) {
+			continue
+		}
+		if first < 0 {
+			if !ru.devicePkg(f) {
+				return Side{}, false
+			}
+			first = k
+		}
+		if !ru.devicePkg(f) {
+			return Side{}, false // left the device's packages without a method
+		}
+		if !ru.deviceMethod(f) {
+			continue
+		}
+		s := Side{Device: true, Owner: "device", Top: frames[first]}
+		for _, g := range frames[k+1:] {
+			if !g.Std() && !ru.KitFrame(g) && !ru.deviceMethod(g) {
+				s.Call = g
+				break
+			}
+		}
+		return s, true
+	}
+	return Side{}, false
 }
 
 // kitGoroutine reports whether g is one of the scheduler's own goroutines

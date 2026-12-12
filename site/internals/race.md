@@ -85,9 +85,10 @@ own goroutines, with their sync seen.
 ## The device marker
 
 A report has two stacks. The filter must tell, for each, whether the
-access is the program's or a device's. It does so by position, never by a
-list of packages, so the built-in disk and a user's disk are judged the
-same.
+access is the program's or a device's. It does so by position (a marker
+frame below the access) and, where no marker can be, by the run's device
+types, never by a list of packages or by which device it is, so the
+built-in disk and a user's disk are judged the same.
 
 A **marker** is a small function in the kit's `internal/devmark`, never
 inlined, that calls a closure so that its frame shows in TSan's stack.
@@ -113,14 +114,22 @@ operation, on the caller's goroutine or on a service host's. A fake's
 goroutines and timers are device goroutines and timers. The fault
 decision and `dst.Call`'s own bookkeeping stay the kit's.
 
-**A device's package is device code too.** A capability the program
-reaches through `dst.As` (a socket setter, a disk's extra method) runs
-with no marker. So a frame with no marker above it counts as device code
-when its first frame outside the standard library and the kit is in a
-package of one of the run's devices: its disks, its network, its named
-devices (`dsttest.Device`), and every layer they wrap. The package under
-test is never one of them, so a named device declared next to the
-program stays the program's.
+**A device type's methods are device code too.** A capability the
+program reaches through `dst.As` (a socket setter, a disk's extra method,
+a method of a file the disk handed out) runs with no marker. So the run
+records its **device types**: its disks', its network's and its named
+devices' (`dsttest.Device`) types; the type of every handle a device
+hands out, which the World layer sees as it wraps it (files, connections,
+listeners, packet connections, `DirFS`); the type of every resource a
+fake behind `dst.Call` registers with `dst.Opened`; and, for each, the
+types it wraps (its `Unwrap` chain and its embedded fields). An access
+with no marker is device code when its first frame outside the standard
+library and the kit is in a device type's package and is, or is called
+from that package by, a method of a device type: a capability and the
+helpers it calls. Other code in the same package (a function, another
+type's method) is the program's, so a named device declared next to the
+program, even in the package under test, changes nothing about the
+program's own races.
 
 ## The World layer
 
@@ -177,8 +186,11 @@ log and judges each, in order:
   Go keeps it.
 - **A frame is the standard library's** only when its package is in no
   module of the binary's build information, its path has no dot, and its
-  first element is a standard one. A module named without a dot, or built
-  with `-trimpath`, stays the program's.
+  file is under the standard library's source directory (as the binary
+  names it). With `-trimpath`, where files carry no directory, its first
+  element decides. A module named without a dot stays the program's, and
+  with full paths also one named like a standard package (`go/...`,
+  `internal/...`).
 - **A lost stack.** TSan can fail to restore a stack from its history. A
   report with one is dropped only when its restored side alone decides it
   (rule 4); otherwise it is kept and marked lost.

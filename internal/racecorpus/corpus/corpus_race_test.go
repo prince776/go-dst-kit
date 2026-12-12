@@ -266,6 +266,22 @@ func runCase(t *testing.T, dir string, c corpusCase) *result {
 			t.Errorf("%s: invalid under plain -race (%s): racy=%v, after a retry", c.name, r.refMode, c.racy)
 		}
 	}
+	// A tsanMay case the race detector missed in every seed gets two more
+	// rounds of the same seeds, fresh processes, before it counts as
+	// missed (tsanMayMiss: its catch rate per run moves with unrelated
+	// changes, as low as 1 in 3).
+	rounds := 1
+	if c.racy && expect[c.name].tsanMay {
+		rounds = 3
+	}
+	for round := 0; round < rounds && (round == 0 || r.caught == 0); round++ {
+		r.runSeeds(t, dir, c)
+	}
+	return r
+}
+
+// runSeeds runs c under race detection in each of corpusSeeds, adding to r.
+func (r *result) runSeeds(t *testing.T, dir string, c corpusCase) {
 	for _, seed := range corpusSeeds {
 		r.seeds++
 		hit := false
@@ -287,7 +303,6 @@ func runCase(t *testing.T, dir string, c corpusCase) *result {
 			r.caught++
 		}
 	}
-	return r
 }
 
 // runChildProc runs one child and returns its reports, removing its log.
@@ -313,7 +328,7 @@ func runChildProc(t *testing.T, dir string, c corpusCase, mode string, seed uint
 			t.Errorf("%s %s seed %d: %s", c.name, mode, seed, l)
 		}
 		if p, ok := strings.CutPrefix(l, "CORPUSDEV "); ok {
-			ru.Devices = append(ru.Devices, p)
+			ru.DeviceTypes = append(ru.DeviceTypes, p)
 		}
 	}
 	files, _ := filepath.Glob(base + ".*")
@@ -384,7 +399,7 @@ func runChild(spec string) {
 			if r.Err != nil {
 				fmt.Printf("CORPUSERR %v\n", strings.ReplaceAll(r.Err.Error(), "\n", " | "))
 			}
-			for _, p := range s.DevicePkgs() { // the filter's device packages, as dsttest's race pass records them
+			for _, p := range s.DeviceTypes() { // the filter's device types, as dsttest's race pass records them
 				fmt.Printf("CORPUSDEV %s\n", p)
 			}
 			s.Release()

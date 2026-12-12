@@ -117,14 +117,11 @@ The World's own handles (files, connections, listeners) are tracked for free by 
 [Race detection](/guides/race) judges a named device like the disk and
 the network: its code is device code, and races inside it are dropped.
 The program reaches a named device by calling its methods directly, with
-no World call in between, so the kit tells its code by its package: code
-in the package of a run's device is device code. Two consequences:
-
-- **Keep the device in a package of its own.** A device declared in the
-  package under test stays the program's code, and its internal races
-  are reported.
-- **Keep the program out of the device's package.** Program code there is
-  judged as the device's, and its races are dropped.
+no World call in between, so the kit tells its code by its type: a method
+of the device's type (or of a type it wraps or embeds), and what that
+method calls in its package, is device code. The rest of the package is
+the program's, so the device can live anywhere, the package under test
+included, beside program code whose races are still reported.
 
 The [device rules](/guides/devices#under-race-detection) apply, and a
 fake behind `dst.Call` follows them too.

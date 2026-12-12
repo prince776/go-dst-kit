@@ -325,18 +325,23 @@ places where its silence or its report doesn't mean what you'd hope:
   `dst.Callback`.** The same: the program's function runs as the fake's
   code. *Fix:* wrap the call in `dst.Callback`
   ([fakes](/guides/fakes#under-race-detection)).
-- **Program code in a device's package is judged as device code.** The
+- **A device type's methods are device code, whoever calls them.** The
   kit recognises a capability reached through `dst.As`, and a named
-  device, by its package. *Fix:* keep devices and the program in
-  separate packages. A device in the package under test is the
-  program's.
+  device, by its type: the methods of a run's device types (its devices',
+  the handles they hand out, a fake's `dst.Opened` resources, and what
+  each wraps), and the helpers they call in their package. Program code
+  written as a method of such a type is judged as the device's. *Fix:*
+  keep the program's code off the device's types; functions and other
+  types beside them stay the program's.
 - **A device that orders its callers with a lock of its own** hides the
   program's races around its calls. *Fix:* `devicetest.FS` and
   `devicetest.Net` check for it in a `-race` build; a simulated device
   needs no such lock.
-- **A device that hands out a lazy result** (a `DirEntry.Info` that reads
-  the device later) is reported as racing with the program, though it
-  isn't. *Fix:* hand out finished results
+- **A device that hands out a lazy result** whose code is not a device
+  type's method (a `DirEntry.Info` of a type of its own that reads the
+  device's state itself, later) is reported as racing with the program,
+  though it isn't. One that calls the device's own method (its `Stat`) is
+  judged as device code. *Fix:* hand out finished results
   ([device rule 2](/guides/devices#under-race-detection)).
 - **One race per word.** The race detector reports a word's race once
   in a process. When a dropped device-against-device race used it up, a

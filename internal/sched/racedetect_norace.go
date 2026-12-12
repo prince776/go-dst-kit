@@ -24,6 +24,10 @@ func RaceLoop() bool                    { return false }
 
 type schedRace struct{}
 
+// RaceNoteDevice and RaceDeviceTypes: nothing without -race.
+func (s *Scheduler) RaceNoteDevice(v any)      {}
+func (s *Scheduler) RaceDeviceTypes() []string { return nil }
+
 type taskRace struct{}
 
 func (t *Task) raceBlocked(f func() string)  {}

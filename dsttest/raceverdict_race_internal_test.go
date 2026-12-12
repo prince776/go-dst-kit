@@ -3,6 +3,7 @@
 package dsttest
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -52,6 +53,9 @@ func verdictProg(kind string) func(h *Harness) {
 		if kind == "capability" {
 			hopts = append(hopts, RootDisk(func(env sim.Env) device.Disk { return &racedev.CapDisk{Disk: DefaultDisk(env)} }))
 		}
+		if strings.HasPrefix(kind, "shared-pkg") {
+			hopts = append(hopts, Device("kvsim", func(env sim.Env) *raceprog.Sim { return raceprog.NewSim() }))
+		}
 		h.Host("a", func(w *dst.World) {
 			switch kind {
 			case "capability":
@@ -60,7 +64,26 @@ func verdictProg(kind string) func(h *Harness) {
 				c, _ := dst.As[interface{ Writes() int }](w.FS())
 				f, _ := dst.Create(w.FS(), "f")
 				raceprog.Pair(w, func() { f.Write([]byte("abc")) }, func() { _ = c.Writes() })
-			case "racy", "checked-racy", "failing-check-racy", "states-racy":
+			case "shared-pkg-device":
+				// The named device's own state, through its methods from
+				// two goroutines: a device pair, though its package is the
+				// program's too.
+				d := dst.Device[*raceprog.Sim](w, "kvsim")
+				raceprog.Pair(w, func() { d.Inc() }, func() { _ = d.Count() })
+			case "opened-resource":
+				// A fake's resource (dst.Opened inside its op), its state
+				// written by the fake's next op and read by the program
+				// through the resource's own method: a device pair.
+				ctx := context.Background()
+				r, _ := dst.Call(w, ctx, "res.open", dst.Errors{}, func(context.Context) (*raceprog.Res, error) {
+					r := &raceprog.Res{}
+					dst.Opened(w, "res", "r", r)
+					return r, nil
+				})
+				raceprog.Pair(w, func() {
+					dst.Call(w, ctx, "res.inc", dst.Errors{}, func(context.Context) (int, error) { r.Inc(); return 0, nil })
+				}, func() { _ = r.Count() })
+			case "racy", "checked-racy", "failing-check-racy", "states-racy", "shared-pkg-racy":
 				raceprog.Pair(w, func() { raceprog.Bump(c) }, func() { raceprog.Bump(c) })
 			case "safe":
 				raceprog.Pair(w, func() { raceprog.BumpLocked(c) }, func() { raceprog.BumpLocked(c) })
@@ -108,14 +131,19 @@ func needRaceWorkers(t *testing.T) {
 // program's buffer isn't kept with the device side named by its own
 // frame and placed at the program's call; or a device's capability
 // (dst.As) reading the device's own state against the device's write is
-// not dropped as a device pair (the run's device packages missing from
-// the worker's filter, [race-device-package]).
+// not dropped as a device pair (the run's device types missing from the
+// worker's filter, [race-device-package]); or, with a named device whose
+// type shares the program's package, the program's race there isn't kept
+// or the device's own methods racing aren't dropped as a device pair; or
+// a fake's resource registered with dst.Opened behind dst.Call, read by
+// the program through its own method while the fake's op writes it, is
+// not dropped as a device pair.
 func TestRaceVerdict(t *testing.T) {
 	needRaceWorkers(t)
 	// Every runner first: a worker runs the test function again up to its
 	// runner, and a check failing in it before then ends the worker.
 	res := map[string]Result{}
-	for _, kind := range []string{"racy", "safe", "device", "harness", "buffer", "capability"} {
+	for _, kind := range []string{"racy", "safe", "device", "harness", "buffer", "capability", "shared-pkg-racy", "shared-pkg-device", "opened-resource"} {
 		res[kind] = runVerdict(t, kind)
 	}
 	racy := res["racy"]
@@ -141,10 +169,23 @@ func TestRaceVerdict(t *testing.T) {
 	if harness.Err != nil || harness.race.Dropped["harness"] == 0 {
 		t.Errorf("harness: %v, %+v; want a pass, the test-file pair dropped", harness.Err, harness.race)
 	}
-	// [race-device-package]: the run's devices' packages reach the
+	// [race-device-package]: the run's device types reach the
 	// worker's filter (racedev's, the root disk's own type).
 	if cp := res["capability"]; cp.Err != nil || cp.race.Kept != 0 || cp.race.Dropped["device"] == 0 {
 		t.Errorf("capability: %v, %+v; want a pass, the capability's read and the device's write a device pair", cp.Err, cp.race)
+	}
+	// The program's race in the package of a named device (raceprog.Sim
+	// beside raceprog.Bump): the program's, kept; the device's own state
+	// through its methods: a device pair.
+	if sp := res["shared-pkg-racy"]; !errors.As(sp.Err, &re) || sp.race.Kept == 0 || !strings.Contains(re.Report, "raceprog.Bump") {
+		t.Errorf("shared-pkg-racy: %v, %+v; want the program's race in a named device's package kept", sp.Err, sp.race)
+	}
+	if sd := res["shared-pkg-device"]; sd.Err != nil || sd.race.Kept != 0 || sd.race.Dropped["device"] == 0 {
+		t.Errorf("shared-pkg-device: %v, %+v; want a pass, the named device's methods a device pair", sd.Err, sd.race)
+	}
+	// A fake's Opened resource: its methods are the fake's code.
+	if or := res["opened-resource"]; or.Err != nil || or.race.Kept != 0 || or.race.Dropped["device"] == 0 {
+		t.Errorf("opened-resource: %v, %+v; want a pass, the resource's method and the fake's op a device pair", or.Err, or.race)
 	}
 	buf := res["buffer"]
 	if !errors.As(buf.Err, &re) || !regexp.MustCompile(`^data race: (read|write) by device code \S+/device/simdisk\.\(\*file\)\.\w+ \(simdisk\.go:\d+\), called from \S+verdictProg\S+ \(raceverdict_race_internal_test\.go:\d+\) vs (read|write) by \S+ \(raceverdict_race_internal_test\.go:\d+\)\n`).MatchString(re.Report) {

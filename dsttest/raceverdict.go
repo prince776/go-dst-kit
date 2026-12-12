@@ -27,7 +27,6 @@ import (
 	"math"
 	"os"
 	"reflect"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -42,28 +41,15 @@ import (
 // raceRules are the filter's rules.
 var raceRules = racereport.KitRules()
 
-// raceRulesFor are the filter's rules for a run whose devices are in
-// pkgs: their packages are device code ([race-device-package]), except
-// the package under test (and its external test package), whose code is
-// the program's whatever device it also holds.
-func raceRulesFor(pkgs []string) racereport.Rules {
+// raceRulesFor are the filter's rules for a run with these device types:
+// their methods are device code ([race-device-package]), wherever the
+// type is declared, the package under test included; the rest of their
+// packages' code is the program's.
+func raceRulesFor(types []string) racereport.Rules {
 	ru := raceRules
-	for _, p := range pkgs {
-		if p != testPkg && p != testPkg+"_test" {
-			ru.Devices = append(ru.Devices, p)
-		}
-	}
+	ru.DeviceTypes = types
 	return ru
 }
-
-// testPkg is the package under test: a test binary's build information
-// names it as its path, with ".test" appended.
-var testPkg = func() string {
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		return strings.TrimSuffix(bi.Path, ".test")
-	}
-	return ""
-}()
 
 // raceStats is a seed's race-detection numbers: its race pass's reports,
 // how many the filter kept, and the dropped ones by class. It crosses the
@@ -330,7 +316,7 @@ func raceSeed(run func(o Options) Result, o Options) Result {
 	ro := o
 	ro.racePass = true
 	rp := run(ro)
-	st, report := l.verdict(raceRulesFor(rp.devPkgs))
+	st, report := l.verdict(raceRulesFor(rp.devTypes))
 	res := run(o)
 	l.skip()
 	res.race = st

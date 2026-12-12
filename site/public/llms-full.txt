@@ -5845,7 +5845,7 @@ func (c *counter) serveLocked() {
 | **The two passes** | Each seed runs twice in its worker. The **race pass** runs without the checks between steps (`Always`, `State`, `Progress`, the heap check), and its races fail the seed. The **invariant pass** is the run as without race detection, and its checks, failures and exploration signals are the seed's. A check reading memory between steps would make the race detector forget that word's history, and hide the program's later race on it. |
 | **What's reported** | A race with the program on at least one side: two program goroutines, the program and a device or fake (a buffer it keeps, state it hands out), the program and a check goroutine of the test's. Also two runs' schedulers racing in one process, which is a bug of the kit's. |
 | **What's dropped** | A race between two device-code sides: a device's or a fake's own internals. A race on one of the scheduler's goroutines, or in the kit's code. A race whose two sides are both in `_test.go` files. The verdict line counts each. |
-| **Devices and fakes** | Judged alike: the built-in disk and network, [your own devices](https://go-dst-kit.prince776.dev/guides/devices.md), named devices (`dsttest.Device`, [in a package of their own](https://go-dst-kit.prince776.dev/guides/custom-devices.md#under-race-detection)) and fakes behind `dst.Call` are all device code. Each must keep the [device contract](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection). |
+| **Devices and fakes** | Judged alike: the built-in disk and network, [your own devices](https://go-dst-kit.prince776.dev/guides/devices.md), named devices ([`dsttest.Device`](https://go-dst-kit.prince776.dev/guides/custom-devices.md#under-race-detection), by their type's methods) and fakes behind `dst.Call` are all device code. Each must keep the [device contract](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection). |
 | **Workers** | The race detector reports a pair of stacks once per process. So a worker that kept a race retires after that seed, and the next seed gets a fresh worker. |
 | **Effect on the run** | None on the run itself: a seed takes the same steps with race detection on or off. But the invariant pass is the seed's second run in its worker process, so a program with package-level state starts it with what the race pass left there, and its history can differ from the same seed in a sweep without race detection ([limits](https://go-dst-kit.prince776.dev/limits.md#race-detection)). The determinism check leaves race findings out, because a second run in another process may report the same race differently. |
 | **Cost** | Two runs a seed under `-race`. On real systems' seeds, about 1.8x to 9x a `-race` run without race detection. [Internals](https://go-dst-kit.prince776.dev/internals/race.md#what-it-costs). |
@@ -6420,14 +6420,11 @@ The World's own handles (files, connections, listeners) are tracked for free by 
 [Race detection](https://go-dst-kit.prince776.dev/guides/race.md) judges a named device like the disk and
 the network: its code is device code, and races inside it are dropped.
 The program reaches a named device by calling its methods directly, with
-no World call in between, so the kit tells its code by its package: code
-in the package of a run's device is device code. Two consequences:
-
-- **Keep the device in a package of its own.** A device declared in the
-  package under test stays the program's code, and its internal races
-  are reported.
-- **Keep the program out of the device's package.** Program code there is
-  judged as the device's, and its races are dropped.
+no World call in between, so the kit tells its code by its type: a method
+of the device's type (or of a type it wraps or embeds), and what that
+method calls in its package, is device code. The rest of the package is
+the program's, so the device can live anywhere, the package under test
+included, beside program code whose races are still reported.
 
 The [device rules](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection) apply, and a
 fake behind `dst.Call` follows them too.
@@ -6955,18 +6952,23 @@ places where its silence or its report doesn't mean what you'd hope:
   `dst.Callback`.** The same: the program's function runs as the fake's
   code. *Fix:* wrap the call in `dst.Callback`
   ([fakes](https://go-dst-kit.prince776.dev/guides/fakes.md#under-race-detection)).
-- **Program code in a device's package is judged as device code.** The
+- **A device type's methods are device code, whoever calls them.** The
   kit recognises a capability reached through `dst.As`, and a named
-  device, by its package. *Fix:* keep devices and the program in
-  separate packages. A device in the package under test is the
-  program's.
+  device, by its type: the methods of a run's device types (its devices',
+  the handles they hand out, a fake's `dst.Opened` resources, and what
+  each wraps), and the helpers they call in their package. Program code
+  written as a method of such a type is judged as the device's. *Fix:*
+  keep the program's code off the device's types; functions and other
+  types beside them stay the program's.
 - **A device that orders its callers with a lock of its own** hides the
   program's races around its calls. *Fix:* `devicetest.FS` and
   `devicetest.Net` check for it in a `-race` build; a simulated device
   needs no such lock.
-- **A device that hands out a lazy result** (a `DirEntry.Info` that reads
-  the device later) is reported as racing with the program, though it
-  isn't. *Fix:* hand out finished results
+- **A device that hands out a lazy result** whose code is not a device
+  type's method (a `DirEntry.Info` of a type of its own that reads the
+  device's state itself, later) is reported as racing with the program,
+  though it isn't. One that calls the device's own method (its `Stat`) is
+  judged as device code. *Fix:* hand out finished results
   ([device rule 2](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection)).
 - **One race per word.** The race detector reports a word's race once
   in a process. When a dropped device-against-device race used it up, a
@@ -10289,9 +10291,10 @@ own goroutines, with their sync seen.
 ## The device marker
 
 A report has two stacks. The filter must tell, for each, whether the
-access is the program's or a device's. It does so by position, never by a
-list of packages, so the built-in disk and a user's disk are judged the
-same.
+access is the program's or a device's. It does so by position (a marker
+frame below the access) and, where no marker can be, by the run's device
+types, never by a list of packages or by which device it is, so the
+built-in disk and a user's disk are judged the same.
 
 A **marker** is a small function in the kit's `internal/devmark`, never
 inlined, that calls a closure so that its frame shows in TSan's stack.
@@ -10317,14 +10320,22 @@ operation, on the caller's goroutine or on a service host's. A fake's
 goroutines and timers are device goroutines and timers. The fault
 decision and `dst.Call`'s own bookkeeping stay the kit's.
 
-**A device's package is device code too.** A capability the program
-reaches through `dst.As` (a socket setter, a disk's extra method) runs
-with no marker. So a frame with no marker above it counts as device code
-when its first frame outside the standard library and the kit is in a
-package of one of the run's devices: its disks, its network, its named
-devices (`dsttest.Device`), and every layer they wrap. The package under
-test is never one of them, so a named device declared next to the
-program stays the program's.
+**A device type's methods are device code too.** A capability the
+program reaches through `dst.As` (a socket setter, a disk's extra method,
+a method of a file the disk handed out) runs with no marker. So the run
+records its **device types**: its disks', its network's and its named
+devices' (`dsttest.Device`) types; the type of every handle a device
+hands out, which the World layer sees as it wraps it (files, connections,
+listeners, packet connections, `DirFS`); the type of every resource a
+fake behind `dst.Call` registers with `dst.Opened`; and, for each, the
+types it wraps (its `Unwrap` chain and its embedded fields). An access
+with no marker is device code when its first frame outside the standard
+library and the kit is in a device type's package and is, or is called
+from that package by, a method of a device type: a capability and the
+helpers it calls. Other code in the same package (a function, another
+type's method) is the program's, so a named device declared next to the
+program, even in the package under test, changes nothing about the
+program's own races.
 
 ## The World layer
 
@@ -10381,8 +10392,11 @@ log and judges each, in order:
   Go keeps it.
 - **A frame is the standard library's** only when its package is in no
   module of the binary's build information, its path has no dot, and its
-  first element is a standard one. A module named without a dot, or built
-  with `-trimpath`, stays the program's.
+  file is under the standard library's source directory (as the binary
+  names it). With `-trimpath`, where files carry no directory, its first
+  element decides. A module named without a dot stays the program's, and
+  with full paths also one named like a standard package (`go/...`,
+  `internal/...`).
 - **A lost stack.** TSan can fail to restore a stack from its history. A
   report with one is dropped only when its restored side alone decides it
   (rule 4); otherwise it is kept and marked lost.

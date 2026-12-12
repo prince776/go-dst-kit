@@ -31,7 +31,11 @@ type expectation struct {
 // and the write, under v3's 4 shadow cells, so shadow eviction is not
 // shown either; the miss is inside the race detector's runtime. Plain
 // -race has the same exposure: it can miss a race it would report in
-// another run.
+// another run. Final round (device types from handles): 1-2 of 3 seeds a
+// run, once 0 of 3 (and 0-2 of 3 with the handle recording switched
+// off, against 1-2 at f12308ad: layout, not an edge). So a case pinned
+// tsanMay that no seed caught gets two more rounds (runCase) before it
+// fails: it must still be caught in some run.
 const tsanMayMiss = "the race detector may miss it in some runs (tsanMayMiss)"
 
 var expect = map[string]expectation{
@@ -206,14 +210,14 @@ var expect = map[string]expectation{
 	"rev/writebehind-safe+user":                          {caught: false, fa: false},
 	"aw3/writebehind-goroutine-racy":                     {caught: true, fa: false},
 	"aw3/writebehind-goroutine-safe":                     {caught: false, fa: false},
-	"aw3/lazy-direntry-info-safe":                        {caught: false, fa: true},
+	"aw3/lazy-direntry-info-safe":                        {caught: false, fa: false}, // was FA: the lazy Info runs the disk's Stat, a device type's method (item 3)
 	"aw3/notify-callback-racy":                           {caught: false, fa: false},
 	"aw3/notify-callback-safe":                           {caught: false, fa: false},
 	"aw3/walkdir-open-then-spawn-racy":                   {caught: true, fa: false},
 	"aw3/walkdir-open-then-spawn-safe":                   {caught: false, fa: false},
 	"aw3/writebehind-goroutine-racy+user":                {caught: true, fa: false},
 	"aw3/writebehind-goroutine-safe+user":                {caught: false, fa: false},
-	"aw3/lazy-direntry-info-safe+user":                   {caught: false, fa: true},
+	"aw3/lazy-direntry-info-safe+user":                   {caught: false, fa: false},
 	"aw3/notify-callback-racy+user":                      {caught: false, fa: false},
 	"aw3/notify-callback-safe+user":                      {caught: false, fa: false},
 	"aw3/walkdir-open-then-spawn-racy+user":              {caught: true, fa: false},
@@ -229,6 +233,10 @@ var expect = map[string]expectation{
 	"cap/state-safe-on-user":                             {caught: false, fa: false},
 	"cap/peek-racy-on-builtin":                           {caught: true, fa: false},
 	"cap/peek-racy-on-user":                              {caught: true, fa: false},
+	"cap/file-state-safe-on-builtin":                     {caught: false, fa: false}, // a handle's capability (dst.As on the file)
+	"cap/file-state-safe-on-user":                        {caught: false, fa: false},
+	"cap/file-peek-racy-on-builtin":                      {caught: true, fa: false},
+	"cap/file-peek-racy-on-user":                         {caught: true, fa: false},
 	"aw2/std-both-sides-leak-on-builtin":                 {caught: true, fa: false, tsanMay: true}, // tsanMayMiss
 	"aw2/std-both-sides-leak-on-user":                    {caught: true, fa: false, tsanMay: true}, // tsanMayMiss
 	"aw2/lockdisk-write-then-stat-racy":                  {caught: false, fa: false},

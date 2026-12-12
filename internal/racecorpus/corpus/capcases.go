@@ -10,14 +10,18 @@ import (
 
 // capCases (stage 7, [race-device-package]): a device's own capability,
 // a method the program reaches through dst.As, which no marker wraps. Its
-// frames are device code by their package (the run's devices'), so:
+// frames are device code by their type (a run's device type: the disk's,
+// or a handle's it handed out), so:
 //
 //   - cap/state-safe: one task writes a file (the device counts it),
 //     another reads the count through the capability: both accesses the
 //     device's own state, a device pair, quiet (without the package rule,
 //     a false alarm: the capability's read looked like the program's);
 //   - cap/peek-racy: the capability writes the caller's buffer while
-//     another task reads it: the device against the program, caught.
+//     another task reads it: the device against the program, caught;
+//   - cap/file-state-safe, cap/file-peek-racy: the same through a
+//     capability of the file handle the disk handed out (dst.As on the
+//     World's file).
 //
 // Each over the built-in disk and a user-written one.
 func capCases() []corpusCase {
@@ -45,6 +49,26 @@ func capCases() []corpusCase {
 		buf := make([]byte, 4)
 		wait2(w, func() { c.Peek(buf) }, func() { use(buf[0]) })
 	}
+	type filePeek interface{ PeekFile(p []byte) }
+	fileState := func(w *dst.World) {
+		f := corpusFile(w, "")
+		c, ok := dst.As[writes](f)
+		if !ok {
+			panic("corpus: no Writes capability on the file through dst.As")
+		}
+		wait2(w, func() { f.Write([]byte("x")) }, func() { use(c.Writes()) })
+		f.Close()
+	}
+	filePeekRacy := func(w *dst.World) {
+		f := corpusFile(w, "")
+		c, ok := dst.As[filePeek](f)
+		if !ok {
+			panic("corpus: no PeekFile capability on the file through dst.As")
+		}
+		buf := make([]byte, 4)
+		wait2(w, func() { c.PeekFile(buf) }, func() { use(buf[0]) })
+		f.Close()
+	}
 	var out []corpusCase
 	for _, d := range []struct {
 		name string
@@ -53,6 +77,8 @@ func capCases() []corpusCase {
 		out = append(out,
 			corpusCase{name: "cap/state-safe-on-" + d.name, kind: "2b", mo: capOn(d.base), prog: state},
 			corpusCase{name: "cap/peek-racy-on-" + d.name, kind: "2b", racy: true, mo: capOn(d.base), planted: deviceVsProgramStd, prog: peekRacy},
+			corpusCase{name: "cap/file-state-safe-on-" + d.name, kind: "2b", mo: capOn(d.base), prog: fileState},
+			corpusCase{name: "cap/file-peek-racy-on-" + d.name, kind: "2b", racy: true, mo: capOn(d.base), planted: deviceVsProgramStd, prog: filePeekRacy},
 		)
 	}
 	return out

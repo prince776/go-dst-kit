@@ -157,7 +157,9 @@ func (t *trackFS) CreateTemp(dir, pattern string) (File, error) {
 // device code, and only the handles that are Files take the race path.
 func (t *trackFS) DirFS(dir string) fs.FS {
 	if rs := t.th.race(); rs != nil {
-		return trackedDirFS{inner: devmark.Ret2(rs, DirFS, t.FS, dir), dir: dir, th: t.th}
+		inner := devmark.Ret2(rs, DirFS, t.FS, dir)
+		t.th.noteDevice(inner)
+		return trackedDirFS{inner: inner, dir: dir, th: t.th}
 	}
 	return trackedDirFS{inner: DirFS(t.FS, dir), dir: dir, th: t.th}
 }

@@ -3578,6 +3578,7 @@ var (
 // thing this may do besides forwarding (no device call, no
 // allocation beyond what the inner does).
 func newTrackedConn(th trackHandle, name string, c net.Conn) net.Conn {
+	th.noteDevice(c) // race detection's device types; nothing otherwise
 	rf, hasRf := c.(io.ReaderFrom)
 	wt, hasWt := c.(io.WriterTo)
 	sw, hasSw := c.(io.StringWriter)
@@ -4784,6 +4785,7 @@ var (
 // is exactly its method, so every File -- wrapper included --
 // satisfies it.
 func newTrackedFile(th trackHandle, name string, f File) File {
+	th.noteDevice(f) // race detection's device types; nothing otherwise
 	rf, hasRf := f.(io.ReaderFrom)
 	wt, hasWt := f.(io.WriterTo)
 	sw, hasSw := f.(io.StringWriter)
@@ -5004,6 +5006,7 @@ var (
 // or inner -- can ever satisfy them, and membership parity holds
 // automatically in both directions.
 func newTrackedPacketConn(th trackHandle, address string, pc net.PacketConn) net.PacketConn {
+	th.noteDevice(pc) // race detection's device types; nothing otherwise
 	sw, hasSw := pc.(io.StringWriter)
 	mask := 0
 	if hasSw {
@@ -5090,6 +5093,7 @@ var (
 // accepted conn where its peer is -- and forwards everything
 // else verbatim.
 func newTrackedListener(th trackHandle, address string, ln net.Listener) net.Listener {
+	th.noteDevice(ln) // race detection's device types; nothing otherwise
 	v := &trackListenerV0{inner: ln, tc: trackClose{th: th}, addr: address}
 	v.tc.entry = newTracked(th, resourcetrack.KindListener, address, v)
 	return v

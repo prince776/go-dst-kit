@@ -672,6 +672,7 @@ func renderSelector(k *kindSpec) string {
 	}
 	params := strings.Join(k.ctorParams, ", ")
 	b.WriteString("func " + k.ctor + "(" + params + ") " + k.ret + " {\n")
+	b.WriteString("\tth.noteDevice(" + k.innerArg + ") // race detection's device types; nothing otherwise\n")
 	n := 1 << len(k.optional)
 	if len(k.optional) > 0 {
 		for _, opt := range k.optional {
