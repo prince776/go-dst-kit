@@ -61,7 +61,7 @@ deadlock, but the detector still reports the cycle.
 | | |
 |---|---|
 | **Enabled by** | `-dst.lockdep` or `Options.Lockdep`. |
-| **What's tracked** | Every `dst.Mutex` and `dst.RWMutex` that a simulated goroutine takes while holding another. Try-locks and read locks follow [special rules](/internals/lockdep#try-locks-and-read-locks). Raw `sync` locks are invisible ([limits](/limits#lock-order-detection)). |
+| **What's tracked** | Every `dst.Mutex` and `dst.RWMutex` that a simulated goroutine takes while holding another. Try-locks and read locks follow [special rules](/internals/lockdep#try-locks-and-read-locks). Raw `sync` locks are invisible ([limits](/limits#lock-order-detection)). With a service host, a fake's locks are the service's process's, so they never form a cycle with your program's. |
 | **When a seed is judged** | At its end. Each process incarnation has its own graph of orders. |
 | **On a finding** | The seed fails. |
 | **Effect on the run** | None. The same seed takes the same steps on or off. |

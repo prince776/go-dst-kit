@@ -96,6 +96,39 @@ incarnation has something open. It records the entries that are already
 unreachable as leaks. A handle still reachable at a crash, such as one a
 killed goroutine's frame holds, is *dropped by the crash*, not a leak.
 
+## Fakes and devices
+
+A fake is reached through `dst.Call`, which returns an arbitrary type, so
+the kit can't wrap it as it wraps `FS` and `Net`. `dst.Opened` is the
+registration the fake calls itself, and it is **one mechanism**: the FS
+and Net wrappers build their entries and their `trackClose` (the close and
+use hook) with the same functions `Opened` uses (`newEntry`, the
+registry's `Register`, `trackClose.close` and `use`). The typed wrappers
+are a convenience on top. An entry from `Opened` has the same fields, the
+same weak liveness, and the same end-of-process, crash, report and replay
+paths.
+
+Three things are special, all for a fake behind a `dst.Call`:
+
+- **The owner.** With a service host, the operation runs in a task of
+  the service host's machine, with no frame of the caller on its stack.
+  `Call` captures the caller's host, incarnation, task and stack when a
+  detector is on, and an entry opened inside the operation takes them.
+  With no detector on, `Call` captures nothing and allocates nothing more
+  than before.
+- **Delivery.** An entry opened inside a `Call` is parked on the call and
+  registered only when the call hands its result to the caller, in the
+  caller's goroutine. A result that is discarded (`FailAfter`, a stop at a
+  step, a caller that gave up) registers nothing. A caller whose
+  incarnation has ended registers nothing. A value returned with an error
+  counts as delivered.
+- **The open site.** The captured stack starts in the fake, then, for a
+  service host, continues with the caller's. The site is the first frame
+  that is not the kit's, not in the package of the function that called
+  `Opened`, and not in a `_test.go` file; failing that, the first not in
+  that package; failing that, the first not the kit's. Files keep the
+  plain rule (the first frame not the kit's).
+
 ## Use after close
 
 The hook at the head of each forwarding method reads one flag when

@@ -4560,6 +4560,38 @@ thousand crash seeds with instant calls and fail most of them once the
 calls are slow.
 :::
 
+## Resources your fake hands out
+
+The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](https://go-dst-kit.prince776.dev/guides/leaks.md), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
+
+```go
+// blobReader is a reader a fake hands out. It lives in test code: the
+// program never sees dst.Opened.
+type blobReader struct {
+	track dst.Tracker // the zero Tracker does nothing
+	data  []byte
+}
+
+type blobFake struct{}
+
+// Open registers the reader it hands out: the kind, the key the caller
+// asked for, and the pointer the program will hold.
+func (blobFake) Open(ctx context.Context, key string) (*blobReader, error) {
+	r := &blobReader{data: []byte("...")}
+	r.track = dst.Opened(dst.FromContext(ctx), "blob reader", key, r)
+	return r, nil
+}
+
+func (r *blobReader) Read(p []byte) (int, error) {
+	r.track.Use("Read") // optional: reports a Read after Close
+	return copy(p, r.data), nil
+}
+
+func (r *blobReader) Close() error {
+	r.track.Close()
+	return nil
+}
+```
 ## When a run ends
 
 Goroutines that are still blocked when a run ends stay parked for good,
@@ -5223,7 +5255,7 @@ unreachable while open (nobody can close them):
 
 Each line is one handle:
 
-- **The kind:** `file`, `lock`, `conn`, `listener` or `packetconn`.
+- **The kind:** `file`, `lock`, `conn`, `listener` or `packetconn`, or the one your fake gave to [`dst.Opened`](#your-own-resources-fakes-and-devices).
 - **The name your program gave it:** the path, the address or the lock's
   name. For an accepted connection, it is the listener's address and the
   accept's number.
@@ -5240,7 +5272,7 @@ it. `defer f.Close()` right after the open succeeds is the usual cure.
 | | |
 |---|---|
 | **Enabled by** | `-dst.leaks` or `Options.Leaks`. |
-| **What's tracked** | What a simulated process opens through its World: files, advisory locks (`dst.LockFile`), connections, listeners and UDP sockets. It works the same for the built-in devices and [your own](https://go-dst-kit.prince776.dev/guides/devices.md). `dst.NetPipe` and `dst.Pipe` are not tracked. |
+| **What's tracked** | What a simulated process opens through its World: files, advisory locks (`dst.LockFile`), connections, listeners and UDP sockets. It works the same for the built-in devices and [your own](https://go-dst-kit.prince776.dev/guides/devices.md). `dst.NetPipe` and `dst.Pipe` are not tracked. A resource a fake or a device hands out itself is tracked only if it calls `dst.Opened` ([below](#your-own-resources-fakes-and-devices)). |
 | **When a seed is judged** | At its end, and at the end of every process incarnation: an `Exit`, a termination, a kill, a crash or a power loss. A leak in a process that later restarted is reported too. A seed the watchdog aborted is not judged. |
 | **On a finding** | The seed fails. `LeaksAtExit` counts more; `UseAfterClose` only reports. |
 | **Effect on the run** | None, except one: judging runs garbage collections, which empty every `sync.Pool` ([limits](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs)). |
@@ -5299,6 +5331,68 @@ shut down. Other idioms still show up, such as a proxy whose two copy
 halves each close both connections, so read the groups by site. The
 counts are in the sweep summary and `-dst.json`. It reports only, until
 the numbers say which kinds are precise enough to fail on.
+
+## Your own resources: fakes and devices
+
+The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](https://go-dst-kit.prince776.dev/guides/leaks.md), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
+
+A fake is reached through a `dst.Call`, so the kit never sees the value
+it returns. The fake says when it hands a resource out and when it is
+closed. This is test code, never production code:
+
+```go
+// blobReader is a reader a fake hands out. It lives in test code: the
+// program never sees dst.Opened.
+type blobReader struct {
+	track dst.Tracker // the zero Tracker does nothing
+	data  []byte
+}
+
+type blobFake struct{}
+
+// Open registers the reader it hands out: the kind, the key the caller
+// asked for, and the pointer the program will hold.
+func (blobFake) Open(ctx context.Context, key string) (*blobReader, error) {
+	r := &blobReader{data: []byte("...")}
+	r.track = dst.Opened(dst.FromContext(ctx), "blob reader", key, r)
+	return r, nil
+}
+
+func (r *blobReader) Read(p []byte) (int, error) {
+	r.track.Use("Read") // optional: reports a Read after Close
+	return copy(p, r.data), nil
+}
+
+func (r *blobReader) Close() error {
+	r.track.Close()
+	return nil
+}
+```
+`dst.Opened(w, kind, name, v)` registers `v`, the pointer the program
+ends up holding, under a kind of your choosing and the name the caller
+asked for. Its `Tracker` takes `Use` and `Close`. From there it is a
+handle like a file: the same registry, report, `LeaksAtExit`, crash drop
+and use-after-close, so the report reads the same.
+
+- **The owner is the receiver.** Inside a `dst.Call`, the resource
+  belongs to the caller: its host, incarnation and task, and its stack
+  for the open site, even when the fake runs behind a service host, on
+  the service's machine. The service host's own work is the service's.
+- **It counts when it arrives.** A resource opened in a call whose result
+  the caller never got (`FailAfter`, a stop at a `dst.Step`, a caller
+  that gave up or died) is not registered. A value returned with an
+  error counts as delivered: by Go convention it is usually nil, and if
+  it isn't, closing it is the caller's job.
+- **The open site is the program's line,** the first frame outside the
+  kit, the fake's package and test files. If program, wrapper and fake
+  are all in one package, it is the fake's frame, never empty.
+- **It costs nothing when off.** With no detector on, and in the real
+  World, `Opened` returns a `Tracker` that does nothing and allocates
+  nothing, so a resource can always hold one. A fake that doesn't call it
+  is [not tracked](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs).
+
+A device the program calls directly, with no `dst.Call`, registers the
+same way, and its owner is the calling process.
 
 ## When a report surprises you
 
@@ -5445,7 +5539,7 @@ deadlock, but the detector still reports the cycle.
 | | |
 |---|---|
 | **Enabled by** | `-dst.lockdep` or `Options.Lockdep`. |
-| **What's tracked** | Every `dst.Mutex` and `dst.RWMutex` that a simulated goroutine takes while holding another. Try-locks and read locks follow [special rules](https://go-dst-kit.prince776.dev/internals/lockdep.md#try-locks-and-read-locks). Raw `sync` locks are invisible ([limits](https://go-dst-kit.prince776.dev/limits.md#lock-order-detection)). |
+| **What's tracked** | Every `dst.Mutex` and `dst.RWMutex` that a simulated goroutine takes while holding another. Try-locks and read locks follow [special rules](https://go-dst-kit.prince776.dev/internals/lockdep.md#try-locks-and-read-locks). Raw `sync` locks are invisible ([limits](https://go-dst-kit.prince776.dev/limits.md#lock-order-detection)). With a service host, a fake's locks are the service's process's, so they never form a cycle with your program's. |
 | **When a seed is judged** | At its end. Each process incarnation has its own graph of orders. |
 | **On a finding** | The seed fails. |
 | **Effect on the run** | None. The same seed takes the same steps on or off. |
@@ -6010,6 +6104,10 @@ func (f *Fake) Crash() { clear(f.sessions) }
 So the planted bug, which reuses a session ID across restarts, fails:
 after a kill, the ID belongs to no one.
 
+## Resources your device hands out
+
+The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](https://go-dst-kit.prince776.dev/guides/leaks.md), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
+
 ## When a run ends
 
 At the end of a run, the runner calls `Release()` on each device that
@@ -6413,7 +6511,8 @@ sweep's silence or report doesn't mean what you'd hope:
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.
 - **Deadlocks across hosts are out of scope.** A cycle that runs
-  through RPCs between processes isn't a set of held locks here.
+  through RPCs between processes isn't a set of held locks here. With a
+  service host, a fake's locks are the service's process's.
 - **Read-read cycles on a lock that never sees a writer are reported.**
   A writer queueing between the two read locks would deadlock, so the
   report stands even when this run's lock has no writers. Rare, and
@@ -6442,6 +6541,12 @@ doesn't mean what you'd hope:
   `defer f.Close()` is reported at `w.Exit(0)`: close before exiting.
   Goroutines still running at a clean exit are not reported yet. A start
   function returning is not an exit.
+- **A fake's or a device's own resources are tracked only if it calls
+  `dst.Opened`.** Without the call a blob reader, a transaction or a
+  lease is invisible; the World's files and connections, which the fake
+  opens through its World, are tracked as always. A resource opened in a
+  call whose result never reached the caller is not registered, and one
+  returned with an error counts as delivered.
 - **A registry holds at most 8192 open handles.** Past that, handles work
   but go untracked. The seed's record and the sweep's summary say so, and
   the cap alone fails no seed.
@@ -7028,6 +7133,11 @@ cleaned, without making it absolute.
 
 **Fault points:** `Call`, `Do`, `Inject`, `Step`, `Errors`,
 `ErrInjected`, `ErrStopped`.
+
+**Leak tracking for fakes and devices:** `Opened[T](w, kind, name, v)`
+registers a resource a fake or device hands out; the `Tracker` it
+returns has `Use(op)` and `Close()`. The zero `Tracker` does nothing
+([Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
 
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
@@ -9267,6 +9377,39 @@ incarnation has something open. It records the entries that are already
 unreachable as leaks. A handle still reachable at a crash, such as one a
 killed goroutine's frame holds, is *dropped by the crash*, not a leak.
 
+## Fakes and devices
+
+A fake is reached through `dst.Call`, which returns an arbitrary type, so
+the kit can't wrap it as it wraps `FS` and `Net`. `dst.Opened` is the
+registration the fake calls itself, and it is **one mechanism**: the FS
+and Net wrappers build their entries and their `trackClose` (the close and
+use hook) with the same functions `Opened` uses (`newEntry`, the
+registry's `Register`, `trackClose.close` and `use`). The typed wrappers
+are a convenience on top. An entry from `Opened` has the same fields, the
+same weak liveness, and the same end-of-process, crash, report and replay
+paths.
+
+Three things are special, all for a fake behind a `dst.Call`:
+
+- **The owner.** With a service host, the operation runs in a task of
+  the service host's machine, with no frame of the caller on its stack.
+  `Call` captures the caller's host, incarnation, task and stack when a
+  detector is on, and an entry opened inside the operation takes them.
+  With no detector on, `Call` captures nothing and allocates nothing more
+  than before.
+- **Delivery.** An entry opened inside a `Call` is parked on the call and
+  registered only when the call hands its result to the caller, in the
+  caller's goroutine. A result that is discarded (`FailAfter`, a stop at a
+  step, a caller that gave up) registers nothing. A caller whose
+  incarnation has ended registers nothing. A value returned with an error
+  counts as delivered.
+- **The open site.** The captured stack starts in the fake, then, for a
+  service host, continues with the caller's. The site is the first frame
+  that is not the kit's, not in the package of the function that called
+  `Opened`, and not in a `_test.go` file; failing that, the first not in
+  that package; failing that, the first not the kit's. Files keep the
+  plain rule (the first frame not the kit's).
+
 ## Use after close
 
 The hook at the head of each forwarding method reads one flag when
@@ -9398,7 +9541,7 @@ on in first-seen order. An edge is one recorded order.
   ([lockdep-no-lock-retention]).
 - Each host process, and each restart of one, has its own graph. Orders
   never mix across processes, because a schedule cannot make one process
-  wait on another's lock ([lockdep-per-process-graphs]).
+  wait on another's lock ([lockdep-per-process-graphs]). With a service host (`h.Service`), a fake's locks are the service's process's: the operation of a `dst.Call` runs on the service host's machine, so a fake's lock and a program lock never share a graph ([lockdep-service-host-separate]). A fake that runs in the caller's goroutine, with no service host, is the caller's: its locks are seen like the program's.
 
 ## Cycles and findings
 
@@ -9665,6 +9808,11 @@ cleaned, without making it absolute.
 
 **Fault points:** `Call`, `Do`, `Inject`, `Step`, `Errors`,
 `ErrInjected`, `ErrStopped`.
+
+**Leak tracking for fakes and devices:** `Opened[T](w, kind, name, v)`
+registers a resource a fake or device hands out; the `Tracker` it
+returns has `Use(op)` and `Close()`. The zero `Tracker` does nothing
+([Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
 
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
@@ -15191,9 +15339,11 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker
     whichever host runs the operation (a service host's fake runs on the
     service's machine; the program that gets the resource is the caller),
     and it is registered when the Call hands its result to the caller: a result
-    the caller never gets (FailAfter, a stop at a Step, a caller that gave up
-    or died) leaks nothing in the program. A file the fake opens through its own
-    World is still the fake's process's.
+    the caller never gets (FailAfter, a stop at a Step, a caller that gave up or
+    died) leaks nothing in the program. A value returned together with an error
+    counts as delivered: by Go convention it is usually nil, and if it isn't,
+    closing it is the caller's job. A file the fake opens through its own World
+    is still the fake's process's.
 
     w is any World of the run, normally the one the fake was given; a nil w is
     Or's (inside a simulation it is reported as a nil World). In the real World,
@@ -16341,8 +16491,10 @@ Verified:
     operation running in the caller's goroutine (no service host) is seen like a
     program's lock: an inversion between it and a program lock is reported with
     a cycle of the program-only twin's shape; the same locks in one order are
-    quiet. (With a service host the operation runs in a task of the service's
-    machine, and the inversion is not seen: a known gap.)
+    quiet.
+  - [lockdep-service-host-separate] With a service host, a fake's locks are the
+    service's process's: an inversion between one of them and a program lock is
+    not reported, as the two are different processes.
   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse: the cycle's
     functions joined by " <-> ") quiets a cycle it fully covers: the seed
     passes, and the sweep's summary counts the excused cycles. Without the entry

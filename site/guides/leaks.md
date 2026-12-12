@@ -43,7 +43,7 @@ unreachable while open (nobody can close them):
 
 Each line is one handle:
 
-- **The kind:** `file`, `lock`, `conn`, `listener` or `packetconn`.
+- **The kind:** `file`, `lock`, `conn`, `listener` or `packetconn`, or the one your fake gave to [`dst.Opened`](#your-own-resources-fakes-and-devices).
 - **The name your program gave it:** the path, the address or the lock's
   name. For an accepted connection, it is the listener's address and the
   accept's number.
@@ -60,7 +60,7 @@ it. `defer f.Close()` right after the open succeeds is the usual cure.
 | | |
 |---|---|
 | **Enabled by** | `-dst.leaks` or `Options.Leaks`. |
-| **What's tracked** | What a simulated process opens through its World: files, advisory locks (`dst.LockFile`), connections, listeners and UDP sockets. It works the same for the built-in devices and [your own](/guides/devices). `dst.NetPipe` and `dst.Pipe` are not tracked. |
+| **What's tracked** | What a simulated process opens through its World: files, advisory locks (`dst.LockFile`), connections, listeners and UDP sockets. It works the same for the built-in devices and [your own](/guides/devices). `dst.NetPipe` and `dst.Pipe` are not tracked. A resource a fake or a device hands out itself is tracked only if it calls `dst.Opened` ([below](#your-own-resources-fakes-and-devices)). |
 | **When a seed is judged** | At its end, and at the end of every process incarnation: an `Exit`, a termination, a kill, a crash or a power loss. A leak in a process that later restarted is reported too. A seed the watchdog aborted is not judged. |
 | **On a finding** | The seed fails. `LeaksAtExit` counts more; `UseAfterClose` only reports. |
 | **Effect on the run** | None, except one: judging runs garbage collections, which empty every `sync.Pool` ([limits](/limits#leak-detection-and-what-its-tracking-costs)). |
@@ -109,6 +109,42 @@ shut down. Other idioms still show up, such as a proxy whose two copy
 halves each close both connections, so read the groups by site. The
 counts are in the sweep summary and `-dst.json`. It reports only, until
 the numbers say which kinds are precise enough to fail on.
+
+## Your own resources: fakes and devices
+
+The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](/guides/leaks), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](/guides/leaks#your-own-resources-fakes-and-devices)).
+
+A fake is reached through a `dst.Call`, so the kit never sees the value
+it returns. The fake says when it hands a resource out and when it is
+closed. This is test code, never production code:
+
+<<< @/snippets/leaks/leaks.go#fake-resource
+
+`dst.Opened(w, kind, name, v)` registers `v`, the pointer the program
+ends up holding, under a kind of your choosing and the name the caller
+asked for. Its `Tracker` takes `Use` and `Close`. From there it is a
+handle like a file: the same registry, report, `LeaksAtExit`, crash drop
+and use-after-close, so the report reads the same.
+
+- **The owner is the receiver.** Inside a `dst.Call`, the resource
+  belongs to the caller: its host, incarnation and task, and its stack
+  for the open site, even when the fake runs behind a service host, on
+  the service's machine. The service host's own work is the service's.
+- **It counts when it arrives.** A resource opened in a call whose result
+  the caller never got (`FailAfter`, a stop at a `dst.Step`, a caller
+  that gave up or died) is not registered. A value returned with an
+  error counts as delivered: by Go convention it is usually nil, and if
+  it isn't, closing it is the caller's job.
+- **The open site is the program's line,** the first frame outside the
+  kit, the fake's package and test files. If program, wrapper and fake
+  are all in one package, it is the fake's frame, never empty.
+- **It costs nothing when off.** With no detector on, and in the real
+  World, `Opened` returns a `Tracker` that does nothing and allocates
+  nothing, so a resource can always hold one. A fake that doesn't call it
+  is [not tracked](/limits#leak-detection-and-what-its-tracking-costs).
+
+A device the program calls directly, with no `dst.Call`, registers the
+same way, and its owner is the calling process.
 
 ## When a report surprises you
 

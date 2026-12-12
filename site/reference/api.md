@@ -74,6 +74,11 @@ cleaned, without making it absolute.
 **Fault points:** `Call`, `Do`, `Inject`, `Step`, `Errors`,
 `ErrInjected`, `ErrStopped`.
 
+**Leak tracking for fakes and devices:** `Opened[T](w, kind, name, v)`
+registers a resource a fake or device hands out; the `Tracker` it
+returns has `Use(op)` and `Close()`. The zero `Tracker` does nothing
+([Leak detection](/guides/leaks#your-own-resources-fakes-and-devices)).
+
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
 

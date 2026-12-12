@@ -16,7 +16,7 @@ go test -dst.leaks -dst.lockdep ./...
 
 | Detector | Finds | Flag / Option | On a finding | Extra cost | Page |
 |---|---|---|---|---|---|
-| Leaks | a handle dropped while still open | `-dst.leaks`, `Leaks` | fails the seed | about 3 ms a seed in a restart-heavy example | [Leak detection](/guides/leaks) |
+| Leaks | a handle dropped while still open (a World handle, or a fake's resource registered with `dst.Opened`) | `-dst.leaks`, `Leaks` | fails the seed | about 3 ms a seed in a restart-heavy example | [Leak detection](/guides/leaks) |
 | Open at exit | a handle still open when a process exits cleanly | `-dst.leaksatexit`, `LeaksAtExit` | fails the seed | same as leaks | [Leak detection](/guides/leaks#how-it-s-controlled) |
 | Use after close | a call on a handle another goroutine closed, a double `Close` | `-dst.useafterclose`, `UseAfterClose` | reports only | within noise | [Leak detection](/guides/leaks#how-it-s-controlled) |
 | Lock order | two locks taken in a cycle of orders | `-dst.lockdep`, `Lockdep` | fails the seed | about 20% in a loop that only takes locks | [Lock-order detection](/guides/lockdep) |
