@@ -1,8 +1,10 @@
 package blobfs_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,7 +20,7 @@ import (
 // a log on a blobfs (a user-written disk), syncing each, reads the log
 // back through the same file name, closes the file and parks; the final
 // check reads the log again, so a run that wrote nothing fails.
-func blobWork(h *dsttest.Harness) {
+func blobWork(h *dsttest.Harness, leakFile bool) {
 	h.Host("db", func(w *dst.World) {
 		fsys := w.FS()
 		f, err := fsys.OpenFile("log", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
@@ -40,9 +42,13 @@ func blobWork(h *dsttest.Harness) {
 			h.Failf("read back %q, %v", b, err)
 			return
 		}
-		if err := f.Close(); err != nil {
-			h.Fail(err)
-			return
+		// The log's own handle is dropped here, unclosed, in the planted
+		// run: nothing reaches it, so -dst.leaks reports it.
+		if !leakFile {
+			if err := f.Close(); err != nil {
+				h.Fail(err)
+				return
+			}
 		}
 		w.Sleep(time.Hour)
 	}, dsttest.RootDisk(func(env sim.Env) device.Disk {
@@ -63,28 +69,18 @@ func blobWork(h *dsttest.Harness) {
 // Verifies: [leak-no-schedule-change]
 // Tracking doesn't schedule: with the Leaks option on, the same seed's
 // run over blobfs -- a user-written disk -- gives the same fingerprint,
-// step count and simulated time as with tracking off, and the on run's
-// registry holds the workload's handles: the log's own and the
-// read-back's, both closed.
+// step count and simulated time as with tracking off.
 // Fails if: tracking on changes a seed's fingerprint, step count or
-// simulated time, or fails a run that succeeds with tracking off; the
-// off run makes a registry, or the on run's doesn't, caps, or recorded
-// no closes (the World layer never handed blobfs's handles to the
-// registry -- the schedule comparison above would then prove nothing);
-// or the final check passes on a run that wrote nothing (the workload's
-// own read-back catches that inside the run, the final check at its
-// end).
+// simulated time, or fails a run that succeeds with tracking off.
 func TestTrackingDoesNotReschedule(t *testing.T) {
 	opts := dsttest.Options{Faults: fault.Mix{}, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}
-	var hOff *dsttest.Harness
-	off := dsttest.RunSeed(1, opts, func(h *dsttest.Harness) { hOff = h; blobWork(h) }, nil)
+	off := dsttest.RunSeed(1, opts, func(h *dsttest.Harness) { blobWork(h, false) }, nil)
 	if off.Err != nil {
 		t.Fatalf("tracking off: %v", off.Err)
 	}
 	onOpts := opts
 	onOpts.Leaks = true
-	var hOn *dsttest.Harness
-	on := dsttest.RunSeed(1, onOpts, func(h *dsttest.Harness) { hOn = h; blobWork(h) }, nil)
+	on := dsttest.RunSeed(1, onOpts, func(h *dsttest.Harness) { blobWork(h, false) }, nil)
 	if on.Err != nil {
 		t.Fatalf("tracking on: %v", on.Err)
 	}
@@ -92,20 +88,29 @@ func TestTrackingDoesNotReschedule(t *testing.T) {
 		t.Errorf("the schedule changed: off (%016x, %d steps, %v), on (%016x, %d steps, %v)",
 			off.Fingerprint, off.Steps, off.SimTime, on.Fingerprint, on.Steps, on.SimTime)
 	}
-	if st, ok := hOff.ResourceStats(); ok {
-		t.Errorf("tracking off: a registry was made: %+v", st)
+}
+
+// Verifies: [leaks-unreachable-while-open]
+// A user-written disk's handles reach the World layer's registry: the
+// workload that drops its log file open is reported as a leak with the
+// Leaks option, naming the file, and its twin that closes it passes. It
+// is also what makes the schedule test above non-vacuous: nothing else
+// tells "tracked, and the same schedule" from "never tracked".
+// Fails if: blobfs's handles are never registered (the planted leak
+// passes); the twin is reported; or the planted run fails without the
+// option (the leak is then not the only difference).
+func TestBlobfsLeakIsReported(t *testing.T) {
+	opts := dsttest.Options{Faults: fault.Mix{}, FaultPhase: 2 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1, Leaks: true}
+	if res := dsttest.RunSeed(1, opts, func(h *dsttest.Harness) { blobWork(h, false) }, nil); res.Err != nil {
+		t.Fatalf("the twin that closes its file: %v", res.Err)
 	}
-	st, ok := hOn.ResourceStats()
-	if !ok {
-		t.Fatal("tracking on: no registry")
+	res := dsttest.RunSeed(1, opts, func(h *dsttest.Harness) { blobWork(h, true) }, nil)
+	var le *dsttest.LeakError
+	if !errors.As(res.Err, &le) || !strings.Contains(le.Error(), `"log"`) {
+		t.Fatalf("the planted file leak: %v, want a leak naming the log file", res.Err)
 	}
-	if st.Capped {
-		t.Error("the registry capped: the totals are floors")
-	}
-	if st.Closed < 2 {
-		t.Errorf("the registry recorded %+v: the log's own handle and the read-back's went untracked", st)
-	}
-	if st.Open != 0 {
-		t.Errorf("the run ended with %d handles open; blobWork closes every one it opens", st.Open)
+	opts.Leaks = false
+	if res := dsttest.RunSeed(1, opts, func(h *dsttest.Harness) { blobWork(h, true) }, nil); res.Err != nil {
+		t.Errorf("the planted leak without the option: %v", res.Err)
 	}
 }
