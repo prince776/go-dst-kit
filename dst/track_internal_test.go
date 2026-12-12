@@ -33,7 +33,7 @@ func TestTrackAsThenDrop(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &fakeFS{}
-	tf := newTrackFS(d, reg, m)
+	tf := newTrackFS(d, reg, m, nil)
 
 	var f File
 	f, err := tf.OpenFile("held.txt", os.O_RDWR, 0o644)
@@ -88,7 +88,7 @@ func TestTrackLockLiveness(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &lockerFS{}
-	tf := newTrackFS(d, reg, m)
+	tf := newTrackFS(d, reg, m, nil)
 
 	unlock, err := LockFile(tf, "FLOCK")
 	if err != nil {

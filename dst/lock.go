@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+
+	"github.com/prince776/go-dst-kit/internal/devmark"
 )
 
 // ErrLocked is returned by LockFile when another holder has the lock. It
@@ -64,9 +66,12 @@ type Linker interface {
 //     with data the file's own rules would have lost (simulated disk: the
 //     crash model).
 func Link(fsys FS, oldname, newname string) error {
-	l, ok := As[Linker](fsys)
+	l, s, ok := asDev[Linker](fsys)
 	if !ok {
 		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: errors.ErrUnsupported}
+	}
+	if s != nil {
+		return devmark.Ret2(s, l.Link, oldname, newname) // race detection (trackrace.go)
 	}
 	return l.Link(oldname, newname)
 }

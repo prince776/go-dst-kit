@@ -15,6 +15,14 @@
 // place per kind, and nothing is promoted from an embedded interface
 // field.
 //
+// The same layer is race detection's World-layer boundary (dst's
+// trackrace.go): every method has a race path, taken when the wrapper's
+// trackHandle says so (race(), a constant nil without -race), that runs
+// the inner's call inside devmark.Call and records what a syscall would
+// on the caller. A method's race path is written in its table entry
+// (method.race) or, for a call with no buffer and no edge, derived from
+// its arity (devmark.RetN / RetNxM over the method value).
+//
 // The tables below are the single source: from them the generator
 // writes both the production file (dst/trackvar.go: the variants and
 // the selectors) and the test file (dst/trackvar_test.go: one fake
@@ -33,13 +41,18 @@ import (
 
 // method is one method of a kind, written out by hand once: the
 // declaration's parameter and result lists, the argument list the
-// forwarding call passes, and the fake inner's counting body.
+// forwarding call passes, and the fake inner's counting body. hook
+// replaces the use-after-close hook (Close's unregistering); race is
+// the race path's body ($S the run's scheduler, $I the inner), "" for
+// the one derived from the arity (raceBody).
 type method struct {
 	name    string
 	params  string
 	call    string
 	results string
 	fake    string
+	hook    string
+	race    string
 }
 
 // sig renders the method's parameter list, "()" when it takes none.
@@ -58,9 +71,81 @@ func (m method) decl(recv, inner string) string {
 	if quietAfterClose[m.name] {
 		hook = ""
 	}
+	if m.hook != "" {
+		hook = "\t" + m.hook + "\n"
+	}
 	return "func (" + recv + ") " + m.name + m.sig() + m.results +
-		" {\n" + hook + "\treturn " + inner + "." + m.name + "(" + m.call + ")\n}\n"
+		" {\n" + hook + raceBranch(m.raceBody(inner)) + "\treturn " + inner + "." + m.name + "(" + m.call + ")\n}\n"
 }
+
+// raceBranch renders a race path's body as the branch every generated
+// method starts with: taken when the wrapper's trackHandle has the run's
+// scheduler and race detection is on (never without -race).
+func raceBranch(body string) string {
+	var b strings.Builder
+	b.WriteString("\tif rs := v.tc.th.race(); rs != nil {\n")
+	for line := range strings.SplitSeq(body, "\n") {
+		b.WriteString("\t\t" + line + "\n")
+	}
+	b.WriteString("\t}\n")
+	return b.String()
+}
+
+// raceBody is the method's race path with the scheduler and the inner
+// filled in: its table entry's, or, when it has none, the inner's call
+// through the devmark helper for its arity (RetN for one result, RetNxM
+// for M), passing the method value: no closure of the variant's own.
+func (m method) raceBody(inner string) string {
+	body := m.race
+	if body == "" {
+		nargs := 0
+		if m.call != "" {
+			nargs = len(strings.Split(m.call, ","))
+		}
+		helper := "devmark.Ret" + itoa(nargs)
+		if nres := resultCount(m.results); nres > 1 {
+			helper += "x" + itoa(nres)
+		}
+		args := "$S, $I." + m.name
+		if m.call != "" {
+			args += ", " + m.call
+		}
+		body = "return " + helper + "(" + args + ")"
+	}
+	body = strings.ReplaceAll(body, "$S", "rs")
+	return strings.ReplaceAll(body, "$I", inner)
+}
+
+// resultCount is how many results a result list declares (" error" 1,
+// " (int, net.Addr, error)" 3).
+func resultCount(results string) int {
+	r := strings.TrimSpace(results)
+	if r == "" {
+		panic("genvariants: a method without results has no race path")
+	}
+	if !strings.HasPrefix(r, "(") {
+		return 1
+	}
+	return len(strings.Split(r, ","))
+}
+
+// The race paths with a buffer or an edge (dst's trackrace.go): a stream
+// read records a write of p[:n] and, with no error, acquires ioSync; a
+// stream write release-merges ioSync first and records a read of p[:n]
+// after; a datagram's have no ioSync. ReadFrom and WriteTo hand the device
+// the program's reader or writer in a shim that runs it as the program's
+// code; ReadFrom writes (the release), WriteTo reads (the acquire).
+const (
+	raceRead       = "n, err := devmark.Ret1x2($S, $I.Read, p)\nraceReadDone($S, p, n, err, true)\nreturn n, err"
+	raceReadAt     = "n, err := devmark.Ret2x2($S, $I.ReadAt, p, off)\nraceReadDone($S, p, n, err, true)\nreturn n, err"
+	raceWrite      = "$S.RaceIOWrite()\nn, err := devmark.Ret1x2($S, $I.Write, p)\nraceWriteDone(p, n)\nreturn n, err"
+	raceWriteAt    = "$S.RaceIOWrite()\nn, err := devmark.Ret2x2($S, $I.WriteAt, p, off)\nraceWriteDone(p, n)\nreturn n, err"
+	racePCReadFrom = "n, addr, err := devmark.Ret1x3($S, $I.ReadFrom, p)\nraceReadDone($S, p, n, err, false)\nreturn n, addr, err"
+	racePCWriteTo  = "n, err := devmark.Ret2x2($S, $I.WriteTo, p, addr)\nraceWriteDone(p, n)\nreturn n, err"
+	raceReadFrom   = "$S.RaceIOWrite()\nreturn devmark.Ret1x2($S, $I.ReadFrom, newProgReader($S, r))"
+	raceWriteTo    = "n, err := devmark.Ret1x2($S, $I.WriteTo, newProgWriter($S, w))\nif err == nil {\n\t$S.RaceIORead()\n}\nreturn n, err"
+	raceWriteStr   = "$S.RaceIOWrite()\nreturn devmark.Ret1x2($S, $I.WriteString, s)"
+)
 
 // quietAfterClose are the accessors that work on a closed handle in the
 // standard library (os.File.Name, net.Conn's addresses, a listener's
@@ -72,6 +157,13 @@ var quietAfterClose = map[string]bool{"Name": true, "LocalAddr": true, "RemoteAd
 // indentation of the multiline ones.
 func (m method) fakeDecl(recv string) string {
 	body := m.fake
+	// Every fake call notes whether it ran inside a device call (the race
+	// path's devmark.Call): the forward test checks it both ways.
+	if strings.Contains(body, "\n") {
+		body = "f.mark()\n" + body
+	} else {
+		body = "f.mark(); " + body
+	}
 	if strings.Contains(body, "\n") {
 		var b strings.Builder
 		b.WriteString("func (" + recv + ") " + m.name + m.sig() + m.results + " {\n")
@@ -140,7 +232,7 @@ type kindSpec struct {
 	ret         string   // the selector's result type
 	kindConst   string   // the resourcetrack kind, e.g. "resourcetrack.KindConn"
 	baseMethods []method
-	intercept   map[string]string // method -> generated body (Close; listener Accept)
+	intercept   map[string]string // method -> generated body (listener Accept, race path included)
 	// stateFields are variant struct fields beyond inner and tc (the
 	// listener's recorded address and accept counter); ctorState are
 	// the constructor's assignments to them.
@@ -174,30 +266,27 @@ var connKind = kindSpec{
 	ret:        "net.Conn",
 	kindConst:  "resourcetrack.KindConn",
 	baseMethods: []method{
-		{name: "Read", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nRead++; return 0, nil"},
-		{name: "Write", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nWrite++; return len(p), nil"},
+		{name: "Read", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nRead++; return 0, nil", race: raceRead},
+		{name: "Write", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nWrite++; return len(p), nil", race: raceWrite},
 		{name: "SetDeadline", params: "(t time.Time)", call: "t", results: " error", fake: "f.nSetDeadline++; return nil"},
 		{name: "SetReadDeadline", params: "(t time.Time)", call: "t", results: " error", fake: "f.nSetReadDeadline++; return nil"},
 		{name: "SetWriteDeadline", params: "(t time.Time)", call: "t", results: " error", fake: "f.nSetWriteDeadline++; return nil"},
 		{name: "LocalAddr", params: "", call: "", results: " net.Addr", fake: "f.nLocalAddr++; return &net.TCPAddr{}"},
 		{name: "RemoteAddr", params: "", call: "", results: " net.Addr", fake: "f.nRemoteAddr++; return &net.TCPAddr{}"},
-		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil"},
-	},
-	intercept: map[string]string{
-		"Close": "\tv.tc.close()\n\treturn v.inner.Close()",
+		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil", hook: "v.tc.close()"},
 	},
 	optional: []optionalSpec{
 		{
 			name: "io.ReaderFrom", iface: "io.ReaderFrom", field: "rf",
-			methods: []method{{name: "ReadFrom", params: "(r io.Reader)", call: "r", results: " (int64, error)", fake: "f.nReadFrom++; return 0, nil"}},
+			methods: []method{{name: "ReadFrom", params: "(r io.Reader)", call: "r", results: " (int64, error)", fake: "f.nReadFrom++; return 0, nil", race: raceReadFrom}},
 		},
 		{
 			name: "io.WriterTo", iface: "io.WriterTo", field: "wt",
-			methods: []method{{name: "WriteTo", params: "(w io.Writer)", call: "w", results: " (int64, error)", fake: "f.nWriteTo++; return 0, nil"}},
+			methods: []method{{name: "WriteTo", params: "(w io.Writer)", call: "w", results: " (int64, error)", fake: "f.nWriteTo++; return 0, nil", race: raceWriteTo}},
 		},
 		{
 			name: "io.StringWriter", iface: "io.StringWriter", field: "sw",
-			methods: []method{{name: "WriteString", params: "(s string)", call: "s", results: " (int, error)", fake: "f.nWriteString++; return 0, nil"}},
+			methods: []method{{name: "WriteString", params: "(s string)", call: "s", results: " (int, error)", fake: "f.nWriteString++; return 0, nil", race: raceWriteStr}},
 		},
 		{
 			name: "closeWriter", iface: "closeWriter", field: "cw",
@@ -261,33 +350,30 @@ var fileKind = kindSpec{
 	ret:        "File",
 	kindConst:  "resourcetrack.KindFile",
 	baseMethods: []method{
-		{name: "Read", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nRead++; return 0, nil"},
-		{name: "Write", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nWrite++; return len(p), nil"},
-		{name: "ReadAt", params: "(p []byte, off int64)", call: "p, off", results: " (int, error)", fake: "f.nReadAt++; return 0, nil"},
-		{name: "WriteAt", params: "(p []byte, off int64)", call: "p, off", results: " (int, error)", fake: "f.nWriteAt++; return len(p), nil"},
+		{name: "Read", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nRead++; return 0, nil", race: raceRead},
+		{name: "Write", params: "(p []byte)", call: "p", results: " (int, error)", fake: "f.nWrite++; return len(p), nil", race: raceWrite},
+		{name: "ReadAt", params: "(p []byte, off int64)", call: "p, off", results: " (int, error)", fake: "f.nReadAt++; return 0, nil", race: raceReadAt},
+		{name: "WriteAt", params: "(p []byte, off int64)", call: "p, off", results: " (int, error)", fake: "f.nWriteAt++; return len(p), nil", race: raceWriteAt},
 		{name: "Seek", params: "(offset int64, whence int)", call: "offset, whence", results: " (int64, error)", fake: "f.nSeek++; return 0, nil"},
-		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil"},
+		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil", hook: "v.tc.close()"},
 		{name: "Name", params: "", call: "", results: " string", fake: `f.nName++; return "fake"`},
 		{name: "Stat", params: "", call: "", results: " (fs.FileInfo, error)", fake: "f.nStat++; return nil, nil"},
 		{name: "Sync", params: "", call: "", results: " error", fake: "f.nSync++; return nil"},
 		{name: "Truncate", params: "(size int64)", call: "size", results: " error", fake: "f.nTruncate++; return nil"},
 		{name: "ReadDir", params: "(n int)", call: "n", results: " ([]fs.DirEntry, error)", fake: "f.nReadDir++; return nil, nil"},
 	},
-	intercept: map[string]string{
-		"Close": "\tv.tc.close()\n\treturn v.inner.Close()",
-	},
 	optional: []optionalSpec{
 		{
 			name: "io.ReaderFrom", iface: "io.ReaderFrom", field: "rf",
-			methods: []method{{name: "ReadFrom", params: "(r io.Reader)", call: "r", results: " (int64, error)", fake: "f.nReadFrom++; return 0, nil"}},
+			methods: []method{{name: "ReadFrom", params: "(r io.Reader)", call: "r", results: " (int64, error)", fake: "f.nReadFrom++; return 0, nil", race: raceReadFrom}},
 		},
 		{
 			name: "io.WriterTo", iface: "io.WriterTo", field: "wt",
-			methods: []method{{name: "WriteTo", params: "(w io.Writer)", call: "w", results: " (int64, error)", fake: "f.nWriteTo++; return 0, nil"}},
+			methods: []method{{name: "WriteTo", params: "(w io.Writer)", call: "w", results: " (int64, error)", fake: "f.nWriteTo++; return 0, nil", race: raceWriteTo}},
 		},
 		{
 			name: "io.StringWriter", iface: "io.StringWriter", field: "sw",
-			methods: []method{{name: "WriteString", params: "(s string)", call: "s", results: " (int, error)", fake: "f.nWriteString++; return 0, nil"}},
+			methods: []method{{name: "WriteString", params: "(s string)", call: "s", results: " (int, error)", fake: "f.nWriteString++; return 0, nil", race: raceWriteStr}},
 		},
 	},
 	boundary: []boundarySpec{
@@ -331,16 +417,13 @@ var packetConnKind = kindSpec{
 	// deadlines and Close -- not ReadPacket/WritePacket, which no kit
 	// helper reaches and no built-in device has (scan, 2026-12-12).
 	baseMethods: []method{
-		{name: "ReadFrom", params: "(p []byte)", call: "p", results: " (int, net.Addr, error)", fake: "f.nReadFrom++; return 0, nil, nil"},
-		{name: "WriteTo", params: "(p []byte, addr net.Addr)", call: "p, addr", results: " (int, error)", fake: "f.nWriteTo++; return len(p), nil"},
+		{name: "ReadFrom", params: "(p []byte)", call: "p", results: " (int, net.Addr, error)", fake: "f.nReadFrom++; return 0, nil, nil", race: racePCReadFrom},
+		{name: "WriteTo", params: "(p []byte, addr net.Addr)", call: "p, addr", results: " (int, error)", fake: "f.nWriteTo++; return len(p), nil", race: racePCWriteTo},
 		{name: "LocalAddr", params: "", call: "", results: " net.Addr", fake: "f.nLocalAddr++; return &net.UDPAddr{}"},
 		{name: "SetDeadline", params: "(t time.Time)", call: "t", results: " error", fake: "f.nSetDeadline++; return nil"},
 		{name: "SetReadDeadline", params: "(t time.Time)", call: "t", results: " error", fake: "f.nSetReadDeadline++; return nil"},
 		{name: "SetWriteDeadline", params: "(t time.Time)", call: "t", results: " error", fake: "f.nSetWriteDeadline++; return nil"},
-		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil"},
-	},
-	intercept: map[string]string{
-		"Close": "\tv.tc.close()\n\treturn v.inner.Close()",
+		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil", hook: "v.tc.close()"},
 	},
 	optional: []optionalSpec{
 		{
@@ -388,24 +471,32 @@ var listenerKind = kindSpec{
 			name: "Accept", params: "", call: "", results: " (net.Conn, error)",
 			fake: "f.nAccept++\nif len(f.queued) == 0 {\nreturn nil, errors.New(\"fakeListener: no queued conn\")\n}\nc := f.queued[0]\nf.queued = f.queued[1:]\nreturn c, nil",
 		},
-		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil"},
+		{name: "Close", params: "", call: "", results: " error", fake: "f.nClose++; f.closed = true; return nil", hook: "v.tc.close()"},
 		{name: "Addr", params: "", call: "", results: " net.Addr", fake: "f.nAddr++; return &net.TCPAddr{}"},
 	},
 	intercept: map[string]string{
-		"Close": "\tv.tc.close()\n\treturn v.inner.Close()",
 		"Accept": `	v.tc.use("Accept")
-	c, err := v.inner.Accept()
+	var c net.Conn
+	var err error
+	if rs := v.tc.th.race(); rs != nil {
+		c, err = devmark.Ret0x2(rs, v.inner.Accept)
+	} else {
+		c, err = v.inner.Accept()
+	}
 	if err != nil {
 		return nil, err
 	}
 	// The entry's name comes from the user's arguments only (the
 	// listener's recorded address and the accept's ordinal): asking
 	// the conn's RemoteAddr would be a device call the user never
-	// made. The mutex is never held across a forwarded call.
+	// made. The mutex is never held across a forwarded call, and its
+	// sync is hidden from race detection (trackSync).
+	sched.RaceOff()
 	v.tc.mu.Lock()
 	v.accepts++
 	ordinal := v.accepts
 	v.tc.mu.Unlock()
+	sched.RaceOn()
 	return newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), nil`,
 	},
 	boundary: []boundarySpec{
@@ -456,11 +547,14 @@ func renderProd() string {
 	b.WriteString("// The tracking layer's wrapper variants: one type per\n")
 	b.WriteString("// membership combination over each kind's optional-interface\n")
 	b.WriteString("// list (httpsnoop-style), every method an explicit forward to\n")
-	b.WriteString("// the stored inner, Close the one interception. Regenerate\n")
-	b.WriteString("// with go generate ./dst after changing a table.\n\n")
+	b.WriteString("// the stored inner, Close the one interception, and each with\n")
+	b.WriteString("// race detection's path (trackrace.go). Regenerate with go\n")
+	b.WriteString("// generate ./dst after changing a table.\n\n")
 	b.WriteString("package dst\n\nimport (\n")
 	b.WriteString("\t\"io\"\n\t\"io/fs\"\n\t\"net\"\n\t\"time\"\n\n")
-	b.WriteString("\t\"github.com/prince776/go-dst-kit/internal/resourcetrack\"\n)\n\n")
+	b.WriteString("\t\"github.com/prince776/go-dst-kit/internal/devmark\"\n")
+	b.WriteString("\t\"github.com/prince776/go-dst-kit/internal/resourcetrack\"\n")
+	b.WriteString("\t\"github.com/prince776/go-dst-kit/internal/sched\"\n)\n\n")
 	b.WriteString("// closeWriter and closeReader are conns' half-close\n")
 	b.WriteString("// interfaces in the variant table: net/http's server asserts\n")
 	b.WriteString("// CloseWrite on its connection (server.go's closeWriter), and\n")
@@ -542,7 +636,7 @@ func renderVariant(k *kindSpec, mask int) string {
 		}
 	}
 	b.WriteString("}\n\n")
-	// Base methods, explicit forwards (Close intercepted).
+	// Base methods, explicit forwards (Close hooked, Accept intercepted).
 	for _, m := range k.baseMethods {
 		if body, ok := k.intercept[m.name]; ok {
 			b.WriteString("func (v *" + vt + ") " + m.name + m.sig() + m.results + " {\n")
@@ -565,6 +659,8 @@ func renderVariant(k *kindSpec, mask int) string {
 	b.WriteString("\n// Unwrap is the wrapped handle: dst.As walks it to the\n")
 	b.WriteString("// inner's kit-only optional methods.\n")
 	b.WriteString("func (v *" + vt + ") Unwrap() any { return v.inner }\n\n")
+	// raceSched: asDev reads the race path's scheduler off any wrapper.
+	b.WriteString("func (v *" + vt + ") raceSched() *sched.Scheduler { return v.tc.th.race() }\n\n")
 	return b.String()
 }
 

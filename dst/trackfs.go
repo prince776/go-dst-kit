@@ -6,13 +6,15 @@ import (
 	"io/fs"
 	"strings"
 
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // trackFS wraps a simulated World's filesystem, registering every file
 // handle it opens and every advisory lock it takes ([leak-registered]);
-// everything else forwards verbatim. Unwrap keeps what it wraps
+// everything else forwards verbatim (with race detection on, as device
+// code: trackRaceFS, trackrace.go). Unwrap keeps what it wraps
 // reachable through As ([as-unwraps]), so the dst helpers that take an
 // optional interface (Chmod, Truncate, Link, ...) find the wrapped
 // filesystem's.
@@ -21,8 +23,10 @@ type trackFS struct {
 	th trackHandle
 }
 
-func newTrackFS(f FS, reg *resourcetrack.Registry, m *sched.Machine) *trackFS {
-	return &trackFS{FS: f, th: trackHandle{reg: reg, m: m}}
+// newTrackFS wraps f: reg nil with tracking off, s nil with race
+// detection off (not both: then nothing is wrapped).
+func newTrackFS(f FS, reg *resourcetrack.Registry, m *sched.Machine, s *sched.Scheduler) *trackFS {
+	return &trackFS{FS: f, th: trackHandle{reg: reg, m: m, s: s}}
 }
 
 // Unwrap is the wrapped filesystem.
@@ -31,11 +35,73 @@ func (t *trackFS) Unwrap() any { return t.FS }
 // OpenFile opens as the wrapped filesystem does, and registers the
 // handle.
 func (t *trackFS) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
-	f, err := t.FS.OpenFile(name, flag, perm)
+	var f File
+	var err error
+	if rs := t.th.race(); rs != nil {
+		f, err = devmark.Ret3x2(rs, t.FS.OpenFile, name, flag, perm)
+	} else {
+		f, err = t.FS.OpenFile(name, flag, perm)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return newTrackedFile(t.th, name, f), nil
+}
+
+// trackRaceFS is trackFS with race detection on (newWorld makes it only
+// then): the rest of FS, as device code. Without race detection trackFS
+// has these by promotion from the FS it embeds, so with tracking alone
+// the stacks are main's (a promoted method's wrapper frame is never
+// shown); everything else, Unwrap included, is trackFS's.
+type trackRaceFS struct{ *trackFS }
+
+func (t *trackRaceFS) Mkdir(name string, perm fs.FileMode) error {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret2(rs, t.FS.Mkdir, name, perm)
+	}
+	return t.FS.Mkdir(name, perm)
+}
+
+func (t *trackRaceFS) MkdirAll(name string, perm fs.FileMode) error {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret2(rs, t.FS.MkdirAll, name, perm)
+	}
+	return t.FS.MkdirAll(name, perm)
+}
+
+func (t *trackRaceFS) Remove(name string) error {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret1(rs, t.FS.Remove, name)
+	}
+	return t.FS.Remove(name)
+}
+
+func (t *trackRaceFS) RemoveAll(name string) error {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret1(rs, t.FS.RemoveAll, name)
+	}
+	return t.FS.RemoveAll(name)
+}
+
+func (t *trackRaceFS) Rename(oldpath, newpath string) error {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret2(rs, t.FS.Rename, oldpath, newpath)
+	}
+	return t.FS.Rename(oldpath, newpath)
+}
+
+func (t *trackRaceFS) Stat(name string) (fs.FileInfo, error) {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, t.FS.Stat, name)
+	}
+	return t.FS.Stat(name)
+}
+
+func (t *trackRaceFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, t.FS.ReadDir, name)
+	}
+	return t.FS.ReadDir(name)
 }
 
 // MkdirTemp and CreateTemp mirror TempMaker: As finds this wrapper
@@ -47,6 +113,9 @@ func (t *trackFS) MkdirTemp(dir, pattern string) (string, error) {
 	if !ok {
 		return "", &fs.PathError{Op: "mkdirtemp", Path: pattern, Err: errors.ErrUnsupported}
 	}
+	if rs := t.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, mk.MkdirTemp, dir, pattern)
+	}
 	return mk.MkdirTemp(dir, pattern)
 }
 
@@ -55,7 +124,13 @@ func (t *trackFS) CreateTemp(dir, pattern string) (File, error) {
 	if !ok {
 		return nil, &fs.PathError{Op: "createtemp", Path: pattern, Err: errors.ErrUnsupported}
 	}
-	f, err := mk.CreateTemp(dir, pattern)
+	var f File
+	var err error
+	if rs := t.th.race(); rs != nil {
+		f, err = devmark.Ret2x2(rs, mk.CreateTemp, dir, pattern)
+	} else {
+		f, err = mk.CreateTemp(dir, pattern)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -77,8 +152,13 @@ func (t *trackFS) CreateTemp(dir, pattern string) (File, error) {
 // same device calls, the same semantics (DirFS(fsys, "") included), a
 // tracked handle on the way out. An open that yields a file which isn't
 // a File (a user device's own fs.FS may hand out any fs.File) stays
-// untracked: a gap in coverage, never a change in behaviour.
+// untracked: a gap in coverage, never a change in behaviour. With race
+// detection on, the same rule: every call on the fs.FS below runs as
+// device code, and only the handles that are Files take the race path.
 func (t *trackFS) DirFS(dir string) fs.FS {
+	if rs := t.th.race(); rs != nil {
+		return trackedDirFS{inner: devmark.Ret2(rs, DirFS, t.FS, dir), dir: dir, th: t.th}
+	}
 	return trackedDirFS{inner: DirFS(t.FS, dir), dir: dir, th: t.th}
 }
 
@@ -93,7 +173,13 @@ type trackedDirFS struct {
 }
 
 func (d trackedDirFS) Open(name string) (fs.File, error) {
-	f, err := d.inner.Open(name)
+	var f fs.File
+	var err error
+	if rs := d.th.race(); rs != nil {
+		f, err = devmark.Ret1x2(rs, d.inner.Open, name)
+	} else {
+		f, err = d.inner.Open(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -109,13 +195,38 @@ func (d trackedDirFS) Open(name string) (fs.File, error) {
 	return f, nil
 }
 
-func (d trackedDirFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(d.inner, name) }
+func (d trackedDirFS) ReadFile(name string) ([]byte, error) {
+	if rs := d.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, fs.ReadFile, d.inner, name)
+	}
+	return fs.ReadFile(d.inner, name)
+}
+
 func (d trackedDirFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if rs := d.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, fs.ReadDir, d.inner, name)
+	}
 	return fs.ReadDir(d.inner, name)
 }
-func (d trackedDirFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(d.inner, name) }
-func (d trackedDirFS) ReadLink(name string) (string, error)  { return fs.ReadLink(d.inner, name) }
+
+func (d trackedDirFS) Stat(name string) (fs.FileInfo, error) {
+	if rs := d.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, fs.Stat, d.inner, name)
+	}
+	return fs.Stat(d.inner, name)
+}
+
+func (d trackedDirFS) ReadLink(name string) (string, error) {
+	if rs := d.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, fs.ReadLink, d.inner, name)
+	}
+	return fs.ReadLink(d.inner, name)
+}
+
 func (d trackedDirFS) Lstat(name string) (fs.FileInfo, error) {
+	if rs := d.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, fs.Lstat, d.inner, name)
+	}
 	return fs.Lstat(d.inner, name)
 }
 
@@ -135,8 +246,16 @@ type lockHandle struct {
 // wrapped unlock reports. A second call changes nothing in the registry
 // (Closed removes an entry that is no longer open not at all) and
 // forwards like a second Close does.
+// With race detection on, the unlock runs as device code.
 func (l *lockHandle) close() error {
-	l.th.reg.Closed(l.e)
+	if l.th.reg != nil {
+		sched.RaceOff() // trackSync
+		l.th.reg.Closed(l.e)
+		sched.RaceOn()
+	}
+	if rs := l.th.race(); rs != nil {
+		return devmark.Ret0(rs, l.unlock)
+	}
 	return l.unlock()
 }
 
@@ -151,7 +270,13 @@ func (t *trackFS) LockFile(name string) (func() error, error) {
 	if !ok {
 		return nil, fmt.Errorf("lock %s: %w", name, errors.ErrUnsupported) // lock.go's exact error
 	}
-	unlock, err := fl.LockFile(name)
+	var unlock func() error
+	var err error
+	if rs := t.th.race(); rs != nil {
+		unlock, err = devmark.Ret1x2(rs, fl.LockFile, name)
+	} else {
+		unlock, err = fl.LockFile(name)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -161,6 +286,10 @@ func (t *trackFS) LockFile(name string) (func() error, error) {
 }
 
 var (
+	_ FS         = (*trackRaceFS)(nil)
+	_ TempMaker  = (*trackRaceFS)(nil)
+	_ FileLocker = (*trackRaceFS)(nil)
+	_ Unwrapper  = (*trackRaceFS)(nil)
 	_ FS         = (*trackFS)(nil)
 	_ TempMaker  = (*trackFS)(nil)
 	_ FileLocker = (*trackFS)(nil)

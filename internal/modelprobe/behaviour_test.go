@@ -74,21 +74,24 @@ func behaveProg(out *strings.Builder) func(w *dst.World) {
 		if err != nil {
 			panic(err)
 		}
-		_, isOdd := f.(*oddFile)
+		_, isOdd := worldHandle(f).(*oddFile)
 		odd, asOK := dst.As[*oddFile](f)
-		fmt.Fprintf(out, "type-assert file: direct=%v As=%v(%T)\n", isOdd, asOK && odd != nil, f)
+		fmt.Fprintf(out, "type-assert file: direct=%v As=%v(%T)\n", isOdd, asOK && odd != nil, worldHandle(f))
 		c, err := w.Net().Listen("tcp", "localhost:0")
 		if err == nil {
-			fmt.Fprintf(out, "listener type %T\n", c)
+			fmt.Fprintf(out, "listener type %T\n", worldHandle(c))
 			acc := dst.MakeChan[net.Conn](w, 1)
 			w.Go(func() { s, _ := c.Accept(); acc.Send(s) })
 			cc, err := w.Net().Dial("tcp", c.Addr().String())
 			if err == nil {
 				_, cw := cc.(interface{ CloseWrite() error })
-				_, nd := cc.(interface{ SetNoDelay(bool) error })
+				// Kit-only socket methods are behind dst.As on the World
+				// layer's wrapper (genvariants' boundary, as with tracking
+				// on): the raw assertion is made on the handle under it.
+				_, nd := worldHandle(cc).(interface{ SetNoDelay(bool) error })
 				_, wt := cc.(io.WriterTo)
-				_, sd := c.(interface{ SetDeadline(time.Time) error })
-				fmt.Fprintf(out, "conn %T raw: CloseWrite=%v SetNoDelay=%v WriterTo=%v listener-SetDeadline=%v; helpers: SetNoDelay=%v SetAcceptDeadline=%v\n", cc, cw, nd, wt, sd, dst.SetNoDelay(cc, true), dst.SetAcceptDeadline(c, time.Time{}))
+				_, sd := worldHandle(c).(interface{ SetDeadline(time.Time) error })
+				fmt.Fprintf(out, "conn %T raw: CloseWrite=%v SetNoDelay=%v WriterTo=%v listener-SetDeadline=%v; helpers: SetNoDelay=%v SetAcceptDeadline=%v\n", worldHandle(cc), cw, nd, wt, sd, dst.SetNoDelay(cc, true), dst.SetAcceptDeadline(c, time.Time{}))
 				sv, _ := acc.Recv()
 				w.Go(func() { cc.Write([]byte("hello")); dst.CloseWrite(cc) })
 				var b bytes.Buffer
@@ -138,7 +141,7 @@ func TestBehaviourProbe(t *testing.T) {
 		r, s = behaveRun("panic", simworld.Options{Seed: 1}, behaveProg(&prog))
 		var pe *sched.PanicError
 		if errors.As(r.Err, &pe) {
-			fmt.Fprintf(&out, "panic: task=%s value=%v\npanic-funcs: %s\n", pe.Task, pe.Value, funcs(pe.Stack))
+			fmt.Fprintf(&out, "panic: task=%s value=%v\npanic-funcs: %s\n", pe.Task, pe.Value, funcsLayer(&out, "panic", pe.Stack))
 		} else {
 			fmt.Fprintf(&out, "panic: err=%v\n", r.Err)
 		}
@@ -147,7 +150,7 @@ func TestBehaviourProbe(t *testing.T) {
 		r, s = behaveRun("misuse", simworld.Options{Seed: 1}, behaveProg(&prog))
 		msg := fmt.Sprint(r.Err)
 		first, _, _ := strings.Cut(msg, "\n")
-		fmt.Fprintf(&out, "misuse: %s\nmisuse-funcs: %s\n", first, funcs(msg))
+		fmt.Fprintf(&out, "misuse: %s\nmisuse-funcs: %s\n", first, funcsLayer(&out, "misuse", msg))
 		s.Release()
 
 		r, s = behaveRun("sleep", simworld.Options{Seed: 1, StallWarn: 200 * time.Millisecond}, behaveProg(&prog))
@@ -174,6 +177,9 @@ func TestBehaviourProbe(t *testing.T) {
 		}
 		fmt.Fprintf(&out, "breakat: %s\n", strings.Join(where, " "))
 		out.WriteString(parkedProbe())
+		if raceOnHere() && (handles.wrapped != handles.seen || handles.seen == 0) {
+			fmt.Fprintf(&out, "HANDLES %d of %d the World handed out wrapped with race detection on, want all\n", handles.wrapped, handles.seen)
+		}
 		return out.String()
 	})
 }
@@ -189,7 +195,7 @@ func parkedProbe() string {
 	r := s.Run(func(w *dst.World) { parkedProg(w, &ids) })
 	g, _ := sched.Parked()
 	for _, gs := range goroutinesNamed(ids) {
-		fmt.Fprintf(&out, "parked-stack: %s\n", funcs(gs))
+		fmt.Fprintf(&out, "parked-stack: %s\n", funcsLayer(&out, "parked", gs))
 	}
 	during := len(goroutinesNamed(ids))
 	s.Release()
@@ -227,6 +233,56 @@ func firstUserFrame(st string) string {
 		return l
 	}
 	return ""
+}
+
+// handles counts, in the probe's child, the handles worldHandle saw and
+// how many of them were the World layer's wrappers.
+var handles struct{ seen, wrapped int }
+
+// worldHandle is the handle the World handed out as the probe inspects
+// its type: v itself, and in the probe's child (race detection on) the
+// handle under the World layer's wrapper (dst's trackrace.go), the one
+// thing a program can tell race detection by (DESIGN-RACE §9, limit 6),
+// counted. Interface assertions and the dst helpers are made on v
+// itself: what they find is the same with race detection on.
+func worldHandle(v any) any {
+	if !raceOnHere() {
+		return v
+	}
+	handles.seen++
+	if u, ok := v.(interface{ Unwrap() any }); ok && strings.HasPrefix(fmt.Sprintf("%T", v), "*dst.track") {
+		handles.wrapped++
+		return u.Unwrap()
+	}
+	return v
+}
+
+// funcsLayer is funcs, and in the probe's child it sets aside the marker
+// frames and the World layer's (as wpChain does) and writes a line if
+// there aren't one of each: a device call through the World made inside
+// its device-call marker.
+func funcsLayer(out *strings.Builder, what, st string) string {
+	if !raceOnHere() {
+		return funcs(st)
+	}
+	var kept []string
+	marks, wraps := 0, 0
+	for _, fn := range strings.Split(funcs(st), " < ") {
+		switch {
+		case strings.HasPrefix(fn, devmarkPkg):
+			if n := strings.TrimPrefix(fn, devmarkPkg); n == "Call" || n == "Go" || n == "Prog" {
+				marks++
+			}
+		case wpRaceOnly.MatchString(fn) || wpLayer.MatchString(fn):
+			wraps++
+		default:
+			kept = append(kept, fn)
+		}
+	}
+	if marks != 1 || wraps != 1 {
+		fmt.Fprintf(out, "MARKERS %s: %d marker and %d World-layer frames with race detection on, want 1 and 1\n", what, marks, wraps)
+	}
+	return strings.Join(kept, " < ")
 }
 
 // funcs is a stack's function names, in order, without arguments or files.

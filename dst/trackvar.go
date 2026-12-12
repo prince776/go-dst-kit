@@ -3,8 +3,9 @@
 // The tracking layer's wrapper variants: one type per
 // membership combination over each kind's optional-interface
 // list (httpsnoop-style), every method an explicit forward to
-// the stored inner, Close the one interception. Regenerate
-// with go generate ./dst after changing a table.
+// the stored inner, Close the one interception, and each with
+// race detection's path (trackrace.go). Regenerate with go
+// generate ./dst after changing a table.
 
 package dst
 
@@ -14,7 +15,9 @@ import (
 	"net"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // closeWriter and closeReader are conns' half-close
@@ -36,45 +39,76 @@ type trackConnV0 struct {
 
 func (v *trackConnV0) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV0) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV0) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV0) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV0) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV0) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV0) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV0) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV0) Unwrap() any { return v.inner }
+
+func (v *trackConnV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV1 wraps a connection whose inner also implements io.ReaderFrom;
 // every method forwards to the inner and Close unregisters first.
@@ -86,50 +120,85 @@ type trackConnV1 struct {
 
 func (v *trackConnV1) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV1) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV1) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV1) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV1) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV1) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV1) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV1) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV1) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV1) Unwrap() any { return v.inner }
+
+func (v *trackConnV1) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV2 wraps a connection whose inner also implements io.WriterTo; every
 // method forwards to the inner and Close unregisters first.
@@ -141,50 +210,88 @@ type trackConnV2 struct {
 
 func (v *trackConnV2) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV2) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV2) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV2) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV2) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV2) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV2) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV2) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV2) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV2) Unwrap() any { return v.inner }
+
+func (v *trackConnV2) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV3 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo; every method forwards to the inner and Close unregisters first.
@@ -197,55 +304,97 @@ type trackConnV3 struct {
 
 func (v *trackConnV3) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV3) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV3) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV3) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV3) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV3) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV3) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV3) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV3) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV3) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV3) Unwrap() any { return v.inner }
+
+func (v *trackConnV3) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV4 wraps a connection whose inner also implements io.StringWriter;
 // every method forwards to the inner and Close unregisters first.
@@ -257,50 +406,85 @@ type trackConnV4 struct {
 
 func (v *trackConnV4) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV4) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV4) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV4) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV4) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV4) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV4) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV4) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV4) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV4) Unwrap() any { return v.inner }
+
+func (v *trackConnV4) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV5 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter; every method forwards to the inner and Close unregisters
@@ -314,55 +498,94 @@ type trackConnV5 struct {
 
 func (v *trackConnV5) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV5) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV5) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV5) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV5) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV5) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV5) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV5) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV5) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV5) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV5) Unwrap() any { return v.inner }
+
+func (v *trackConnV5) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV6 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter; every method forwards to the inner and Close unregisters
@@ -376,55 +599,97 @@ type trackConnV6 struct {
 
 func (v *trackConnV6) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV6) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV6) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV6) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV6) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV6) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV6) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV6) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV6) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV6) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV6) Unwrap() any { return v.inner }
+
+func (v *trackConnV6) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV7 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter; every method forwards to the inner and Close
@@ -439,60 +704,106 @@ type trackConnV7 struct {
 
 func (v *trackConnV7) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV7) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV7) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV7) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV7) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV7) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV7) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV7) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV7) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV7) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV7) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV7) Unwrap() any { return v.inner }
+
+func (v *trackConnV7) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV8 wraps a connection whose inner also implements closeWriter; every
 // method forwards to the inner and Close unregisters first.
@@ -504,50 +815,84 @@ type trackConnV8 struct {
 
 func (v *trackConnV8) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV8) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV8) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV8) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV8) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV8) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV8) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV8) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV8) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV8) Unwrap() any { return v.inner }
+
+func (v *trackConnV8) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV9 wraps a connection whose inner also implements io.ReaderFrom,
 // closeWriter; every method forwards to the inner and Close unregisters first.
@@ -560,55 +905,93 @@ type trackConnV9 struct {
 
 func (v *trackConnV9) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV9) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV9) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV9) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV9) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV9) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV9) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV9) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV9) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV9) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV9) Unwrap() any { return v.inner }
+
+func (v *trackConnV9) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV10 wraps a connection whose inner also implements io.WriterTo,
 // closeWriter; every method forwards to the inner and Close unregisters first.
@@ -621,55 +1004,96 @@ type trackConnV10 struct {
 
 func (v *trackConnV10) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV10) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV10) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV10) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV10) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV10) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV10) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV10) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV10) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV10) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV10) Unwrap() any { return v.inner }
+
+func (v *trackConnV10) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV11 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, closeWriter; every method forwards to the inner and Close
@@ -684,60 +1108,105 @@ type trackConnV11 struct {
 
 func (v *trackConnV11) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV11) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV11) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV11) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV11) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV11) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV11) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV11) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV11) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV11) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV11) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV11) Unwrap() any { return v.inner }
+
+func (v *trackConnV11) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV12 wraps a connection whose inner also implements io.StringWriter,
 // closeWriter; every method forwards to the inner and Close unregisters first.
@@ -750,55 +1219,93 @@ type trackConnV12 struct {
 
 func (v *trackConnV12) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV12) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV12) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV12) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV12) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV12) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV12) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV12) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV12) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV12) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV12) Unwrap() any { return v.inner }
+
+func (v *trackConnV12) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV13 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter, closeWriter; every method forwards to the inner and Close
@@ -813,60 +1320,102 @@ type trackConnV13 struct {
 
 func (v *trackConnV13) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV13) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV13) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV13) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV13) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV13) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV13) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV13) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV13) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV13) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV13) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV13) Unwrap() any { return v.inner }
+
+func (v *trackConnV13) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV14 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter, closeWriter; every method forwards to the inner and Close
@@ -881,60 +1430,105 @@ type trackConnV14 struct {
 
 func (v *trackConnV14) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV14) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV14) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV14) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV14) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV14) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV14) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV14) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV14) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV14) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV14) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV14) Unwrap() any { return v.inner }
+
+func (v *trackConnV14) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV15 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter, closeWriter; every method forwards to the inner
@@ -950,65 +1544,114 @@ type trackConnV15 struct {
 
 func (v *trackConnV15) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV15) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV15) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV15) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV15) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV15) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV15) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV15) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV15) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV15) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV15) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV15) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV15) Unwrap() any { return v.inner }
+
+func (v *trackConnV15) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV16 wraps a connection whose inner also implements closeReader; every
 // method forwards to the inner and Close unregisters first.
@@ -1020,50 +1663,84 @@ type trackConnV16 struct {
 
 func (v *trackConnV16) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV16) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV16) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV16) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV16) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV16) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV16) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV16) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV16) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV16) Unwrap() any { return v.inner }
+
+func (v *trackConnV16) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV17 wraps a connection whose inner also implements io.ReaderFrom,
 // closeReader; every method forwards to the inner and Close unregisters first.
@@ -1076,55 +1753,93 @@ type trackConnV17 struct {
 
 func (v *trackConnV17) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV17) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV17) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV17) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV17) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV17) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV17) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV17) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV17) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV17) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV17) Unwrap() any { return v.inner }
+
+func (v *trackConnV17) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV18 wraps a connection whose inner also implements io.WriterTo,
 // closeReader; every method forwards to the inner and Close unregisters first.
@@ -1137,55 +1852,96 @@ type trackConnV18 struct {
 
 func (v *trackConnV18) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV18) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV18) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV18) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV18) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV18) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV18) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV18) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV18) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV18) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV18) Unwrap() any { return v.inner }
+
+func (v *trackConnV18) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV19 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, closeReader; every method forwards to the inner and Close
@@ -1200,60 +1956,105 @@ type trackConnV19 struct {
 
 func (v *trackConnV19) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV19) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV19) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV19) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV19) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV19) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV19) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV19) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV19) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV19) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV19) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV19) Unwrap() any { return v.inner }
+
+func (v *trackConnV19) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV20 wraps a connection whose inner also implements io.StringWriter,
 // closeReader; every method forwards to the inner and Close unregisters first.
@@ -1266,55 +2067,93 @@ type trackConnV20 struct {
 
 func (v *trackConnV20) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV20) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV20) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV20) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV20) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV20) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV20) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV20) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV20) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV20) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV20) Unwrap() any { return v.inner }
+
+func (v *trackConnV20) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV21 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter, closeReader; every method forwards to the inner and Close
@@ -1329,60 +2168,102 @@ type trackConnV21 struct {
 
 func (v *trackConnV21) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV21) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV21) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV21) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV21) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV21) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV21) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV21) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV21) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV21) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV21) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV21) Unwrap() any { return v.inner }
+
+func (v *trackConnV21) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV22 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter, closeReader; every method forwards to the inner and Close
@@ -1397,60 +2278,105 @@ type trackConnV22 struct {
 
 func (v *trackConnV22) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV22) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV22) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV22) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV22) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV22) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV22) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV22) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV22) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV22) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV22) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV22) Unwrap() any { return v.inner }
+
+func (v *trackConnV22) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV23 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter, closeReader; every method forwards to the inner
@@ -1466,65 +2392,114 @@ type trackConnV23 struct {
 
 func (v *trackConnV23) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV23) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV23) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV23) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV23) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV23) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV23) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV23) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV23) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV23) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV23) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV23) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV23) Unwrap() any { return v.inner }
+
+func (v *trackConnV23) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV24 wraps a connection whose inner also implements closeWriter,
 // closeReader; every method forwards to the inner and Close unregisters first.
@@ -1537,55 +2512,92 @@ type trackConnV24 struct {
 
 func (v *trackConnV24) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV24) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV24) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV24) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV24) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV24) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV24) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV24) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV24) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV24) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV24) Unwrap() any { return v.inner }
+
+func (v *trackConnV24) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV25 wraps a connection whose inner also implements io.ReaderFrom,
 // closeWriter, closeReader; every method forwards to the inner and Close
@@ -1600,60 +2612,101 @@ type trackConnV25 struct {
 
 func (v *trackConnV25) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV25) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV25) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV25) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV25) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV25) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV25) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV25) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV25) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV25) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV25) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV25) Unwrap() any { return v.inner }
+
+func (v *trackConnV25) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV26 wraps a connection whose inner also implements io.WriterTo,
 // closeWriter, closeReader; every method forwards to the inner and Close
@@ -1668,60 +2721,104 @@ type trackConnV26 struct {
 
 func (v *trackConnV26) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV26) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV26) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV26) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV26) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV26) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV26) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV26) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV26) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV26) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV26) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV26) Unwrap() any { return v.inner }
+
+func (v *trackConnV26) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV27 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, closeWriter, closeReader; every method forwards to the inner and
@@ -1737,65 +2834,113 @@ type trackConnV27 struct {
 
 func (v *trackConnV27) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV27) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV27) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV27) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV27) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV27) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV27) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV27) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV27) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV27) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV27) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV27) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV27) Unwrap() any { return v.inner }
+
+func (v *trackConnV27) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV28 wraps a connection whose inner also implements io.StringWriter,
 // closeWriter, closeReader; every method forwards to the inner and Close
@@ -1810,60 +2955,101 @@ type trackConnV28 struct {
 
 func (v *trackConnV28) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV28) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV28) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV28) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV28) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV28) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV28) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV28) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV28) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV28) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV28) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV28) Unwrap() any { return v.inner }
+
+func (v *trackConnV28) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV29 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter, closeWriter, closeReader; every method forwards to the inner
@@ -1879,65 +3065,110 @@ type trackConnV29 struct {
 
 func (v *trackConnV29) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV29) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV29) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV29) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV29) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV29) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV29) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV29) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV29) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV29) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV29) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV29) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV29) Unwrap() any { return v.inner }
+
+func (v *trackConnV29) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV30 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter, closeWriter, closeReader; every method forwards to the inner
@@ -1953,65 +3184,113 @@ type trackConnV30 struct {
 
 func (v *trackConnV30) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV30) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV30) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV30) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV30) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV30) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV30) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV30) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV30) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV30) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV30) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV30) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV30) Unwrap() any { return v.inner }
+
+func (v *trackConnV30) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackConnV31 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter, closeWriter, closeReader; every method forwards
@@ -2028,70 +3307,122 @@ type trackConnV31 struct {
 
 func (v *trackConnV31) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackConnV31) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackConnV31) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackConnV31) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackConnV31) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackConnV31) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackConnV31) RemoteAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.RemoteAddr)
+	}
 	return v.inner.RemoteAddr()
 }
 
 func (v *trackConnV31) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackConnV31) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackConnV31) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackConnV31) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 func (v *trackConnV31) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
 	return v.cw.CloseWrite()
 }
 
 func (v *trackConnV31) CloseRead() error {
 	v.tc.use("CloseRead")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cr.CloseRead)
+	}
 	return v.cr.CloseRead()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackConnV31) Unwrap() any { return v.inner }
+
+func (v *trackConnV31) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 var (
 	_ net.Conn        = (*trackConnV0)(nil)
@@ -2410,61 +3741,106 @@ type trackFileV0 struct {
 
 func (v *trackFileV0) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV0) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV0) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV0) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV0) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV0) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV0) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV0) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV0) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV0) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV0) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV0) Unwrap() any { return v.inner }
+
+func (v *trackFileV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV1 wraps an opened file whose inner also implements io.ReaderFrom;
 // every method forwards to the inner and Close unregisters first.
@@ -2476,66 +3852,115 @@ type trackFileV1 struct {
 
 func (v *trackFileV1) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV1) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV1) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV1) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV1) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV1) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV1) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV1) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV1) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV1) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV1) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV1) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV1) Unwrap() any { return v.inner }
+
+func (v *trackFileV1) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV2 wraps an opened file whose inner also implements io.WriterTo;
 // every method forwards to the inner and Close unregisters first.
@@ -2547,66 +3972,118 @@ type trackFileV2 struct {
 
 func (v *trackFileV2) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV2) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV2) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV2) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV2) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV2) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV2) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV2) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV2) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV2) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV2) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV2) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV2) Unwrap() any { return v.inner }
+
+func (v *trackFileV2) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV3 wraps an opened file whose inner also implements io.ReaderFrom,
 // io.WriterTo; every method forwards to the inner and Close unregisters first.
@@ -2619,71 +4096,127 @@ type trackFileV3 struct {
 
 func (v *trackFileV3) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV3) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV3) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV3) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV3) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV3) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV3) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV3) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV3) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV3) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV3) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV3) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackFileV3) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV3) Unwrap() any { return v.inner }
+
+func (v *trackFileV3) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV4 wraps an opened file whose inner also implements io.StringWriter;
 // every method forwards to the inner and Close unregisters first.
@@ -2695,66 +4228,115 @@ type trackFileV4 struct {
 
 func (v *trackFileV4) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV4) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV4) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV4) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV4) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV4) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV4) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV4) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV4) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV4) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV4) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV4) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV4) Unwrap() any { return v.inner }
+
+func (v *trackFileV4) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV5 wraps an opened file whose inner also implements io.ReaderFrom,
 // io.StringWriter; every method forwards to the inner and Close unregisters
@@ -2768,71 +4350,124 @@ type trackFileV5 struct {
 
 func (v *trackFileV5) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV5) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV5) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV5) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV5) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV5) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV5) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV5) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV5) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV5) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV5) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV5) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackFileV5) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV5) Unwrap() any { return v.inner }
+
+func (v *trackFileV5) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV6 wraps an opened file whose inner also implements io.WriterTo,
 // io.StringWriter; every method forwards to the inner and Close unregisters
@@ -2846,71 +4481,127 @@ type trackFileV6 struct {
 
 func (v *trackFileV6) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV6) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV6) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV6) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV6) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV6) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV6) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV6) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV6) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV6) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV6) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV6) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackFileV6) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV6) Unwrap() any { return v.inner }
+
+func (v *trackFileV6) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackFileV7 wraps an opened file whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter; every method forwards to the inner and Close
@@ -2925,76 +4616,136 @@ type trackFileV7 struct {
 
 func (v *trackFileV7) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.Read(p)
 }
 
 func (v *trackFileV7) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.Write(p)
 }
 
 func (v *trackFileV7) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
 	return v.inner.ReadAt(p, off)
 }
 
 func (v *trackFileV7) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteAt(p, off)
 }
 
 func (v *trackFileV7) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
 	return v.inner.Seek(offset, whence)
 }
 
 func (v *trackFileV7) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackFileV7) Name() string {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Name)
+	}
 	return v.inner.Name()
 }
 
 func (v *trackFileV7) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
 	return v.inner.Stat()
 }
 
 func (v *trackFileV7) Sync() error {
 	v.tc.use("Sync")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
 	return v.inner.Sync()
 }
 
 func (v *trackFileV7) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
 	return v.inner.Truncate(size)
 }
 
 func (v *trackFileV7) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
 	return v.inner.ReadDir(n)
 }
 
 func (v *trackFileV7) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
 	return v.rf.ReadFrom(r)
 }
 
 func (v *trackFileV7) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
 	return v.wt.WriteTo(w)
 }
 
 func (v *trackFileV7) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackFileV7) Unwrap() any { return v.inner }
+
+func (v *trackFileV7) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 var (
 	_ File            = (*trackFileV0)(nil)
@@ -3092,41 +4843,68 @@ type trackPacketConnV0 struct {
 
 func (v *trackPacketConnV0) ReadFrom(p []byte) (int, net.Addr, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		n, addr, err := devmark.Ret1x3(rs, v.inner.ReadFrom, p)
+		raceReadDone(rs, p, n, err, false)
+		return n, addr, err
+	}
 	return v.inner.ReadFrom(p)
 }
 
 func (v *trackPacketConnV0) WriteTo(p []byte, addr net.Addr) (int, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.WriteTo, p, addr)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteTo(p, addr)
 }
 
 func (v *trackPacketConnV0) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackPacketConnV0) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackPacketConnV0) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackPacketConnV0) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackPacketConnV0) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackPacketConnV0) Unwrap() any { return v.inner }
+
+func (v *trackPacketConnV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 // trackPacketConnV1 wraps a packet connection whose inner also implements
 // io.StringWriter; every method forwards to the inner and Close unregisters
@@ -3139,46 +4917,76 @@ type trackPacketConnV1 struct {
 
 func (v *trackPacketConnV1) ReadFrom(p []byte) (int, net.Addr, error) {
 	v.tc.use("ReadFrom")
+	if rs := v.tc.th.race(); rs != nil {
+		n, addr, err := devmark.Ret1x3(rs, v.inner.ReadFrom, p)
+		raceReadDone(rs, p, n, err, false)
+		return n, addr, err
+	}
 	return v.inner.ReadFrom(p)
 }
 
 func (v *trackPacketConnV1) WriteTo(p []byte, addr net.Addr) (int, error) {
 	v.tc.use("WriteTo")
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.WriteTo, p, addr)
+		raceWriteDone(p, n)
+		return n, err
+	}
 	return v.inner.WriteTo(p, addr)
 }
 
 func (v *trackPacketConnV1) LocalAddr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.LocalAddr)
+	}
 	return v.inner.LocalAddr()
 }
 
 func (v *trackPacketConnV1) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
 	return v.inner.SetDeadline(t)
 }
 
 func (v *trackPacketConnV1) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
 	return v.inner.SetReadDeadline(t)
 }
 
 func (v *trackPacketConnV1) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
 	return v.inner.SetWriteDeadline(t)
 }
 
 func (v *trackPacketConnV1) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackPacketConnV1) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
 	return v.sw.WriteString(s)
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackPacketConnV1) Unwrap() any { return v.inner }
+
+func (v *trackPacketConnV1) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 var (
 	_ net.PacketConn  = (*trackPacketConnV0)(nil)
@@ -3225,33 +5033,50 @@ type trackListenerV0 struct {
 
 func (v *trackListenerV0) Accept() (net.Conn, error) {
 	v.tc.use("Accept")
-	c, err := v.inner.Accept()
+	var c net.Conn
+	var err error
+	if rs := v.tc.th.race(); rs != nil {
+		c, err = devmark.Ret0x2(rs, v.inner.Accept)
+	} else {
+		c, err = v.inner.Accept()
+	}
 	if err != nil {
 		return nil, err
 	}
 	// The entry's name comes from the user's arguments only (the
 	// listener's recorded address and the accept's ordinal): asking
 	// the conn's RemoteAddr would be a device call the user never
-	// made. The mutex is never held across a forwarded call.
+	// made. The mutex is never held across a forwarded call, and its
+	// sync is hidden from race detection (trackSync).
+	sched.RaceOff()
 	v.tc.mu.Lock()
 	v.accepts++
 	ordinal := v.accepts
 	v.tc.mu.Unlock()
+	sched.RaceOn()
 	return newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), nil
 }
 
 func (v *trackListenerV0) Close() error {
 	v.tc.close()
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
 	return v.inner.Close()
 }
 
 func (v *trackListenerV0) Addr() net.Addr {
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Addr)
+	}
 	return v.inner.Addr()
 }
 
 // Unwrap is the wrapped handle: dst.As walks it to the
 // inner's kit-only optional methods.
 func (v *trackListenerV0) Unwrap() any { return v.inner }
+
+func (v *trackListenerV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
 var (
 	_ net.Listener = (*trackListenerV0)(nil)

@@ -49,6 +49,21 @@ github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
 created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
   @sched.go
+PATH fault Summary
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.dpWaitInj.Summary
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).FaultSummary
+  @harness.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.4
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
 PATH fault Undo.Do
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
@@ -81,6 +96,21 @@ github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3
   @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+  @run.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Wait
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.dpWaitInj.Wait
+  @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
 github.com/prince776/go-dst-kit/dsttest.runPathRec.func10

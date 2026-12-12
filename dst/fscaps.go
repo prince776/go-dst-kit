@@ -3,6 +3,8 @@ package dst
 import (
 	"io"
 	"os"
+
+	"github.com/prince776/go-dst-kit/internal/devmark"
 )
 
 // The storage capabilities a filesystem or file may have, beyond FS and
@@ -42,7 +44,10 @@ import (
 // fdatasync on an os.File where the platform has it, else Sync, which
 // does more.
 func Fdatasync(f File) error {
-	if d, ok := As[interface{ Fdatasync() error }](f); ok {
+	if d, s, ok := asDev[interface{ Fdatasync() error }](f); ok {
+		if s != nil {
+			return devmark.Ret0(s, d.Fdatasync) // race detection (trackrace.go)
+		}
 		return d.Fdatasync()
 	}
 	if of, ok := As[*os.File](f); ok {
@@ -56,7 +61,10 @@ func Fdatasync(f File) error {
 // can't fail for want of space: with the file's Preallocate, else
 // fallocate on an os.File on Linux, else nothing (nil).
 func Preallocate(f File, off, n int64) error {
-	if p, ok := As[interface{ Preallocate(off, n int64) error }](f); ok {
+	if p, s, ok := asDev[interface{ Preallocate(off, n int64) error }](f); ok {
+		if s != nil {
+			return devmark.Ret2(s, p.Preallocate, off, n)
+		}
 		return p.Preallocate(off, n)
 	}
 	if of, ok := As[*os.File](f); ok {
@@ -68,7 +76,10 @@ func Preallocate(f File, off, n int64) error {
 // FreeSpace reports the bytes free for writing on fsys (statfs(2)'s
 // available blocks), ok false if fsys can't tell.
 func FreeSpace(fsys FS) (free uint64, ok bool) {
-	if s, ok := As[interface{ FreeSpace() (uint64, bool) }](fsys); ok {
+	if s, rs, ok := asDev[interface{ FreeSpace() (uint64, bool) }](fsys); ok {
+		if rs != nil {
+			return devmark.Ret0x2(rs, s.FreeSpace)
+		}
 		return s.FreeSpace()
 	}
 	return 0, false
@@ -80,9 +91,13 @@ func FreeSpace(fsys FS) (free uint64, ok bool) {
 // nothing). A simulated disk gives the contents when mapped; later
 // writes don't show through.
 func MmapRead(f File) (data []byte, unmap func() error, err error) {
-	if m, ok := As[interface {
+	if m, s, ok := asDev[interface {
 		MmapRead() ([]byte, func() error, error)
 	}](f); ok {
+		if s != nil {
+			data, unmap, err = devmark.Ret0x3(s, m.MmapRead)
+			return data, devFunc(s, unmap), err // the unmap too runs as device code
+		}
 		return m.MmapRead()
 	}
 	if of, ok := As[*os.File](f); ok {

@@ -577,7 +577,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if rec != nil {
 		rec.done(h)
 	}
-	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, checkpoints: r.Checkpoints,
+	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults, h.sim.S), Settings: h.settings, Fingerprint: r.Fingerprint, checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, expect: h.expect, Features: h.features,
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,

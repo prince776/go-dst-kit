@@ -12,6 +12,22 @@
 // every injection that acted (Env); the targets report into the current
 // injection (Acted, Refused).
 //
+// With race detection on, every Injector method the kit calls (Wait,
+// Choose, Inject, an Undo's Do and Next, and dsttest's Summary and
+// Settings) runs as device code (devmark): a fault is the kit's
+// machinery, built-in or the test's own, and may read a device's state.
+// A fake service's op on dst.Call's serve goroutine stays the program's.
+//
+// Verified:
+//   - [race-kit-callbacks] With race detection on, a test's own fault,
+//     next to a built-in one, whose methods share state or read a user
+//     device's state while the program uses it, is never reported as a
+//     race with a side that isn't device code; the program reading the
+//     fault's state unsynced is reported; a fake service's ops on
+//     dst.Call's serve goroutines are reported when they race and not
+//     when a dst.Mutex orders them (the request and the reply order a
+//     caller and its op).
+//
 // Depends on: fault, internal/devmark, internal/sched
 package injector
 
@@ -323,7 +339,17 @@ func (l *Loop) Run(sleep func(time.Duration)) {
 			continue
 		}
 		all = append(all, f)
-		if d, ok := f.inj.Wait(f.loop); ok {
+		var d time.Duration
+		var ok bool
+		if sched.RaceSim() {
+			// Race detection: a fault's Wait is device code, as its Choose
+			// and Inject are (it may read a device's state, as they may:
+			// a built-in fault and a test's own judged alike).
+			d, ok = devmark.Ret1x2(l.s, f.inj.Wait, f.loop)
+		} else {
+			d, ok = f.inj.Wait(f.loop)
+		}
+		if ok {
 			l.plan(turn{at: d, f: f})
 		}
 	}
@@ -411,7 +437,14 @@ func (l *Loop) Run(sleep func(time.Duration)) {
 		f := t.f
 		drop := l.number(f.name)
 		l.inject(sys, f, l.stream(f), drop, f.name)
-		if d, ok := f.inj.Wait(f.loop); ok {
+		var d time.Duration
+		var ok bool
+		if sched.RaceSim() {
+			d, ok = devmark.Ret1x2(l.s, f.inj.Wait, f.loop) // race detection: device code
+		} else {
+			d, ok = f.inj.Wait(f.loop)
+		}
+		if ok {
 			l.plan(turn{at: t.at + d, f: f})
 		}
 	}

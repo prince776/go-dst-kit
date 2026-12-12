@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strings"
@@ -152,6 +153,24 @@ func (n *dpNet) Release() {
 	dpAs[device.Releaser](n.Network, device.Releaser.Release)
 }
 
+// dpWaitFault is a fault of the test's own, written against the Injector
+// interface: its Wait and Summary record their stacks (a declared
+// fault's are the kit's own).
+type dpWaitFault struct{}
+
+func (dpWaitFault) Name() string                                { return "probe.wait" }
+func (dpWaitFault) ForRun(*rand.Rand, fault.Run) fault.Injector { return dpWaitInj{} }
+
+type dpWaitInj struct{}
+
+func (dpWaitInj) Wait(*rand.Rand) (time.Duration, bool) {
+	dpCapture("fault Wait")
+	return 7 * time.Millisecond, true
+}
+func (dpWaitInj) Choose(fault.System, *rand.Rand) []fault.Target { return nil }
+func (dpWaitInj) Inject([]fault.Target, *rand.Rand) fault.Undo   { return fault.Undo{} }
+func (dpWaitInj) Summary() string                                { dpCapture("fault Summary"); return "" }
+
 // dpTool is a named device (dst.Device): the program's code, by rule.
 type dpTool struct{}
 
@@ -178,7 +197,7 @@ func TestDevicePathsProbe(t *testing.T) {
 				dpCapture("net construction")
 				return &dpNet{Network: dsttest.DefaultNetwork(env)}
 			}}
-		opts.Faults = fault.Enable("probe.act", "probe.cut").With(
+		opts.Faults = fault.Enable("probe.act", "probe.cut", "probe.wait").With(dpWaitFault{},
 			fault.Scheduled("probe.act", fault.Every(2*time.Millisecond, 4*time.Millisecond),
 				fault.Hosts("svc").Where(func(h fault.Host) bool { dpCapture("fault Choose"); return true }),
 				func(h fault.Host, inj *fault.Injection) fault.Undo {
@@ -232,6 +251,7 @@ func TestDevicePathsProbe(t *testing.T) {
 				h.Partition([]string{"app"}, []string{"svc"})
 				h.Link("app", "svc")
 				h.Heal()
+				h.FaultSummary("probe.wait")
 				app.OpenFiles()
 				h.Timeline()
 				app.Pause()

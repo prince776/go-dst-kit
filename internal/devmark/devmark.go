@@ -68,8 +68,8 @@ func Prog(fn func()) { fn() }
 //go:noinline
 func Body(fn func()) func() { return func() { Go(fn) } }
 
-// Call1, Call2, Ret0, Ret1, Ret2 and Ret0x2 are Call for a function with
-// its arguments and results. The kit's call sites pass a method or
+// Call1, Call2 and the RetN and RetNxM helpers (N arguments, M results)
+// are Call for a function with its arguments and results. The kit's call sites pass a method or
 // function value, not a closure of their own: a closure added to a
 // function renumbers its other closures (their names in a stack), and
 // with race detection off the call site calls the device directly, with
@@ -101,7 +101,43 @@ func Ret2[A, B, R any](d Depth, f func(A, B) R, a A, b B) (r R) {
 }
 
 //go:noinline
+func Ret3[A, B, C, R any](d Depth, f func(A, B, C) R, a A, b B, c C) (r R) {
+	Call(d, func() { r = f(a, b, c) })
+	return
+}
+
+//go:noinline
 func Ret0x2[R, S any](d Depth, f func() (R, S)) (r R, s S) {
 	Call(d, func() { r, s = f() })
+	return
+}
+
+//go:noinline
+func Ret1x2[A, R, S any](d Depth, f func(A) (R, S), a A) (r R, s S) {
+	Call(d, func() { r, s = f(a) })
+	return
+}
+
+//go:noinline
+func Ret2x2[A, B, R, S any](d Depth, f func(A, B) (R, S), a A, b B) (r R, s S) {
+	Call(d, func() { r, s = f(a, b) })
+	return
+}
+
+//go:noinline
+func Ret3x2[A, B, C, R, S any](d Depth, f func(A, B, C) (R, S), a A, b B, c C) (r R, s S) {
+	Call(d, func() { r, s = f(a, b, c) })
+	return
+}
+
+//go:noinline
+func Ret0x3[R, S, T any](d Depth, f func() (R, S, T)) (r R, s S, t T) {
+	Call(d, func() { r, s, t = f() })
+	return
+}
+
+//go:noinline
+func Ret1x3[A, R, S, T any](d Depth, f func(A) (R, S, T), a A) (r R, s S, t T) {
+	Call(d, func() { r, s, t = f(a) })
 	return
 }

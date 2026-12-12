@@ -30,7 +30,7 @@ func TestTrackFS(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &fakeFS{}
-	tf := newTrackFS(d, reg, m)
+	tf := newTrackFS(d, reg, m, nil)
 
 	f, err := tf.OpenFile("held.txt", os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
@@ -101,7 +101,7 @@ func TestTrackLockFile(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &lockerFS{}
-	tf := newTrackFS(d, reg, m)
+	tf := newTrackFS(d, reg, m, nil)
 
 	// The helper's path: As must find the wrapper first, so the lock
 	// goes through it and registers.
@@ -170,7 +170,7 @@ func TestTrackLockFile(t *testing.T) {
 	// A filesystem that isn't a FileLocker: the helper's own error, and
 	// nothing registers.
 	reg2 := resourcetrack.New()
-	tf2 := newTrackFS(&fakeFS{}, reg2, testMachine("web"))
+	tf2 := newTrackFS(&fakeFS{}, reg2, testMachine("web"), nil)
 	if _, err := LockFile(tf2, "FLOCK"); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("LockFile on a non-locker filesystem: %v, want ErrUnsupported", err)
 	}
@@ -192,7 +192,7 @@ func TestTrackNetKinds(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("web")
 	n := &fakeNet{}
-	tn := newTrackNet(n, reg, m)
+	tn := newTrackNet(n, reg, m, nil)
 
 	ln, err := tn.Listen("tcp", "localhost:7777")
 	if err != nil {
@@ -281,7 +281,7 @@ func TestTrackCreateTemp(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &tmpFS{}
-	tf := newTrackFS(d, reg, m)
+	tf := newTrackFS(d, reg, m, nil)
 
 	f, err := CreateTemp(tf, "tmp", "*.log")
 	if err != nil {
@@ -321,7 +321,7 @@ func TestTrackCreateTemp(t *testing.T) {
 
 	// The negative case: a filesystem that is not a TempMaker. The
 	// wrapper mirrors the helpers' errors exactly.
-	tf2 := newTrackFS(&fakeFS{}, reg, m)
+	tf2 := newTrackFS(&fakeFS{}, reg, m, nil)
 	_, err = CreateTemp(tf2, "tmp", "*.x")
 	var pe *fs.PathError
 	if !errors.As(err, &pe) || pe.Op != "createtemp" || pe.Path != "*.x" || !errors.Is(err, errors.ErrUnsupported) {
@@ -349,7 +349,7 @@ func TestTrackOpenPaths(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &fakeFS{open: map[string]*fakeFile{}}
-	tf := newTrackFS(d, reg, m)
+	tf := newTrackFS(d, reg, m, nil)
 
 	f, err := Open(tf, "r.txt")
 	if err != nil {
@@ -396,7 +396,7 @@ func TestTrackDirFS(t *testing.T) {
 	reg := resourcetrack.New()
 	m := testMachine("db")
 	d := &fakeFS{open: map[string]*fakeFile{}}
-	tf := newTrackFS(newCwdFS(d, ""), reg, m)
+	tf := newTrackFS(newCwdFS(d, ""), reg, m, nil)
 
 	sub := DirFS(tf, "data")
 	f, err := sub.Open("a.log")
