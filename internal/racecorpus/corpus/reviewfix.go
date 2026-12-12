@@ -8,10 +8,13 @@ package corpus
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/integration/dsthttp"
 	"github.com/prince776/go-dst-kit/internal/racereport"
 )
 
@@ -41,7 +44,80 @@ func reviewFixCases() []corpusCase {
 			wait2(w, func() { b.x = 1; touch(ctx) }, func() { w.Sleep(5 * time.Millisecond); _ = b.x })
 		})
 	}
-	return []corpusCase{
+	// The ioSync edge at a file's tail (B-F1): a ReadAt shorter than its
+	// buffer returns io.EOF, and its preads succeeded, so it acquires
+	// ioSync as syscall.Pread does; on the built-in disk and a user's.
+	tail := func(name string, racy bool) []corpusCase {
+		prog := func(w *dst.World) {
+			b := &box{}
+			f := corpusFile(w, "")
+			wait2(w, func() {
+				if !racy {
+					b.x = 1
+				}
+				f.WriteAt([]byte("hi"), 0)
+				if racy {
+					b.x = 1
+				}
+			}, func() {
+				buf := make([]byte, 16)
+				for {
+					if n, _ := f.ReadAt(buf, 0); n > 0 {
+						break
+					}
+					w.Sleep(100 * time.Microsecond)
+				}
+				_ = b.x
+			})
+			f.Close()
+		}
+		c := edge(name, racy, prog)
+		u := c
+		u.name, u.mo = c.name+"+user", onDisk(userDisk)
+		return []corpusCase{c, u}
+	}
+	// An integration adapter stands where net/http stands (B-F4): a
+	// handler that hands its ResponseWriter to a goroutine and returns
+	// races with the server finishing the response, as Go's -race reports
+	// with net/http; its twin waits for the goroutine first.
+	httpLate := func(name string, racy bool) corpusCase {
+		c := edge(name, racy, func(w *dst.World) {
+			ln, err := w.Net().Listen("tcp", "localhost:0")
+			if err != nil {
+				panic(err)
+			}
+			srv := &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				wrote := dst.MakeChan[int](w, 1)
+				w.Go(func() {
+					io.WriteString(rw, "late")
+					wrote.Send(1)
+				})
+				if !racy {
+					wrote.Recv()
+				}
+			})}
+			w.Go(func() { dsthttp.Serve(w, srv, ln) })
+			resp, err := dsthttp.Client(w, &http.Client{}).Get("http://" + ln.Addr().String() + "/")
+			if err == nil {
+				io.ReadAll(resp.Body)
+				resp.Body.Close()
+			}
+			w.Sleep(5 * time.Millisecond)
+			dsthttp.Close(w, srv)
+		})
+		// The program's write against the server's own code (net/http's,
+		// or the adapter's, whose frames are passed over: no frame of the
+		// program's on that side).
+		c.planted = func(a, b racereport.Frame) bool {
+			return isProgram(a) && !isProgram(b) || isProgram(b) && !isProgram(a)
+		}
+		return c
+	}
+	var out []corpusCase
+	out = append(out, httpLate("racy/http-handler-late-write", true), httpLate("safe/http-handler-write-before-return", false))
+	out = append(out, tail("safe/iosync-readat-tail-short", false)...)
+	out = append(out, tail("racy/iosync-readat-tail-write-after", true)...)
+	return append(out, []corpusCase{
 		// Rule L (A-B1): a context's deadline cancel takes the context's
 		// mutex; a task that used the context before must not hand its
 		// history to the others through the loop.
@@ -150,5 +226,5 @@ func reviewFixCases() []corpusCase {
 			ch := dst.MakeChan[int](w, 0)
 			wait2(w, func() { w.Sleep(time.Millisecond); b.x = 1; ch.Recv() }, func() { ch.Send(1); _ = b.x })
 		}),
-	}
+	}...)
 }

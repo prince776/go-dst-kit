@@ -23,6 +23,7 @@ package corpus
 // without the totals).
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,8 +33,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/prince776/go-dst-kit/device"
+	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/hubnet"
@@ -469,16 +472,20 @@ func isPlanted(c corpusCase, rep racereport.Report, v racereport.Verdict) bool {
 // program's call), or, when the caller shows no frame, where its
 // goroutine was created in the program.
 func attribute(a racereport.Access, gs map[int]racereport.Goroutine) racereport.Frame {
-	handoff := false
+	handoff, adapter := false, false
 	for i, f := range a.Frames {
 		if i == 0 && racereport.HandOff(f) {
 			handoff = true
 			continue
 		}
+		if rules.Adapter(f) {
+			adapter = true // passed over as net/http's would be (racereport's [race-adapter-frames])
+			continue
+		}
 		if f.Std() {
 			continue
 		}
-		if handoff && (rules.KitFrame(f) || isDev(f)) {
+		if handoff && (rules.KitFrame(f) || isDev(f)) || adapter && rules.KitFrame(f) {
 			continue
 		}
 		return f
@@ -613,4 +620,77 @@ func TestRaceChanCloseSend(t *testing.T) {
 // edges for zero-size elements -> the safe case's false alarm.)
 func TestRaceZeroSizeSlots(t *testing.T) {
 	edgeCases(t, func(name string) bool { return strings.Contains(name, "/structchan-") })
+}
+
+// Verifies: [race-iosync-eof]
+// Fails if: a ReadAt at a file's tail (shorter than its buffer: io.EOF
+// with bytes read) doesn't acquire ioSync, so a write ordered before the
+// WriteAt it reads is reported (the safe case's false alarm), on the
+// built-in disk or a user's; or a write after the WriteAt isn't reported;
+// or a plain -race reference disagrees. (Hand-broken: the acquire for
+// err == nil only -> both safe cases' false alarms.)
+func TestRaceIOSyncEOF(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/iosync-readat-tail") })
+}
+
+// Verifies: [race-adapter-frames]
+// Fails if: a handler's goroutine writing its ResponseWriter after the
+// handler returned isn't reported against the server finishing the
+// response (dsthttp's code read as the kit's and dropped), as plain
+// -race reports it with net/http; or its twin, the write before the
+// handler returns, is. (Hand-broken: adapter frames read as the kit's ->
+// the racy case missed.)
+func TestRaceAdapterFrames(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/http-handler-") })
+}
+
+// Verifies: [race-corpus] (production's setup)
+// Fails if: run as a user's sweep runs it (dsttest.Options.Race: worker
+// processes with history_size=0, the two passes, the worker's log reader
+// and its per-seed verdict, one worker for every case in turn), a program
+// case of the corpus (kinds 1, 1e and 2a on the default devices, no false
+// alarm pinned) doesn't get its pinned verdict: a racy case caught must
+// fail its seed with a RaceError, any other must pass. (The corpus gate
+// above runs each case in a child of its own, at history_size=7, in one
+// pass: it can't see what the production path loses. Hand-broken: the
+// worker's suppress flags off -> racy cases after the first with the same
+// stacks pass.)
+func TestRaceCorpusProduction(t *testing.T) {
+	var cases []corpusCase
+	for _, c := range allCases() {
+		switch {
+		case c.kind != "1" && c.kind != "1e" && c.kind != "2a":
+		case c.mo != nil || c.userNet || c.check != nil || c.plant != "" || c.parallel || c.fake != nil:
+		case expect[c.name].fa:
+		default:
+			cases = append(cases, c)
+		}
+	}
+	opts := dsttest.Options{Race: true, Seeds: len(cases), FirstSeed: 1, Parallel: 1, KeepGoing: true,
+		FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}
+	rep := dsttest.Sweep(t, opts, func(h *dsttest.Harness) {
+		c := cases[h.Seed()-1]
+		h.Host("dut", func(w *dst.World) { c.prog(w) })
+	})
+	failed := map[uint64]error{}
+	for _, r := range rep.Failed {
+		failed[r.Seed] = r.Err
+	}
+	caught, quiet := 0, 0
+	for i, c := range cases {
+		err := failed[uint64(i+1)]
+		var re *dsttest.RaceError
+		want := c.racy && expect[c.name].caught
+		switch got := errors.As(err, &re); {
+		case got != want:
+			t.Errorf("%s (seed %d): race failure %v, want %v (the seed's error: %v)", c.name, i+1, got, want, err)
+		case err != nil && !got:
+			t.Errorf("%s (seed %d): failed otherwise: %v", c.name, i+1, err)
+		case got:
+			caught++
+		default:
+			quiet++
+		}
+	}
+	t.Logf("production's setup: %d program cases in one worker: %d failed by their race, %d quiet", len(cases), caught, quiet)
 }

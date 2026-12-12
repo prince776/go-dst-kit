@@ -29,6 +29,12 @@ var expect = map[string]expectation{
 	"1/racy/ticker-write-after-reset":       {caught: true, fa: false},
 	"1/safe/chan-trysend-tryrecv":           {caught: false, fa: false},
 	// the review's fixes (reviewfix.go, REVIEW-A 2026-12-12):
+	"1/racy/http-handler-late-write":                         {caught: true, fa: false}, // B-F4
+	"1/safe/http-handler-write-before-return":                {caught: false, fa: false},
+	"1/safe/iosync-readat-tail-short":                        {caught: false, fa: false}, // B-F1
+	"1/safe/iosync-readat-tail-short+user":                   {caught: false, fa: false},
+	"1/racy/iosync-readat-tail-write-after":                  {caught: true, fa: false},
+	"1/racy/iosync-readat-tail-write-after+user":             {caught: true, fa: false},
 	"1/racy/deadline-ctx-done-then-read":                     {caught: true, fa: false}, // A-B1 (rule L)
 	"1/racy/deadline-ctx-cause-then-read":                    {caught: true, fa: false},
 	"1/racy/deadline-afterdone-then-read":                    {caught: true, fa: false},

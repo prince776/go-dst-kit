@@ -67,6 +67,16 @@ package sched
 //   - [race-off-main-path] Without -race, the types race detection
 //     touches are main's size and the World operations it touches
 //     allocate what main's do (dst's TestRaceOffMainPath).
+//   - [race-iosync-eof] With race detection on, a stream read through
+//     the World layer acquires ioSync whenever an underlying read
+//     succeeded, as syscall.Read and Pread do: with no error, at io.EOF
+//     (a successful read of 0 bytes, a short ReadAt), or with bytes read
+//     before an error.
+//   - [race-shim-method-set] The reader or writer race detection hands a
+//     device's ReadFrom or WriteTo in place of the program's keeps the
+//     method set a device may look for (a *io.LimitedReader, io.WriterTo,
+//     io.ReaderFrom, io.StringWriter), so a device behaves as with race
+//     detection off (dst's trackrace.go).
 //   - [race-loop-locks] With race detection on, a callback between steps
 //     (an AfterStep check, a device's timer) taking and releasing a
 //     program's dst.Mutex or dst.RWMutex never breaks Go's order between

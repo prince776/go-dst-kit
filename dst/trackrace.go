@@ -122,13 +122,32 @@ func devFunc(s *sched.Scheduler, f func() error) func() error {
 
 // progReader and progWriter are the program's reader and writer handed
 // to a device's ReadFrom and WriteTo with race detection on: each call
-// runs as the program's code.
+// runs as the program's code. The shim keeps the method set a device may
+// look for, so a device behaves (and a seed runs) as with the switch off
+// ([race-shim-method-set], REVIEW-B N3):
+//
+//   - a *io.LimitedReader (io.CopyN's, which os.File's and net's ReadFrom
+//     assert for) stays one: a LimitedReader of the same N over the
+//     program's R, its reads mirrored into the program's N;
+//   - an io.WriterTo reader stays one (io.Copy's first choice), its
+//     WriteTo run as the program's code, writing into the device's writer
+//     as device code;
+//   - an io.ReaderFrom or io.StringWriter writer stays one, likewise.
 type progReader struct {
 	s *sched.Scheduler
 	r io.Reader
 }
 
-func newProgReader(s *sched.Scheduler, r io.Reader) io.Reader { return &progReader{s: s, r: r} }
+func newProgReader(s *sched.Scheduler, r io.Reader) io.Reader {
+	if lr, ok := r.(*io.LimitedReader); ok {
+		return &io.LimitedReader{R: &progLimited{s: s, lr: lr}, N: lr.N}
+	}
+	p := &progReader{s: s, r: r}
+	if wt, ok := r.(io.WriterTo); ok {
+		return &progReaderWT{p, wt}
+	}
+	return p
+}
 
 func (p *progReader) Read(b []byte) (n int, err error) {
 	defer p.s.ProgLeave(p.s.ProgEnter())
@@ -136,18 +155,108 @@ func (p *progReader) Read(b []byte) (n int, err error) {
 	return
 }
 
+// progLimited reads a program's *io.LimitedReader's R as the program's
+// code, keeping its N in step with the device's LimitedReader.
+type progLimited struct {
+	s  *sched.Scheduler
+	lr *io.LimitedReader
+}
+
+func (p *progLimited) Read(b []byte) (n int, err error) {
+	defer p.s.ProgLeave(p.s.ProgEnter())
+	devmark.Prog(func() { n, err = p.lr.R.Read(b) })
+	p.lr.N -= int64(n)
+	return
+}
+
+type progReaderWT struct {
+	*progReader
+	wt io.WriterTo
+}
+
+func (p *progReaderWT) WriteTo(w io.Writer) (n int64, err error) {
+	defer p.s.ProgLeave(p.s.ProgEnter())
+	devmark.Prog(func() { n, err = p.wt.WriteTo(&devWriter{p.s, w}) })
+	return
+}
+
+// devWriter and devReader are a device's writer and reader handed to the
+// program's WriteTo and ReadFrom from inside a device call: their calls
+// are device code again.
+type devWriter struct {
+	s *sched.Scheduler
+	w io.Writer
+}
+
+func (d *devWriter) Write(b []byte) (int, error) { return devmark.Ret1x2(d.s, d.w.Write, b) }
+
+type devReader struct {
+	s *sched.Scheduler
+	r io.Reader
+}
+
+func (d *devReader) Read(b []byte) (int, error) { return devmark.Ret1x2(d.s, d.r.Read, b) }
+
 type progWriter struct {
 	s *sched.Scheduler
 	w io.Writer
 }
 
-func newProgWriter(s *sched.Scheduler, w io.Writer) io.Writer { return &progWriter{s: s, w: w} }
+func newProgWriter(s *sched.Scheduler, w io.Writer) io.Writer {
+	p := &progWriter{s: s, w: w}
+	rf, isRF := w.(io.ReaderFrom)
+	sw, isSW := w.(io.StringWriter)
+	switch {
+	case isRF && isSW:
+		return &progWriterRFSW{p, rf, sw}
+	case isRF:
+		return &progWriterRF{p, rf}
+	case isSW:
+		return &progWriterSW{p, sw}
+	}
+	return p
+}
 
 func (p *progWriter) Write(b []byte) (n int, err error) {
 	defer p.s.ProgLeave(p.s.ProgEnter())
 	devmark.Prog(func() { n, err = p.w.Write(b) })
 	return
 }
+
+func (p *progWriter) readFrom(rf io.ReaderFrom, r io.Reader) (n int64, err error) {
+	defer p.s.ProgLeave(p.s.ProgEnter())
+	devmark.Prog(func() { n, err = rf.ReadFrom(&devReader{p.s, r}) })
+	return
+}
+
+func (p *progWriter) writeString(sw io.StringWriter, str string) (n int, err error) {
+	defer p.s.ProgLeave(p.s.ProgEnter())
+	devmark.Prog(func() { n, err = sw.WriteString(str) })
+	return
+}
+
+type progWriterRF struct {
+	*progWriter
+	rf io.ReaderFrom
+}
+
+func (p *progWriterRF) ReadFrom(r io.Reader) (int64, error) { return p.readFrom(p.rf, r) }
+
+type progWriterSW struct {
+	*progWriter
+	sw io.StringWriter
+}
+
+func (p *progWriterSW) WriteString(str string) (int, error) { return p.writeString(p.sw, str) }
+
+type progWriterRFSW struct {
+	*progWriter
+	rf io.ReaderFrom
+	sw io.StringWriter
+}
+
+func (p *progWriterRFSW) ReadFrom(r io.Reader) (int64, error) { return p.readFrom(p.rf, r) }
+func (p *progWriterRFSW) WriteString(str string) (int, error) { return p.writeString(p.sw, str) }
 
 // progWalkDir and progWalk are a walk's callback run as the program's
 // code under s; fn itself when s is nil.

@@ -130,7 +130,8 @@ func resultCount(results string) int {
 }
 
 // The race paths with a buffer or an edge (dst's trackrace.go): a stream
-// read records a write of p[:n] and, with no error, acquires ioSync; a
+// read records a write of p[:n] and, when an underlying read succeeded
+// (raceReadDone: no error, io.EOF, or bytes read), acquires ioSync; a
 // stream write release-merges ioSync first and records a read of p[:n]
 // after; a datagram's have no ioSync. ReadFrom and WriteTo hand the device
 // the program's reader or writer in a shim that runs it as the program's
