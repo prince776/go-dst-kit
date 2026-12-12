@@ -3,11 +3,12 @@
 package dst_test
 
 // Race detection on a lock's loop path (dst's sync.go, Mutex.loopAcquired
-// and raceLoopUnlock): the run's loop and a device timer's fire goroutine
-// both take a lock's loop path (Scheduler.OnLoop), but only the loop is
-// hidden from the race detector (rule L); a fire goroutine's sync is Go's.
-// Each case runs in a child process with race detection on, as
-// raceedges_race_test.go does.
+// and raceLoopUnlock): a callback between steps takes a lock's loop path
+// (Scheduler.OnLoop). Under race detection every callback that runs the
+// program's code, an AfterStep check as a device timer's, runs on a fire
+// goroutine of its own, never on the loop (rule L,
+// [race-loop-no-task-clock]), whose sync is Go's. Each case runs in a
+// child process with race detection on, as raceedges_race_test.go does.
 
 import (
 	"fmt"
@@ -123,9 +124,10 @@ const loopLockEnv = "DST_RACELOOPLOCK"
 // the lock in between (the loop's release erasing the previous holder's,
 // or the fire goroutine's Lock not acquiring), or the unlocked twin goes
 // unreported. Over a built-in base disk and a user-written one for the
-// timer cases. (Hand-broken: the loop's Unlock as a plain release store
-// reports loop/mutex-safe and loop/rwmutex-safe; no acquire on the fire
-// goroutine's lock reports fire/mutex-safe and fire/rwmutex-safe.)
+// timer cases. (Hand-broken: no acquire on the fire goroutine's lock
+// reports fire/mutex-safe and fire/rwmutex-safe. The loop/* cases' AfterStep
+// runs on a fire goroutine too since [race-loop-no-task-clock]: the
+// loop's own merge (raceLoopUnlock) is no longer reached by them.)
 func TestRaceLoopLocks(t *testing.T) {
 	if spec := os.Getenv(loopLockEnv); spec != "" {
 		runLoopLockCase(spec)

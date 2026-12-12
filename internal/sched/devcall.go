@@ -92,8 +92,8 @@ func (s *Scheduler) ProgLeave(d int) {
 // which the callback acquires as it starts on a goroutine of its own.
 // Go's timer edge ($GOROOT/src/runtime/time.go: racerelease in newTimer
 // and Reset, raceacquirectx in unlockAndRun), and no other. Only race
-// detection calls it (devenv's After, under sched.RaceSim); without it a
-// device's timer is AtFor's, run on the loop.
+// detection calls it (devenv's After, under sched.RaceSim, and AtGo);
+// without it a device's timer is AtFor's, run on the loop.
 //
 //go:norace
 func (s *Scheduler) DevAfter(i Inc, when time.Duration, fn func()) Timer {
@@ -102,8 +102,8 @@ func (s *Scheduler) DevAfter(i Inc, when time.Duration, fn func()) Timer {
 	return s.AtFire(i, when, t)
 }
 
-// devTimer is a device timer DevAfter armed; its address is the timer's
-// token.
+// devTimer is a timer DevAfter or AtGo armed; its address is the
+// timer's token.
 type devTimer struct {
 	s  *Scheduler
 	fn func()

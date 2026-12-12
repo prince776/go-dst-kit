@@ -1205,7 +1205,12 @@ func (s *Scheduler) Logf(format string, args ...any) {
 // Verbose reports whether Logf output goes anywhere.
 func (s *Scheduler) Verbose() bool { return s.opts.Logf != nil }
 
-// Fail ends the run with err (the first failure wins).
+// Fail ends the run with err (the first failure wins). Fail and Err are
+// go:norace (race detection): the failure is the kit's state, written by
+// whichever goroutine fails the run (a task, the loop, a fire goroutine,
+// whose clock the loop never takes) and read by the loop.
+//
+//go:norace
 func (s *Scheduler) Fail(err error) {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	s.failMu.Lock()
@@ -1217,6 +1222,8 @@ func (s *Scheduler) Fail(err error) {
 }
 
 // Err returns the run's failure, if any.
+//
+//go:norace
 func (s *Scheduler) Err() error {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	s.failMu.Lock()
@@ -2293,6 +2300,20 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 	return r
 }
 
+// AtGo is AtFor for a callback that runs code other than the kit's own
+// bookkeeping: the context package's (a deadline's cancel), a harness's,
+// the program's. Under race detection it runs as Go runs a
+// time.AfterFunc callback, on a goroutine of its own ordered after its
+// arming and before nothing (fireGo), so the loop never takes the clock
+// of a task whose sync that code shares (rule L,
+// [race-loop-no-task-clock]). Without race detection it is AtFor.
+func (s *Scheduler) AtGo(i Inc, when time.Duration, fn func()) Timer {
+	if raceSim {
+		return s.DevAfter(i, when, fn)
+	}
+	return s.AtFor(i, when, fn)
+}
+
 // A Firer is a timer callback held as a value (a pointer whose type has
 // Fire), not a closure: AtFire costs no allocation for it, where At and
 // AtFor cost one for each closure. Fire runs as At's fn does.
@@ -2832,6 +2853,9 @@ func (s *Scheduler) watch(stop <-chan struct{}) {
 func (s *Scheduler) afterStep() {
 	if s.opts.AfterStep == nil || s.failed() {
 		return
+	}
+	if s.raceAfterStep() {
+		return // race detection: on a goroutine of its own (rule L)
 	}
 	s.callback("an invariant (AfterStep)", Inc{}, func() {
 		if err := s.opts.AfterStep(); err != nil {

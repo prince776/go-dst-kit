@@ -360,7 +360,10 @@ func (t procT) Terminate(grace time.Duration) bool {
 	}
 	sm.OnDrain(func() { p.endTerm("exited") })
 	end := p.endTerm
-	m.h.sim.S.At(sm.TrueAfter(grace), func() { end("killed at the end of its grace period") })
+	// The kill runs the harness's code and the devices' crash hooks: under
+	// race detection on a goroutine of its own, never on the loop
+	// (sched's [race-loop-no-task-clock]).
+	m.h.sim.S.AtGo(sched.Inc{}, sm.TrueAfter(grace), func() { end("killed at the end of its grace period") })
 	return true
 }
 

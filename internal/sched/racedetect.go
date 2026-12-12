@@ -34,14 +34,26 @@ package sched
 //     the device's later calls that take that lock); for a built-in and
 //     a user-written device alike. Without race detection a device's
 //     timer is a plain scheduler timer on the loop.
-//   - [race-loop-locks] With race detection on, the run's loop (a
-//     callback between steps) taking and releasing a program's dst.Mutex
-//     or dst.RWMutex never breaks Go's order between two tasks' critical
-//     sections under it: the loop acquires no task's clock and its
-//     release merges into the lock's instead of replacing it. A device
-//     timer's fire goroutine, which passes for the loop for scheduling
-//     only, takes and releases such a lock as Go does (RaceLoop is false
-//     on it).
+//   - [race-loop-locks] With race detection on, a callback between steps
+//     (an AfterStep check, a device's timer) taking and releasing a
+//     program's dst.Mutex or dst.RWMutex never breaks Go's order between
+//     two tasks' critical sections under it, and never orders them when
+//     Go doesn't: the callback runs on a fire goroutine, which passes for
+//     the loop for scheduling only and takes and releases such a lock as
+//     Go does (RaceLoop is false on it).
+//   - [race-loop-no-task-clock] With race detection on, the run's loop
+//     never takes a task's clock: every callback between steps that runs
+//     code other than the kit's own bookkeeping (a context's deadline
+//     cancel, an AfterStep check, a device's timer, a harness's AtGo
+//     timer) runs on a fire goroutine of its own, ordered after its
+//     arming (the AfterStep checks: after the check before) and before
+//     nothing, and the loop doesn't take its clock. So whatever sync a
+//     task shares with such a callback (a context's mutex through Done,
+//     Cause, AfterDone or a std child; an atomic; a mutex), and after
+//     each of the loop's own callbacks (a sleep's wake, a timer's or
+//     ticker's send, AfterFunc, a Cond's timeout, a fork), the task's
+//     write is still reported against a later task's unsynchronized read,
+//     as plain -race reports it.
 
 // RaceEnv is the environment variable that turns race detection under
 // simulation on for a process (RaceSim): set to "1" by dsttest for the

@@ -22,7 +22,10 @@ package sched
 //     seen (depth 0), so two runs' loops racing on a global are seen and a
 //     real lock between them orders them. The loop never acquires a task's
 //     clock: the program-edge annotations return early on a loop goroutine
-//     (isLoopG). Nothing it does carries one task's history to another.
+//     (isLoopG), and every callback that runs code other than the kit's
+//     own bookkeeping (a device's timer, a context's deadline, an
+//     AfterStep check) runs on a goroutine of its own (fireGo), never on
+//     the loop. Nothing it does carries one task's history to another.
 //
 // Depth: RaceDisable nests (the goroutine's raceignore count), and
 // RaceAcquire and RaceRelease do nothing unless the count is 0. The
@@ -164,7 +167,8 @@ type schedRace struct {
 	joinTok  byte
 	watchTok byte
 	ioSync   byte
-	endTok   byte // every device timer's clock, for Run's caller
+	endTok   byte // every fire goroutine's clock (fireGo), for Run's caller
+	stepTok  byte // the AfterStep checks' chain: each check after the one before (raceAfterStep)
 	// queues stands for Scheduler.queues under the switch: the runtime
 	// instruments a map's own code (go:norace or not), and every task's
 	// Lock/Unlock/Wait touches the map, so each pair of tasks would be a
@@ -519,28 +523,41 @@ func (s *Scheduler) raceSetQueue(key any, q []*Task) {
 	}
 }
 
-// Device timers (DESIGN-RACE §4.7): under the switch a device's timer
-// (sim.Env.After, through DevAfter) runs as Go runs an AfterFunc
-// callback: on a goroutine of its own, ordered after the timer's arming
-// ($GOROOT/src/runtime/time.go: racerelease in newTimer and Reset,
-// raceacquirectx in unlockAndRun) and before nothing. So, per fire:
+// Loop callbacks that run code other than the kit's own bookkeeping
+// (DESIGN-RACE §4.2 rule L, §4.7): a device's timer (sim.Env.After,
+// through DevAfter), a context's deadline and a harness's timer (AtGo),
+// and an AfterStep check. The loop runs at depth 0 with its own sync seen,
+// so if such code ran on it, any sync the runtime or std records inside
+// it (a std context's mutex, an atomic, a device's lock) would hand the
+// loop the clock of the task that last released there, and the loop would
+// hand that to every task at its wake-up (loopTok): a task's history
+// reaching every other task, and their races unreported. So under the
+// switch each runs as Go runs a time.AfterFunc callback, on a goroutine
+// of its own, ordered after its arming and before nothing:
 //
-//   - the goroutine arming a device timer releases a token of that
-//     timer's own (DevAfter: the devTimer's address);
+//   - the goroutine arming the timer releases a token of that timer's
+//     own (DevAfter, AtGo: the devTimer's address); an AfterStep check
+//     has no arming and no token;
 //   - the loop starts a fresh goroutine for the callback (fireGo), at its
 //     own depth 0 (L): the goroutine starts with the loop's clock, which
 //     holds no task's history (the loop never acquires one), and then
 //     acquires the timer's token, never every task's clock;
 //   - the callback runs at depth 0, its sync seen, as in Go: a device's
 //     own lock taken in the callback orders it before the device's later
-//     calls that take that lock. Two device timers are ordered only by
-//     their own sync, as two AfterFunc callbacks;
+//     calls that take that lock; a deadline's cancel takes the context's
+//     mutex as Go's timer goroutine does. Two callbacks are ordered only
+//     by their own sync, as two AfterFunc callbacks;
 //   - the loop waits for it, as it does for any callback, and the
 //     hand-off is hidden on the loop's side: the loop never takes the
-//     callback's clock, so the callback's writes aren't ordered before
-//     the tasks' later steps (through loopTok). The goroutine's clock goes
-//     to endTok as it ends, for Run's caller (raceRunJoined), as every
-//     task's goes to joinTok.
+//     callback's clock, so whatever the callback acquired from a task
+//     never reaches the tasks' later steps (through loopTok). The
+//     goroutine's clock goes to endTok as it ends, for Run's caller
+//     (raceRunJoined), as every task's goes to joinTok.
+//
+// What stays on the loop is the kit's own bookkeeping, whose sync no task
+// releases with it seen: a sleep's wake, a dst timer's or ticker's send
+// and AfterFunc's spawn (their edges are explicit annotations), a Cond's
+// timeout, a fork (TestRaceLoopTakesNoTaskClock covers each kind).
 //
 // Meanwhile the fire goroutine passes for the loop FOR SCHEDULING
 // (OnLoop, CurrentLoop, loopOrCaller): the callback may use what a loop
@@ -551,28 +568,57 @@ func (s *Scheduler) raceSetQueue(key any, q []*Task) {
 // logged, and the loop goes on only once the callback has returned: no
 // seed moves.
 
-// raceFire is one device timer's fire.
+// raceFire is one callback's fire.
 type raceFire struct {
 	s      *Scheduler
-	t      *devTimer
+	what   string // the callback's name for a PanicError ("": a timer's)
+	who    string // the callback, for a Goexit's MisuseError
 	owner  Inc
+	fn     func()
+	tok    unsafe.Pointer // the arming's token, nil for none
+	chain  unsafe.Pointer // a token acquired first and released last (the AfterStep checks'), nil for none
 	g      uint64
 	done   chan bool // true: the callback returned; false: it ended the goroutine (runtime.Goexit)
 	goexit string    // the stack of a Goexit, for the failure
 }
 
-// devTimerFire runs a device timer's callback on a goroutine of its own,
-// from the loop's callback (devTimer.Fire), which owns it (cbOwner).
+// devTimerFire runs a timer's callback (DevAfter, AtGo) on a goroutine of
+// its own, from the loop's callback (devTimer.Fire), which owns it
+// (cbOwner).
 //
 //go:norace
-func (s *Scheduler) devTimerFire(t *devTimer) { s.fireGo(t) }
+func (s *Scheduler) devTimerFire(t *devTimer) {
+	s.fireGo("", "a timer callback (a device's timer, a context's deadline)", s.cbOwner, t.fn, unsafe.Pointer(t), nil)
+}
+
+// raceAfterStep runs the AfterStep check on a goroutine of its own, under
+// the switch; it reports false without it (the loop runs the check). The
+// checks are one observer between steps, as they were on the loop: each
+// is ordered after the one before (stepTok), and after nothing a task did
+// that its own sync doesn't give it.
+//
+//go:norace
+func (s *Scheduler) raceAfterStep() bool {
+	if !raceSim {
+		return false
+	}
+	s.fireGo("an invariant (AfterStep)", "a callback run between steps (an Always check, a State or Progress function)", Inc{}, s.afterStepCheck, nil, unsafe.Pointer(&s.r.stepTok))
+	return true
+}
+
+// afterStepCheck is afterStep's check, as raceAfterStep runs it.
+func (s *Scheduler) afterStepCheck() {
+	if err := s.opts.AfterStep(); err != nil {
+		s.Fail(err)
+	}
+}
 
 // fireGo starts the fire goroutine from the loop at its depth 0, and
 // waits for it with the hand-off hidden.
 //
 //go:norace
-func (s *Scheduler) fireGo(t *devTimer) {
-	f := &raceFire{s: s, t: t, owner: s.cbOwner, done: make(chan bool)}
+func (s *Scheduler) fireGo(what, who string, owner Inc, fn func(), tok, chain unsafe.Pointer) {
+	f := &raceFire{s: s, what: what, who: who, owner: owner, fn: fn, tok: tok, chain: chain, done: make(chan bool)}
 	loop := s.loopGoid.Load()
 	go raceFireRun(f)
 	runtime.RaceDisable() // the hand-off is the kit's own: the loop takes nothing from the callback
@@ -582,7 +628,7 @@ func (s *Scheduler) fireGo(t *devTimer) {
 	s.loopGoid.Store(loop)
 	runtime.RaceEnable()
 	if !ok {
-		s.Fail(&MisuseError{msg: "a device's timer callback ended its goroutine with runtime.Goexit: " +
+		s.Fail(&MisuseError{msg: f.who + " ended its goroutine with runtime.Goexit: " +
 			"t.FailNow, t.Fatal, t.SkipNow or a require.* on the test's own *testing.T, or a library calling runtime.Goexit. Inside a simulation, assert with h.T(check), whose failures fail the seed ([loop-goexit-no-hang])", Stack: f.goexit})
 	}
 }
@@ -601,9 +647,9 @@ func raceFireRun(f *raceFire) {
 }
 
 // fireCall runs the callback as the loop runs one (guarded: a panic fails
-// the run), at depth 0 after Go's timer edge (the arming's token); its
-// clock goes to endTok. It returns false only to a Goexit's deferred
-// send: the goroutine is ending, and the loop is told.
+// the run), at depth 0 after Go's timer edge (the arming's token, if
+// any); its clock goes to endTok. It returns false only to a Goexit's
+// deferred send: the goroutine is ending, and the loop is told.
 //
 //go:norace
 func (s *Scheduler) fireCall(f *raceFire) bool {
@@ -611,12 +657,26 @@ func (s *Scheduler) fireCall(f *raceFire) bool {
 	defer func() {
 		if !ok {
 			f.goexit = goexitStack()
+			// Its clock, for Run's caller and the next check, as a
+			// callback that returned gives it.
+			if f.chain != nil {
+				RaceRelease(f.chain)
+			}
+			RaceReleaseMerge(unsafe.Pointer(&s.r.endTok))
 			f.done <- false
 		}
 	}()
 	runtime.RaceEnable()
-	runtime.RaceAcquire(unsafe.Pointer(f.t))
-	s.callback("", f.owner, f.t.fn)
+	if f.tok != nil {
+		runtime.RaceAcquire(f.tok)
+	}
+	if f.chain != nil {
+		runtime.RaceAcquire(f.chain)
+	}
+	s.callback(f.what, f.owner, f.fn)
+	if f.chain != nil {
+		runtime.RaceRelease(f.chain)
+	}
 	runtime.RaceReleaseMerge(unsafe.Pointer(&s.r.endTok))
 	runtime.RaceDisable()
 	ok = true

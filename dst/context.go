@@ -137,8 +137,11 @@ func withDeadline(w *World, parent context.Context, deadline time.Time, cause er
 	} else if c.err == nil {
 		// The deadline is in this host's local time.
 		// A deadline of an incarnation that died never fires
-		// ([dead-runs-nothing]).
-		c.timer = w.s.AtFor(w.m.Inc(), w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
+		// ([dead-runs-nothing]). Its cancel runs the context package's
+		// code (the inner context's mutex): under race detection on a
+		// goroutine of its own, after this arming, as Go's timer runs
+		// it, never on the loop ([race-loop-no-task-clock]).
+		c.timer = w.s.AtGo(w.m.Inc(), w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
 	}
 	return c, cancel
 }
