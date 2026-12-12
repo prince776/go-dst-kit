@@ -664,11 +664,20 @@
 //     with an *InvariantError named name, and name is registered: a
 //     plant whose Checks name it is caught by it, and one naming another
 //     check is not.
-//   - [leak-no-schedule-change] Tracking doesn't schedule: with the
-//     Leaks, LeaksAtExit and UseAfterClose options (or their flags) on,
-//     the same seed gives the same fingerprint, steps and simulated time
-//     as with them off: the World's tracking wrappers forward verbatim
-//     and never wait or yield.
+//   - [leak-no-schedule-change] Tracking itself doesn't schedule: the
+//     World's tracking wrappers forward verbatim and never wait or
+//     yield, so with UseAfterClose alone on, and with Leaks and
+//     LeaksAtExit on for a program whose behaviour doesn't depend on
+//     the garbage collector, the same seed gives the same fingerprint,
+//     steps and simulated time as with them off. The one exception is
+//     Leaks and LeaksAtExit's judging: its two collections at each
+//     incarnation end that has handles open empty the process-wide
+//     sync.Pools, so a program whose path depends on a pool's contents
+//     (a library's pooled buffers, weak pointers, finalizers, cleanups)
+//     can take another path with them on. -dst.freshpools
+//     ([pools-emptied-between-seeds]) is the tool for pool-sensitive
+//     programs: it starts every seed with empty pools, so a seed with
+//     Leaks on is repeatable.
 //   - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks),
 //     a seed in which a process dropped a handle (file, file lock,
 //     connection, listener, packet connection) while it was still open

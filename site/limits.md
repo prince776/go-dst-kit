@@ -195,7 +195,7 @@ under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
 open at once) was hit, the seed's record and the sweep's summary say so;
 the cap alone fails nothing.
 
-The wrappers cost a tracking-on run five things:
+The wrappers cost a tracking-on run six things:
 
 - **Raw interface assertions on optional methods fail.** Code you
   don't control that writes `c.(interface{ SetNoDelay(bool) error })`
@@ -215,6 +215,15 @@ The wrappers cost a tracking-on run five things:
   inner handle and closing that directly bypasses the record, which
   then still reports the handle open — a false leak at exit. *Fix:*
   close the handle the World gave you; the wrappers forward `Close`.
+- **`-dst.leaks` can change the schedule of code that depends on the
+  garbage collector.** Judging a process's end runs two full
+  collections, which empty every `sync.Pool`; code whose path depends on
+  a pool's contents (a library's pooled buffers), weak pointers,
+  finalizers or cleanups can take another path with `-dst.leaks` on.
+  `-dst.useafterclose` alone runs no collection and changes nothing.
+  *Fix:* `dst.Pool` in simulated code, which is simulated and
+  unaffected; `-dst.freshpools` for libraries, which starts each seed
+  with empty pools so the run with `-dst.leaks` is repeatable.
 - **The method list is a snapshot of Go 1.25.** A future Go release
   that adds a new optional method on a handle type isn't reachable
   through the wrappers until the kit grows its list (methods of the

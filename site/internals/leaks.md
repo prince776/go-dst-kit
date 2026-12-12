@@ -99,12 +99,26 @@ record and the sweep's summary note it, and the cap alone fails no seed.
 
 ## Determinism
 
-Tracking never waits, yields, draws a random number or calls a device, so
-the same seed has the same fingerprint, steps and simulated time with the
-options on or off (a differential test over a user-written disk and
-network whose every method yields checks it). The collector is precise and
+Tracking itself never waits, yields, draws a random number or calls a
+device, so the same seed has the same fingerprint, steps and simulated
+time with `-dst.useafterclose` on or off, and with `-dst.leaks` on or off
+for code that doesn't observe the collector (a differential test over a
+user-written disk and network whose every method yields checks it).
+The exception is the judging itself: the two `runtime.GC()` calls at each
+incarnation end that has handles open empty every process-wide
+`sync.Pool`, so code whose path depends on a pool's contents (a library's
+pooled buffers), on weak pointers, finalizers or cleanups can take
+another path with `-dst.leaks` on. The collections can't be dropped: the
+verdict needs them. `-dst.freshpools` is the existing tool for
+pool-sensitive programs: with it, the runner runs two collections before
+each seed in a worker, so every seed starts with empty pools whatever
+the worker ran before, and a `-dst.leaks` run is repeatable (it does not
+make the run equal to the run without `-dst.leaks`: the collections
+inside the run still happen). A replay is a fresh process, so it starts
+with empty pools as well. Within one build, the collector is precise and
 the program's state at a given point is a function of the seed, so the
-same seed makes the same unreachable set. The report is a pure function of
+same seed makes the same unreachable set (a different Go version or a
+`-N -l` or `-cover` build can change what the compiler keeps live). The report is a pure function of
 the findings, sorted by open site, name, kind, host and incarnation
 (never by an ID, an address or the order they happened in), with equal
 findings merged. A worker process gives the same text as the test

@@ -5192,8 +5192,15 @@ or in the test itself, so CI and everyone else gets it:
 		// ... your hosts, processes and goroutines
 	})
 ```
-The run itself is unchanged: same seed, same schedule, same steps, on or
-off. Tracking only watches.
+Tracking only watches: the wrappers never wait, yield or draw a random
+number, and with `-dst.useafterclose` alone the run is the same, step for
+step. With `-dst.leaks` there is one exception: judging a process's end
+runs two full garbage collections, which empty every `sync.Pool`. Code
+whose path depends on the collector (a library's pooled buffers, weak
+pointers, finalizers) can run differently with leak detection on than
+off. `-dst.freshpools` starts every seed with empty pools, so the same
+seed gives the same run every time with `-dst.leaks` on. Simulated code
+should use `dst.Pool`, which is not affected.
 
 ## What counts as a leak
 
@@ -5347,8 +5354,11 @@ On an example with a process terminated and restarted every few hundred
 milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to
 10.5 ms), nearly all of it the two garbage collections at the end of
 the run and of each incarnation. `-dst.useafterclose` was within noise of
-off on that example (about 5%) and on a larger system's whole test suite. A seed's fingerprint and step count are
-the same with the options on or off.
+off on that example (about 5%) and on a larger system's whole test suite. The cost of `-dst.leaks` grows with the live
+heap and with the number of incarnation ends that have handles open.
+Without `-dst.leaks` a seed's fingerprint and step count are the same
+with the options on or off; with it they are too, unless the code
+depends on pool contents or the collector (see "Turning it on").
 
 ---
 
@@ -6231,7 +6241,7 @@ under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
 open at once) was hit, the seed's record and the sweep's summary say so;
 the cap alone fails nothing.
 
-The wrappers cost a tracking-on run five things:
+The wrappers cost a tracking-on run six things:
 
 - **Raw interface assertions on optional methods fail.** Code you
   don't control that writes `c.(interface{ SetNoDelay(bool) error })`
@@ -6251,6 +6261,15 @@ The wrappers cost a tracking-on run five things:
   inner handle and closing that directly bypasses the record, which
   then still reports the handle open — a false leak at exit. *Fix:*
   close the handle the World gave you; the wrappers forward `Close`.
+- **`-dst.leaks` can change the schedule of code that depends on the
+  garbage collector.** Judging a process's end runs two full
+  collections, which empty every `sync.Pool`; code whose path depends on
+  a pool's contents (a library's pooled buffers), weak pointers,
+  finalizers or cleanups can take another path with `-dst.leaks` on.
+  `-dst.useafterclose` alone runs no collection and changes nothing.
+  *Fix:* `dst.Pool` in simulated code, which is simulated and
+  unaffected; `-dst.freshpools` for libraries, which starts each seed
+  with empty pools so the run with `-dst.leaks` is repeatable.
 - **The method list is a snapshot of Go 1.25.** A future Go release
   that adds a new optional method on a handle type isn't reachable
   through the wrappers until the kit grows its list (methods of the
@@ -9029,12 +9048,26 @@ record and the sweep's summary note it, and the cap alone fails no seed.
 
 ## Determinism
 
-Tracking never waits, yields, draws a random number or calls a device, so
-the same seed has the same fingerprint, steps and simulated time with the
-options on or off (a differential test over a user-written disk and
-network whose every method yields checks it). The collector is precise and
+Tracking itself never waits, yields, draws a random number or calls a
+device, so the same seed has the same fingerprint, steps and simulated
+time with `-dst.useafterclose` on or off, and with `-dst.leaks` on or off
+for code that doesn't observe the collector (a differential test over a
+user-written disk and network whose every method yields checks it).
+The exception is the judging itself: the two `runtime.GC()` calls at each
+incarnation end that has handles open empty every process-wide
+`sync.Pool`, so code whose path depends on a pool's contents (a library's
+pooled buffers), on weak pointers, finalizers or cleanups can take
+another path with `-dst.leaks` on. The collections can't be dropped: the
+verdict needs them. `-dst.freshpools` is the existing tool for
+pool-sensitive programs: with it, the runner runs two collections before
+each seed in a worker, so every seed starts with empty pools whatever
+the worker ran before, and a `-dst.leaks` run is repeatable (it does not
+make the run equal to the run without `-dst.leaks`: the collections
+inside the run still happen). A replay is a fresh process, so it starts
+with empty pools as well. Within one build, the collector is precise and
 the program's state at a given point is a function of the seed, so the
-same seed makes the same unreachable set. The report is a pure function of
+same seed makes the same unreachable set (a different Go version or a
+`-N -l` or `-cover` build can change what the compiler keeps live). The report is a pure function of
 the findings, sorted by open site, name, kind, host and incarnation
 (never by an ID, an address or the order they happened in), with equal
 findings merged. A worker process gives the same text as the test
@@ -10786,7 +10819,11 @@ over workers.
   also fails it for handles still open at a clean exit. A leak is judged
   at the seed's end and at the end of every process incarnation, so a leak
   before a restart, an exit or a crash is reported. The replay line
-  carries the flags a run had by flag. Guide: Leak detection.
+  carries the flags a run had by flag. Judging runs two full garbage
+  collections at each incarnation end with handles open, which empty
+  `sync.Pool`s: code that depends on pool contents can take another path
+  with it on (`-dst.freshpools` makes the run repeatable). Guide: Leak
+  detection.
 - Use-after-close recording (experimental): `Options.UseAfterClose` /
   `-dst.useafterclose` records a call that starts on a handle another
   goroutine already closed, a double `Close`, and same-goroutine uses
@@ -15603,10 +15640,18 @@ Verified:
     goroutine of the run (a host's boot code included), fails the run with an
     *InvariantError named name, and name is registered: a plant whose Checks
     name it is caught by it, and one naming another check is not.
-  - [leak-no-schedule-change] Tracking doesn't schedule: with the Leaks,
-    LeaksAtExit and UseAfterClose options (or their flags) on, the same seed
-    gives the same fingerprint, steps and simulated time as with them off:
-    the World's tracking wrappers forward verbatim and never wait or yield.
+  - [leak-no-schedule-change] Tracking itself doesn't schedule: the World's
+    tracking wrappers forward verbatim and never wait or yield, so with
+    UseAfterClose alone on, and with Leaks and LeaksAtExit on for a program
+    whose behaviour doesn't depend on the garbage collector, the same seed gives
+    the same fingerprint, steps and simulated time as with them off. The one
+    exception is Leaks and LeaksAtExit's judging: its two collections at each
+    incarnation end that has handles open empty the process-wide sync.Pools,
+    so a program whose path depends on a pool's contents (a library's pooled
+    buffers, weak pointers, finalizers, cleanups) can take another path with
+    them on. -dst.freshpools ([pools-emptied-between-seeds]) is the tool for
+    pool-sensitive programs: it starts every seed with empty pools, so a seed
+    with Leaks on is repeatable.
   - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks),
     a seed in which a process dropped a handle (file, file lock, connection,
     listener, packet connection) while it was still open -- nothing reaches it,
@@ -16605,8 +16650,15 @@ type Options struct {
 	// (killed goroutines run no defers), and one still reachable is
 	// never a leak, closed or not (LeaksAtExit reports those at a clean
 	// exit).
-	// Tracking never changes the schedule: same seed, same run, on or
-	// off, and the same seed gives the same report. A seed whose
+	// Tracking itself never changes the schedule, and the same seed
+	// gives the same report. One exception: the judging runs two full
+	// garbage collections at each incarnation end that has handles
+	// open, and those empty every process-wide sync.Pool, so code whose
+	// behaviour depends on the collector (a library's pooled buffers,
+	// weak pointers, finalizers, cleanups) can take another path with
+	// Leaks on than off. FreshPools (-dst.freshpools) starts each seed
+	// with empty pools, which makes a Leaks run repeatable; use dst.Pool
+	// in simulated code. A seed whose
 	// registry hit its cap (8192 handles at once) says so in its record
 	// and the sweep's summary; the cap alone fails nothing.
 	Leaks bool
@@ -16633,7 +16685,7 @@ type Options struct {
 	// and the first sites, and -dst.json carries the groups. Known blind
 	// spots: a call reached through dst.As or Unwrap skips the hook, and
 	// a Close through the unwrapped handle is invisible. Same seed, same
-	// record; the run's schedule is unchanged.
+	// record; the run's schedule is unchanged (no collection runs).
 	UseAfterClose bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.

@@ -10,7 +10,11 @@
   also fails it for handles still open at a clean exit. A leak is judged
   at the seed's end and at the end of every process incarnation, so a leak
   before a restart, an exit or a crash is reported. The replay line
-  carries the flags a run had by flag. Guide: Leak detection.
+  carries the flags a run had by flag. Judging runs two full garbage
+  collections at each incarnation end with handles open, which empty
+  `sync.Pool`s: code that depends on pool contents can take another path
+  with it on (`-dst.freshpools` makes the run repeatable). Guide: Leak
+  detection.
 - Use-after-close recording (experimental): `Options.UseAfterClose` /
   `-dst.useafterclose` records a call that starts on a handle another
   goroutine already closed, a double `Close`, and same-goroutine uses

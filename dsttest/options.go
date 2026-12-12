@@ -107,8 +107,15 @@ type Options struct {
 	// (killed goroutines run no defers), and one still reachable is
 	// never a leak, closed or not (LeaksAtExit reports those at a clean
 	// exit).
-	// Tracking never changes the schedule: same seed, same run, on or
-	// off, and the same seed gives the same report. A seed whose
+	// Tracking itself never changes the schedule, and the same seed
+	// gives the same report. One exception: the judging runs two full
+	// garbage collections at each incarnation end that has handles
+	// open, and those empty every process-wide sync.Pool, so code whose
+	// behaviour depends on the collector (a library's pooled buffers,
+	// weak pointers, finalizers, cleanups) can take another path with
+	// Leaks on than off. FreshPools (-dst.freshpools) starts each seed
+	// with empty pools, which makes a Leaks run repeatable; use dst.Pool
+	// in simulated code. A seed whose
 	// registry hit its cap (8192 handles at once) says so in its record
 	// and the sweep's summary; the cap alone fails nothing.
 	Leaks bool
@@ -135,7 +142,7 @@ type Options struct {
 	// and the first sites, and -dst.json carries the groups. Known blind
 	// spots: a call reached through dst.As or Unwrap skips the hook, and
 	// a Close through the unwrapped handle is invisible. Same seed, same
-	// record; the run's schedule is unchanged.
+	// record; the run's schedule is unchanged (no collection runs).
 	UseAfterClose bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.

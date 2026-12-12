@@ -25,8 +25,15 @@ or in the test itself, so CI and everyone else gets it:
 
 <<< @/snippets/leaks/leaks.go#turn-on
 
-The run itself is unchanged: same seed, same schedule, same steps, on or
-off. Tracking only watches.
+Tracking only watches: the wrappers never wait, yield or draw a random
+number, and with `-dst.useafterclose` alone the run is the same, step for
+step. With `-dst.leaks` there is one exception: judging a process's end
+runs two full garbage collections, which empty every `sync.Pool`. Code
+whose path depends on the collector (a library's pooled buffers, weak
+pointers, finalizers) can run differently with leak detection on than
+off. `-dst.freshpools` starts every seed with empty pools, so the same
+seed gives the same run every time with `-dst.leaks` on. Simulated code
+should use `dst.Pool`, which is not affected.
 
 ## What counts as a leak
 
@@ -150,5 +157,8 @@ On an example with a process terminated and restarted every few hundred
 milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to
 10.5 ms), nearly all of it the two garbage collections at the end of
 the run and of each incarnation. `-dst.useafterclose` was within noise of
-off on that example (about 5%) and on a larger system's whole test suite. A seed's fingerprint and step count are
-the same with the options on or off.
+off on that example (about 5%) and on a larger system's whole test suite. The cost of `-dst.leaks` grows with the live
+heap and with the number of incarnation ends that have handles open.
+Without `-dst.leaks` a seed's fingerprint and step count are the same
+with the options on or off; with it they are too, unless the code
+depends on pool contents or the collector (see "Turning it on").
