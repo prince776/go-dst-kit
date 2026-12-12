@@ -108,12 +108,16 @@ const (
 // FS runs the file checks against a simulated disk: each check on the root disk
 // newDisk makes for a fresh host, in a dsttest run with no faults, for
 // 5 seeds. Each failure is reported with t.Errorf (the suite never stops
-// t), naming the check and the seed.
+// t), naming the check and the seed. Under -race with the race switch on
+// (DST_RACESIM=1) it also checks fs/race-between-calls: that the disk
+// hides no program race between two tasks' calls (a lock of its own held
+// across calls would).
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 	t.Helper()
 	for _, c := range fsChecks {
 		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.RootDisk(newDisk))
 	}
+	fsRaceSeen(t, newDisk) // under -race with the race switch only
 }
 
 // Net runs the network checks against a simulated network: each check on a
