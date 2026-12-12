@@ -36,7 +36,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
 | `-dst.leaks` | off | fail a seed that dropped handles while they were still open (files, advisory locks, connections, listeners, UDP sockets): nothing reaches them, so nobody can close them; the report gives each one's kind, name, host, incarnation and open site (`Options.Leaks`, experimental) |
 | `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly (`w.Exit(0)`, or a termination that drained), reachable or not; implies `-dst.leaks` (`Options.LeaksAtExit`) |
-| `-dst.useafterclose` | off | for use-after-close reporting (I/O on a handle after its `Close`), not implemented yet: it turns on the same handle tracking (`Options.UseAfterClose`, experimental) |
+| `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](/guides/leaks)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 

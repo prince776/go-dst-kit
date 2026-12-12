@@ -183,7 +183,9 @@ termination that drained; a start function returning is not an exit). An
 `Exit` runs no deferred functions, so a handle behind a pending
 `defer f.Close()` is reported: close before exiting. Goroutines still
 running at a clean exit are not reported yet. `-dst.useafterclose`
-only tracks so far. A handle dropped while open is judged at the end of the seed and at
+records use after close and never fails a seed: a call that reaches the
+inner handle through `dst.As` or `Unwrap` skips its hook, and a `Close`
+through the unwrapped handle is invisible. A handle dropped while open is judged at the end of the seed and at
 the end of every process incarnation (two garbage collections each), so
 a leak in a process that later restarts, exits or crashes is reported;
 a handle that was still reachable when a crash or kill took its process
