@@ -5841,14 +5841,14 @@ func (c *counter) serveLocked() {
 | | |
 |---|---|
 | **Enabled by** | `-dst.race` or `Options.Race`. |
-| **Needs `-race`** | Without it, race detection is off and the test logs a line saying so. It runs only in worker processes. Where seeds run in the test's own process (`-dst.inprocess`, a platform without workers), and in `RunSeed` and `RunPath`, it is off, and the sweep says so. |
+| **Needs `-race`** | Without it, race detection is off and the test logs a line saying so. It runs only in worker processes. Where seeds run in the test's own process (`-dst.inprocess`, a platform without workers), it is off, and the sweep says so. `RunSeed` and `RunPath` run without it too, silently: they have no test to log to. |
 | **The two passes** | Each seed runs twice in its worker. The **race pass** runs without the checks between steps (`Always`, `State`, `Progress`, the heap check), and its races fail the seed. The **invariant pass** is the run as without race detection, and its checks, failures and exploration signals are the seed's. A check reading memory between steps would make the race detector forget that word's history, and hide the program's later race on it. |
 | **What's reported** | A race with the program on at least one side: two program goroutines, the program and a device or fake (a buffer it keeps, state it hands out), the program and a check goroutine of the test's. Also two runs' schedulers racing in one process, which is a bug of the kit's. |
 | **What's dropped** | A race between two device-code sides: a device's or a fake's own internals. A race on one of the scheduler's goroutines, or in the kit's code. A race whose two sides are both in `_test.go` files. The verdict line counts each. |
 | **Devices and fakes** | Judged alike: the built-in disk and network, [your own devices](https://go-dst-kit.prince776.dev/guides/devices.md), named devices (`dsttest.Device`, [in a package of their own](https://go-dst-kit.prince776.dev/guides/custom-devices.md#under-race-detection)) and fakes behind `dst.Call` are all device code. Each must keep the [device contract](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection). |
 | **Workers** | The race detector reports a pair of stacks once per process. So a worker that kept a race retires after that seed, and the next seed gets a fresh worker. |
-| **Effect on the run** | None. The same seed takes the same steps with race detection on or off. The determinism check leaves race findings out, because a second run in another process may report the same race differently. |
-| **Cost** | Two runs a seed under `-race`. On real systems' seeds, 1.6x to 9x a `-race` run without race detection. [Internals](https://go-dst-kit.prince776.dev/internals/race.md#what-it-costs). |
+| **Effect on the run** | None on the run itself: a seed takes the same steps with race detection on or off. But the invariant pass is the seed's second run in its worker process, so a program with package-level state starts it with what the race pass left there, and its history can differ from the same seed in a sweep without race detection ([limits](https://go-dst-kit.prince776.dev/limits.md#race-detection)). The determinism check leaves race findings out, because a second run in another process may report the same race differently. |
+| **Cost** | Two runs a seed under `-race`. On real systems' seeds, about 1.8x to 9x a `-race` run without race detection. [Internals](https://go-dst-kit.prince776.dev/internals/race.md#what-it-costs). |
 
 ## What it reports that may surprise you
 
@@ -7007,12 +7007,15 @@ places where its silence or its report doesn't mean what you'd hope:
   simulation needs anyway.
 - **Only in worker processes.** The detector reports a pair of stacks
   once per process, so the verdict needs a worker it can retire. In the
-  test's own process (`-dst.inprocess`, a platform without workers) and
-  in `RunSeed` and `RunPath`, race detection is off, and the sweep says
-  so. `dstbench` refuses `-dst.race`.
+  test's own process (`-dst.inprocess`, a platform without workers),
+  race detection is off, and the sweep says so. `RunSeed` and `RunPath`
+  run without it too, and say nothing: they have no test to log to. `dstbench` refuses `-dst.race`.
 - **`GOMAXPROCS` is 1 in a race-detection worker.** The runtime's own
   garbage collector loses its parallelism. The simulation runs one
-  goroutine at a time anyway.
+  goroutine at a time anyway. Code that asks the runtime directly,
+  `runtime.GOMAXPROCS(0)`, sees 1 there. *Fix:* `w.GOMAXPROCS()`, which
+  returns the simulated value with race detection on or off (and which
+  `dstlint` asks for).
 - **A report written as a seed's log is read can be lost.** Only a real
   goroutine leaked by an earlier seed writes at that moment. *Fix:* start
   goroutines with `w.Go`, so none keeps running after its seed.
@@ -7028,7 +7031,7 @@ places where its silence or its report doesn't mean what you'd hope:
   is wrapped, as with leak tracking on, and a device's `ReadFrom` or
   `WriteTo` gets the kit's reader or writer. Code that asserts a handle's
   concrete type sees the wrapper. *Fix:* `dst.As`.
-- **Cost.** Two runs a seed under `-race`: 1.6x to 9x a `-race` run
+- **Cost.** Two runs a seed under `-race`: about 1.8x to 9x a `-race` run
   without race detection, the most on device-heavy and timer-heavy
   programs ([internals](https://go-dst-kit.prince776.dev/internals/race.md#what-it-costs)).
 - **You have to turn it on,** and build with `-race`. By default a sweep
@@ -10234,7 +10237,6 @@ Go's runtime does:
 | a goroutine started with `w.Go` | the start happens after the `go` statement |
 | `Chan` send and receive, buffered and unbuffered | the send happens before the receive completes; a buffered slot orders the k-th receive before the (k+cap)-th send; a zero-size element keeps one sync object for all slots, as Go does |
 | `Chan` close | the close happens before a receive that sees it; the close and a send both touch the channel's own word, so an unordered pair is a race |
-| the channel's value | a send reads the value and a receive writes it, as `runtime/select.go` records |
 | `Select` | the arm that runs gets its channel's edge |
 | `Mutex`, `RWMutex` | the real `sync` lock inside is taken with TSan on, so its own edges are Go's |
 | `WaitGroup` | `Done` before the `Wait` it releases; `Add` from 0 and a `Wait` touch the sema word, so an unordered pair is a race |
@@ -10243,7 +10245,7 @@ Go's runtime does:
 | `Pool` | `Put` release-merges and `Get` acquires on `sync.Pool`'s hashed address |
 | typed atomics (`dst.Int64`, ...) | `sync/atomic`'s own edges |
 | timers and `AfterFunc` | the arming (`NewTimer`, `Reset`, `AfterFunc`, `NewTicker`, `After`, `Tick`) happens before the callback, or before the receive of the value it sends; each arming has its own token |
-| contexts | the cancel happens before `Done`, `Err` and `Cause` see it; a `dst.AfterDone` callback after its registration and the cancel |
+| contexts | the cancel happens before `Done`, `Err` and `Cause` see it; a `dst.AfterDone` callback happens after every registration made before the cancel, and after the canceller up to the cancel, as Go's context mutex orders it: a registration takes the context's token and the cancel takes it before it starts the callback |
 | I/O through the World | a write happens before a later successful read (one sync object per run, as `syscall.Write` and `syscall.Read` record) |
 
 A dropped tick, a `Stop`'s drain, a stat and a datagram's send and receive
@@ -18582,8 +18584,9 @@ type Options struct {
 	// without one the option is accepted, race detection is off, and the
 	// test logs a line saying so. Seeds run in worker processes, where it
 	// is on for the whole process; a sweep whose seeds run in the test's
-	// own process (-dst.inprocess, a platform without workers) and
-	// RunSeed and RunPath run without it, the sweep saying so. A replay
+	// own process (-dst.inprocess, a platform without workers) runs
+	// without it, the sweep saying so; RunSeed and RunPath run without it
+	// silently (they have no test to log to). A replay
 	// (-dst.seed, -dst.path) runs in a worker too, and its replay line
 	// asks for -race. The run itself is the same run, on or off.
 	// Each seed runs twice in its worker: a race pass with no callbacks
@@ -18591,7 +18594,7 @@ type Options struct {
 	// races fail the seed, and an invariant pass as without race
 	// detection, whose failures and signals are the seed's. Measured at
 	// GORACE's history_size=0, the two passes cost 1.03x to 3.1x the race
-	// pass alone, and 1.6x to 9x a -race run without race detection (a
+	// pass alone, and about 1.8x to 9x a -race run without race detection (a
 	// program whose checks run often costs the most: the invariant pass's
 	// checks are run, and reported, under the race detector).
 	Race bool

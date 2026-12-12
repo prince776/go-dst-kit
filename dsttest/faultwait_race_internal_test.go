@@ -237,18 +237,40 @@ func fwSides(block string) []string {
 	}
 	var sides []string
 	for _, p := range parts[1:3] {
-		top := ""
+		top, lost := "", false
 		for _, m := range fwFrame.FindAllStringSubmatch(p, -1) {
 			if strings.HasPrefix(m[1], "runtime.") || strings.HasPrefix(m[1], "internal/") {
+				continue
+			}
+			if strings.Contains(m[1], "/internal/devmark.") {
+				// The marker's frames make no access of their own. Go
+				// 1.27's single-result map read reports its access at a
+				// pc inside the runtime (mapaccess1 calling mapaccess2),
+				// so the op's own frame is missing and the marker's
+				// helper (Ret1x2's closure) comes next: the op's caller
+				// in this file decides, below the kit's dst.Call frames;
+				// on a service host's serve goroutine there is none
+				// (fwLost).
+				lost = true
+				continue
+			}
+			if lost && filepath.Base(m[2]) != "faultwait_race_internal_test.go" {
 				continue
 			}
 			top = m[1] + " " + filepath.Base(m[2]) + ":" + m[3]
 			break
 		}
+		if top == "" && lost {
+			top = fwLost
+		}
 		sides = append(sides, top)
 	}
 	return sides
 }
+
+// fwLost is a side whose op's frame Go lost behind the marker (fwSides),
+// with no frame of this file below it.
+const fwLost = "(the op's frame, lost inside the runtime, under devmark)"
 
 // Verifies: [race-kit-callbacks]
 // Verifies: [race-fake-is-device]
@@ -317,7 +339,7 @@ func TestRaceKitCallbacks(t *testing.T) {
 					case ours && !(dev[0] && dev[1]):
 						mine++
 						t.Logf("%s: %s (device %v)  vs  %s (device %v)", label, sides[0], dev[0], sides[1], dev[1])
-					case ours && strings.Contains(sides[0], "faultwait_race_internal_test.go") && strings.Contains(sides[1], "faultwait_race_internal_test.go"):
+					case ours && (strings.Contains(sides[0], "faultwait_race_internal_test.go") || sides[0] == fwLost) && (strings.Contains(sides[1], "faultwait_race_internal_test.go") || sides[1] == fwLost):
 						devPairs++
 						other++
 					default:

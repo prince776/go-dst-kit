@@ -24,12 +24,14 @@ func init() {
 }
 
 // Verifies: [race-std-by-module]
-// Fails if: a frame of a module named without a dot ("app"), built with
-// -trimpath (relative file paths) or judged where runtime.GOROOT() is
-// empty, reads as the standard library's, so a race between two of its
+// Fails if: a frame of a module named without a dot ("app"; with full
+// file paths also "go/tools", "internal/store"), built with -trimpath
+// (relative file paths) or not, reads as the standard library's, so a race between two of its
 // goroutines is placed in the kit's code and dropped; or a standard
-// library frame (sync, runtime, a vendored x/ package) reads as a
-// module's; with the build information naming app and the kit, naming
+// library frame (sync, runtime, a vendored x/ package; with a full path,
+// a package under this binary's std directory) reads as a module's; a
+// trimmed frame, or one judged with no std directory known, isn't
+// judged by its name; with the build information naming app and the kit, naming
 // only another main module (a test binary records nothing else: an
 // adopter's run, where the kit isn't listed), or missing. (Before the
 // fix, Std's "no dot, not an absolute path" heuristic: the trimpath
@@ -46,7 +48,51 @@ func TestStdByModule(t *testing.T) {
 	for _, mods := range [][]string{{"app", kit}, {"github.com/hashicorp/raft"}, nil} {
 		modules = mods
 		stdByModule(t, mods)
+		stdByPath(t, mods)
 	}
+}
+
+// stdByPath: a dotless module whose first element is one of std's (a
+// workspace's "go/tools", "internal/x") is a module's with full file
+// paths, std's file under goroot std's; with the files trimmed, or no
+// goroot known, the names decide (and such a module reads as std's: the
+// documented limit).
+func stdByPath(t *testing.T, mods []string) {
+	if goroot == "" || !strings.HasSuffix(goroot, "/src/") {
+		t.Fatalf("goroot %q: this test binary's own std frames have full paths, so it must be known", goroot)
+	}
+	full := []Frame{
+		{Func: "go/tools/lint.Run", File: "/home/u/ws/go/tools/lint/lint.go"},
+		{Func: "internal/store.(*DB).Put", File: "/home/u/ws/internal/store/db.go"},
+		{Func: "context/kv.Get", File: "C:/ws/context/kv/kv.go"},
+	}
+	for _, f := range full {
+		if f.Std() {
+			t.Errorf("modules %q: %s (%s), a dotless module with a full path, reads as the standard library's", mods, f.Func, f.File)
+		}
+	}
+	for _, f := range []Frame{
+		{Func: "sync.(*Mutex).Lock", File: goroot + "sync/mutex.go"},
+		{Func: "go/parser.ParseFile", File: goroot + "go/parser/interface.go"},
+		{Func: "newpkg.F", File: goroot + "newpkg/f.go"}, // a package newer than stdRoots
+	} {
+		if !f.Std() {
+			t.Errorf("modules %q: %s (%s), under goroot, reads as a module's", mods, f.Func, f.File)
+		}
+	}
+	// Trimmed files: names decide.
+	for _, f := range []Frame{{Func: "go/tools/lint.Run", File: "go/tools/lint/lint.go"}, {Func: "internal/store.(*DB).Put", File: "internal/store/db.go"}} {
+		if !f.Std() {
+			t.Errorf("modules %q: %s (%s), trimmed, doesn't fall back to the names (std's)", mods, f.Func, f.File)
+		}
+	}
+	// No goroot known: names decide, full paths or not.
+	saved := goroot
+	goroot = ""
+	if !full[1].Std() {
+		t.Errorf("modules %q: with no goroot known, %s doesn't fall back to the names", mods, full[1].Func)
+	}
+	goroot = saved
 }
 
 func stdByModule(t *testing.T, mods []string) {
@@ -619,4 +665,57 @@ func TestRuleDevicePackage(t *testing.T) {
 	if v := dev.Classify(one(t, below)); v.Sides[0].Device {
 		t.Errorf("a device frame below the program's makes the access the device's: %+v", v)
 	}
+}
+
+// Verifies: [race-adapter-frames]
+// Fails if: an adapter's frames (integration/...) are not passed over as
+// net/http's are: a program's handler under an adapter frame isn't the
+// side's owner, or a side with only an adapter's frames and the kit's
+// below (an adapter's own goroutine) is dropped as the kit's code rather
+// than kept against the program's write, or is named "?" rather than by
+// its first adapter frame (REVIEW-B R2-2, R2-3); or a twin with the same
+// frames in a kit package that isn't an adapter isn't dropped as the
+// kit's.
+func TestRuleAdapterFrames(t *testing.T) {
+	report := func(adapterSide string) string {
+		return `==================
+WARNING: DATA RACE
+Read at 0x00c000010000 by goroutine 7:
+` + adapterSide + `
+
+Previous write at 0x00c000010000 by goroutine 8:
+  example.com/app.(*Handler).ServeHTTP.func1()
+      /src/app/handler.go:20 +0x30
+  ` + kit + `/dst.(*World).Go.func1()
+      /src/go-dst-kit/dst/world.go:300 +0x40
+
+Goroutine 7 (running) created at:
+  ` + kit + `/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+
+Goroutine 8 (finished) created at:
+  ` + kit + `/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+==================
+`
+	}
+	frame := func(fn, file string) string { return "  " + fn + "()\n      " + file + " +0x10" }
+	adapterWrite := frame(kit+"/integration/dsthttp.(*responseWriter).Write", "/src/go-dst-kit/integration/dsthttp/server.go:80")
+	kitRun := frame(kit+"/dst.(*World).Go.func1", "/src/go-dst-kit/dst/world.go:300")
+	handler := frame("example.com/app.(*Handler).ServeHTTP", "/src/app/handler.go:12")
+
+	// Under the adapter, the program's handler: its frame decides.
+	v := check(t, "adapter over the program's handler", one(t, report(adapterWrite+"\n"+handler+"\n"+kitRun)), want{true, 5, Program})
+	if v.Sides[0].Top.Func != "example.com/app.(*Handler).ServeHTTP" {
+		t.Errorf("adapter over the program's handler: side named %s, want the handler", v.Sides[0].Top.Short())
+	}
+	// Only the adapter's own frames, then the kit's goroutine start: kept,
+	// named by the adapter's frame.
+	v = check(t, "the adapter's own goroutine", one(t, report(adapterWrite+"\n"+kitRun)), want{true, 5, Program})
+	if v.Sides[0].Top.Func != kit+"/integration/dsthttp.(*responseWriter).Write" {
+		t.Errorf("the adapter's own goroutine: side named %s, want its first adapter frame", v.Sides[0].Top.Short())
+	}
+	// The twin in a kit package that isn't an adapter: the kit's, dropped.
+	kitWrite := frame(kit+"/dst.(*trackConn).Write", "/src/go-dst-kit/dst/tracknet.go:80")
+	check(t, "a kit frame in the adapter's place", one(t, report(kitWrite+"\n"+kitRun)), want{false, 4, KitCode})
 }

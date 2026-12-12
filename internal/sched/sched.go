@@ -1290,12 +1290,6 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 	return s.spawn(i, name, s.cur, fn, nil)
 }
 
-// SpawnForAfter is SpawnFor whose task's first act, under race detection,
-// acquires tok (dst's AfterDone: the registration's edge).
-func (s *Scheduler) SpawnForAfter(i Inc, name string, fn func(), tok unsafe.Pointer) *Task {
-	return s.spawn(i, name, s.cur, fn, tok)
-}
-
 // spawn makes the task. For a dead incarnation, or once Shutdown has
 // begun, it is born finished and killed and its goroutine never starts
 // ([dead-runs-nothing], [nothing-leaks]): nothing could ever run it, or

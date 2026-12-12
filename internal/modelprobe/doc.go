@@ -2,7 +2,15 @@
 // kit's execution model as it was: what a seed runs, what a program can
 // observe, and the stacks it is shown are main's. Each probe prints what it
 // measures, and its test compares that with the output recorded on main
-// before race detection was built (testdata/*.golden, main 5091f3a).
+// before race detection was built (testdata/*.golden, main d7b71c4).
+//
+// The output is the same on every Go version, so one golden serves CI's
+// lanes: a closure is named by its enclosing function (normFunc; Go
+// numbers closures, and names inlined ones, differently by version), and
+// a step's sites by function and line (none for the standard library's,
+// whose lines move between versions), not by their hashed names. The
+// comparison is still on one toolchain: main's output on it against the
+// branch's.
 //
 // The probes run in every build: without -race (the race code compiled
 // away), and under -race both with race detection off (this process) and

@@ -15,9 +15,9 @@ package sched
 //   - The program's real happens-before edges are added back by hand,
 //     where Go's runtime records them: channel send, receive and close
 //     (chanRace), Mutex, RWMutex, WaitGroup, Once and Cond (dst), goroutine
-//     spawn (raceSpawned), context cancellation, a timer's arming, the
-//     values a channel carries (dst's channel-value boundary) and I/O
-//     (ioSync: RaceIOWrite, RaceIORead).
+//     spawn (raceSpawned), context cancellation, a timer's arming and
+//     I/O (ioSync: RaceIOWrite, RaceIORead). A channel's value isn't
+//     annotated: the program's own accesses to what it sends are seen.
 //   - The loop and the stall watcher run with their own synchronisation
 //     seen (depth 0), so two runs' loops racing on a global are seen and a
 //     real lock between them orders them. The loop never acquires a task's

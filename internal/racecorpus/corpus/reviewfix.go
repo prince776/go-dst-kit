@@ -171,6 +171,29 @@ func reviewFixCases() []corpusCase {
 			b.x = 1
 			done.Recv()
 		}),
+		// AfterDone (A R2-S1): f is ordered after the registrations made
+		// before the cancel (all of them: the context's mutex), and after
+		// nothing done after it, a later registration on the context
+		// included.
+		edge("racy/afterdone-registration-after-cancel", true, func(w *dst.World) {
+			b := &box{}
+			ctx, cancel := dst.WithCancel(w, context.Background())
+			done := dst.MakeChan[int](w, 2)
+			dst.AfterDone(ctx, func() { _ = b.x; done.Send(1) })
+			w.Go(func() { cancel(); b.x = 1; dst.AfterDone(ctx, func() {}); done.Send(1) })
+			done.Recv()
+			done.Recv()
+		}),
+		edge("safe/afterdone-other-registrar-before-cancel", false, func(w *dst.World) {
+			b := &box{}
+			ctx, cancel := dst.WithCancel(w, context.Background())
+			done := dst.MakeChan[int](w, 2)
+			dst.AfterDone(ctx, func() { _ = b.x; done.Send(1) })
+			w.Go(func() { b.x = 1; dst.AfterDone(ctx, func() { done.Send(1) }) })
+			w.Go(func() { w.Sleep(time.Millisecond); cancel() })
+			done.Recv()
+			done.Recv()
+		}),
 		// WaitGroup (A-S2): an Add from 0 unordered with a Wait that
 		// blocks is a race on the sema word (sync/waitgroup.go).
 		prim("racy/wg-add-from-zero-vs-wait", true, func(w *dst.World) {

@@ -89,6 +89,87 @@ func runChild(t *testing.T) string {
 	return s[i+len(beginMark)+1 : j]
 }
 
+// normFunc is a function's name as the probes print it, the same on
+// every Go version: a closure's name ("F.func1.2", or with F's closure
+// inlined into G as Go 1.25 names it "G.F.func3.1"; "F.1" for one
+// inlined in a generic or range-over-func body) is its enclosing named
+// function's with ".func" and no package ("F.func"): Go numbers closures
+// differently by version and by what it inlined, and Go 1.25 names a
+// closure of another package's function inlined here by this package
+// ("app.G.func1.F[...].2" for lib.F's). So a closure's own number and
+// package are lost; the named function and its receiver, the file on the
+// stack's next line and, in the steps probe, the site's line still tell
+// paths apart. A function that isn't a closure keeps its whole name.
+func normFunc(fn string) string {
+	// A generic's type arguments may hold dots and slashes.
+	var b strings.Builder
+	depth := 0
+	for _, r := range fn {
+		switch {
+		case r == '[':
+			if depth == 0 {
+				b.WriteString("[]") // "[...]" once the name is split at its dots
+			}
+			depth++
+		case r == ']':
+			depth--
+		case depth == 0:
+			b.WriteRune(r)
+		}
+	}
+	fn = b.String()
+	slash := strings.LastIndexByte(fn, '/') + 1
+	dot := strings.IndexByte(fn[slash:], '.')
+	if dot < 0 {
+		return strings.ReplaceAll(fn, "[]", "[...]")
+	}
+	pkg, parts := fn[:slash+dot], strings.Split(fn[slash+dot+1:], ".")
+	closure := false
+	for len(parts) > 1 && isClosurePart(parts[len(parts)-1]) {
+		parts, closure = parts[:len(parts)-1], true
+	}
+	name := parts[len(parts)-1]
+	if n := len(parts); n >= 2 && strings.HasPrefix(parts[n-2], "(") {
+		name = parts[n-2] + "." + name
+	}
+	if closure {
+		return strings.ReplaceAll(name+".func", "[]", "[...]")
+	}
+	return strings.ReplaceAll(pkg+"."+name, "[]", "[...]")
+}
+
+// isClosurePart reports whether a dot-separated part of a function's
+// name is a closure's ("func2", "2"), a go or defer wrapper's
+// ("gowrap1", "deferwrap1") or empty ("glob..func1").
+func isClosurePart(p string) bool {
+	for _, pre := range []string{"func", "gowrap", "deferwrap"} {
+		if rest, ok := strings.CutPrefix(p, pre); ok && rest != "" {
+			p = rest
+			break
+		}
+	}
+	for _, r := range p {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// normFrame is normFunc for a stack's function line ("pkg.F.func1" or
+// "created by pkg.F.func1 in goroutine N").
+func normFrame(l string) string {
+	pre, l := "", l
+	if rest, ok := strings.CutPrefix(l, "created by "); ok {
+		pre, l = "created by ", rest
+	}
+	post := ""
+	if i := strings.Index(l, " in goroutine "); i >= 0 {
+		l, post = l[:i], l[i:]
+	}
+	return pre + normFunc(l) + post
+}
+
 // compare reports the first line where got differs from main's.
 func compare(t *testing.T, name, mode, want, got string) {
 	t.Helper()

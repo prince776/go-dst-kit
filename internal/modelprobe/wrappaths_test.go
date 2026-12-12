@@ -426,7 +426,7 @@ func wpChain(s string, tracked bool) (string, int, int) {
 				continue
 			}
 			dirFS = false
-			out = append(out, gidRE.ReplaceAllString(fn, "goroutine N"))
+			out = append(out, gidRE.ReplaceAllString(normFrame(fn), "goroutine N"))
 		}
 	}
 	return strings.Join(out, "\n"), marks, wraps
@@ -440,7 +440,7 @@ func wpChain(s string, tracked bool) (string, int, int) {
 // capability: Chmod, Link, LockFile and its unlock, CreateTemp,
 // MkdirTemp, Fdatasync, WalkDir and its callback, DirFS, SetNoDelay,
 // CloseWrite, ReadFromUDP), with resource tracking off or on, differs from
-// main's by function, closure number or file; with race detection off,
+// main's by function (a closure by its enclosing one, normFunc) or file; with race detection off,
 // or on once its frames are set aside; or, with it on, a path has more or
 // fewer marker frames or World-layer frames than wpExpect says, so a
 // missing marker, a marker on the program's code, a missing shim or a

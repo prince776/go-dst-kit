@@ -354,24 +354,32 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 
 // afterDoneRace is AfterDone's simulated path under race detection. f's
 // name is read on the registering task, not the canceller's (the kit never
-// reads the program's closure from another task), and f is ordered after
-// the registration as Go orders it ([race-afterdone-edge]): Go's
-// context.AfterFunc registers under the parent's mutex, and the cancel
-// takes that mutex before its go f() ($GOROOT/src/context/context.go:
-// AfterFunc, cancelCtx.cancel), so f happens after every registration on
-// the context and after the canceller. Here the registration
-// release-merges into the context's token (the address of its children
-// map, a sync address only), which f's goroutine acquires first; it is
-// spawned by the canceller, whose clock it gets too.
+// reads the program's closure from another task), and f is ordered as Go
+// orders it ([race-afterdone-edge]): Go's context.AfterFunc registers
+// under the parent's mutex, and the cancel takes that mutex and, holding
+// it, starts go f() ($GOROOT/src/context/context.go: AfterFunc,
+// propagateCancel, cancelCtx.cancel). So f happens after every
+// registration made before the cancel and after the canceller up to the
+// cancel, and after nothing the canceller or anyone else does later (a
+// registration after the cancel included: Go's would take the mutex after
+// f's go statement). Here the context's token (the address of its
+// children map, a sync address only) stands for the mutex: a registration
+// acquires and release-merges it (Lock, Unlock), and the cancel, on the
+// canceller's goroutine, acquires it before it spawns f and release-merges
+// it after; f gets the canceller's clock of that moment by the spawn's own
+// edge (raceSpawned), acquiring nothing later.
 func afterDoneRace(c *simCtx, f func()) (stop func() bool) {
 	inc := c.w.m.Inc()
 	name := funcName(f)
 	f = devGoBody(c.w, f)
 	tok := unsafe.Pointer(&c.children)
+	sched.RaceAcquire(tok)
 	sched.RaceReleaseMerge(tok)
 	return c.AfterFunc(func() {
+		sched.RaceAcquire(tok) // the cancel's Lock
 		// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
-		c.w.s.SpawnForAfter(inc, "AfterDone "+name, f, tok)
+		c.w.s.SpawnFor(inc, "AfterDone "+name, f)
+		sched.RaceReleaseMerge(tok) // and Unlock
 	})
 }
 

@@ -63,6 +63,8 @@ var expect = map[string]expectation{
 	"1/safe/afterdone-registrar-write-done-first":            {caught: false, fa: false},
 	"1/safe/afterdone-registrar-write-deadline":              {caught: false, fa: false},
 	"1/racy/afterdone-registrar-write-after":                 {caught: true, fa: false},
+	"1/racy/afterdone-registration-after-cancel":             {caught: true, fa: false}, // A R2-S1
+	"1/safe/afterdone-other-registrar-before-cancel":         {caught: false, fa: false},
 	"1/racy/wg-add-from-zero-vs-wait":                        {caught: true, fa: false}, // A-S2
 	"1/safe/wg-add-then-wait":                                {caught: false, fa: false},
 	"1/racy/chan-close-vs-send":                              {caught: true, fa: false}, // A-S3

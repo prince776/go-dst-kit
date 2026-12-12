@@ -35,10 +35,11 @@ package sched
 //     a user-written device alike. Without race detection a device's
 //     timer is a plain scheduler timer on the loop.
 //   - [race-afterdone-edge] With race detection on, a dst.AfterDone
-//     callback happens after its registration (and after every earlier
-//     registration on the context) and after the cancel, as
-//     context.AfterFunc's in Go; a write after the registration still
-//     races with it.
+//     callback happens after its registration (and after every
+//     registration on the context made before the cancel) and after the
+//     canceller up to the cancel, as context.AfterFunc's in Go; a write
+//     after the registration, or by the canceller after the cancel (a
+//     later registration on the context too), still races with it.
 //   - [race-wg-add-wait] With race detection on, a WaitGroup's Add from 0
 //     unordered with a Wait that blocks is reported, as Go reports it on
 //     the sema word (sync/waitgroup.go); an Add ordered before the Wait

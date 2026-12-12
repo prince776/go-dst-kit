@@ -263,7 +263,7 @@ func worldHandle(v any) any {
 // its device-call marker.
 func funcsLayer(out *strings.Builder, what, st string) string {
 	if !raceOnHere() {
-		return funcs(st)
+		return normFuncs(funcs(st))
 	}
 	var kept []string
 	marks, wraps := 0, 0
@@ -276,7 +276,7 @@ func funcsLayer(out *strings.Builder, what, st string) string {
 		case wpRaceOnly.MatchString(fn) || wpLayer.MatchString(fn):
 			wraps++
 		default:
-			kept = append(kept, fn)
+			kept = append(kept, normFrame(fn))
 		}
 	}
 	if marks != 1 || wraps != 1 {
@@ -301,4 +301,13 @@ func funcs(st string) string {
 		out = append(out, l)
 	}
 	return strings.Join(out, " < ")
+}
+
+// normFuncs is funcs's output with each name as normFrame writes it.
+func normFuncs(fs string) string {
+	parts := strings.Split(fs, " < ")
+	for i, p := range parts {
+		parts[i] = normFrame(p)
+	}
+	return strings.Join(parts, " < ")
 }

@@ -377,12 +377,15 @@ places where its silence or its report doesn't mean what you'd hope:
   simulation needs anyway.
 - **Only in worker processes.** The detector reports a pair of stacks
   once per process, so the verdict needs a worker it can retire. In the
-  test's own process (`-dst.inprocess`, a platform without workers) and
-  in `RunSeed` and `RunPath`, race detection is off, and the sweep says
-  so. `dstbench` refuses `-dst.race`.
+  test's own process (`-dst.inprocess`, a platform without workers),
+  race detection is off, and the sweep says so. `RunSeed` and `RunPath`
+  run without it too, and say nothing: they have no test to log to. `dstbench` refuses `-dst.race`.
 - **`GOMAXPROCS` is 1 in a race-detection worker.** The runtime's own
   garbage collector loses its parallelism. The simulation runs one
-  goroutine at a time anyway.
+  goroutine at a time anyway. Code that asks the runtime directly,
+  `runtime.GOMAXPROCS(0)`, sees 1 there. *Fix:* `w.GOMAXPROCS()`, which
+  returns the simulated value with race detection on or off (and which
+  `dstlint` asks for).
 - **A report written as a seed's log is read can be lost.** Only a real
   goroutine leaked by an earlier seed writes at that moment. *Fix:* start
   goroutines with `w.Go`, so none keeps running after its seed.
@@ -398,7 +401,7 @@ places where its silence or its report doesn't mean what you'd hope:
   is wrapped, as with leak tracking on, and a device's `ReadFrom` or
   `WriteTo` gets the kit's reader or writer. Code that asserts a handle's
   concrete type sees the wrapper. *Fix:* `dst.As`.
-- **Cost.** Two runs a seed under `-race`: 1.6x to 9x a `-race` run
+- **Cost.** Two runs a seed under `-race`: about 1.8x to 9x a `-race` run
   without race detection, the most on device-heavy and timer-heavy
   programs ([internals](/internals/race#what-it-costs)).
 - **You have to turn it on,** and build with `-race`. By default a sweep

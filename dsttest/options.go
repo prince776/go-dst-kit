@@ -193,8 +193,9 @@ type Options struct {
 	// without one the option is accepted, race detection is off, and the
 	// test logs a line saying so. Seeds run in worker processes, where it
 	// is on for the whole process; a sweep whose seeds run in the test's
-	// own process (-dst.inprocess, a platform without workers) and
-	// RunSeed and RunPath run without it, the sweep saying so. A replay
+	// own process (-dst.inprocess, a platform without workers) runs
+	// without it, the sweep saying so; RunSeed and RunPath run without it
+	// silently (they have no test to log to). A replay
 	// (-dst.seed, -dst.path) runs in a worker too, and its replay line
 	// asks for -race. The run itself is the same run, on or off.
 	// Each seed runs twice in its worker: a race pass with no callbacks
@@ -202,7 +203,7 @@ type Options struct {
 	// races fail the seed, and an invariant pass as without race
 	// detection, whose failures and signals are the seed's. Measured at
 	// GORACE's history_size=0, the two passes cost 1.03x to 3.1x the race
-	// pass alone, and 1.6x to 9x a -race run without race detection (a
+	// pass alone, and about 1.8x to 9x a -race run without race detection (a
 	// program whose checks run often costs the most: the invariant pass's
 	// checks are run, and reported, under the race detector).
 	Race bool

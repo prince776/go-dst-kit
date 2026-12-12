@@ -87,7 +87,7 @@ func chainMarks(s string, drop bool) (string, int) {
 				skipFile = true
 				continue
 			}
-			out = append(out, gidRE.ReplaceAllString(fn, "goroutine N"))
+			out = append(out, gidRE.ReplaceAllString(normFrame(fn), "goroutine N"))
 		}
 	}
 	return strings.Join(out, "\n"), marks
@@ -99,7 +99,7 @@ func chainMarks(s string, drop bool) (string, int) {
 // as chain writes them.
 const (
 	loopTail = "github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop\n  @sched.go\n" +
-		"github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run.func1\n  @sched.go\n" +
+		"(*Scheduler).Run.func\n  @sched.go\n" +
 		"created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run in goroutine N\n  @sched.go"
 	fireTail = "github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireCall\n  @racedetect_race.go\n" +
 		"github.com/prince776/go-dst-kit/internal/sched.raceFireRun\n  @racedetect_race.go\n" +
@@ -139,7 +139,7 @@ func raceOnHere() bool { return os.Getenv(childEnv) != "" }
 // Verifies: [race-stacks-same]
 // Fails if: a frame of a panic's stack (from a device's timer, a fault's
 // act, a device's crash hook) or of a parked task's goroutine dump differs
-// from main's, by function, closure number or file; with race detection
+// from main's, by function (a closure by its enclosing one, normFunc) or file; with race detection
 // off or on. (Hand-broken: Sleep calling Park through a closure failed
 // it without -race, at the parked Sleep's dump; a device's timer left on
 // the loop under race detection failed it with race detection on, by its

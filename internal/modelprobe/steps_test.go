@@ -18,6 +18,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/hubnet"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
 
@@ -93,6 +94,25 @@ func stepsBusy(w *dst.World) {
 	wg.Wait()
 }
 
+// stepSite is a step's site (StepRecord.Resume, Handoff) by its function,
+// as normFunc names it, and line (none for the standard library's): a
+// site's own number hashes the function's name, which Go spells
+// differently by version for a closure, and the line.
+func stepSite(site uint64) string {
+	n := sched.SiteName(site)
+	if f, ok := strings.CutPrefix(n, "go "); ok {
+		return "go " + normFunc(f)
+	}
+	if i := strings.LastIndexByte(n, ':'); i > 0 {
+		fn := n[:i]
+		if first, _, slash := strings.Cut(fn, "/"); !slash || !strings.Contains(first, ".") {
+			return fn // the standard library's: its lines move between Go versions
+		}
+		return normFunc(fn) + n[i:]
+	}
+	return n
+}
+
 // Verifies: [race-steps-same]
 // Fails if: a step of any of the 9 runs differs from main's: another
 // goroutine runs it, at another time or site, after other draws or wakes,
@@ -135,7 +155,7 @@ func TestStepProbe(t *testing.T) {
 				r := s.Run(stepsBusy)
 				h := fnv.New64a()
 				for _, st := range s.S.StepLog() {
-					fmt.Fprintf(h, "%x %v %s %x %x %x %s %s\n", st.Hash, st.Now, st.Task, st.Resume, st.Handoff, st.Streams, st.Woke, st.On)
+					fmt.Fprintf(h, "%x %v %s %s %s %x %s %s\n", st.Hash, st.Now, st.Task, stepSite(st.Resume), stepSite(st.Handoff), st.Streams, st.Woke, st.On)
 				}
 				fmt.Fprintf(&out, "%s seed=%d err=%v steps=%d fp=%x steplog=%x pairs=%d\n", p.name, seed, r.Err != nil, r.Steps, r.Fingerprint, h.Sum64(), len(s.S.FirstPairs()))
 				s.Release()

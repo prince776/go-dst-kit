@@ -183,7 +183,7 @@ func (dpTool) Crash() { dpCapture("tool Crash") }
 // Latency, StopFaults, Describe, Timeline, OpenFiles, Release) or starts a
 // goroutine (World.Go, AfterFunc and AfterDone on a device's World, from
 // inside a device call, and the program's own), differs from main's by
-// function, closure number or file; with race detection off, or on once
+// function (a closure by its enclosing one, normFunc) or file; with race detection off, or on once
 // its marker frames are set aside; or, with it on, a path has more or
 // fewer marker frames than one per device call it is inside (and one for
 // a device goroutine's body), so a missing marker, or one on the

@@ -2,7 +2,7 @@ run: err=<nil>
 PATH fake goroutine: AfterFunc
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.4.2
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -11,7 +11,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fake goroutine: World.Go
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.4.1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -20,7 +20,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fake op
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.4
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dst.runOp[...]
   @inject.go
@@ -28,9 +28,9 @@ github.com/prince776/go-dst-kit/dst.callSim[...]
   @inject.go
 github.com/prince776/go-dst-kit/dst.Call[...]
   @inject.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1
+(*Process).Boot.func
   @process.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -39,11 +39,11 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fake op on a service host
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.5
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dst.runOp[...]
   @inject.go
-github.com/prince776/go-dst-kit/dst.callService[...].func2
+callService[...].func
   @inject.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -52,13 +52,13 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault Choose
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.2
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/fault.Chooser[...].keep
+github.com/prince776/go-dst-kit/fault.keep
   @target.go
-github.com/prince776/go-dst-kit/fault.Chooser[...].candidates
+github.com/prince776/go-dst-kit/fault.candidates
   @target.go
-github.com/prince776/go-dst-kit/fault.Chooser[...].Choose
+github.com/prince776/go-dst-kit/fault.Choose
   @target.go
 github.com/prince776/go-dst-kit/fault.(*scheduledRun).Choose
   @declare.go
@@ -66,9 +66,9 @@ github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -77,13 +77,13 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault Inject
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.3
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/fault.Scheduled[...].func2
+Scheduled[...].func
   @declare.go
 github.com/prince776/go-dst-kit/fault.(*scheduledRun).Inject
   @declare.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.func1
+(*Loop).inject.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
   @injector.go
@@ -91,9 +91,9 @@ github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -102,13 +102,13 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault Summary
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.dpWaitInj.Summary
+github.com/prince776/go-dst-kit/internal/modelprobe.Summary
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).FaultSummary
   @harness.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -117,19 +117,19 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault Undo.Do
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.3.4
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3.1
+(*Loop).undo.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
   @injector.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3
+(*Loop).undo.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -138,19 +138,19 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault Undo.Next
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.3.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3.1
+(*Loop).undo.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
   @injector.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3
+(*Loop).undo.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -159,13 +159,13 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault Wait
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.dpWaitInj.Wait
+github.com/prince776/go-dst-kit/internal/modelprobe.Wait
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -174,7 +174,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault goroutine from Inject: AfterDone
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.3.3
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -183,7 +183,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault goroutine from Inject: AfterFunc
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.3.2
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -192,7 +192,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH fault goroutine from Inject: World.Go
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.3.1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -207,9 +207,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -230,7 +230,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -247,9 +247,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFiles
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).OpenFiles
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -266,9 +266,9 @@ github.com/prince776/go-dst-kit/dsttest.(*Host).freeze
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Pause
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -279,7 +279,7 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).ProcessGone
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Machine).newProcess.func1
+(*Machine).newProcess.func
   @process.go
 github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).runHooks
   @sched.go
@@ -293,9 +293,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Kill
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Kill
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -316,7 +316,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -337,9 +337,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Restart
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOn
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -354,9 +354,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Unfreeze
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Resume
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -367,9 +367,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).StopFaults
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -382,9 +382,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Timeline
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
   @timeline.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -393,19 +393,19 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH nd construction
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.TestDevicePathsProbe.func1.5.10
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.Mount.func1.1
+Mount.func
   @host.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -428,7 +428,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -447,9 +447,9 @@ github.com/prince776/go-dst-kit/dsttest.(*Harness).block
   @harness.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Partition
   @harness.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -470,7 +470,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -487,9 +487,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Heal
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Heal
   @harness.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -508,7 +508,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -525,9 +525,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Link
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Link
   @harness.go
-github.com/prince776/go-dst-kit/dsttest.gate.Delay
+github.com/prince776/go-dst-kit/dsttest.Delay
   @system.go
-github.com/prince776/go-dst-kit/dst.callService[...].func1
+callService[...].func
   @inject.go
 github.com/prince776/go-dst-kit/dst.callService[...]
   @inject.go
@@ -535,9 +535,9 @@ github.com/prince776/go-dst-kit/dst.callSim[...]
   @inject.go
 github.com/prince776/go-dst-kit/dst.Call[...]
   @inject.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1
+(*Process).Boot.func
   @process.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -558,7 +558,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -573,9 +573,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).StopFaults
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -588,9 +588,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Timeline
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
   @timeline.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -603,21 +603,21 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Unblock
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).unblock
   @system.go
-github.com/prince776/go-dst-kit/dsttest.linkT.Heal
+github.com/prince776/go-dst-kit/dsttest.Heal
   @system.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.4.1
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3.1
+(*Loop).undo.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
   @injector.go
-github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.(*Loop).undo.func3
+(*Loop).undo.func
   @injector.go
 github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
   @injector.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -626,9 +626,9 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH net construction
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.1
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func4
+runPathRec.func
   @run.go
 github.com/prince776/go-dst-kit/internal/simworld.New
   @simworld.go
@@ -640,7 +640,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -653,7 +653,7 @@ created by testing.(*T).Run in goroutine N
 PATH program goroutine: AfterDone
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.3
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -662,7 +662,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH program goroutine: AfterFunc
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.2
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -671,7 +671,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH program goroutine: World.Go
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.1.1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -686,9 +686,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -709,7 +709,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -726,9 +726,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFiles
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).OpenFiles
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -745,9 +745,9 @@ github.com/prince776/go-dst-kit/dsttest.(*Host).freeze
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Pause
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -764,11 +764,11 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -779,7 +779,7 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).ProcessGone
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Machine).newProcess.func1
+(*Machine).newProcess.func
   @process.go
 github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).runHooks
   @sched.go
@@ -793,9 +793,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Kill
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Kill
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -816,7 +816,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -837,9 +837,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Restart
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOn
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -854,9 +854,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Unfreeze
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Resume
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -867,9 +867,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).StopFaults
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -882,9 +882,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Timeline
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
   @timeline.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -893,21 +893,21 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH root construction
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.TestDevicePathsProbe.func1.5.6
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Host.func1
+(*Harness).Host.func
   @host.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine.func2
+(*Sim).AddMachine.func
   @host.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -916,7 +916,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH root goroutine on its World: AfterDone
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFile.func3
+(*dpDisk).OpenFile.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -925,7 +925,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH root goroutine on its World: AfterFunc
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFile.func2
+(*dpDisk).OpenFile.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -934,7 +934,7 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH root goroutine on its World: World.Go
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFile.func1
+(*dpDisk).OpenFile.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -943,15 +943,15 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH tool Crash
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.dpTool.Crash
+github.com/prince776/go-dst-kit/internal/modelprobe.Crash
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -960,19 +960,19 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH tool construction
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.2
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.Device[...].13.1
+Device[...].func
   @host.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -987,9 +987,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1010,7 +1010,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -1027,9 +1027,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFiles
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).OpenFiles
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1046,9 +1046,9 @@ github.com/prince776/go-dst-kit/dsttest.(*Host).freeze
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Pause
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1059,7 +1059,7 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).ProcessGone
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Machine).newProcess.func1
+(*Machine).newProcess.func
   @process.go
 github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).runHooks
   @sched.go
@@ -1073,9 +1073,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Kill
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Kill
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1096,7 +1096,7 @@ github.com/prince776/go-dst-kit/dsttest.RunPath
   @run.go
 github.com/prince776/go-dst-kit/dsttest.RunSeed
   @run.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1
+TestDevicePathsProbe.func
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.check
   @probe_test.go
@@ -1117,9 +1117,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Restart
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOn
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1134,9 +1134,9 @@ github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Unfreeze
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Host).Resume
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1147,9 +1147,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
 github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).StopFaults
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1162,9 +1162,9 @@ github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Timeline
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
   @timeline.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.5
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Go.func1
+(*Harness).Go.func
   @harness.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go
@@ -1173,21 +1173,21 @@ created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in 
 PATH wal construction
 github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
   @devpaths_test.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6.TestDevicePathsProbe.func1.5.8
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.(*Harness).Host.func1
+(*Harness).Host.func
   @host.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine.func2
+(*Sim).AddMachine.func
   @host.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
   @host.go
-github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
+TestDevicePathsProbe.func
   @devpaths_test.go
-github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+runPathRec.func
   @run.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+(*Sim).RunOn.func
   @simworld.go
 github.com/prince776/go-dst-kit/internal/sched.(*Task).main
   @sched.go

@@ -33,7 +33,6 @@ Go's runtime does:
 | a goroutine started with `w.Go` | the start happens after the `go` statement |
 | `Chan` send and receive, buffered and unbuffered | the send happens before the receive completes; a buffered slot orders the k-th receive before the (k+cap)-th send; a zero-size element keeps one sync object for all slots, as Go does |
 | `Chan` close | the close happens before a receive that sees it; the close and a send both touch the channel's own word, so an unordered pair is a race |
-| the channel's value | a send reads the value and a receive writes it, as `runtime/select.go` records |
 | `Select` | the arm that runs gets its channel's edge |
 | `Mutex`, `RWMutex` | the real `sync` lock inside is taken with TSan on, so its own edges are Go's |
 | `WaitGroup` | `Done` before the `Wait` it releases; `Add` from 0 and a `Wait` touch the sema word, so an unordered pair is a race |
@@ -42,7 +41,7 @@ Go's runtime does:
 | `Pool` | `Put` release-merges and `Get` acquires on `sync.Pool`'s hashed address |
 | typed atomics (`dst.Int64`, ...) | `sync/atomic`'s own edges |
 | timers and `AfterFunc` | the arming (`NewTimer`, `Reset`, `AfterFunc`, `NewTicker`, `After`, `Tick`) happens before the callback, or before the receive of the value it sends; each arming has its own token |
-| contexts | the cancel happens before `Done`, `Err` and `Cause` see it; a `dst.AfterDone` callback after its registration and the cancel |
+| contexts | the cancel happens before `Done`, `Err` and `Cause` see it; a `dst.AfterDone` callback happens after every registration made before the cancel, and after the canceller up to the cancel, as Go's context mutex orders it: a registration takes the context's token and the cancel takes it before it starts the callback |
 | I/O through the World | a write happens before a later successful read (one sync object per run, as `syscall.Write` and `syscall.Read` record) |
 
 A dropped tick, a `Stop`'s drain, a stat and a datagram's send and receive
