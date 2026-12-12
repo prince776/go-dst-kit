@@ -78,7 +78,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 		}
 		rep := r.sweepOrExplore()
 		defer r.done(rep)
-		r.surface(rep)
+		r.surface(rep, false)
 		if !rep.OK() {
 			for _, f := range rep.Failed {
 				t.Errorf("seed %d failed with no plant: %s", f.Seed, firstLine(f.Err))
@@ -117,7 +117,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 			rep := r.sweepOrExplore()
 			defer r.done(rep)
 			after := r.reached(names)
-			r.surface(rep)
+			r.surface(rep, false)
 			// The checks the setup registers, as its runs reported them.
 			registered := map[string]bool{WorkloadFinishes: true}
 			for _, res := range rep.Results {

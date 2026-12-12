@@ -76,7 +76,7 @@ func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 		return r.replayed()
 	}
 	rep := r.explore()
-	r.surface(rep)
+	r.surface(rep, true)
 	return r.done(rep)
 }
 

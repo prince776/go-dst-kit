@@ -258,6 +258,9 @@ func (s *lockdepSummary) add(r Result) {
 // per excuse entry that excused nothing in the sweep, as a plant's
 // KnownBase reports its stale entries ([lockdep-excuse-stale]). nil when
 // detection was off.
+// lockdepStalePrefix starts a stale excuse's note (Plants leaves it out).
+const lockdepStalePrefix = "lockdep: the excuse "
+
 func lockdepLines(rep Report) []string {
 	var s lockdepSummary
 	for _, r := range rep.Results {
@@ -272,7 +275,7 @@ func lockdepLines(rep Report) []string {
 		lines = append(lines, fmt.Sprintf("lockdep: %d of %d seeds hit the cap of %d orders (first %d): later lock orders were not recorded, so inversions after that point may be missed; raise it with Options.LockdepMaxOrders or -dst.lockdepmax", s.Capped, s.Seeds, s.Cap, s.FirstCapped))
 	}
 	for _, e := range s.Stale {
-		lines = append(lines, fmt.Sprintf("lockdep: the excuse %q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
+		lines = append(lines, fmt.Sprintf(lockdepStalePrefix+"%q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
 	}
 	return lines
 }

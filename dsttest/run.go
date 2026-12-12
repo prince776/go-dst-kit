@@ -670,7 +670,7 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	for _, d := range rep.Nondeterministic {
 		t.Logf("%v", d) // the test judges the report; where the runs differed, as Run says ([nondeterminism-located])
 	}
-	r.surface(rep)
+	r.surface(rep, true)
 	return r.done(rep)
 }
 
@@ -680,14 +680,12 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 // -dst.json the seed records (use_after_close among them). Sweep,
 // Explore and Plants call it for the report they return; Run has its
 // own copy of the lines in its report order ([uac-reports-not-fails]).
-func (r *runner) surface(rep Report) {
-	for _, line := range leakLines(rep) {
-		r.t.Logf("%s", line)
-	}
-	for _, line := range uacLines(rep) {
-		r.t.Logf("%s", line)
-	}
-	for _, line := range lockdepLines(rep) {
+// Plants passes stale false: each of its sweeps runs with a different
+// plant, so an excuse a planted cycle uses is unused in the base sweep
+// and would be called stale there when it is not.
+func (r *runner) surface(rep Report, stale bool) {
+	r.t.Helper()
+	for _, line := range surfaceLines(rep, stale) {
 		r.t.Logf("%s", line)
 	}
 	if *flagJSON != "" {
@@ -695,6 +693,21 @@ func (r *runner) surface(rep Report) {
 			r.t.Errorf("dsttest: -dst.json: %v", err)
 		}
 	}
+}
+
+// surfaceLines is surface's text: the leak, use-after-close and
+// lock-order lines, without the stale-excuse notes when stale is false.
+func surfaceLines(rep Report, stale bool) []string {
+	var out []string
+	out = append(out, leakLines(rep)...)
+	out = append(out, uacLines(rep)...)
+	for _, line := range lockdepLines(rep) {
+		if !stale && strings.HasPrefix(line, lockdepStalePrefix) {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 func (r *runner) sweep() Report {
