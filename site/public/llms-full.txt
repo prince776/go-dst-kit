@@ -905,7 +905,7 @@ agent reads an `AGENTS.md` file, add this section to it:
 
 ```md
 ## Simulation tests (go-dst-kit)
-- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (the flags reach `dsttest.Run`, not `Sweep` or `Plants`); each failing seed's record has `replay` and `bundle`.
+- Sweep: `go test -run TestX -dst.seeds=500 -dst.json=-` (`-dst.seeds` and its siblings reach `dsttest.Run`, not `Sweep` or `Plants`; `-dst.json` reaches all four); each failing seed's record has `replay` and `bundle`.
 - Debug: `dst explain -json BUNDLE`, then `dst trace -json -around 20 BUNDLE`, then the replay command.
 - Never make a failure pass by weakening a check, narrowing faults or lowering seeds.
 - API: `go doc github.com/prince776/go-dst-kit/dsttest`; docs: the site's llms-full.txt.
@@ -928,7 +928,7 @@ your module.
 ## Output an agent can parse
 
 With `-dst.json=-`, the test writes one JSON record per seed and a
-summary per `Run` call, mixed in with `go test`'s own output. Each
+summary per `Run` (or `Sweep`, `Explore`, `Plants`) call, mixed in with `go test`'s own output. Each
 record is a single line that starts with `{"kind":`. Here is a failing
 seed's record from [chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md)'s planted
 bug, pretty-printed:
@@ -5334,6 +5334,7 @@ reported: closing a listener to stop its `Accept`, or a reader loop that
 ends when its connection is closed, is how programs shut down. The seed's
 record carries the counts and the sites, the sweep's summary lists the
 counts per kind and the first sites, and `-dst.json` carries the groups.
+`Run`, `Sweep`, `Explore` and `Plants` all print and write them.
 Because it is noisy by nature, it is reporting only until the numbers
 say which kinds are precise enough to fail on.
 
@@ -9448,7 +9449,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly (`w.Exit(0)`, or a termination that drained), reachable or not; implies `-dst.leaks` (`Options.LeaksAtExit`) |
 | `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
-| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
+| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
 ## The corpus
 
@@ -9469,7 +9470,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 
 ### JSON records
 
-Each line `-dst.json` writes is one JSON object. A `Run` call writes a
+Each line `-dst.json` writes is one JSON object. A `Run`, `Sweep`,
+`Explore` or `Plants` call (each plant's sweep is one) writes a
 `"kind":"seed"` record for every run, in run order, then one
 `"kind":"summary"`. Every record carries `"schema"`, which changes only
 when a field changes meaning or goes away. A reader should ignore fields
@@ -9478,21 +9480,23 @@ it doesn't know. With `-`, pick out the lines that start with
 
 | Seed record field | Is |
 |---|---|
-| `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
+| `test`, `call`, `index` | the test, which call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `leak`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
 | `coverage`, `features`, `nil_worlds` | its marker counts (`Sometimes`, `Mark`, the runner's), feature settings and `dst.Or` sites |
+| `use_after_close` | with `-dst.useafterclose` and at least one event: the seed's groups, each with `kind`, `op`, `handle_kind`, `name`, `close_site`, `use_site` and `count`, in a fixed order. Reporting only: the outcome is unchanged ([guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
 outcome as `a` and `b`), `never_happened` (behaviours `Sometimes`
 declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go
 types are [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
-and `dsttest.SummaryRecord`.
+and `dsttest.SummaryRecord`. The `use_after_close` field and the `leak` failure
+kind are additions, so the schema stays 2.
 
 ## Options
 
@@ -10829,7 +10833,11 @@ over workers.
   goroutine already closed, a double `Close`, and same-goroutine uses
   (counted apart), with the closing and using sites. It never fails a
   seed and never changes its Kind or Signature; the sweep's summary and
-  `-dst.json` (`use_after_close`) carry the counts and sites.
+  `-dst.json` (`use_after_close`) carry the counts and sites. `Sweep`,
+  `Explore` and `Plants` print the leak and use-after-close summary lines
+  and write `-dst.json`'s records, as `Run` does (they wrote nothing
+  before); the seed records gain `use_after_close` and the failure kind
+  `leak`, both additions, so `JSONSchema` stays 2.
 
 ### Fixes
 
@@ -16205,14 +16213,6 @@ func (h *Harness) Quiet(ms ...*Host) Intervals
     (h.Timeline().Without(dsttest.Slow).Quiet(start, now, "db1", "db2")),
     and one that counts the test's host's links passes "test" there.
 
-func (h *Harness) ResourceStats() (TrackingStats, bool)
-    ResourceStats reports the run's resource tracking, and whether tracking
-    was on for the run at all: ok is false when none of Options.Leaks,
-    Options.LeaksAtExit or Options.UseAfterClose was set (the -dst flags count
-    too), so a test can tell "no handles" from "no registry". Call it on the
-    Harness the run's setup captured, once the run has returned; the totals
-    cover the whole run, every incarnation of every host.
-
 func (h *Harness) Seed() uint64
     Seed is the run's seed.
 
@@ -16510,9 +16510,10 @@ type JSONFailure struct {
 	Message string `json:"message"`
 }
     JSONFailure is why a run failed. Kind is one of: always, final (a check:
-    Check names it), stuck, unfinished, deadlock, escape, panic, race, ended
-    (the process ended), misuse, limit, or fail (h.Fail, and any other error).
-    Message is the error, as the report prints it (lines and all).
+    Check names it), stuck, unfinished, deadlock, escape, panic, race, leak
+    (Options.Leaks), ended (the process ended), misuse, limit, or fail (h.Fail,
+    and any other error). Message is the error, as the report prints it (lines
+    and all).
 
 type JSONUseAfterClose struct {
 	Kind       string `json:"kind"`
@@ -17100,7 +17101,7 @@ type SeedRecord struct {
 	Kind   string `json:"kind"`   // "seed"
 	Schema int    `json:"schema"` // JSONSchema
 	Test   string `json:"test"`   // the test's name
-	Call   int    `json:"call"`   // which Run call in the test (0 is the first)
+	Call   int    `json:"call"`   // which call in the test (0 is the first)
 	Index  int    `json:"index"`  // position in the sweep (0 is the first run)
 	Seed   uint64 `json:"seed"`
 	Path   string `json:"path"` // the seed, with its forks for an exploration: -dst.path's value
@@ -17121,15 +17122,17 @@ type SeedRecord struct {
 	Coverage  map[string]int  `json:"coverage,omitempty"`
 	Features  map[string]bool `json:"features,omitempty"`
 	NilWorlds []NilWorld      `json:"nil_worlds,omitempty"` // dst.Or sites
-	// UseAfterClose lists the run's use-after-close groups (-dst.useafterclose,
-	// reporting only: the outcome is unchanged).
+	// UseAfterClose lists the run's use-after-close groups
+	// (-dst.useafterclose, reporting only: the outcome is unchanged), in
+	// a fixed order: the same seed writes the same list. Absent without
+	// events. An additive field: JSONSchema stays 2.
 	UseAfterClose []JSONUseAfterClose `json:"use_after_close,omitempty"`
 }
-    SeedRecord is one line of -dst.json: one seed run of a Run call. A Run call
-    writes one per run, in the order of Report.Results, then one SummaryRecord.
-    -dst.json=FILE appends the lines to FILE; -dst.json=- writes them to
-    standard output, among go test's own lines (each record is one line starting
-    with `{"kind":`).
+    SeedRecord is one line of -dst.json: one seed run of a Run, Sweep,
+    Explore or Plants call. Such a call writes one per run, in the order of
+    Report.Results, then one SummaryRecord. -dst.json=FILE appends the lines to
+    FILE; -dst.json=- writes them to standard output, among go test's own lines
+    (each record is one line starting with `{"kind":`).
 
 type Settings struct {
 	PCTDepth   int    // 0: uniform scheduling; else PCT with this depth
@@ -17208,9 +17211,9 @@ type SummaryRecord struct {
 	SimNS            int64            `json:"sim_ns"`
 	WallNS           int64            `json:"wall_ns"`
 }
-    SummaryRecord is the last line a Run call writes to -dst.json. Failures
-    counts the "fail" seed records; OK is true when the call found nothing wrong
-    (Report.OK).
+    SummaryRecord is the last line a Run, Sweep, Explore or Plants call writes
+    to -dst.json. Failures counts the "fail" seed records; OK is true when the
+    call found nothing wrong (Report.OK).
 
 type T struct {
 	// Has unexported fields.
@@ -17424,23 +17427,6 @@ func (t Timeline) Quiet(from, until time.Time, hosts ...string) Intervals
 func (t Timeline) Without(what ...string) Timeline
     Without is the entries that are none of the kinds what lists: for a Quiet
     that allows for some (a check whose bound covers a slow link).
-
-type TrackingStats struct {
-	// Open and Closed count the handles the run registered and closed;
-	// a handle a crash dropped counts as neither ([leak-crash-drops]).
-	Open   int
-	Closed int
-	// Exited counts the handles a cleanly ended process left open,
-	// snapshotted at its end (kept whenever any of the tracking flags
-	// is on; Options.LeaksAtExit names them).
-	Exited int
-	// Capped reports the registry reached its entry limit: some handles
-	// went unregistered (those totals are then floors), or a clean end
-	// did not keep every entry it snapshotted ([leak-cap]).
-	Capped bool
-}
-    TrackingStats is a copy of the run's resource-tracking totals, as
-    Harness.ResourceStats reports them.
 
 type Warning struct {
 	// Kind is "blocked" (waiting outside the World: an escape) or "busy"

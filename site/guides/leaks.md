@@ -137,6 +137,7 @@ reported: closing a listener to stop its `Accept`, or a reader loop that
 ends when its connection is closed, is how programs shut down. The seed's
 record carries the counts and the sites, the sweep's summary lists the
 counts per kind and the first sites, and `-dst.json` carries the groups.
+`Run`, `Sweep`, `Explore` and `Plants` all print and write them.
 Because it is noisy by nature, it is reporting only until the numbers
 say which kinds are precise enough to fail on.
 

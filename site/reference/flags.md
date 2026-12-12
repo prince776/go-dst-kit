@@ -38,7 +38,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly (`w.Exit(0)`, or a termination that drained), reachable or not; implies `-dst.leaks` (`Options.LeaksAtExit`) |
 | `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](/guides/leaks)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
-| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
+| `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
 ## The corpus
 
@@ -59,7 +59,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 
 ### JSON records
 
-Each line `-dst.json` writes is one JSON object. A `Run` call writes a
+Each line `-dst.json` writes is one JSON object. A `Run`, `Sweep`,
+`Explore` or `Plants` call (each plant's sweep is one) writes a
 `"kind":"seed"` record for every run, in run order, then one
 `"kind":"summary"`. Every record carries `"schema"`, which changes only
 when a field changes meaning or goes away. A reader should ignore fields
@@ -68,21 +69,23 @@ it doesn't know. With `-`, pick out the lines that start with
 
 | Seed record field | Is |
 |---|---|
-| `test`, `call`, `index` | the test, which `Run` call in it (0 first), and the run's position in the sweep |
+| `test`, `call`, `index` | the test, which call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `leak`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
 | `coverage`, `features`, `nil_worlds` | its marker counts (`Sometimes`, `Mark`, the runner's), feature settings and `dst.Or` sites |
+| `use_after_close` | with `-dst.useafterclose` and at least one event: the seed's groups, each with `kind`, `op`, `handle_kind`, `name`, `close_site`, `use_site` and `count`, in a fixed order. Reporting only: the outcome is unchanged ([guide](/guides/leaks)) |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
 outcome as `a` and `b`), `never_happened` (behaviours `Sometimes`
 declared that no run reached), `steps`, `sim_ns` and `wall_ns`. The Go
 types are [`dsttest.SeedRecord`](https://pkg.go.dev/github.com/prince776/go-dst-kit/dsttest#SeedRecord)
-and `dsttest.SummaryRecord`.
+and `dsttest.SummaryRecord`. The `use_after_close` field and the `leak` failure
+kind are additions, so the schema stays 2.
 
 ## Options
 

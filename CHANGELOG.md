@@ -20,7 +20,11 @@
   goroutine already closed, a double `Close`, and same-goroutine uses
   (counted apart), with the closing and using sites. It never fails a
   seed and never changes its Kind or Signature; the sweep's summary and
-  `-dst.json` (`use_after_close`) carry the counts and sites.
+  `-dst.json` (`use_after_close`) carry the counts and sites. `Sweep`,
+  `Explore` and `Plants` print the leak and use-after-close summary lines
+  and write `-dst.json`'s records, as `Run` does (they wrote nothing
+  before); the seed records gain `use_after_close` and the failure kind
+  `leak`, both additions, so `JSONSchema` stays 2.
 
 ### Fixes
 
