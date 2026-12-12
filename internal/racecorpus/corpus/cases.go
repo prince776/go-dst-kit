@@ -631,6 +631,7 @@ func allCases() []corpusCase {
 	out = append(out, awExtras()...)     // race POC AW's extra cases
 	out = append(out, aw2Extras()...)    // race POC AW2's extra cases
 	out = append(out, fakeCases()...)    // fake = device twins (DESIGN-RACE §13)
+	out = append(out, capCases()...)     // a device's capability through dst.As (stage 7)
 	return out
 }
 

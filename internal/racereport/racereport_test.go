@@ -569,3 +569,54 @@ func TestParseRecorded(t *testing.T) {
 		t.Errorf("Std is wrong")
 	}
 }
+
+// Verifies: [race-device-package]
+// Fails if: with a device's package in Rules.Devices, an access whose
+// first frame outside std and the kit is that package's (a capability
+// called through dst.As) is not device code named by that frame and
+// placed at the program's frame below it, kept against the program's
+// access; two such accesses are not a device pair; one under the
+// program's callback marker (devmark.Prog) is not device code; or the
+// same report is device code with Devices empty, or when the device's
+// frame sits below a program frame (the device calling the program).
+func TestRuleDevicePackage(t *testing.T) {
+	rec := recorded(t)
+	const capFrame = "example.com/capdev.(*Disk).Stats()\n      /src/capdev/capdev.go:12 +0x2c"
+	prog := kit + "/internal/racecorpus/raceprog.Bump()\n      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:18 +0x2c"
+	capRep := editIn(t, rec["program-pair"], "Read at", prog, capFrame)
+	dev := Rules{Kit: rules.Kit, User: rules.User, Devices: []string{"example.com/capdev"}}
+
+	v := dev.Classify(one(t, capRep))
+	if !v.Keep || v.Rule != 5 || !v.Sides[0].Device || v.Sides[1].Device {
+		t.Errorf("a capability's access against the program's: %+v", v)
+	}
+	if v.Sides[0].Top.Func != "example.com/capdev.(*Disk).Stats" || !strings.Contains(v.Sides[0].Call.Func, "TestWorkload") {
+		t.Errorf("the capability's side: named %s, placed at %s; want capdev's frame, at the program's", v.Sides[0].Top.Short(), v.Sides[0].Call.Short())
+	}
+	if !dev.DeviceCode(one(t, capRep).Accesses[0]) {
+		t.Errorf("DeviceCode: the capability's access is not device code")
+	}
+	// Without Devices: the program's.
+	if v := rules.Classify(one(t, capRep)); v.Sides[0].Device {
+		t.Errorf("with Devices empty, the capability's access is device code: %+v", v)
+	}
+	// Both sides the device's capability: a device pair.
+	both := editIn(t, capRep, "Previous write", kit+"/internal/racecorpus/raceprog.Bump()\n      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:18 +0x3c", capFrame)
+	if v := dev.Classify(one(t, both)); v.Keep || v.Rule != 1 || v.Class != DevicePair {
+		t.Errorf("two capability calls: %+v, want a device pair (rule 1)", v)
+	}
+	if v := rules.Classify(one(t, both)); v.Rule == 1 {
+		t.Errorf("two capability calls, Devices empty: a device pair")
+	}
+	// Under the program's callback marker: the device's still.
+	marked := editIn(t, capRep, "Read at", "github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()", kit+"/internal/devmark.Prog()")
+	if v := dev.Classify(one(t, marked)); !v.Sides[0].Device {
+		t.Errorf("a capability called inside the program's callback: not device code: %+v", v)
+	}
+	// The device's frame below the program's (the device calling the
+	// program back): the program's.
+	below := editIn(t, rec["program-pair"], "Read at", "github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.2()\n      /src/go-dst-kit/dsttest/workload_test.go:39 +0x2c", capFrame)
+	if v := dev.Classify(one(t, below)); v.Sides[0].Device {
+		t.Errorf("a device frame below the program's makes the access the device's: %+v", v)
+	}
+}

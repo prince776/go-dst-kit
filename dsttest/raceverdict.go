@@ -27,6 +27,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -40,6 +41,29 @@ import (
 
 // raceRules are the filter's rules.
 var raceRules = racereport.KitRules()
+
+// raceRulesFor are the filter's rules for a run whose devices are in
+// pkgs: their packages are device code ([race-device-package]), except
+// the package under test (and its external test package), whose code is
+// the program's whatever device it also holds.
+func raceRulesFor(pkgs []string) racereport.Rules {
+	ru := raceRules
+	for _, p := range pkgs {
+		if p != testPkg && p != testPkg+"_test" {
+			ru.Devices = append(ru.Devices, p)
+		}
+	}
+	return ru
+}
+
+// testPkg is the package under test: a test binary's build information
+// names it as its path, with ".test" appended.
+var testPkg = func() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return strings.TrimSuffix(bi.Path, ".test")
+	}
+	return ""
+}()
 
 // raceStats is a seed's race-detection numbers: its race pass's reports,
 // how many the filter kept, and the dropped ones by class. It crosses the
@@ -165,7 +189,7 @@ func (l *raceLog) read(each func(racereport.Report)) error {
 // raceVerdict reads the reports a seed's race pass added and returns its
 // numbers and, when the filter kept any, the RaceError's report ("" when
 // it kept none).
-func (l *raceLog) verdict() (raceStats, string) {
+func (l *raceLog) verdict(rules racereport.Rules) (raceStats, string) {
 	st := raceStats{On: true, Dropped: map[string]int{}}
 	type kept struct {
 		r racereport.Report
@@ -176,7 +200,7 @@ func (l *raceLog) verdict() (raceStats, string) {
 	distinct := 0
 	err := l.read(func(r racereport.Report) {
 		st.Reports++
-		v := raceRules.Classify(r)
+		v := rules.Classify(r)
 		if v.Lost {
 			st.Lost++
 		}
@@ -306,7 +330,7 @@ func raceSeed(run func(o Options) Result, o Options) Result {
 	ro := o
 	ro.racePass = true
 	rp := run(ro)
-	st, report := l.verdict()
+	st, report := l.verdict(raceRulesFor(rp.devPkgs))
 	res := run(o)
 	l.skip()
 	res.race = st

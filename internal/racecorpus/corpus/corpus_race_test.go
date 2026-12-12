@@ -243,7 +243,8 @@ func runCase(t *testing.T, dir string, c corpusCase) *result {
 		for try := range 2 { // retried once: the race detector's own noise
 			r.refRuns++
 			hit, other := false, 0
-			for _, rep := range runChildProc(t, dir, c, r.refMode, 1, try) {
+			reps, _ := runChildProc(t, dir, c, r.refMode, 1, try)
+			for _, rep := range reps {
 				if isPlanted(c, rep, racereport.Verdict{}) {
 					hit = true
 				} else {
@@ -263,9 +264,10 @@ func runCase(t *testing.T, dir string, c corpusCase) *result {
 	for _, seed := range corpusSeeds {
 		r.seeds++
 		hit := false
-		for _, rep := range runChildProc(t, dir, c, "sim", seed, 0) {
+		reps, ru := runChildProc(t, dir, c, "sim", seed, 0)
+		for _, rep := range reps {
 			r.reports++
-			v := rules.Classify(rep)
+			v := ru.Classify(rep)
 			if !v.Keep {
 				continue
 			}
@@ -284,7 +286,7 @@ func runCase(t *testing.T, dir string, c corpusCase) *result {
 }
 
 // runChildProc runs one child and returns its reports, removing its log.
-func runChildProc(t *testing.T, dir string, c corpusCase, mode string, seed uint64, try int) []racereport.Report {
+func runChildProc(t *testing.T, dir string, c corpusCase, mode string, seed uint64, try int) ([]racereport.Report, racereport.Rules) {
 	base := filepath.Join(dir, fmt.Sprintf("%s-%s-%d-%d", strings.NewReplacer("/", "_", "+", "_").Replace(c.name), mode, seed, try))
 	cmd := exec.Command(os.Args[0], "-test.run=^TestRaceCorpus$", "-test.count=1")
 	var env []string
@@ -300,9 +302,13 @@ func runChildProc(t *testing.T, dir string, c corpusCase, mode string, seed uint
 	}
 	cmd.Env = env
 	out, _ := cmd.CombinedOutput() // a child that reported a race exits 66
+	ru := rules
 	for _, l := range strings.Split(string(out), "\n") {
 		if strings.HasPrefix(l, "CORPUSERR") {
 			t.Errorf("%s %s seed %d: %s", c.name, mode, seed, l)
+		}
+		if p, ok := strings.CutPrefix(l, "CORPUSDEV "); ok {
+			ru.Devices = append(ru.Devices, p)
 		}
 	}
 	files, _ := filepath.Glob(base + ".*")
@@ -315,7 +321,7 @@ func runChildProc(t *testing.T, dir string, c corpusCase, mode string, seed uint
 		reps = append(reps, racereport.Parse(string(b))...)
 		os.Remove(f)
 	}
-	return reps
+	return reps, ru
 }
 
 func runChild(spec string) {
@@ -372,6 +378,9 @@ func runChild(spec string) {
 			r := s.Run(c.prog)
 			if r.Err != nil {
 				fmt.Printf("CORPUSERR %v\n", strings.ReplaceAll(r.Err.Error(), "\n", " | "))
+			}
+			for _, p := range s.DevicePkgs() { // the filter's device packages, as dsttest's race pass records them
+				fmt.Printf("CORPUSDEV %s\n", p)
 			}
 			s.Release()
 		}

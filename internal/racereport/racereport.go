@@ -8,11 +8,15 @@
 // reports and on a live one, and a block it can't read is kept
 // (Report.Err), never guessed at.
 //
-// Whose code made an access is read from its stack by position, never by
-// package or type: the first marker frame (internal/devmark) below the
-// access, scanning from the top, says whether it is device code. A
-// built-in device (device/simdisk, device/simnet) and a user-written one
-// are judged the same; device/ is not "the kit" here.
+// Whose code made an access is read from its stack by position: the
+// first marker frame (internal/devmark) below the access, scanning from
+// the top, says whether it is device code. One exception reads a package:
+// an access whose first frame outside the standard library and the kit
+// is in a package of one of the run's devices (Rules.Devices) is device
+// code too, so a device's own capability the program reaches through
+// dst.As, which no marker wraps, is judged as the device's. A built-in
+// device (device/simdisk, device/simnet) and a user-written one are judged
+// the same; device/ is not "the kit" here.
 //
 // The rules, in order (Classify):
 //  1. Both accesses are device code: dropped (device internals,
@@ -78,6 +82,15 @@
 //     device's frames (device/simdisk, device/simnet) or a user-written
 //     device's (another module's package) above the markers gets the same
 //     class, rule and placement.
+//   - [race-device-package] An access with no device marker whose first
+//     frame outside the standard library and the kit is in a package of
+//     Rules.Devices (a device's capability the program called through
+//     dst.As) is device code: named by that frame, placed at the first
+//     frame below it outside the standard library, the kit and the
+//     device packages; with a marker of the program's (devmark.Prog)
+//     above it, the same. A frame of a device package lower in the stack,
+//     below a program frame (a device calling the program back), changes
+//     nothing; with Devices empty, the access is the program's.
 //   - [race-report-parses] The parser reads this Go's reports field by
 //     field (each access's operation, goroutine and frames; each
 //     goroutine's state and creation stack; a lost stack): a live report
@@ -434,6 +447,24 @@ type Rules struct {
 	// User are the kit module's subtrees, relative to Kit, whose code is
 	// a program's or a device's, not the kit's ("device", "examples").
 	User []string
+	// Devices are the package paths of the run's devices (its disks, its
+	// network, its named devices), the package under test excluded:
+	// frames in them are device code ([race-device-package]).
+	Devices []string
+}
+
+// devicePkg reports whether f is in one of ru.Devices' packages.
+func (ru Rules) devicePkg(f Frame) bool {
+	if len(ru.Devices) == 0 {
+		return false
+	}
+	pkg := f.Pkg()
+	for _, d := range ru.Devices {
+		if pkg == d {
+			return true
+		}
+	}
+	return false
 }
 
 // KitRules are the rules for a binary built with this kit: its module
@@ -518,11 +549,9 @@ func (ru Rules) marker(a Access) (int, bool) {
 	return -1, false
 }
 
-// DeviceCode reports whether a was made by device code.
-func (ru Rules) DeviceCode(a Access) bool {
-	_, dev := ru.marker(a)
-	return dev
-}
+// DeviceCode reports whether a was made by device code (a marker, or a
+// device's package: [race-device-package]).
+func (ru Rules) DeviceCode(a Access) bool { return ru.place(a).Device }
 
 // KitFrame reports whether f is the kit's own code: the kit module's, but not
 // its User subtrees', nor test code (a file named *_test.go, a package
@@ -587,6 +616,28 @@ func (ru Rules) place(a Access) Side {
 		for _, f := range a.Frames[i+1:] {
 			if !f.Std() && !ru.KitFrame(f) {
 				s.Call = f
+				break
+			}
+		}
+		return s
+	}
+	// A device's capability reached without a marker (dst.As): its first
+	// frame outside std and the kit is in a device's package.
+	top := len(a.Frames)
+	if i >= 0 {
+		top = i
+	}
+	for k, f := range a.Frames[:top] {
+		if f.Std() || HandOff(f) || ru.KitFrame(f) || ru.Adapter(f) {
+			continue
+		}
+		if !ru.devicePkg(f) {
+			break
+		}
+		s := Side{Device: true, Owner: "device", Top: f}
+		for _, g := range a.Frames[k+1:] {
+			if !g.Std() && !ru.KitFrame(g) && !ru.devicePkg(g) {
+				s.Call = g
 				break
 			}
 		}

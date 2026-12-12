@@ -223,6 +223,10 @@ var expect = map[string]expectation{
 	"awx/two-reads-one-buf-safe":                         {caught: false, fa: false},
 	"awx/two-reads-one-buf+user":                         {caught: true, fa: false},
 	"awx/two-reads-one-buf-safe+user":                    {caught: false, fa: false},
+	"cap/state-safe-on-builtin":                          {caught: false, fa: false}, // [race-device-package]
+	"cap/state-safe-on-user":                             {caught: false, fa: false},
+	"cap/peek-racy-on-builtin":                           {caught: true, fa: false},
+	"cap/peek-racy-on-user":                              {caught: true, fa: false},
 	"aw2/std-both-sides-leak-on-builtin":                 {caught: true, fa: false, tsanMay: true}, // tsanMayMiss
 	"aw2/std-both-sides-leak-on-user":                    {caught: true, fa: false, tsanMay: true}, // tsanMayMiss
 	"aw2/lockdisk-write-then-stat-racy":                  {caught: false, fa: false},

@@ -17,6 +17,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/execution"
+	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/raceprog"
 	"github.com/prince776/go-dst-kit/sim"
 	"io/fs"
@@ -47,8 +48,18 @@ func verdictProg(kind string) func(h *Harness) {
 		case "states-racy":
 			h.State(func() uint64 { return uint64(raceprog.Read(c)) })
 		}
+		var hopts []HostOption
+		if kind == "capability" {
+			hopts = append(hopts, RootDisk(func(env sim.Env) device.Disk { return &racedev.CapDisk{Disk: DefaultDisk(env)} }))
+		}
 		h.Host("a", func(w *dst.World) {
 			switch kind {
+			case "capability":
+				// The device's own counter, written in its file's Write and
+				// read through its capability (dst.As): a device pair.
+				c, _ := dst.As[interface{ Writes() int }](w.FS())
+				f, _ := dst.Create(w.FS(), "f")
+				raceprog.Pair(w, func() { f.Write([]byte("abc")) }, func() { _ = c.Writes() })
 			case "racy", "checked-racy", "failing-check-racy", "states-racy":
 				raceprog.Pair(w, func() { raceprog.Bump(c) }, func() { raceprog.Bump(c) })
 			case "safe":
@@ -67,7 +78,7 @@ func verdictProg(kind string) func(h *Harness) {
 				h.Note("log", execution.RaceLogFile())
 			}
 			w.Sleep(time.Millisecond)
-		})
+		}, hopts...)
 	}
 }
 
@@ -86,6 +97,7 @@ func needRaceWorkers(t *testing.T) {
 }
 
 // Verifies: [race-verdict]
+// Verifies: [race-device-package]
 // Fails if: with race detection on, a seed whose program races (two of
 // its goroutines writing a counter in a program's file) doesn't fail
 // with a RaceError naming both sides and showing their stacks, and its
@@ -94,13 +106,16 @@ func needRaceWorkers(t *testing.T) {
 // device calls racing inside the disk; two test-file accesses) fails, or
 // its numbers don't count them by class; or a device's race with the
 // program's buffer isn't kept with the device side named by its own
-// frame and placed at the program's call.
+// frame and placed at the program's call; or a device's capability
+// (dst.As) reading the device's own state against the device's write is
+// not dropped as a device pair (the run's device packages missing from
+// the worker's filter, [race-device-package]).
 func TestRaceVerdict(t *testing.T) {
 	needRaceWorkers(t)
 	// Every runner first: a worker runs the test function again up to its
 	// runner, and a check failing in it before then ends the worker.
 	res := map[string]Result{}
-	for _, kind := range []string{"racy", "safe", "device", "harness", "buffer"} {
+	for _, kind := range []string{"racy", "safe", "device", "harness", "buffer", "capability"} {
 		res[kind] = runVerdict(t, kind)
 	}
 	racy := res["racy"]
@@ -125,6 +140,11 @@ func TestRaceVerdict(t *testing.T) {
 	harness := res["harness"]
 	if harness.Err != nil || harness.race.Dropped["harness"] == 0 {
 		t.Errorf("harness: %v, %+v; want a pass, the test-file pair dropped", harness.Err, harness.race)
+	}
+	// [race-device-package]: the run's devices' packages reach the
+	// worker's filter (racedev's, the root disk's own type).
+	if cp := res["capability"]; cp.Err != nil || cp.race.Kept != 0 || cp.race.Dropped["device"] == 0 {
+		t.Errorf("capability: %v, %+v; want a pass, the capability's read and the device's write a device pair", cp.Err, cp.race)
 	}
 	buf := res["buffer"]
 	if !errors.As(buf.Err, &re) || !regexp.MustCompile(`^data race: (read|write) by device code \S+/device/simdisk\.\(\*file\)\.\w+ \(simdisk\.go:\d+\), called from \S+verdictProg\S+ \(raceverdict_race_internal_test\.go:\d+\) vs (read|write) by \S+ \(raceverdict_race_internal_test\.go:\d+\)\n`).MatchString(re.Report) {
