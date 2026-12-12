@@ -789,10 +789,17 @@
 //     nothing new doesn't send the next one back to the file's start.
 //   - [race-gorace-pinned] A race-detection worker sets, over the
 //     user's GORACE, halt_on_error=0 (no report ends it),
-//     suppress_equal_stacks=0 and suppress_equal_addresses=0 (each seed's
-//     races are reported in that seed, not once per process), drops
+//     suppress_equal_addresses=0 (a reused address doesn't hide a later
+//     seed's race) and suppress_equal_stacks=1 (a pair of stacks once per
+//     process: see [race-retire-kept]), drops
 //     strip_path_prefix (the filter reads full paths) and sets log_path
 //     last; the user's other keys (history_size among them) are kept.
+//   - [race-retire-kept] A race-detection worker retires (is replaced)
+//     after any seed whose race pass, or any run it skipped, has a race
+//     the filter keeps: the race runtime reports a pair of access stacks
+//     once per process, so the next seed's same race would otherwise
+//     pass. A dropped pair needs no retirement: the same stacks get the
+//     same verdict. Every seed of a racy program fails, in one worker.
 //   - [race-testing-field] Race detection's verdict reaches into the
 //     testing package (testing.common's unexported lastRaceErrors and
 //     parent, so testing doesn't fail a worker's T for the reports the

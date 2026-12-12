@@ -81,8 +81,20 @@ const raceSep = "==================\n"
 // verdict (an invariant pass's, a recording rerun's, a run the test
 // made before its sweep).
 func (l *raceLog) skip() {
-	l.read(nil)
+	l.read(func(r racereport.Report) {
+		if raceRules.Classify(r).Keep {
+			raceRetire.Store(true) // its stacks would hide a later seed's same race
+		}
+	})
 }
+
+// raceRetire: a report the filter keeps was made in this worker, which
+// must not serve another seed ([race-retire-kept]): the race runtime
+// reports a pair of access stacks once per process (GORACE
+// suppress_equal_stacks, kept on for its cost), so a later seed's same
+// race would go unreported. A dropped pair needs nothing: its stacks
+// decide its verdict, which would be the same.
+var raceRetire atomic.Bool
 
 // read hands each whole report written since the last read to each (nil:
 // discards them), reading the log in pieces. Once all is read the log is
@@ -173,6 +185,7 @@ func (l *raceLog) verdict() (raceStats, string) {
 			return
 		}
 		st.Kept++
+		raceRetire.Store(true)
 		key := v.Sides[0].Top.String() + " " + v.Sides[0].Call.String() + " vs " + v.Sides[1].Top.String() + " " + v.Sides[1].Call.String()
 		if seen[key] {
 			return

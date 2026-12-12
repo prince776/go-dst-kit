@@ -166,13 +166,14 @@ func TestRaceTwoPasses(t *testing.T) {
 // Verifies: [race-history-zero], [race-gorace-pinned]
 // Fails if: a worker with race detection doesn't run with GORACE's
 // history_size=0 before the user's own GORACE (which may raise it), then
-// halt_on_error=0 and both suppress flags 0 over the user's (whose
-// halt_on_error=1 and strip_path_prefix are dropped), and its race log,
+// halt_on_error=0, suppress_equal_stacks=1 and suppress_equal_addresses=0
+// over the user's (whose halt_on_error=1, suppress_equal_stacks=0 and
+// strip_path_prefix are dropped), and its race log,
 // in the worker's own TMPDIR, last.
 func TestRaceWorkerGORACE(t *testing.T) {
 	needRaceWorkers(t)
 	if !execution.IsWorker() { // the worker runs this again: its GORACE is the one it started with
-		t.Setenv("GORACE", "history_size=3 halt_on_error=1 strip_path_prefix=/x suppress_equal_stacks=1")
+		t.Setenv("GORACE", "history_size=3 halt_on_error=1 strip_path_prefix=/x suppress_equal_stacks=0")
 	}
 	res := runVerdict(t, "gorace")
 	var gorace, log string
@@ -184,7 +185,7 @@ func TestRaceWorkerGORACE(t *testing.T) {
 			log = n.Value.(string)
 		}
 	}
-	if !regexp.MustCompile(`^atexit_sleep_ms=50 history_size=0 history_size=3 halt_on_error=0 suppress_equal_stacks=0 suppress_equal_addresses=0 log_path=\S+race$`).MatchString(gorace) {
+	if !regexp.MustCompile(`^atexit_sleep_ms=50 history_size=0 history_size=3 halt_on_error=0 suppress_equal_stacks=1 suppress_equal_addresses=0 log_path=\S+race$`).MatchString(gorace) {
 		t.Errorf("the worker's GORACE: %q", gorace)
 	}
 	_, base, _ := strings.Cut(gorace, "log_path=")

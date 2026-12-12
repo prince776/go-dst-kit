@@ -644,17 +644,18 @@ func TestRaceAdapterFrames(t *testing.T) {
 	edgeCases(t, func(name string) bool { return strings.Contains(name, "/http-handler-") })
 }
 
-// Verifies: [race-corpus] (production's setup)
+// Verifies: [race-corpus] (production's setup), [race-retire-kept]
 // Fails if: run as a user's sweep runs it (dsttest.Options.Race: worker
 // processes with history_size=0, the two passes, the worker's log reader
-// and its per-seed verdict, one worker for every case in turn), a program
-// case of the corpus (kinds 1, 1e and 2a on the default devices, no false
-// alarm pinned) doesn't get its pinned verdict: a racy case caught must
-// fail its seed with a RaceError, any other must pass. (The corpus gate
-// above runs each case in a child of its own, at history_size=7, in one
-// pass: it can't see what the production path loses. Hand-broken: the
-// worker's suppress flags off -> racy cases after the first with the same
-// stacks pass.)
+// and its per-seed verdict, one worker at a time for every case in turn),
+// a program case of the corpus (kinds 1, 1e and 2a on the default
+// devices, no false alarm pinned) doesn't get its pinned verdict: a racy
+// case caught must fail its seed with a RaceError, any other must pass.
+// (The corpus gate above runs each case in a child of its own, at
+// history_size=7, in one pass: it can't see what the production path
+// loses. Hand-broken: no retirement after a kept race ->
+// racy/tick-write-after-arm passes, its stacks those of an earlier
+// case's race in the same worker.)
 func TestRaceCorpusProduction(t *testing.T) {
 	var cases []corpusCase
 	for _, c := range allCases() {

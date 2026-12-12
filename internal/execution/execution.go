@@ -834,17 +834,22 @@ func command(sp Spawn, env ...string) *exec.Cmd {
 //
 //   - halt_on_error=0: the first report of any kind (most are the
 //     simulation's own, which the filter drops) must not end the worker;
-//   - suppress_equal_stacks=0 and suppress_equal_addresses=0: the race
-//     runtime (TSan) otherwise reports a pair of stacks, or an address,
-//     once per process, so a worker's later seeds racing on the same pair
-//     would pass (each seed's races must be reported in that seed: the
-//     sweep's count of racy seeds, the shrinker's reruns, devicetest's
-//     race check on one CPU);
+//   - suppress_equal_stacks=1 and suppress_equal_addresses=0: the race
+//     runtime (TSan) reports an address once per process unless told
+//     not to, so a later seed racing on a reused address would pass. It
+//     reports a pair of access stacks (the creating go statement's pc
+//     included) once per process too; that stays on: a seed's verdict is
+//     a function of those stacks, so a pair the filter dropped once is
+//     dropped again, and the worker retires after any seed with a race
+//     the filter keeps (dsttest's raceRetire), so a kept race never
+//     hides a later seed's. Turning it off costs 4.25x on a raft seed
+//     (153k reports, the device's own races, every one written and
+//     read);
 //   - strip_path_prefix is dropped: the filter reads full file paths;
 //   - log_path=base, last: the worker reads its reports there.
 func raceLogGORACE(base string) string {
 	return "GORACE=" + strings.TrimSpace("atexit_sleep_ms=50 history_size=0 "+userGORACE()) +
-		" halt_on_error=0 suppress_equal_stacks=0 suppress_equal_addresses=0 log_path=" + base
+		" halt_on_error=0 suppress_equal_stacks=1 suppress_equal_addresses=0 log_path=" + base
 }
 
 // racePinned are the GORACE keys a race-detection worker sets itself

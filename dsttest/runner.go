@@ -445,7 +445,7 @@ func treeFailed(tb testing.TB, root bool) func() bool {
 // for good, and the plant switches' counters.
 func usage() wire.Usage {
 	g, runs := sched.Parked()
-	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All(), Poisoned: outerPoisoned.Load()}
+	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All(), Poisoned: outerPoisoned.Load() || raceRetire.Load()}
 }
 
 // Close ends the runner's workers.

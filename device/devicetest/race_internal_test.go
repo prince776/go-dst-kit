@@ -26,12 +26,15 @@ func (r *raceRecorder) Errorf(format string, args ...any) {
 	r.errs = append(r.errs, format)
 }
 
-// Verifies: [fs-race-between-calls]
+// Verifies: [fs-race-between-calls], [race-retire-kept]
 // Fails if: in a -race build, fs/race-between-calls fails the built-in
 // disk or a user-written one (blobfs), or (negative) passes a disk that
-// holds a sync.Mutex or a dst.Mutex across every call. (Hand-broken: the
-// planted write moved before the two tasks start, so no race, fails the
-// built-in disk.)
+// holds a sync.Mutex or a dst.Mutex across every call; on the default
+// GOMAXPROCS and on one CPU (one worker: seed 2's race has seed 1's
+// stacks). (Hand-broken: the planted write moved before the two tasks
+// start, so no race, fails the built-in disk; no worker retirement after
+// a kept race -> simdisk and blobfs fail on one CPU, seed 2's race
+// unreported.)
 func TestRaceSeenBetweenCalls(t *testing.T) {
 	if !execution.Supported() {
 		t.Skip("no worker processes here: race detection runs in them")
