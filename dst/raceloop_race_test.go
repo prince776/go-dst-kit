@@ -3,14 +3,16 @@
 package dst_test
 
 // Race detection on a lock's loop path (dst's sync.go, Mutex.loopAcquired
-// and raceLoopUnlock): a callback between steps takes a lock's loop path
+// and loopRaceBug): a callback between steps takes a lock's loop path
 // (Scheduler.OnLoop). Under race detection every callback that runs the
 // program's code, an AfterStep check as a device timer's, runs on a fire
 // goroutine of its own, never on the loop (rule L,
-// [race-loop-no-task-clock]), whose sync is Go's. Each case runs in a
-// child process with race detection on, as raceedges_race_test.go does.
+// [race-loop-no-task-clock]), whose sync is Go's; the run's loop itself
+// taking one is a kit bug. Each case runs in a child process with race
+// detection on, as raceedges_race_test.go does.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -124,10 +126,9 @@ const loopLockEnv = "DST_RACELOOPLOCK"
 // the lock in between (the loop's release erasing the previous holder's,
 // or the fire goroutine's Lock not acquiring), or the unlocked twin goes
 // unreported. Over a built-in base disk and a user-written one for the
-// timer cases. (Hand-broken: no acquire on the fire goroutine's lock
-// reports fire/mutex-safe and fire/rwmutex-safe. The loop/* cases' AfterStep
-// runs on a fire goroutine too since [race-loop-no-task-clock]: the
-// loop's own merge (raceLoopUnlock) is no longer reached by them.)
+// timer cases. The loop/* cases' AfterStep runs on a fire goroutine too
+// ([race-loop-no-task-clock]). (Hand-broken: no acquire on the fire
+// goroutine's lock reports fire/mutex-safe and fire/rwmutex-safe.)
 func TestRaceLoopLocks(t *testing.T) {
 	if spec := os.Getenv(loopLockEnv); spec != "" {
 		runLoopLockCase(spec)
@@ -226,4 +227,65 @@ func runLoopLockCase(spec string) {
 		return
 	}
 	fmt.Printf("LOOPLOCK-ERR no case %q\n", parts[0])
+}
+
+const loopBugEnv = "DST_RACELOOPBUG"
+
+// loopBugOps take each lock through each of its loop paths.
+var loopBugOps = map[string]func(l *loopLocks){
+	"mutex-lock":    func(l *loopLocks) { l.mu.Lock(); l.mu.Unlock() },
+	"mutex-trylock": func(l *loopLocks) { l.mu.TryLock(); l.mu.Unlock() },
+	"rw-lock":       func(l *loopLocks) { l.rw.Lock(); l.rw.Unlock() },
+	"rw-trylock":    func(l *loopLocks) { l.rw.TryLock(); l.rw.Unlock() },
+	"rw-rlock":      func(l *loopLocks) { l.rw.RLock(); l.rw.RUnlock() },
+	"rw-tryrlock":   func(l *loopLocks) { l.rw.TryRLock(); l.rw.RUnlock() },
+}
+
+// Verifies: [race-loop-locks] (the run's loop itself)
+// Fails if: under race detection, the run's loop (not a fire goroutine)
+// taking a program's dst.Mutex or dst.RWMutex, through any of its loop
+// paths, doesn't fail the run with a KitBugError; or, the negative case,
+// the same lock taken by an AfterStep check (a fire goroutine) does.
+// The loop is reached through the test-only hook sched.RacePlant.LoopStep,
+// as nothing of the kit's takes a program's lock there.
+func TestRaceLoopLockIsKitBug(t *testing.T) {
+	if spec := os.Getenv(loopBugEnv); spec != "" {
+		op, where, _ := strings.Cut(spec, "@")
+		l := &loopLocks{}
+		touched := false
+		f := func() {
+			if touched {
+				loopBugOps[op](l)
+			}
+		}
+		opts := simworld.Options{Seed: 1}
+		if where == "loop" {
+			sched.RacePlant.LoopStep = f
+		} else {
+			opts.AfterStep = func() error { f(); return nil }
+		}
+		r := simworld.Run(opts, func(w *dst.World) {
+			l.mu.Lock()
+			l.mu.Unlock()
+			l.rw.Lock()
+			l.rw.Unlock()
+			touched = true
+			w.Sleep(time.Millisecond)
+		})
+		var kb *sched.KitBugError
+		fmt.Printf("LOOPBUG kitbug=%v err=%v\n", errors.As(r.Err, &kb), r.Err)
+		return
+	}
+	for op := range loopBugOps {
+		for _, where := range []string{"loop", "afterstep"} {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopLockIsKitBug$", "-test.count=1")
+			cmd.Env = append(os.Environ(), loopBugEnv+"="+op+"@"+where, sched.RaceEnv+"=1",
+				"GORACE=halt_on_error=0 log_path="+filepath.Join(t.TempDir(), "race"))
+			out, _ := cmd.CombinedOutput()
+			want := where == "loop"
+			if got := strings.Contains(string(out), "LOOPBUG kitbug=true"); got != want || !strings.Contains(string(out), "LOOPBUG") {
+				t.Errorf("%s from the %s: kit bug=%v, want %v:\n%s", op, where, got, want, out)
+			}
+		}
+	}
 }

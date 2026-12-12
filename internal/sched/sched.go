@@ -1688,6 +1688,23 @@ func (s *Scheduler) Misuse(msg string) {
 	raceOn()
 }
 
+// KitBugError is a failure of the kit's own invariants: a bug in
+// go-dst-kit, not in the program under test.
+type KitBugError struct {
+	msg   string
+	Stack string
+}
+
+func (e *KitBugError) Error() string {
+	return "go-dst-kit bug (not your program's; please report it): " + e.msg
+}
+
+// KitBug fails the run with a KitBugError, without stopping the caller:
+// the kit's code that found it finishes what it was doing.
+func (s *Scheduler) KitBug(msg string) {
+	s.Fail(&KitBugError{msg: msg, Stack: callerStack()})
+}
+
 // raise is how every failure the run's own code causes ends that code:
 // it fails the run with err, then stops the caller. On the loop goroutine
 // (a callback between steps) it panics with err, which the loop's guard

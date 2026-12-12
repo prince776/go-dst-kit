@@ -135,8 +135,9 @@ var fireGs sync.Map
 // RaceLoop reports whether the caller is a run's loop goroutine for race
 // detection (isLoopG): under the switch, the real loop only, never a
 // device timer's fire goroutine, which only passes for the loop for
-// scheduling (Scheduler.OnLoop). A primitive's loop path asks it to keep
-// the loop's releases from erasing a task's (dst.Mutex.Unlock).
+// scheduling (Scheduler.OnLoop). A primitive's loop path asks it: the
+// run's loop taking a program's lock under race detection is a kit bug
+// (dst's loopRaceBug).
 func RaceLoop() bool { return raceSim && isLoopG() }
 
 func raceTry(op func(unsafe.Pointer), p unsafe.Pointer, from, to int) {

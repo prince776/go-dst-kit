@@ -40,7 +40,9 @@ package sched
 //     two tasks' critical sections under it, and never orders them when
 //     Go doesn't: the callback runs on a fire goroutine, which passes for
 //     the loop for scheduling only and takes and releases such a lock as
-//     Go does (RaceLoop is false on it).
+//     Go does (RaceLoop is false on it). The run's loop itself taking
+//     one under race detection is a kit bug, and fails the run with a
+//     KitBugError.
 //   - [race-loop-no-task-clock] With race detection on, the run's loop
 //     never takes a task's clock: every callback between steps that runs
 //     code other than the kit's own bookkeeping (a context's deadline
