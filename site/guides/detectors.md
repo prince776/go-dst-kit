@@ -30,7 +30,7 @@ go test -dst.leaks -dst.lockdep ./...
 | **A finding** | The seed fails at its end. The error's kind is the detector's: `leak` or `lockorder`. |
 | **A seed that failed on its own** | Its failure stays first, with its kind and signature. The findings follow it. `errors.As` finds each finding's type either way. |
 | **Several detectors in one seed** | One error holds all their findings. |
-| **Replay** | A replay line carries the detector flags the run used, so a replay finds the same things. |
+| **Replay** | A replay line carries the detector flags you gave on the command line, so a replay finds the same things. An `Options` field needs no flag. |
 | **Sweep summary** | A detector that is on prints one summary line at the end of a sweep. |
 | **Status** | Experimental. The options and flags may change in any release. |
 

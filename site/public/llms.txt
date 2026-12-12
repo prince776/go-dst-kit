@@ -44,8 +44,8 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 
 - [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
 - [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
-- [Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md): A file, a connection or a listener that a process opens and then loses without closing it holds a file descriptor, a lock or a port for as long as the process lives.
-- [Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md): Two goroutines taking the same two locks in opposite orders can deadlock, but only when their timing lines up, so a test can pass thousands of times with the bug in place.
+- [Leaks](https://go-dst-kit.prince776.dev/guides/leaks.md): A file, a connection or a listener that is opened and never closed holds a descriptor, a lock or a port for as long as the process lives.
+- [Lock order](https://go-dst-kit.prince776.dev/guides/lockdep.md): Two goroutines that take the same two locks in opposite orders can deadlock.
 - [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
 - [Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md): go-dst-kit runs under Bazel's `go_test` (rules_go) like any Go test.
 
@@ -81,8 +81,8 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Faults and the swarm](https://go-dst-kit.prince776.dev/internals/faults.md): If the test crashes a host every 500ms, it misses bugs that need one crash in a quiet system.
 - [Guided exploration](https://go-dst-kit.prince776.dev/internals/explorer.md): A sweep forgets everything between seeds.
 - [Shrinking (experimental)](https://go-dst-kit.prince776.dev/internals/shrinking.md): A failing run carries every kind of fault its seed drew, and it may be several forks deep.
-- [Leak detection](https://go-dst-kit.prince776.dev/internals/leaks.md): This page explains what `-dst.leaks`, `-dst.leaksatexit` and `-dst.useafterclose` do while a run goes: the registry of handles, the wrappers that feed it, how a leak is decided, and why the run itself is unchanged.
-- [Lock-order detection](https://go-dst-kit.prince776.dev/internals/lockdep.md): This page explains what `-dst.lockdep` (`Options.Lockdep`) does while a run goes: what the detector records, the rules it applies to try-locks, read locks and dying goroutines, why the run itself is unchanged, and what it costs.
+- [Leak detection](https://go-dst-kit.prince776.dev/internals/leaks.md): A handle the program can no longer name can never be closed.
+- [Lock-order detection](https://go-dst-kit.prince776.dev/internals/lockdep.md): Linux's lockdep learns the order in which locks are taken.
 
 ## API
 

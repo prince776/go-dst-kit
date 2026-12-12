@@ -21,6 +21,11 @@ It is one of the [detectors](/guides/detectors).
 
 ## What it finds
 
+A **leak** is a handle that became unreachable while it was still open.
+A handle that a variable, a field or a goroutine still reaches is not a
+leak, closed or not. Nor is one that only a pending timer callback
+reaches, such as an idle reaper started with `w.AfterFunc`.
+
 This function forgets to close the file on its error path:
 
 <<< @/snippets/leaks/leaks.go#error-path
@@ -43,8 +48,7 @@ Each line is one handle:
 - **The name your program gave it:** the path, the address or the lock's
   name. For an accepted connection, it is the listener's address and the
   accept's number.
-- **The host and incarnation** that opened it.
-- **The open site:** the function and file:line.
+- **The host, incarnation and open site** (function and file:line).
 
 Equal findings are one line with a count, such as `(x4)`. Lines are
 sorted by site, so one seed always gives the same text.
@@ -59,19 +63,19 @@ it. `defer f.Close()` right after the open succeeds is the usual cure.
 | **Enabled by** | `-dst.leaks` or `Options.Leaks`. |
 | **What's tracked** | What a simulated process opens through its World: files, advisory locks (`dst.LockFile`), connections, listeners and UDP sockets. It works the same for the built-in devices and [your own](/guides/devices). `dst.NetPipe` and `dst.Pipe` are not tracked. |
 | **When a seed is judged** | At its end, and at the end of every process incarnation: an `Exit`, a termination, a kill, a crash or a power loss. A leak in a process that later restarted is reported too. A seed the watchdog aborted is not judged. |
-| **On a finding** | The seed fails. The leak options differ in what they count, below. |
+| **On a finding** | The seed fails. `LeaksAtExit` counts more; `UseAfterClose` only reports. |
 | **Effect on the run** | None, except one: judging runs garbage collections, which empty every `sync.Pool` ([limits](/limits#leak-detection-and-what-its-tracking-costs)). |
 | **Cost** | About 3 ms a seed in a restart-heavy example. [Internals](/internals/leaks#what-it-costs). |
 
-A **leak** is a handle that became unreachable while it was still open.
-A handle that a variable, a field or a goroutine still reaches is not a
-leak, closed or not. Three options change what counts:
+Three options change what is counted:
 
 | Option | Counts | Fails the seed |
 |---|---|---|
 | `Leaks` | handles unreachable while open | yes |
 | `LeaksAtExit` | those, plus handles still open at a clean exit, reachable or not | yes |
 | `UseAfterClose` | calls on a closed handle | no, it reports |
+
+## Open at a clean exit
 
 `LeaksAtExit` catches "forgot to close in shutdown" when a global still
 holds the handle. It implies `Leaks`.
@@ -87,6 +91,8 @@ start function returning is not an exit.
 pending `defer f.Close()` is reported, so close before exiting.
 Goroutines still running at a clean exit are not reported yet.
 
+## Use after close
+
 `UseAfterClose` records three kinds of event, and never fails a seed:
 
 <<< @/snippets/leaks/leaks.go#use-after-close
@@ -100,13 +106,12 @@ Goroutines still running at a clean exit are not reported yet.
 
 An operation already blocked in the handle when `Close` ran is never
 reported, because closing a listener to stop its `Accept` is how programs
-shut down. Other shutdown idioms still show up, such as a proxy whose
-two copy halves each close both connections. Read the groups by site.
-The counts are in the seed's record, the sweep summary and `-dst.json`.
-It stays reporting only until the numbers say which kinds are precise
-enough to fail on.
+shut down. Other idioms still show up, such as a proxy whose two copy
+halves each close both connections, so read the groups by site. The
+counts are in the sweep summary and `-dst.json`. It reports only, until
+the numbers say which kinds are precise enough to fail on.
 
-## What it reports that may be safe
+## When a report surprises you
 
 A handle is unreachable from its last use, not from the end of its
 scope. A process that opens a file, uses it and then waits an hour has a
@@ -114,14 +119,12 @@ leak during the hour:
 
 <<< @/snippets/leaks/leaks.go#liveness
 
-If the handle should stay open, something must still hold it: a field
-the program keeps, or a use after the wait. `_ = f` does not help,
-because the compiler drops it.
+To keep it open, hold it in a field or use it after the wait. `_ = f`
+does not help, because the compiler drops it.
 
 A handle closed through `dst.As` is also reported. Unwrapping to the
 inner handle and closing it bypasses the record, so close the handle the
-World gave you. A handle that only a pending timer callback reaches, such
-as an idle reaper started with `w.AfterFunc`, is not a leak.
+World gave you.
 
 ## The knobs
 

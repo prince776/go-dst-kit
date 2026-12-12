@@ -159,7 +159,8 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
+`LeakError`, `LockOrderError` (both from the [detectors](/guides/detectors)),
+classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 

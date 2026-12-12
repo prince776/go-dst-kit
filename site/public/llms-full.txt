@@ -1091,7 +1091,9 @@ the schedules that happened to run. go-dst-kit explores schedules,
 crashes and faults to find logic bugs. Under the simulation, `-race`
 can't see races between simulated goroutines, so keep running your
 ordinary tests under `-race` too. See
-[Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races).
+[Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races). The kit's own
+[detectors](https://go-dst-kit.prince776.dev/guides/detectors.md) find leaked handles and lock-order
+cycles.
 
 More in [Related work](https://go-dst-kit.prince776.dev/related-work.md).
 
@@ -5161,25 +5163,17 @@ Next: [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md).
 
 # Leak detection
 
-A file, a connection or a listener that a process opens and then loses
-without closing it holds a file descriptor, a lock or a port for as long
-as the process lives. The bug hides because the leak is on a path a normal
-run never takes: an error return, a retry, a restart. `-dst.leaks` tracks
-every handle a simulated process opens and fails the seed when one was
-dropped while still open, so that nobody can ever close it. This page is
-how to turn it on, what a finding looks like and how to read it, and
-what a clean exit means to `-dst.leaksatexit`. What the detector can and
-cannot see is in [Limits](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs);
-how it works is in [the internals page](https://go-dst-kit.prince776.dev/internals/leaks.md).
+A file, a connection or a listener that is opened and never closed
+holds a descriptor, a lock or a port for as long as the process lives.
+The bug hides on paths a normal run never takes: an error return, a
+retry, a restart.
 
-It is experimental and off by default.
+**Leak detection** tracks every handle a simulated process opens, and
+fails the seed when one was dropped while still open, so nothing can
+ever close it. It does for handles what goleak does for goroutines.
 
-## Turning it on
-
-The flag, for a sweep you run by hand:
-
-```console
-$ go test -dst.leaks ./...
+```sh
+go test -dst.leaks ./...
 ```
 
 or in the test itself, so CI and everyone else gets it:
@@ -5192,39 +5186,16 @@ or in the test itself, so CI and everyone else gets it:
 		// ... your hosts, processes and goroutines
 	})
 ```
-Tracking only watches: the wrappers never wait, yield or draw a random
-number, and with `-dst.useafterclose` alone the run is the same, step for
-step. With `-dst.leaks` there is one exception: judging a process's end
-runs two full garbage collections, which empty every `sync.Pool`. Code
-whose path depends on the collector (a library's pooled buffers, weak
-pointers, finalizers) can run differently with leak detection on than
-off. `-dst.freshpools` starts every seed with empty pools, so the same
-seed gives the same run every time with `-dst.leaks` on. Simulated code
-should use `dst.Pool`, which is not affected.
+It is one of the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md).
 
-## What counts as a leak
+## What it finds
 
-**A leak is a handle that became unreachable while it was still open.**
-Nothing in the program can name it any more, so nothing can ever close
-it. A handle that something still reaches, a variable, a struct field, a
-goroutine's frame, is not a leak under `-dst.leaks`, closed or not.
+A **leak** is a handle that became unreachable while it was still open.
+A handle that a variable, a field or a goroutine still reaches is not a
+leak, closed or not. Nor is one that only a pending timer callback
+reaches, such as an idle reaper started with `w.AfterFunc`.
 
-What it tracks is whatever a simulated process opens through its World:
-files (`Open`, `Create`, `OpenFile`, temp files, `DirFS` opens), advisory
-file locks (`dst.LockFile`), connections, listeners and UDP sockets (`dst.NetPipe` and `dst.Pipe`
-are not tracked),
-whether the filesystem and network are the built-in ones or
-[your own](https://go-dst-kit.prince776.dev/guides/devices.md).
-
-The seed is judged at its end, and again at the end of every process
-incarnation (an `Exit`, a termination, a kill, a crash, a power loss), so
-a handle leaked in a process that later restarted is reported too.
-
-## What a finding looks like
-
-A seed with leaks fails with a `LeakError`, kind `leak`. This one is
-from a process running the function below, whose error path forgets the
-close:
+This function forgets to close the file on its error path:
 
 ```go
 // appendEntry forgets to close the file on its error path.
@@ -5239,36 +5210,102 @@ func appendEntry(w *dst.World, entry []byte) error {
 	return f.Close()
 }
 ```
+When a process runs it, the seed fails with a `LeakError`, kind `leak`:
+
 ```text
-leak: leaked handles (unreachable while open, so nothing can ever close them): 1 handles; first: file opened in example.com/store.appendEntry
+leak: leaked handles (unreachable while open, so nothing can ever close
+them): 1 handles; first: file opened in example.com/store.appendEntry
 unreachable while open (nobody can close them):
-  file "wal.log", host db incarnation 0, opened at example.com/store.appendEntry (/src/store/store.go:14)
+  file "wal.log", host db incarnation 0, opened at
+  example.com/store.appendEntry (/src/store/store.go:14)
 ```
 
-Each line is one finding: the kind (`file`, `lock`, `conn`, `listener`,
-`packetconn`), **the name your program gave it** (the path, the address,
-the lock's name; for an accepted connection, the listener's address and
-the accept's number), the host and the process incarnation that opened
-it, and the function and file:line that opened it. Equal findings are
-one line with a count (`(x4)`), and the lines are sorted by site, never
-by address or by the order things happened, so one seed always gives the
-same text.
+## Reading a finding
 
-When the seed also failed on its own, the seed's own failure comes first
-and the findings follow it. Its kind and its signature stay the seed's
-own, and `errors.As` finds the `*LeakError` either way.
+Each line is one handle:
 
-To fix one, close the handle on every path out of the function that
-owns it: `defer f.Close()` right after the open succeeds is the usual
-cure.
+- **The kind:** `file`, `lock`, `conn`, `listener` or `packetconn`.
+- **The name your program gave it:** the path, the address or the lock's
+  name. For an accepted connection, it is the listener's address and the
+  accept's number.
+- **The host, incarnation and open site** (function and file:line).
 
-## The liveness gotcha
+Equal findings are one line with a count, such as `(x4)`. Lines are
+sorted by site, so one seed always gives the same text.
 
-"Unreachable" is what the garbage collector says, and the compiler decides
-how long a variable lives: **a handle is unreachable from its last use,
-not from the end of its function.** A process that opens a file, uses it
-and then waits for an hour has a leak during the hour, even though the
-variable is still in scope:
+To fix one, close the handle on every path out of the function that owns
+it. `defer f.Close()` right after the open succeeds is the usual cure.
+
+## How it's controlled
+
+| | |
+|---|---|
+| **Enabled by** | `-dst.leaks` or `Options.Leaks`. |
+| **What's tracked** | What a simulated process opens through its World: files, advisory locks (`dst.LockFile`), connections, listeners and UDP sockets. It works the same for the built-in devices and [your own](https://go-dst-kit.prince776.dev/guides/devices.md). `dst.NetPipe` and `dst.Pipe` are not tracked. |
+| **When a seed is judged** | At its end, and at the end of every process incarnation: an `Exit`, a termination, a kill, a crash or a power loss. A leak in a process that later restarted is reported too. A seed the watchdog aborted is not judged. |
+| **On a finding** | The seed fails. `LeaksAtExit` counts more; `UseAfterClose` only reports. |
+| **Effect on the run** | None, except one: judging runs garbage collections, which empty every `sync.Pool` ([limits](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs)). |
+| **Cost** | About 3 ms a seed in a restart-heavy example. [Internals](https://go-dst-kit.prince776.dev/internals/leaks.md#what-it-costs). |
+
+Three options change what is counted:
+
+| Option | Counts | Fails the seed |
+|---|---|---|
+| `Leaks` | handles unreachable while open | yes |
+| `LeaksAtExit` | those, plus handles still open at a clean exit, reachable or not | yes |
+| `UseAfterClose` | calls on a closed handle | no, it reports |
+
+## Open at a clean exit
+
+`LeaksAtExit` catches "forgot to close in shutdown" when a global still
+holds the handle. It implies `Leaks`.
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		LeaksAtExit: true, // implies Leaks
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+A **clean exit** is `w.Exit(0)`, or a termination (SIGTERM) after which
+every goroutine returned. A kill, a crash, a power loss, `w.Exit` with
+another code and a termination that ran out of grace are not clean. A
+start function returning is not an exit.
+
+`w.Exit` runs no deferred functions, like `os.Exit`. A handle behind a
+pending `defer f.Close()` is reported, so close before exiting.
+Goroutines still running at a clean exit are not reported yet.
+
+## Use after close
+
+`UseAfterClose` records three kinds of event, and never fails a seed:
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		UseAfterClose: true, // reports; never fails a seed
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+- **A call that starts after another goroutine closed the handle,** with
+  the closing site and the using site.
+- **A double `Close` from another goroutine.**
+- **A use or second `Close` in the goroutine that closed it,** counted
+  apart as "same goroutine". It is a plain bug, or the `defer f.Close()`
+  plus an explicit `f.Close()` idiom.
+
+An operation already blocked in the handle when `Close` ran is never
+reported, because closing a listener to stop its `Accept` is how programs
+shut down. Other idioms still show up, such as a proxy whose two copy
+halves each close both connections, so read the groups by site. The
+counts are in the sweep summary and `-dst.json`. It reports only, until
+the numbers say which kinds are precise enough to fail on.
+
+## When a report surprises you
+
+A handle is unreachable from its last use, not from the end of its
+scope. A process that opens a file, uses it and then waits an hour has a
+leak during the hour:
 
 ```go
 func waitForever(w *dst.World, wait time.Duration) {
@@ -5281,96 +5318,29 @@ func waitForever(w *dst.World, wait time.Duration) {
 	runtime.KeepAlive(f)        // a use after the wait keeps it reachable
 }
 ```
-If the handle is meant to stay open (a long-lived connection held by a
-goroutine), something must still hold it: a struct field the program
-keeps, or a use after the wait. A test that wants to hold a handle across
-a wait must really use it afterwards: `_ = f` is no use at all, and the
-compiler drops it.
+To keep it open, hold it in a field or use it after the wait. `_ = f`
+does not help, because the compiler drops it.
 
-## Open at a clean exit
+A handle closed through `dst.As` is also reported. Unwrapping to the
+inner handle and closing it bypasses the record, so close the handle the
+World gave you.
 
-`-dst.leaksatexit` is stricter: it also fails a seed for handles a process
-opened that were **still open when it exited cleanly**, reachable or not.
-This catches "forgot to close in shutdown" while the handle is still
-held by a global.
+## The knobs
 
-```go
-	dsttest.Run(t, dsttest.Options{
-		LeaksAtExit: true, // implies Leaks
-	}, func(h *dsttest.Harness) {
-		// ... your hosts, processes and goroutines
-	})
-```
-It implies `-dst.leaks`. A **clean exit** is `w.Exit(0)`, or a
-termination (SIGTERM) whose process drained: every goroutine returned. Not
-clean, and so not reported: `w.Exit` with another code, a kill, a crash,
-a power loss, a termination that ran out of grace. A start function
-returning is not an exit: a process ends by one of those, not by its
-start function returning.
+| Option | Flag | Default | Meaning |
+|---|---|---|---|
+| `Leaks` | `-dst.leaks` | off | fail a seed that dropped handles open |
+| `LeaksAtExit` | `-dst.leaksatexit` | off | also fail for handles open at a clean exit; implies `Leaks` |
+| `UseAfterClose` | `-dst.useafterclose` | off | report use after close |
+| `FreshPools` | `-dst.freshpools` | off | start every seed with empty pools, so a `-dst.leaks` run repeats exactly |
 
-`w.Exit` runs no deferred functions, like `os.Exit`. So a handle behind a
-pending `defer f.Close()` is open at `Exit(0)` and is reported: close
-before exiting. Goroutines still running at a clean exit are not
-reported yet.
+Use `FreshPools` when your code or a library depends on a `sync.Pool`'s
+contents. In simulated code, use `dst.Pool`, which judging doesn't
+affect. A registry holds at most 8192 open handles. Past that, handles
+work but go untracked, and the seed's record and the sweep summary say
+so. See [limits](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs).
 
-## Use after close (reporting only)
-
-`-dst.useafterclose` records, and never fails a seed:
-
-```go
-	dsttest.Run(t, dsttest.Options{
-		UseAfterClose: true, // reports; never fails a seed
-	}, func(h *dsttest.Harness) {
-		// ... your hosts, processes and goroutines
-	})
-```
-- a call that **starts after another goroutine closed** the handle (a
-  lifecycle race), with the closing site and the using site;
-- a **double `Close`** from a different goroutine than the first;
-- a use or a second `Close` **in the goroutine that closed it**, counted
-  apart as "same goroutine": a plain bug rather than a race, or, for
-  a second `Close`, the `defer f.Close()` plus an explicit `f.Close()`
-  idiom that checks the error.
-
-A shutdown idiom that is not blocked at the `Close` can still show up:
-a proxy whose two copy halves each close both connections records a
-double close from another goroutine every time. Expect some noise and
-read the groups by site.
-
-An operation already blocked in the handle when `Close` ran is never
-reported: closing a listener to stop its `Accept`, or a reader loop that
-ends when its connection is closed, is how programs shut down. The seed's
-record carries the counts and the sites, the sweep's summary lists the
-counts per kind and the first sites, and `-dst.json` carries the groups.
-`Run`, `Sweep`, `Explore` and `Plants` all print and write them.
-Because it is noisy by nature, it is reporting only until the numbers
-say which kinds are precise enough to fail on.
-
-## When it reports something unexpected
-
-- **A handle is closed through `dst.As`.** Unwrapping to the inner handle
-  and closing it directly bypasses the record, which still reports the
-  handle open. Close the handle the World gave you.
-- **A hand-written test holds a handle with `_ = f`.** See the liveness
-  gotcha above: use the handle after the wait.
-- **The registry's cap.** At 8192 handles open at once the registry stops
-  taking new ones: they work as usual, but go untracked. The seed's record
-  and the sweep's summary say so, and the cap alone fails no seed.
-
-## What it costs
-
-A seed the watchdog aborted is not judged: its last goroutine may still
-be running.
-
-On an example with a process terminated and restarted every few hundred
-milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to
-10.5 ms), nearly all of it the two garbage collections at the end of
-the run and of each incarnation. `-dst.useafterclose` was within noise of
-off on that example (about 5%) and on a larger system's whole test suite. The cost of `-dst.leaks` grows with the live
-heap and with the number of incarnation ends that have handles open.
-Without `-dst.leaks` a seed's fingerprint and step count are the same
-with the options on or off; with it they are too, unless the code
-depends on pool contents or the collector (see "Turning it on").
+Next: [Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md).
 
 ---
 
@@ -5378,24 +5348,16 @@ depends on pool contents or the collector (see "Turning it on").
 
 # Lock-order detection
 
-Two goroutines taking the same two locks in opposite orders can
-deadlock, but only when their timing lines up, so a test can pass
-thousands of times with the bug in place. `-dst.lockdep` records the
-order in which each run takes its locks and fails the seed at its end
-when two orders form a cycle, even if this run never deadlocked. This
-page is how to turn it on, what a finding looks like, and how to read
-it. What the detector can and cannot see is in
-[Limits](https://go-dst-kit.prince776.dev/limits.md#lock-order-detection); how it works is in [the internals
-page](https://go-dst-kit.prince776.dev/internals/lockdep.md).
+Two goroutines that take the same two locks in opposite orders can
+deadlock. They do it only when their timing lines up, so a test can pass
+thousands of times with the bug in place.
 
-It is experimental and off by default.
+**Lock-order detection** records the order in which a run takes its
+locks, and fails the seed at its end when two orders form a cycle, even
+if this run never deadlocked. It is the idea behind Linux's lockdep.
 
-## Turning it on
-
-The flag, for a sweep you run by hand:
-
-```console
-$ go test -dst.lockdep ./...
+```sh
+go test -dst.lockdep ./...
 ```
 
 or in the test itself, so CI and everyone else gets it:
@@ -5408,73 +5370,109 @@ or in the test itself, so CI and everyone else gets it:
 		// ... your hosts, processes and goroutines
 	})
 ```
-The run itself is unchanged: same seed, same schedule, same steps, on
-or off. Detection only watches.
+It is one of the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md).
 
-## What a finding looks like
+## What it finds
 
-A seed whose goroutines took two locks in a cycle of orders fails with
-a `LockOrderError`. Here is a real one, from a kit test with two
-goroutines taking two mutexes in opposite orders (paths as the test
-binary was built):
+This cache takes `items` then `ttl` in `put`, and `ttl` then `items` in
+`expire`:
+
+```go
+// cache takes its two locks in opposite orders on two paths.
+type cache struct {
+	items dst.Mutex // guards entries
+	ttl   dst.Mutex // guards expiry times
+}
+
+func (c *cache) put(key string) {
+	c.items.Lock()
+	defer c.items.Unlock()
+	c.ttl.Lock() // items, then ttl
+	defer c.ttl.Unlock()
+	_ = key
+}
+
+func (c *cache) expire() {
+	c.ttl.Lock()
+	defer c.ttl.Unlock()
+	c.items.Lock() // ttl, then items: the opposite order
+	defer c.items.Unlock()
+}
+
+func testInversion(t *testing.T) {
+	dsttest.Run(t, dsttest.Options{Lockdep: true}, func(h *dsttest.Harness) {
+		c := &cache{}
+		h.Go(func(w *dst.World) { c.put("a") })
+		h.Go(func(w *dst.World) {
+			w.Sleep(time.Second) // the two paths never overlap in this run
+			c.expire()
+		})
+	})
+}
+```
+The two paths never overlap in this run, so it doesn't deadlock. The
+seed still fails with a `LockOrderError`, kind `lockorder`:
 
 ```text
-1. lock order inversion: this run took these locks in a cycle of orders, so a schedule between its steps deadlocks (this one didn't): L0 -> L1, first taken by test/workload1#1 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.1 (…/dsttest/lockdep_internal_test.go:37); L1 -> L0, first taken by test/workload2#2 at github.com/prince776/go-dst-kit/dsttest.TestLockdepPlantedInversion.func1.2 (…/dsttest/lockdep_internal_test.go:46)
+1. lock order inversion: this run took these locks in a cycle of orders,
+   so a schedule between its steps deadlocks (this one didn't):
+   L1 -> L0, first taken by test/workload2#2 at
+   example.com/cache.(*cache).expire (/src/cache/cache.go:59);
+   L0 -> L1, first taken by test/workload1#1 at
+   example.com/cache.(*cache).put (/src/cache/cache.go:51)
 ```
 
-One line per finding, numbered. When the seed also failed on its own,
-the seed's own failure comes first and these findings follow it, so the
-failure's first line -- the signature exploration, shrinking and
-dstbench count -- is the seed's own failure's, not the findings'.
+## Reading a finding
 
-## How to read it
+- **`L0`, `L1`** number the locks the run saw, in the order it first saw
+  them. The numbers are local to this report.
+- **`L0 -> L1`** is an order: L1 was taken while L0 was held. "First
+  taken by" names the goroutine and the function and file:line of the
+  acquisition. Look there. The order was recorded when the lock was
+  taken, not when the cycle formed.
+- **The cycle is the finding.** Here one goroutine holds `items` and
+  wants `ttl`, while another holds `ttl` and wants `items`. This run
+  didn't reach that moment, but a schedule between its steps can.
+- **A lock read-locked twice by one goroutine** is reported on its own.
+  A writer that queues between the two read locks wedges the goroutine
+  against itself.
 
-- **L0, L1, ...** number the locks this run saw, in the order they were
-  first seen. They're local to this seed's report.
-- **`L0 -> L1`** is an order: L1 was taken while L0 was held. **First
-  taken by** names the goroutine that first took it that way, and where:
-  the function and file:line of the acquisition. That site is where to
-  look — the order was recorded when the lock was taken, not when the
-  cycle formed.
-- **The cycle is the finding.** L0 → L1 and L1 → L0 means one goroutine
-  holds L0 and wants L1 while another holds L1 and wants L0. This run's
-  schedule didn't reach that moment — the finding is of an order a
-  schedule between the run's steps could reach, which is the point: in
-  production the schedule varies, and so does the deadlock.
-- **The seed fails at its end**, with kind `lockorder`. If the seed also
-  failed on its own (a check, a panic), that failure stays the seed's
-  story and the findings travel with it — `errors.As` finds the
-  `*LockOrderError` either way.
+To fix one, take the locks in one order everywhere, or don't hold one
+while taking the other. A third lock taken around both also prevents the
+deadlock, but the detector still reports the cycle.
 
-To fix one, change one of the two orders: take the locks in one order
-everywhere, or don't hold one while taking the other. (A third lock
-taken around both also prevents the deadlock, but the detector still
-reports the cycle; see below.)
+## How it's controlled
 
-## When it reports something that can't happen
+| | |
+|---|---|
+| **Enabled by** | `-dst.lockdep` or `Options.Lockdep`. |
+| **What's tracked** | Every `dst.Mutex` and `dst.RWMutex` that a simulated goroutine takes while holding another. Try-locks and read locks follow [special rules](https://go-dst-kit.prince776.dev/internals/lockdep.md#try-locks-and-read-locks). Raw `sync` locks are invisible ([limits](https://go-dst-kit.prince776.dev/limits.md#lock-order-detection)). |
+| **When a seed is judged** | At its end. Each process incarnation has its own graph of orders. |
+| **On a finding** | The seed fails. |
+| **Effect on the run** | None. The same seed takes the same steps on or off. |
+| **Cost** | About 20% in a loop that only takes locks. [Internals](https://go-dst-kit.prince776.dev/internals/lockdep.md#what-it-costs). |
 
-The detector knows lock orders, not your program's rules, so it
-conservatively reports two patterns that are safe but look like cycles:
+## What it reports that may be safe
 
-- **Orders kept apart by an API contract.** If your code guarantees two
-  orders never overlap — a gate taken around both, or a contract like
-  "only the reader side of a stream runs before close" — the detector
-  can't know that, and reports the cycle anyway.
+The detector knows lock orders, not your program's rules. Two patterns
+look like cycles and are safe:
+
+- **Orders kept apart by a contract.** Your code may guarantee that two
+  orders never overlap, such as "only the reader side of a stream runs
+  before close". The detector can't know that.
 - **Read-read cycles on a lock that never sees a writer.** A writer
   queueing between the two read locks would deadlock, so the report
-  stands even though this lock happens to have no writers in the run.
+  stands even when this lock has no writers.
 
-Both are findings to weigh, not bugs to chase: if you're sure the
-pattern is safe, the fix is usually to make the guarantee visible in
-the code (one order everywhere, or the serialising lock). When you
-can't — the guarantee is an ownership handoff the code can't express —
-you can excuse the cycle.
+Weigh these, don't chase them. Usually the fix is to make the guarantee
+visible, with one order everywhere or a lock that serialises both. When
+the guarantee is an ownership handoff the code can't express, excuse the
+cycle.
 
-## Excusing a known-safe cycle
+## Excusing a cycle
 
-`Options.LockdepExcuse` lists cycles the sweep should not fail on, for
-orders an API contract keeps apart. Each entry is the cycle's functions
-joined by ` <-> `:
+`Options.LockdepExcuse` lists cycles the sweep should not fail on. An
+entry is the cycle's functions joined by ` <-> `:
 
 ```go
 	dsttest.Run(t, dsttest.Options{
@@ -5489,69 +5487,41 @@ joined by ` <-> `:
 		// ... your hosts, processes and goroutines
 	})
 ```
-A name matches a function exactly, or as a suffix at a package
-boundary, so `mypkg.(*Stream).Read` matches
-`example.com/mod/mypkg.(*Stream).Read`.
+A name matches a function exactly, or as a suffix at a package boundary.
+So `mypkg.(*Stream).Read` matches `example.com/mod/mypkg.(*Stream).Read`.
 
-Every recorded order records a **pair** of functions: where the held
-lock was taken, and where the new one was. An entry excuses a cycle
-only when it covers the **whole** cycle: both functions of every
-recorded pair of every one of the cycle's orders must match one of the
-entry's names, and every name must match a function. That way an excuse
-never hides a different path that takes the same order — if the same
-two locks are taken in the same order from a function the entry doesn't
-name, or while holding a first lock a different function took, the
-cycle is reported as usual. In the example above, the `recv -> state`
-order is taken in `sendFlags`, but under the `recv` lock `sendWindowUpdate`
-holds — so the entry names it too; an entry naming only the takers
-would excuse any other function that holds `recv` and calls
-`sendFlags`. A cycle is judged against the run's last recorded pairs,
-so an order taken at any point in the run counts.
+An excuse must cover every function on both ends of every order in the
+cycle. In the example, `Read` takes `state` then `recv`. The reverse
+order is taken in `sendFlags`, under the `recv` lock that
+`sendWindowUpdate` holds. So the entry names all three. An entry that
+named fewer would also hide other paths that take the same orders.
 
-An excused cycle doesn't fail its seed; the sweep's summary counts it
-(`0 findings, 1 excused`). An entry that excused nothing across the
-whole sweep is reported once as stale — a note, not a failure: a stale
-entry is a typo or a dead excuse, worth a look. A malformed entry
-(fewer than two names, or an empty one) fails the sweep once, before
-any seed or worker starts, naming the entry; so does a negative
-`LockdepMaxOrders`, naming the knob.
+An excused cycle doesn't fail its seed. The sweep summary counts it, as
+in `0 findings, 1 excused`. An entry that excused nothing in the sweep
+is reported once as stale, which is a note and not a failure.
 
-## What each sweep prints
+## The knobs
 
-With detection on, each sweep ends with a one-line summary of what it
-saw:
+| Option | Flag | Default | Meaning |
+|---|---|---|---|
+| `Lockdep` | `-dst.lockdep` | off | detect lock-order cycles |
+| `LockdepExcuse` | none | none | cycles to excuse, by their functions; an entry with fewer than two names fails the sweep once, naming it |
+| `LockdepMaxOrders` | `-dst.lockdepmax=N` | 32768 | the most orders recorded in a run; negative fails the sweep once |
+
+A run records at most `LockdepMaxOrders` orders. After that, later
+orders go unrecorded and a cycle through them is missed. The sweep says
+so once, beside its other warnings, whether the seeds failed or not.
+Raise the cap when that note appears and your workload really takes that
+many distinct orders. The cap alone never fails a seed. Memory use is in
+[the internals](https://go-dst-kit.prince776.dev/internals/lockdep.md#the-cap).
+
+Each sweep ends with a summary line:
 
 ```text
 lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
-If a seed's graph reached the detector's cap, later orders went
-unrecorded and a cycle through them would be missed; the sweep says so
-once, beside the other warnings, whether the seeds failed or not (the
-knob: [Large lock graphs](#large-lock-graphs)). The cap alone never
-fails a seed. A stale excuse (one that excused nothing) is reported
-once per sweep the same way.
-
-## Large lock graphs
-
-The detector caps each run's graphs at 32768 recorded orders
-(`Options.LockdepMaxOrders`, `-dst.lockdepmax`): a long run of per-key
-locks can otherwise grow the graph without bound. An order costs
-about 330 bytes from a shallow stack and about 500 from a 40-frame one
-(measured as heap after GC; about 30 more with excuses): its map
-entries, the taking task's name and up to 32 program counters. The
-bookkeeping is 11 to 17 MB at the cap. The detector holds no lock object (it knows a lock by
-a number kept in the lock itself), so locks a request is done with can
-be freed while the run goes on; the cap bounds what detection retains,
-and nothing else. Two locking-heavy workloads measured at 100 seeds
-landed near 18% of the default.
-
-Raise the cap when a sweep's note says a seed reached it and the
-workload genuinely takes that many distinct orders. Hitting the cap is
-reported, never silent: the seed says so in its own record whether it
-found anything or not, and the sweep prints the note once, naming the
-knob. The cap alone never fails a seed: reaching it means less was
-checked, not that anything was found.
+Next: [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md).
 
 ---
 
@@ -6439,7 +6409,7 @@ sweep's silence or report doesn't mean what you'd hope:
   closes. Both fail their seed until you make the guarantee structural
   (one order everywhere, or the serialising lock) or excuse the cycle
   by its functions (`Options.LockdepExcuse`; [the
-  guide](https://go-dst-kit.prince776.dev/guides/lockdep.md#excusing-a-known-safe-cycle)).
+  guide](https://go-dst-kit.prince776.dev/guides/lockdep.md#excusing-a-cycle)).
 - **Lock-plus-wait deadlocks are out of scope.** Holding a lock while
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.
@@ -6450,38 +6420,35 @@ sweep's silence or report doesn't mean what you'd hope:
   report stands even when this run's lock has no writers. Rare, and
   usually still worth a look.
 - **A very long run records a bounded number of orders.** Past the
-  detector's cap (32768 orders a run, 11 to 17 MB of bookkeeping:
-  330 to 500 bytes an order; `Options.LockdepMaxOrders`,
-  `-dst.lockdepmax`), later orders go unrecorded and a cycle through
-  them would be missed; the sweep then says so (a note beside the other
-  warnings, however the seeds fared, naming the knob), and the
-  one-line summary shows how close the run's graphs got. The cap alone
-  never fails a seed.
+  detector's cap (32768 orders a run, `Options.LockdepMaxOrders`),
+  later orders go unrecorded and a cycle through them would be missed.
+  The sweep says so once, and its summary line shows how close the run's
+  graphs got. The cap alone never fails a seed. What it costs in memory
+  is in [the internals](https://go-dst-kit.prince776.dev/internals/lockdep.md#the-cap).
 - **You have to turn it on.** Detection is opt-in, so by default a
   sweep reports no lock findings at all.
 
 ## Leak detection and what its tracking costs
 
-With `-dst.leaks` (or `Options.Leaks`), every handle a simulated process
-opens through its World's filesystem or network is tracked, and a seed
-fails (kind `leak`) when a handle was dropped while still open, so that
-nobody can ever close it. With `-dst.leaksatexit` a seed also fails for
-handles still open when a process exited cleanly (`w.Exit(0)`, or a
-termination that drained; a start function returning is not an exit). An
-`Exit` runs no deferred functions, so a handle behind a pending
-`defer f.Close()` is reported: close before exiting. Goroutines still
-running at a clean exit are not reported yet. `-dst.useafterclose`
-records use after close and never fails a seed: a call that reaches the
-inner handle through `dst.As` or `Unwrap` skips its hook, and a `Close`
-through the unwrapped handle is invisible. A handle dropped while open is judged at the end of the seed and at
-the end of every process incarnation (two garbage collections each), so
-a leak in a process that later restarts, exits or crashes is reported;
-a handle that was still reachable when a crash or kill took its process
-is dropped by the crash, never a
-leak, and a handle a variable or goroutine still reaches is not one
-under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
-open at once) was hit, the seed's record and the sweep's summary say so;
-the cap alone fails nothing.
+`-dst.leaks` ([the guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) tracks every handle a simulated
+process opens through its World's filesystem or network, and fails a seed
+that dropped one while still open. These are the places where its report
+doesn't mean what you'd hope:
+
+- **A handle that something still reaches is not a leak,** closed or not,
+  and a handle still reachable when a crash or kill took its process is
+  dropped by the crash. Only `-dst.leaksatexit` also reports reachable
+  handles, and only at a clean exit.
+- **`Exit` runs no deferred functions,** so a handle behind a pending
+  `defer f.Close()` is reported at `w.Exit(0)`: close before exiting.
+  Goroutines still running at a clean exit are not reported yet. A start
+  function returning is not an exit.
+- **A registry holds at most 8192 open handles.** Past that, handles work
+  but go untracked. The seed's record and the sweep's summary say so, and
+  the cap alone fails no seed.
+- **`-dst.useafterclose` reports and never fails a seed.** A call that
+  reaches the inner handle through `dst.As` or `Unwrap` skips its hook,
+  and a `Close` through the unwrapped handle is invisible.
 
 The wrappers cost a tracking-on run these things:
 
@@ -7148,7 +7115,8 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
+`LeakError`, `LockOrderError` (both from the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)),
+classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
@@ -9202,392 +9170,414 @@ See also [Related work](https://go-dst-kit.prince776.dev/related-work.md#shrinki
 
 <!-- page: internals/leaks.md -->
 
-# Leak detection
+# How leak detection works
 
-This page explains what `-dst.leaks`, `-dst.leaksatexit` and
-`-dst.useafterclose` do while a run goes: the registry of handles, the
-wrappers that feed it, how a leak is decided, and why the run itself is
-unchanged. For how to turn them on and read a finding, see
-[Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md); for what they cannot see, see
-[Limits](https://go-dst-kit.prince776.dev/limits.md).
+A handle the program can no longer name can never be closed. Leak
+detection asks the garbage collector which handles are in that state.
+This is the idea behind finalizer-based leak checks, and behind goleak
+for goroutines. Here the question is asked with Go's `weak` pointers, so
+tracking keeps nothing alive. [Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md) says how to
+use it.
 
 ## The registry
 
-Every handle the World's filesystem or network gives simulated code gets
-an **entry** in a per-run registry (`internal/resourcetrack`): its kind
-(file, lock, connection, listener, packet connection), the name the
-program asked for, the host and task that opened it, the process
-incarnation, and the open site as program counters, symbolized only when
-a report is rendered. There is no registry in the real World:
-production code gets the standard library's types exactly.
+Every handle that the World's filesystem or network gives simulated code
+gets an **entry** in a per-run registry (`internal/resourcetrack`). An
+entry holds:
 
-An entry never refers to its handle. The handle the program holds is a
-wrapper, and the entry holds a closure over a **weak pointer** to that
-wrapper (`weak.Pointer`). So tracking keeps nothing alive, and an entry
-reads as unreachable once the garbage collector has collected the
-wrapper. Closing the handle removes the entry from the open set.
+- the kind: file, lock, connection, listener or packet connection;
+- the name the program asked for;
+- the host and task that opened it, and the process incarnation;
+- the open site as program counters, turned into text only when a report
+  is rendered.
+
+There is no registry in the real World. Production code gets the
+standard library's types exactly.
+
+An entry never refers to its handle. The program holds a wrapper, and the
+entry holds a closure over a `weak.Pointer` to that wrapper. Once the
+collector has collected the wrapper, the entry reads as unreachable.
+Closing the handle removes the entry from the open set.
 
 ## The wrappers
 
-Tracking sits at the World boundary: the simulated World's `FS` and `Net`
-are wrapped (`dst`'s `trackFS` and `trackNet`) before the program sees
-them, whatever device is below. Built-in and user-written devices go
-through the same wrapping, so no device carries a hook or an annotation
-([the built-ins get no special treatment](https://go-dst-kit.prince776.dev/guides/custom-devices.md)).
+Tracking sits at the World boundary. The simulated World's `FS` and `Net`
+are wrapped (`trackFS`, `trackNet` in `dst`) before the program sees
+them, whatever device is below. Built-in and user-written devices get the
+same wrapping, so no device carries a hook
+([no special treatment](https://go-dst-kit.prince776.dev/guides/custom-devices.md)).
 
 A wrapper must change nothing the program can see, or tracking would move
-the schedule it is watching. So:
+the schedule it watches. So:
 
-- **Names come from the program's own arguments**: the path, the
-  address, the dir and pattern of a temp file; an accepted connection is
-  the listener's address and an ordinal. The wrapper never calls the
-  device to ask for a name, because a device method may take a lock and
-  yield.
+- **Names come from the program's own arguments:** the path, the
+  address, the dir and pattern of a temp file. An accepted connection is
+  the listener's address and an ordinal. A wrapper never asks the device
+  for a name, because a device method may take a lock and yield.
 - **The method set matches the inner handle's.** Standard code asserts
   optional interfaces (`io.ReaderFrom`, `io.WriterTo`, `io.StringWriter`,
   `CloseWrite`, `CloseRead`) and takes another path when they are missing.
   So each kind has **generated variants**, one type per combination of
-  those interfaces the inner implements (32 for a connection, 8 for a
-  file, 2 for a packet connection, 1 for a listener), as `httpsnoop` does
-  for `http.ResponseWriter`. They are generated from one table
-  (`go generate ./dst`); a parity test checks every combination by
-  reflection and a staleness test fails if the generated file is behind.
-  The kit's other optional methods (socket setters, `Fdatasync`, ...) are
-  reached through `dst.As`, which the wrappers' `Unwrap` supports.
-- **Every method is an explicit forward.** That one place per call is where
-  the use-after-close hook sits, as the first statement of each forward
-  (`Close` is the one interception: it unregisters, then forwards).
-- **Every way to open is covered**: `Open`, `Create`, `OpenFile`,
-  `CreateTemp`, the `DirFS` the filesystem hands out, `LockFile`, and
-  `Listen`, `Dial`, `DialContext`, `ListenPacket` on the network.
+  those interfaces the inner handle implements. That is 32 for a
+  connection, 8 for a file, 2 for a packet connection and 1 for a
+  listener, as `httpsnoop` does for `http.ResponseWriter`.
+- **The variants come from one table** (`go generate ./dst`). A parity
+  test checks every combination by reflection, and a staleness test fails
+  if the generated file is behind.
+- **Other optional methods** (socket setters, `Fdatasync`) are reached
+  through `dst.As`, which the wrappers' `Unwrap` supports.
+- **Every method is an explicit forward.** The use-after-close hook is
+  the first statement of each. `Close` is the one interception: it
+  unregisters, then forwards.
+- **Every way to open is covered:** `Open`, `Create`, `OpenFile`,
+  `CreateTemp`, the `DirFS` the filesystem hands out and `LockFile`, and
+  on the network `Listen`, `Dial`, `DialContext` and `ListenPacket`.
 
-A lock is not a handle but an unlock function; the entry's liveness is a
-weak pointer to a small holder the returned function captures, and
-calling the function counts as close.
+A lock is not a handle but an unlock function. Its entry's liveness is a
+weak pointer to a small holder that the returned function captures.
+Calling the function counts as close.
 
 ## When a leak is decided
 
-A leak is a handle that became **unreachable while open**. The registry
-judges at two moments:
+A leak is a handle that became **unreachable while open**. The compiler's
+liveness decides what is reachable. A variable the code never reads
+again is dead from its last use, so a handle last used before a long wait
+is reported.
 
-1. **At the end of a seed**, once the run is over and before it is
-   released (Release drops the scheduler's pending timers, and a handle
-   that only a pending timer callback reaches, the idle-reaper idiom
-   `w.AfterFunc(idle, func() { f.Close() })`, is not a leak),
-   `runtime.GC()` runs twice (a
-   `sync.Pool`'s victim cache survives one collection), and every open
-   entry whose weak pointer is nil is a leak.
-2. **At the end of every process incarnation**, before its entries are
-   moved or dropped. A clean end (`w.Exit(0)`, a termination that
-   drained) snapshots the incarnation's open entries; an unclean one
-   (kill, crash, power loss) drops them, because killed goroutines run no
-   defers and the handles died with the process. Before either, the
-   registry runs two collections (only when the incarnation has anything
-   open) and records the entries that are already unreachable as leaks. A
-   handle still reachable at a crash, say a killed goroutine's frame holds
-   it, is *dropped by the crash*, not a leak.
+The registry judges at two moments.
 
-`-dst.leaksatexit` additionally reports the snapshot of the clean ends
-(exit code 0), reachable or not, and leaves out those already reported as
-leaks.
+**At the end of a seed.** The run is over, and it is not yet released.
+Release drops the scheduler's pending timers, so a handle that only a
+timer callback reaches, such as the idle-reaper idiom
+`w.AfterFunc(idle, func() { f.Close() })`, is not a leak. `runtime.GC()`
+runs twice, because a `sync.Pool`'s victim cache survives one
+collection. Then every open entry whose weak pointer is nil is a leak. A
+seed the watchdog aborted is not judged, because its last goroutine may
+still be running.
 
-The compiler's liveness decides what is reachable: a variable the code
-never reads again is dead from its last use, which is why a handle that
-is last used before a long wait is reported (the guide's liveness gotcha).
+**At the end of every process incarnation.** It happens before the
+incarnation's entries are moved or dropped:
 
-## The cap
+| The incarnation ended by | Its open entries | Reported |
+|---|---|---|
+| `w.Exit(0)`, or a termination that drained | snapshotted | by `LeaksAtExit`, reachable or not, unless already reported as leaks |
+| a kill, a crash, a power loss | dropped, because killed goroutines run no defers and the handles died with the process | never |
 
-A registry keeps at most 8192 open entries, and as many exited and leaked
-ones. Past the cap a handle still works and is simply untracked; the seed's
-record and the sweep's summary note it, and the cap alone fails no seed.
-
-## Determinism
-
-Tracking itself never waits, yields, draws a random number or calls a
-device, so the same seed has the same fingerprint, steps and simulated
-time with `-dst.useafterclose` on or off, and with `-dst.leaks` on or off
-for code that doesn't observe the collector (a differential test over a
-user-written disk and network whose every method yields checks it).
-The exception is the judging itself: the two `runtime.GC()` calls at each
-incarnation end that has handles open empty every process-wide
-`sync.Pool`, so code whose path depends on a pool's contents (a library's
-pooled buffers), on weak pointers, finalizers or cleanups can take
-another path with `-dst.leaks` on. The collections can't be dropped: the
-verdict needs them. `-dst.freshpools` is the existing tool for
-pool-sensitive programs: with it, the runner runs two collections before
-each seed in a worker, so every seed starts with empty pools whatever
-the worker ran before, and a `-dst.leaks` run is repeatable (it does not
-make the run equal to the run without `-dst.leaks`: the collections
-inside the run still happen). A replay is a fresh process, so it starts
-with empty pools as well. Within one build, the collector is precise and
-the program's state at a given point is a function of the seed, so the
-same seed makes the same unreachable set (a different Go version or a
-`-N -l` or `-cover` build can change what the compiler keeps live). The report is a pure function of
-the findings, sorted by open site, name, kind, host and incarnation
-(never by an ID, an address or the order they happened in), with equal
-findings merged. A worker process gives the same text as the test
-process.
+Before either, the registry runs two collections, only when the
+incarnation has something open. It records the entries that are already
+unreachable as leaks. A handle still reachable at a crash, such as one a
+killed goroutine's frame holds, is *dropped by the crash*, not a leak.
 
 ## Use after close
 
 The hook at the head of each forwarding method reads one flag when
-recording is off. With it on, a call that **starts** on a handle already
-closed is recorded; the first `Close` remembers its task and site. An
-operation already blocked inside the handle when it was closed never
+recording is off. With it on, a call that **starts** on an already
+closed handle is recorded. The first `Close` remembers its task and site.
+
+An operation already blocked inside the handle when it was closed never
 reaches the hook again, so the shutdown idiom is quiet by construction.
-Events are grouped by kind, operation, handle kind and both sites, with a
-count; the groups kept per seed are capped and the counts are not.
 Accessors that work on a closed handle in the standard library (`Name`,
-`LocalAddr`, `RemoteAddr`, `Addr`) are not hooked. It reports and never
-fails a seed. A call that reaches the inner handle through `dst.As` skips
-the hook, and a `Close` through the unwrapped handle is invisible.
+`LocalAddr`, `RemoteAddr`, `Addr`) are not hooked.
+
+Events are grouped by kind, operation, handle kind and both sites, with a
+count. The groups kept per seed are capped, and the counts are not.
+
+It reports and never fails a seed. A call that reaches the inner handle
+through `dst.As` skips the hook, and a `Close` through the unwrapped
+handle is invisible.
+
+## The cap
+
+A registry keeps at most 8192 open entries, and as many exited and leaked
+ones. Past the cap a handle still works and is simply untracked. The
+seed's record and the sweep summary say so. The cap alone fails no seed.
+
+## What it costs
+
+On an example whose process is terminated and restarted every few hundred
+milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to
+10.5 ms). Nearly all of it is the two collections at the end of the run
+and of each incarnation. `-dst.useafterclose` was within noise of off
+(about 5%), on that example and on a larger system's whole test suite.
+
+The cost of `-dst.leaks` grows with the live heap and with the number of
+incarnation ends that have handles open.
+
+## Why the run is unchanged
+
+Tracking never waits, yields, draws a random number or calls a device.
+So the same seed has the same fingerprint, steps and simulated time:
+
+- with `-dst.useafterclose` on or off;
+- with `-dst.leaks` on or off, for code that doesn't observe the
+  collector. A differential test over a user-written disk and network
+  whose every method yields checks this.
+
+The exception is the judging. The two `runtime.GC()` calls at each
+incarnation end that has handles open empty every process-wide
+`sync.Pool`. Code whose path depends on a pool's contents (a library's
+pooled buffers), on weak pointers, on finalizers or on cleanups can take
+another path with `-dst.leaks` on. The collections can't be dropped,
+because the verdict needs them.
+
+`-dst.freshpools` is the tool for such programs:
+
+- The runner runs two collections before each seed in a worker, so every
+  seed starts with empty pools, whatever the worker ran before.
+- A `-dst.leaks` run is then repeatable. It still differs from a run
+  without `-dst.leaks`, because the collections inside the run happen.
+- A replay is a fresh process, so it starts with empty pools as well.
+
+Within one build, the collector is precise and the program's state at a
+given point is a function of the seed. So the same seed makes the same
+unreachable set. A different Go version, or a `-N -l` or `-cover` build,
+can change what the compiler keeps live.
+
+The report is a pure function of the findings. It is sorted by open site,
+name, kind, host and incarnation, never by an ID, an address or the order
+things happened in. Equal findings are merged. A worker process gives the
+same text as the test process.
 
 ## Failing a seed
 
-The shape follows the other detectors: the findings are a `LeakError`
-(kind `leak`); a seed that also failed on its own keeps its failure first,
-its kind and its signature, and the findings are joined after it. When
-lock-order detection (`-dst.lockdep`) and leak detection both fail one
-seed, both findings are in the one error, the lock-order findings first
-and the leaks after, `errors.As` finds each type, and with no failure of
-the seed's own the kind is `lockorder`, the first detector's; the two
-detectors share one join, split and wire shape (`dsttest/findings.go`),
-so a third adds a row. The
-record crosses the worker pipe, and a replay line carries `-dst.leaks` and
-`-dst.leaksatexit` when the run had them by flag, because a replay is a
-fresh process.
+All detectors share one shape, in `dsttest/findings.go`.
+
+- The findings are a `LeakError`, kind `leak`, or a `LockOrderError`,
+  kind `lockorder`.
+- A seed that also failed on its own keeps its failure first, with its
+  kind and its signature. The findings are joined after it.
+- When lock-order and leak detection both fail one seed, both findings
+  are in one error. The lock-order findings come first and the leaks
+  after, and `errors.As` finds each type.
+- With no failure of the seed's own, the kind is `lockorder`, the first
+  detector's.
+- The detectors share one join, split and wire shape, so a new detector
+  adds a row.
+- The record crosses the worker pipe. A replay line carries the detector
+  flags given on the command line (`-dst.leaks`, `-dst.leaksatexit`,
+  `-dst.useafterclose`, `-dst.lockdep`, `-dst.lockdepmax=N`), because a
+  replay is a fresh process. An `Options` field needs no flag, because
+  the test sets it again.
 
 ---
 
 <!-- page: internals/lockdep.md -->
 
-# Lock-order detection
+# How lock-order detection works
 
-This page explains what `-dst.lockdep` (`Options.Lockdep`) does while a
-run goes: what the detector records, the rules it applies to try-locks,
-read locks and dying goroutines, why the run itself is unchanged, and
-what it costs. For how to turn it on and read a finding, see
-[Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md); for what it can and cannot see,
-see [Limits](https://go-dst-kit.prince776.dev/limits.md).
+Linux's lockdep learns the order in which locks are taken. It reports a
+cycle of orders without waiting for the deadlock. This detector does the
+same for the World's locks. The kernel groups locks by class. This one
+tells locks apart per instance ([limits](https://go-dst-kit.prince776.dev/limits.md#lock-order-detection)).
+[Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md) says how to use it.
 
 ## What it records
 
 Every acquisition of a `dst.Mutex` or `dst.RWMutex` by a simulated
-goroutine is reported to the detector (`sched`'s lock observer, called
-by the World's lock primitives after the take). While a task holds at
-least one lock and takes another, the detector records the **order**
-held-lock → acquired-lock, with the first site it was taken at: the
-function and file:line of the first frame that is neither the kit's own
-nor the runtime's.
+goroutine is reported to the detector. The World's lock primitives call
+`sched`'s lock observer after the take. While a task holds a lock and
+takes another, the detector records the **order** held-lock to
+acquired-lock. It keeps the first site where that order was taken: the
+function and file:line of the first frame that is neither the kit's nor
+the runtime's.
 
 The orders live in a **graph per lock instance, per process
-incarnation**: nodes are the locks a run has seen, numbered L0, L1, …
-in first-seen order; an edge is one recorded order. The observer knows a
-lock by that number (a `sched.LockID` kept in the lock), never by the
-lock object: the detector's bookkeeping holds no lock, so a lock a
-request is done with can be freed while the run goes on
-([lockdep-no-lock-retention]). Each host process (and each restart of one) has its own graph:
-orders never mix across processes, because a schedule cannot make one
-process wait on another's lock ([lockdep-per-process-graphs]).
+incarnation**. Nodes are the locks a run has seen, numbered L0, L1 and so
+on in first-seen order. An edge is one recorded order.
 
-After every new edge, the graph is searched for a cycle: two orders that
+- The observer knows a lock by its number (a `sched.LockID` kept in the
+  lock), never by the lock object. The bookkeeping holds no lock, so a
+  lock a request is done with can be freed while the run goes on
+  ([lockdep-no-lock-retention]).
+- Each host process, and each restart of one, has its own graph. Orders
+  never mix across processes, because a schedule cannot make one process
+  wait on another's lock ([lockdep-per-process-graphs]).
+
+## Cycles and findings
+
+After every new edge, the graph is searched for a cycle. Two orders that
 close a loop mean some schedule between the run's steps deadlocks, even
-though this run's schedule didn't. The search reports the cycles it
-finds, each once, as a finding with every order's first site (a cycle's
-identity is its canonical site sequence, so the same cycle taken by
-another process or by a restarted incarnation is the same finding; only a
-reported finding marks it seen, never an excused cycle, so an excuse in
-one incarnation never silences an uncovered cycle elsewhere; two cycles
-through the same sites but other locks of one process stay separate): a search
-returns one cycle, and it does not enumerate every cycle through the
-edge that completed it -- an excuse is judged over the whole region
-instead (below). A seed with
-findings fails at its end with a `LockOrderError` (kind `lockorder`); a
-seed that also failed on its own keeps its own failure's kind, and the
-findings travel with it after the seed's own failure's text -- the
-report has no header line counting the findings, so the failure's first
-line (its signature, which exploration, shrinking and dstbench count)
-stays the seed's own
-failure's ([lockdep-joins-seed-failure]).
+though this run's schedule didn't.
 
-A finding's first line, when it is the only failure, is the cycle's
-first edge. That edge is the one whose site reads smallest, not the one
-with the lowest lock number: numbers follow the order a run first met
-its locks, so two seeds that enter the same cycle at different locks
-would otherwise print it from different edges and give two signatures
+- **Each cycle is reported once.** Its identity is its canonical site
+  sequence. The same cycle taken by another process, or by a restarted
+  incarnation, is the same finding. Two cycles through the same sites
+  but other locks of one process stay separate.
+- **Only a reported finding marks a cycle seen,** never an excused
+  cycle. An excuse in one incarnation never silences an uncovered cycle
+  elsewhere.
+- **A search returns one cycle.** It does not enumerate every cycle
+  through the edge that completed it. An excuse is judged over the whole
+  region instead (below).
+
+A seed with findings fails at its end with a `LockOrderError`, kind
+`lockorder`. A seed that also failed on its own keeps its own failure's
+kind, and the findings follow its text. The report has no header line
+counting the findings, so the failure's first line stays the seed's own.
+That line is its signature, which exploration, shrinking and dstbench
+count ([lockdep-joins-seed-failure]). The shared join is described in
+[leak detection](https://go-dst-kit.prince776.dev/internals/leaks.md#failing-a-seed).
+
+A finding's first line, when it is the only failure, is the cycle's first
+edge. That edge is the one whose site reads smallest, not the one with
+the lowest lock number. Numbers follow the order a run first met its
+locks. Two seeds that enter one cycle at different locks would otherwise
+print it from different edges and give two signatures
 ([lockdep-cycle-canonical]).
 
 ## Excuses
 
 `Options.LockdepExcuse` quiets the cycles an API contract keeps apart
-([lockdep-excuse-passes]). Each edge records not just its first site but
-every distinct site **pair** — where the held lock was taken, where the
-new one was — up to a bound of 8; past the bound the edge is marked
-"more pairs" and is never excusable, because an unchecked pair could be
-one the entry doesn't name. The holder's function is captured when its
-lock is acquired, and only excuses read the names: a run without them
-pays no stack capture for repeated orders.
+([lockdep-excuse-passes]).
 
-A cycle whose recorded pairs are all inside one entry is held back when
-it forms and re-judged only at the report, against the run's last
-pairs: an excuse covers a cycle only when both functions of every
-recorded pair of every one of its orders match one of the entry's names
-and every name matches a function ([lockdep-excuse-every-site]).
-Judging at the end is what makes the every-site rule real — a cycle is
-recorded the moment its last order forms, but a later acquisition can
-still add a pair to one of its orders (and then the excuse's coverage
-becomes false), and a later run of the seed can reach a function the
-entry names (and then the entry becomes complete). Pairs only ever
-accumulate outside an entry, so a cycle with one is a finding the
-moment it forms. Nor does an entry that covers the cycle the search
-found excuse the new order by itself: another cycle through it, sharing
-even its first hop, may take an order the entry doesn't name. So the
-entry must cover the whole **region**: every order between locks that
-are reachable from the new lock and can reach the lock it was taken
-under (two linear walks, forward and backward, no enumeration). Every
-cycle through the new order lies inside the region, so one covered
-region covers them all, and a pair an order of the region gets later
-turns the held cycle into a finding at the report. This errs on the safe
-side: an uncovered order in the region that lies on no cycle through the
-new one makes it a finding too. Then the reported cycle is one through
-an order the entry doesn't name when a cheap search finds one, the found
-cycle otherwise. The still-covered cycles are counted excused in the
-sweep's summary; the rest fail the seed. An entry that excused nothing
-in the sweep is reported once as stale ([lockdep-excuse-stale]), and a
-malformed entry (fewer than two names, or an empty one) fails the sweep
-once, before any seed or worker process starts, naming the entry; a
-negative `LockdepMaxOrders` does the same, naming the knob
+**Pairs.** Each edge records every distinct site **pair**: where the held
+lock was taken, and where the new one was. The bound is 8. Past it, the
+edge is marked "more pairs" and is never excusable, because an unchecked
+pair could be one the entry doesn't name. The holder's function is
+captured when its lock is acquired. Only excuses read the names, so a run
+without them pays no stack capture for repeated orders.
+
+**Judging at the end.** A cycle whose recorded pairs are all inside one
+entry is held back when it forms. It is judged again at the report,
+against the run's last pairs. An excuse covers a cycle only when both
+functions of every recorded pair of every one of its orders match one of
+the entry's names, and every name matches a function
+([lockdep-excuse-every-site]). Judging at the end makes this rule real:
+
+- A later acquisition can add a pair to one of the cycle's orders, and
+  the excuse's coverage becomes false.
+- A later run of the seed can reach a function the entry names, and the
+  entry becomes complete.
+- Pairs only accumulate outside an entry. A cycle with one is a finding
+  the moment it forms.
+
+**The region.** An entry that covers the cycle the search found does not
+excuse the new order by itself. Another cycle through it, sharing even
+its first hop, may take an order the entry doesn't name. So the entry
+must cover the whole **region**: every order between locks that are
+reachable from the new lock and can reach the lock it was taken under.
+That takes two linear walks, forward and backward, and no enumeration.
+
+- Every cycle through the new order lies inside the region, so one
+  covered region covers them all.
+- A pair that an order of the region gets later turns the held cycle
+  into a finding at the report.
+- This errs on the safe side. An uncovered order in the region that lies
+  on no cycle through the new one still makes a finding.
+- The reported cycle is then one through an order the entry doesn't
+  name, when a cheap search finds one. Otherwise it is the found cycle.
+
+The still-covered cycles are counted as excused in the sweep summary. The
+rest fail the seed. An entry that excused nothing in the sweep is
+reported once as stale ([lockdep-excuse-stale]). A malformed entry
+(fewer than two names, or an empty one) fails the sweep once, before any
+seed or worker process starts, naming the entry. A negative
+`LockdepMaxOrders` does the same, naming the knob
 ([lockdep-excuse-malformed]).
 
 ## Try-locks and read locks
 
-A successful `TryLock` adds no order **into** the lock it took: it could
-not have blocked, so no one was waiting for it, and an order closed
-only through a try is not a deadlock. The try-held lock's **outgoing**
-orders are real — taking a second lock while holding a try-locked one
-can still close a cycle — and are recorded
-([lockdep-tryleaves-no-edge]).
-
-Read locks take part, conservatively
-([lockdep-reads-are-locks]):
-
-- Two goroutines read-locking two locks in opposite orders are
-  reported, even if no writer ever comes: a writer queueing between the
-  two read locks would deadlock, and the report doesn't watch for
-  writers.
-- A goroutine that read-locks a lock it already read-locks is reported
-  on its own, once per lock per incarnation: a writer arriving between
-  the two read locks would wedge the goroutine against itself
-  ([lockdep-recursive-read]). A successful `TryRLock` is not one: it
-  could not have blocked, so no writer arriving in between wedges it.
-
-Several goroutines can hold one lock's read lock at once, so each
-reader's hold is tracked separately: one reader's `RUnlock` removes its
-own hold only, so its later acquisitions add no orders from that lock,
-and the other readers' holds under the shared read lock are all
-recorded ([lockdep-shared-reads]).
+| Case | What the detector does |
+|---|---|
+| A successful `TryLock` | Adds no order **into** the lock it took: it could not have blocked, so no one was waiting for it, and an order closed only through a try is not a deadlock. Its **outgoing** orders are real and are recorded ([lockdep-tryleaves-no-edge]). |
+| Two goroutines read-locking two locks in opposite orders | Reported, even if no writer ever comes. A writer queueing between the two read locks would deadlock, and the report doesn't watch for writers ([lockdep-reads-are-locks]). |
+| A goroutine read-locking a lock it already read-locks | Reported on its own, once per lock per incarnation. A writer arriving between the two would wedge the goroutine against itself ([lockdep-recursive-read]). |
+| A successful `TryRLock` | Not a recursive read: it could not have blocked, so no writer arriving in between wedges it. |
+| Several readers of one lock | Each reader's hold is tracked separately. One reader's `RUnlock` removes its own hold only, so its later acquisitions add no orders from that lock. The other readers' holds are all recorded ([lockdep-shared-reads]). |
 
 ## Dying goroutines, crashes, kills
 
-Held sets and graphs are per process incarnation, so a crash or a kill
-takes its own state with it: the machine's graph and held sets go, the
-graph's edge count goes with it -- the cap and the run's order count
-count the live bookkeeping -- and the restarted incarnation records its
-own fresh orders, judged on their own
-([lockdep-kills-drop-state]). The dead graph is freed in fact, not only
-in the count: its held (excused-so-far) cycles are settled at the crash,
-since its pairs can grow no more, and the notes of the cycles judged in
-it go with it, so a process that restarts a thousand times with a
-recurring cycle retains no more than one that never restarts
-([lockdep-report-caps]). A lock call reported for an already-dead
-machine records nothing: nothing resurrects a dead incarnation's graph.
-No dead goroutine's waits are invented.
-
-Go lets a goroutine end while holding a lock (another goroutine may
-release it later): the ending holder leaves no held entries behind, so
-the later unlock adds no orders from it ([lockdep-holder-ends]). And Go
-lets a goroutine unlock a lock another goroutine holds: the unlock
-clears the lock from the holder's bookkeeping, so the holder's next
-acquisition adds no stale order. When several distinct goroutines hold
-the lock and the releasing goroutine holds none of it -- a read handoff
-a third goroutine released -- whose hold the release freed can't be
-told, and the lock leaves every holder's bookkeeping: the wrong holder's
-held set would invent orders the run never proved, while a missing one
-only misses edges ([lockdep-unlock-by-other]). And a
-check or timer callback between steps that takes and releases a lock of
-its own never touches the detector -- it was never taken to it, and a
-release reported for it would clear a goroutine's hold and hide the
-goroutines' real cycles ([lockdep-callback-releases]); a callback
-releasing what a goroutine took is recorded as above.
+| Case | What the detector does |
+|---|---|
+| A crash or a kill | The machine's graph and held sets go with it. The edge count goes too, because the cap and the run's order count count the live bookkeeping. The restarted incarnation records its own fresh orders ([lockdep-kills-drop-state]). |
+| The dead graph | It is freed in fact, not only in the count. Its held (excused-so-far) cycles are settled at the crash, since their pairs can grow no more. The notes of the cycles judged in it go with it. A process that restarts a thousand times with a recurring cycle retains no more than one that never restarts ([lockdep-report-caps]). |
+| A lock call for an already-dead machine | Records nothing. Nothing resurrects a dead incarnation's graph, and no dead goroutine's waits are invented. |
+| A goroutine that ends holding a lock | Leaves no held entries behind, so the later unlock adds no orders from it ([lockdep-holder-ends]). Another goroutine may release the lock later. |
+| A goroutine unlocking a lock another holds | Clears the lock from the holder's bookkeeping, so the holder's next acquisition adds no stale order. |
+| Several goroutines hold the lock and the releaser holds none (a read handoff) | The detector can't tell whose hold the release freed, so the lock leaves every holder's bookkeeping. A wrong holder's held set would invent orders the run never proved, while a missing one only misses edges ([lockdep-unlock-by-other]). |
+| A check or timer callback between steps | If it takes and releases a lock of its own, it never touches the detector. A release reported for it would clear a goroutine's hold and hide real cycles ([lockdep-callback-releases]). A callback releasing what a goroutine took is recorded as above. |
 
 ## Why the run is unchanged
 
 The observer is passive. It records, and the only thing it can do to a
-run is fail the seed at its end; it draws no randomness, yields no
-step, logs nothing mid-run, and touches no schedule. The same seed gives
-the same fingerprint, the same steps and the same simulated time with
-detection on and off ([lockdep-no-schedule-change]). In the real World
-the hook is never reached at all: the World's lock primitives report to
-the scheduler only on the simulated path, and with no observer set the
-call is a no-op, so production code pays nothing.
+run is fail the seed at its end. It draws no randomness, yields no step,
+logs nothing mid-run and touches no schedule. The same seed gives the
+same fingerprint, the same steps and the same simulated time with
+detection on and off ([lockdep-no-schedule-change]).
 
-## Cost
+In the real World the hook is never reached. The World's lock primitives
+report to the scheduler only on the simulated path, and with no observer
+set the call is a no-op, so production code pays nothing.
 
-Recording an order captures the acquisition's program counters — one
-`runtime.Callers` into a fixed slice — once per new edge, for its
-finding text. A repeat of a known order captures nothing without
-excuses: the pairs are an excuse's input, and with no excuse nothing
-reads them, so the repeat is a map lookup and the held-set
-bookkeeping alone. With excuses every acquisition is captured and
-named (one `runtime.CallersFrames` walk per distinct stack, cached),
-because an excuse must name every site of every order, so the pairs
-grow per sighting up to their cap. The cycle search runs only when an
-acquisition adds a new edge: a repeat of a known order walks nothing,
-however large the graph has grown ([lockdep-searches-new-edges]), and
-the region walks run only when an excuse covers the cycle a search found.
-Turning the counters into text (`function (file.go:line)`) happens only
-when a finding is reported, so a run without excuses never pays for
-symbol lookup, and the finding's text carries no addresses or argument
-values: the same seed's finding is byte-identical in every process that
-runs it ([lockdep-stable-text]).
+## What it costs
 
-Measured (one machine; 20,000 nested acquisitions of one order under
-one goroutine, a seed's wall time, three runs each): detection off
-45–59 ms, on with no excuses 55–73 ms. Before the gate, the same seed
-took 248–269 ms with detection on, because every repeat captured and
-named its stack. With excuses the run names each distinct stack once
-(the name is cached by the capture) and takes 130–250 ms; before the
-cache, with both ends of every order captured, it took 0.8–1.0 s. What
-a sweep costs overall depends on its share of steps that take locks:
-the gate bounds the detector's own per-acquisition work, and the cycle
-search is the rest.
+- **A new order** captures the acquisition's program counters: one
+  `runtime.Callers` into a fixed slice, for the finding text.
+- **A repeat of a known order** captures nothing without excuses. The
+  pairs are an excuse's input, and with no excuse nothing reads them. So
+  a repeat is a map lookup and the held-set bookkeeping.
+- **With excuses,** every acquisition is captured and named, because an
+  excuse must name every site of every order. One `runtime.CallersFrames`
+  walk is done per distinct stack, and cached. The pairs grow per
+  sighting, up to their cap.
+- **The cycle search** runs only when an acquisition adds a new edge. A
+  repeat of a known order walks nothing, however large the graph has
+  grown ([lockdep-searches-new-edges]). The region walks run only when an
+  excuse covers the cycle a search found.
+- **Text** (`function (file.go:line)`) is made only when a finding is
+  reported, so a run without excuses never pays for symbol lookup. The
+  text carries no addresses or argument values, so the same seed's
+  finding is byte-identical in every process that runs it
+  ([lockdep-stable-text]).
 
-## The cap and the summary line
+Measured on one machine, with 20,000 nested acquisitions of one order
+under one goroutine, a seed's wall time, three runs each:
 
-Each run's graphs are capped: 32768 recorded orders in total (about
-330 bytes an edge from a shallow stack, 500 from a 40-frame one, 30
-more with excuses -- its map entries, the taking task's name, up to 32
-program counters and, with excuses, up to 8 site pairs -- so the
-bookkeeping is 11 to 17 MB at the cap; the two measured workloads at 100 seeds each landed near
-18% of it), and a run reports at most 100 findings, counting the rest
-("... and N more") ([lockdep-report-caps]). The cap is the sweep's
-`Options.LockdepMaxOrders` (`-dst.lockdepmax`; 0 takes the default),
-one cap for every run of the sweep. The cap counts the run's
-live orders: a crashed incarnation's edges go with its graph, freeing
-their places. Past a graph's cap, later orders go unrecorded,
-so a cycle through them would be missed — and that must not be silent.
-A seed that reaches the cap says so whether it found anything or not:
-in its report when it has findings, and always in its record's stats.
-The sweep then prints the note once, beside the other warnings, however
-its seeds fared, next to a one-line summary of the sweep -- the note
-names the knob to raise:
+| Detection | Wall time |
+|---|---|
+| off | 45 to 59 ms |
+| on, no excuses | 55 to 73 ms |
+| on, with excuses | 130 to 250 ms |
+
+What a sweep costs overall depends on its share of steps that take locks.
+Skipping the capture for repeats bounds the detector's own
+per-acquisition work, and the cycle search is the rest.
+
+## The cap
+
+Each run's graphs are capped at 32768 recorded orders in total. The
+sweep's `Options.LockdepMaxOrders` (`-dst.lockdepmax`, where 0 takes the
+default) sets one cap for every run of the sweep.
+
+| Per recorded order | Size |
+|---|---|
+| from a shallow stack | about 330 bytes |
+| from a 40-frame stack | about 500 bytes |
+| with excuses | about 30 more |
+
+An order holds its map entries, the taking task's name and up to 32
+program counters, and with excuses up to 8 site pairs. The bookkeeping
+is 11 to 17 MB at the cap. Two measured workloads, at 100 seeds each,
+landed near 18% of the cap.
+
+- **The cap counts the run's live orders.** A crashed incarnation's edges
+  go with its graph, freeing their places.
+- **A run reports at most 100 findings,** and counts the rest ("... and N
+  more") ([lockdep-report-caps]).
+- **Past a graph's cap,** later orders go unrecorded, so a cycle through
+  them would be missed. That must not be silent. A seed that reaches the
+  cap says so whether it found anything or not: in its report when it has
+  findings, and always in its record's stats.
+- **The sweep then prints the note once,** beside the other warnings,
+  however its seeds fared. The note names the knob to raise, and comes
+  next to a one-line summary of the sweep:
 
 ```text
 lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
-The order cap alone never fails a seed: reaching it means less was
-checked, not that anything was found.
+The cap alone never fails a seed: reaching it means less was checked,
+not that anything was found.
 
 ---
 
@@ -9754,7 +9744,8 @@ overrides).
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
+`LeakError`, `LockOrderError` (both from the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)),
+classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 
@@ -9937,11 +9928,11 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.keepgoing` | off | `Run` sweeps every seed and lists every failure, not the first three (`Options.KeepGoing`) |
 | `-dst.shard=MODE` | `auto` | how `Run` splits its seeds across Bazel test shards (`TEST_TOTAL_SHARDS`, `TEST_SHARD_INDEX`): `auto` splits unless the test runner already sharded by test function (`TEST_SHARD_STATUS_FILE` exists), `seeds` always splits, `off` never ([Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md)) |
 | `-dst.strict` | off | fail a run whose goroutine blocks outside the World (`Options.StrictEscapes`) |
-| `-dst.leaks` | off | fail a seed that dropped handles while they were still open (files, advisory locks, connections, listeners, UDP sockets): nothing reaches them, so nobody can close them; the report gives each one's kind, name, host, incarnation and open site (`Options.Leaks`, experimental) |
-| `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly (`w.Exit(0)`, or a termination that drained), reachable or not; implies `-dst.leaks` (`Options.LeaksAtExit`) |
-| `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
-| `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
-| `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders for the sweep (experimental, `Options.LockdepMaxOrders`): `0` is the default, 32768; a seed that reaches the cap says so (the sweep's note names this knob), and raising it is for sweeps whose runs take far more distinct orders than the default ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md#large-lock-graphs)) |
+| `-dst.leaks` | off | fail a seed that dropped handles (files, advisory locks, connections, listeners, UDP sockets) while they were still open (`Options.Leaks`, experimental; [Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
+| `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly; implies `-dst.leaks` (`Options.LeaksAtExit`; [Open at a clean exit](https://go-dst-kit.prince776.dev/guides/leaks.md#open-at-a-clean-exit)) |
+| `-dst.useafterclose` | off | report use after close and double `Close`, never failing a seed; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [Use after close](https://go-dst-kit.prince776.dev/guides/leaks.md#use-after-close)) |
+| `-dst.lockdep` | off | fail a seed whose goroutines took locks in a cycle of orders, a deadlock another schedule could reach; the run is unchanged (`Options.Lockdep`, experimental; [Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
+| `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders; `0` is the default, 32768 (`Options.LockdepMaxOrders`, experimental; [the knobs](https://go-dst-kit.prince776.dev/guides/lockdep.md#the-knobs)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -9958,7 +9949,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 |---|---|---|
 | `-dst.parallel=N` | GOMAXPROCS, but no more than a quarter of physical memory holds at 512 MiB each (at least 1) | worker processes running seeds at once (`Options.Parallel`). A sweep that memory capped says so in its summary line; 16 GB runs up to 8, 8 GB up to 4, 4 GB up to 2 |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
-| `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs (`Options.FreshPools`) |
+| `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs, or with `-dst.leaks` ([why](https://go-dst-kit.prince776.dev/internals/leaks.md#why-the-run-is-unchanged)) (`Options.FreshPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
@@ -10998,6 +10989,7 @@ From v1.0.0, each package promises this:
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`, `real-world`, `root-context`, `from-context`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
+| `dsttest.Options`' detectors (`Leaks`, `LeaksAtExit`, `UseAfterClose`, `Lockdep`, `LockdepExcuse`, `LockdepMaxOrders`) and their `-dst.` flags ([Detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)) | experimental | may change in any release |
 | `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
