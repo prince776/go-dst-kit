@@ -1,9 +1,11 @@
 package dsttest
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,6 +168,64 @@ func TestLeaksIdleReaperQuietAtSeedEnd(t *testing.T) {
 		var le *LeakError
 		if !errors.As(res.Err, &le) {
 			t.Errorf("%s: the twin whose timer drops the handle was not reported: %v", c.name, res.Err)
+		}
+	}
+}
+
+//go:noinline
+func uacUse(f dst.File) { _, _ = f.Stat() }
+
+//go:noinline
+func uacUseA(f dst.File) { uacUse(f) }
+
+//go:noinline
+func uacUseB(f dst.File) { uacUse(f) }
+
+// Verifies: [uac-recorded]
+// Two call paths that reach the same helper line make two groups with
+// the same closing and using site, kind, operation and name; the
+// record's order, text and -dst.json rows are the same on every run of
+// the seed, whatever the order the groups were built in.
+// Fails if: the groups' sort leaves ties (it ends at the symbolized
+// first user frame): map order then decides which group comes first,
+// and the 100 runs give two orders.
+func TestUACRecordOrderIsTotal(t *testing.T) {
+	texts := map[string]int{}
+	for range 100 {
+		o := finalOpts()
+		o.UseAfterClose = true
+		res := runSeed(1, o, func(h *Harness) {
+			h.Host("app", func(w *dst.World) {
+				f, err := w.FS().OpenFile("u", os.O_CREATE|os.O_RDWR, 0o644)
+				if err != nil {
+					h.Fail(err)
+					return
+				}
+				_ = f.Close()
+				uacUseA(f)
+				for range 2 {
+					uacUseB(f)
+				}
+				w.Sleep(time.Hour)
+			})
+		}, nil)
+		if len(res.uac.Report.Groups) < 2 {
+			t.Fatalf("want two tied groups, got %d", len(res.uac.Report.Groups))
+		}
+		var lines []string
+		for _, g := range res.uac.Report.Groups {
+			lines = append(lines, g.Line())
+		}
+		js, err := json.Marshal(jsonUAC(res))
+		if err != nil {
+			t.Fatal(err)
+		}
+		texts[strings.Join(lines, "\n")+"\n"+string(js)]++
+	}
+	if len(texts) != 1 {
+		t.Errorf("the record differs between runs of one seed: %d distinct texts", len(texts))
+		for k, n := range texts {
+			t.Logf("%d runs:\n%s", n, k)
 		}
 	}
 }

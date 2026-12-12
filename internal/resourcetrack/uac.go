@@ -91,11 +91,16 @@ type UACGroup struct {
 	CloseTask  string
 	UseTask    string
 	Count      int
+
+	// sort keys, never reported: every frame of both captures, so two
+	// call paths that reach the same user line stay apart
+	closeFrames, useFrames string
 }
 
 // UACReport is a run's use-after-close record: counts per kind (every
 // event) and the groups (symbolized, sorted by kind, use site, close
-// site, operation, handle kind, name, host, incarnation -- never by
+// site, operation, handle kind, name, host, incarnation, then every frame
+// of both captures, the text, tasks and count: a total order, never by
 // address or order of arrival), Dropped counting events whose group the
 // cap refused.
 type UACReport struct {
@@ -116,7 +121,8 @@ func (r *Registry) UACRecord() UACReport {
 	for _, g := range r.uacGroups {
 		rep.Groups = append(rep.Groups, UACGroup{Kind: g.ev.Kind, Op: g.ev.Op, HandleKind: g.ev.HandleKind, Name: g.ev.Name,
 			Host: g.ev.Host, Inc: g.ev.Inc, CloseSite: Site(g.ev.ClosePCs), UseSite: Site(g.ev.UsePCs),
-			CloseTask: g.ev.CloseTask, UseTask: g.ev.UseTask, Count: g.count})
+			CloseTask: g.ev.CloseTask, UseTask: g.ev.UseTask, Count: g.count,
+			closeFrames: frames(g.ev.ClosePCs), useFrames: frames(g.ev.UsePCs)})
 	}
 	slices.SortFunc(rep.Groups, func(a, b UACGroup) int {
 		if c := kindRank(a.Kind) - kindRank(b.Kind); c != 0 {
@@ -124,7 +130,11 @@ func (r *Registry) UACRecord() UACReport {
 		}
 		for _, c := range []int{strings.Compare(a.UseSite, b.UseSite), strings.Compare(a.CloseSite, b.CloseSite),
 			strings.Compare(a.Op, b.Op), strings.Compare(a.HandleKind, b.HandleKind), strings.Compare(a.Name, b.Name),
-			strings.Compare(a.Host, b.Host), a.Inc - b.Inc} {
+			strings.Compare(a.Host, b.Host), a.Inc - b.Inc,
+			// the total order's tail: map order never reaches the output
+			strings.Compare(a.useFrames, b.useFrames), strings.Compare(a.closeFrames, b.closeFrames),
+			strings.Compare(a.Line(), b.Line()), strings.Compare(a.CloseTask, b.CloseTask),
+			strings.Compare(a.UseTask, b.UseTask), a.Count - b.Count} {
 			if c != 0 {
 				return c
 			}

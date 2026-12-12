@@ -198,3 +198,17 @@ func Site(pcs []uintptr) string {
 		}
 	}
 }
+
+// frames is every frame of a capture, symbolized: a sort key that tells
+// apart two call paths that reach the same user line. Not reported.
+func frames(pcs []uintptr) string {
+	var b strings.Builder
+	frs := runtime.CallersFrames(pcs)
+	for {
+		f, more := frs.Next()
+		b.WriteString(f.Function + " " + f.File + ":" + strconv.Itoa(f.Line) + "\n")
+		if !more {
+			return b.String()
+		}
+	}
+}
