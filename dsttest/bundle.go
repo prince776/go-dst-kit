@@ -178,7 +178,7 @@ func failureOf(err error) bundle.Failure {
 	var race *RaceError
 	parts, own := peelFindings(err)
 	switch {
-	case errors.As(err, &race):
+	case errors.As(err, &race) && !race.filtered: // race detection's joins as findings do: below
 		f.Kind = "race"
 	case errors.As(err, &inv):
 		f.Kind, f.Check = "always", inv.Name

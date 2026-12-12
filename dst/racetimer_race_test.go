@@ -30,6 +30,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs"
+	"github.com/prince776/go-dst-kit/internal/racereport"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -38,10 +39,10 @@ import (
 const (
 	timerCaught = "caught" // reported in every run
 	timerQuiet  = "quiet"  // no report with an access of this file
-	// A documented limit, as the race filter will see it: the planted
-	// pair reported in every run with both sides device code (the first
+	// A documented limit (DESIGN-RACE §9, limit 1): the planted pair
+	// reported in every run with both sides device code (the first
 	// marker frame below each access is devmark.Call or devmark.Go),
-	// which the filter drops (DESIGN-RACE §4.8 rule 1).
+	// which the filter drops (§4.8 rule 1): missed.
 	timerDevicePair = "device-pair"
 )
 
@@ -211,7 +212,9 @@ const timerCaseEnv = "DST_RACETIMERCASE"
 // a later device call reports against the program's use of what that
 // call returned (loopfill-leak-safe: the timer's sync hidden), or a safe
 // twin reports; or the pinned notify pair moves (two callbacks' race,
-// both sides device code).
+// both sides device code); or the race filter (internal/racereport) keeps
+// none of a caught case's planted reports, keeps a report of a quiet
+// case, or keeps the notify pair (limit 1: rule 1 drops it).
 // (Hand-broken: no arming release misses scrub x4 and reports in
 // notify-callback-safe; the callback taking every task's clock misses
 // the read-then-timer cases; device timers on the loop miss scrub x4 and
@@ -238,16 +241,25 @@ func TestRaceDeviceTimers(t *testing.T) {
 					continue
 				}
 				mine, planted := 0, 0
-				devPairs := 0
+				devPairs, plantedKept, kept, rule1 := 0, 0, 0, 0
 				for _, r := range timerReports(t, logBase) {
 					if !timerFile(r.top[0]) && !timerFile(r.top[1]) {
 						continue
 					}
 					mine++
+					if r.verdict.Keep {
+						kept++
+					}
 					if c.planted != nil && c.planted(r.top[0], r.top[1]) {
 						planted++
 						if r.dev[0] && r.dev[1] {
 							devPairs++
+						}
+						if r.verdict.Keep {
+							plantedKept++
+						}
+						if r.verdict.Rule == 1 {
+							rule1++
 						}
 					}
 					if testing.Verbose() {
@@ -258,6 +270,8 @@ func TestRaceDeviceTimers(t *testing.T) {
 				case timerCaught:
 					if planted == 0 {
 						t.Errorf("%s: the planted race went unreported (%d other reports with this file's access)", label, mine)
+					} else if plantedKept == 0 {
+						t.Errorf("%s: the filter dropped every report of the planted race (%d)", label, planted)
 					}
 				case timerQuiet:
 					if mine > 0 {
@@ -266,6 +280,9 @@ func TestRaceDeviceTimers(t *testing.T) {
 				case timerDevicePair:
 					if planted == 0 || devPairs != planted || planted != mine {
 						t.Errorf("%s: the pinned pair changed (%d of %d reports it, %d with both sides device code): update the case and the limits page", label, planted, mine, devPairs)
+					}
+					if kept > 0 || rule1 != planted {
+						t.Errorf("%s: the filter kept %d reports, dropped %d of the %d planted by rule 1: limit 1 is the filter's rule 1 dropping them", label, kept, rule1, planted)
 					}
 				}
 			}
@@ -278,8 +295,9 @@ func TestRaceDeviceTimers(t *testing.T) {
 // it: the first marker frame below the access is devmark.Call or
 // devmark.Go (DESIGN-RACE §4.3).
 type timerReport struct {
-	top [2]string
-	dev [2]bool
+	top     [2]string
+	dev     [2]bool
+	verdict racereport.Verdict // the race filter's
 }
 
 var timerAccessRe = regexp.MustCompile(`(?m)^(Read|Write|Previous read|Previous write|Atomic read|Atomic write|Previous atomic read|Previous atomic write)[^\n]*:\n`)
@@ -308,11 +326,19 @@ func timerReports(t *testing.T, base string) []timerReport {
 				r.top[i] = sides[i]
 				r.dev[i] = timerDeviceSide(parts[i+1])
 			}
+			if reps := racereport.Parse("==================\n" + block + "\n==================\n"); len(reps) == 1 {
+				r.verdict = timerRules.Classify(reps[0])
+			} else {
+				t.Errorf("the filter's parser read %d reports in:\n%s", len(reps), block)
+			}
 			out = append(out, r)
 		}
 	}
 	return out
 }
+
+// timerRules are the race filter's rules, as dsttest's verdict's.
+var timerRules = racereport.KitRules()
 
 // timerDeviceSide reports whether an access's stack (top first) meets
 // devmark.Call or devmark.Go before any other marker frame.

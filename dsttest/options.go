@@ -197,6 +197,14 @@ type Options struct {
 	// RunSeed and RunPath run without it, the sweep saying so. A replay
 	// (-dst.seed, -dst.path) runs in a worker too, and its replay line
 	// asks for -race. The run itself is the same run, on or off.
+	// Each seed runs twice in its worker: a race pass with no callbacks
+	// between steps (Always, State, Progress, the heap check), whose
+	// races fail the seed, and an invariant pass as without race
+	// detection, whose failures and signals are the seed's. Measured at
+	// GORACE's history_size=0, the two passes cost 1.03x to 3.1x the race
+	// pass alone, and 1.6x to 8x a -race run without race detection (a
+	// program whose checks run often costs the most: the invariant pass's
+	// checks are run, and reported, under the race detector).
 	Race bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
@@ -261,6 +269,10 @@ type Options struct {
 	// heapLimit is how far a run's memory in use may grow while it runs
 	// ([heap-limit]); 0: no check. The runner sets it on the copy it runs.
 	heapLimit uint64
+	// racePass makes the run a seed's race pass (race detection, in a
+	// worker: raceverdict.go): no callbacks between steps (Always, State,
+	// Progress, the heap check).
+	racePass bool
 	// budget replaces the workers' budget (tests only).
 	budget *execution.Budget
 	// Corpus is the directory of saved failing paths, replayed by Run

@@ -2830,16 +2830,6 @@ func (s *Scheduler) afterStep() {
 	if s.opts.AfterStep == nil || s.failed() {
 		return
 	}
-	if raceSim {
-		// Under race detection the callbacks between steps (the harness's
-		// Always checks, State and Progress functions) don't run: they
-		// read the program's state, and the race detector forgets a
-		// word's earlier accesses once it reports a race on it, so a
-		// check's reads would hide the program's races on what it reads
-		// (measured in the race spike). Final checks still run, ordered
-		// after the workload (RaceJoinAll).
-		return
-	}
 	s.callback("an invariant (AfterStep)", Inc{}, func() {
 		if err := s.opts.AfterStep(); err != nil {
 			s.Fail(err)

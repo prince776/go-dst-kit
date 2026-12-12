@@ -1,0 +1,902 @@
+# Race reports this kit's race detection made (Go 1.25, darwin/arm64,
+# history_size=0), one per case, from small programs run in a child process
+# with race detection on: two goroutines bumping a counter in a program's file
+# and in a test file; two writes to one file on the built-in disk and on blobfs;
+# a write of a buffer the program changes; an Always check reading the
+# program's counter; two runs at once; and three of dst's TestRaceDeviceTimers
+# cases. Paths are normalized: the repository is /src/go-dst-kit/, the standard
+# library's files are relative to GOROOT/src (as with -trimpath), and the
+# recording test's names are generic. Each case is named on the line before its
+# report (racereport_test.go).
+
+# case: program-pair
+==================
+WARNING: DATA RACE
+Read at 0x00c000096000 by goroutine 16:
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Bump()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:18 +0x2c
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.2()
+      /src/go-dst-kit/dsttest/workload_test.go:39 +0x2c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c000096000 by goroutine 15:
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Bump()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:18 +0x3c
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.1()
+      /src/go-dst-kit/dsttest/workload_test.go:39 +0x2c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 16 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:39 +0x88
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:39 +0x4f4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 15 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:39 +0x4f4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: harness-pair
+==================
+WARNING: DATA RACE
+Read at 0x00c000212240 by goroutine 16:
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.4()
+      /src/go-dst-kit/dsttest/workload_test.go:41 +0x30
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c000212240 by goroutine 15:
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.3()
+      /src/go-dst-kit/dsttest/workload_test.go:41 +0x40
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 16 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:39 +0x88
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:41 +0x310
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 15 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:41 +0x310
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: device-pair-builtin
+==================
+WARNING: DATA RACE
+Read at 0x00c000302030 by goroutine 16:
+  runtime.mapdelete_fast32()
+      internal/runtime/maps/runtime_fast32_swiss.go:463 +0x8c
+  github.com/prince776/go-dst-kit/internal/devenv.(*Env).Happens()
+      /src/go-dst-kit/internal/devenv/devenv.go:145 +0x60
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).ioError()
+      /src/go-dst-kit/device/simdisk/simdisk.go:649 +0x58
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).writeAt()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2166 +0xd0
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).Write()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2119 +0x50
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.6()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x88
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c000302030 by goroutine 15:
+  runtime.mapassign_fast64()
+      internal/runtime/maps/runtime_fast64_swiss.go:195 +0x3ac
+  github.com/prince776/go-dst-kit/internal/devenv.(*Env).Happens()
+      /src/go-dst-kit/internal/devenv/devenv.go:154 +0x2b4
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).ioError()
+      /src/go-dst-kit/device/simdisk/simdisk.go:649 +0x58
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).writeAt()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2166 +0xd0
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).Write()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2119 +0x50
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.5()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x88
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 16 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:39 +0x88
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x678
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 15 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x678
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: device-pair-user
+==================
+WARNING: DATA RACE
+Read at 0x00c00010e0e8 by goroutine 16:
+  github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs.(*file).writeAt()
+      /src/go-dst-kit/internal/racecorpus/userdev/blobfs/blobfs.go:785 +0x90
+  github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs.(*file).Write()
+      /src/go-dst-kit/internal/racecorpus/userdev/blobfs/blobfs.go:764 +0x44
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.6()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x88
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c00010e0e8 by goroutine 15:
+  github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs.(*file).writeAt()
+      /src/go-dst-kit/internal/racecorpus/userdev/blobfs/blobfs.go:789 +0xf0
+  github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs.(*file).Write()
+      /src/go-dst-kit/internal/racecorpus/userdev/blobfs/blobfs.go:764 +0x44
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.5()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x88
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 16 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:39 +0x88
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x678
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 15 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x678
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: device-pair-kit-helper
+==================
+WARNING: DATA RACE
+Read at 0x00c000302030 by goroutine 16:
+  runtime.mapdelete_fast32()
+      internal/runtime/maps/runtime_fast32_swiss.go:463 +0x8c
+  github.com/prince776/go-dst-kit/internal/devenv.(*Env).Happens()
+      /src/go-dst-kit/internal/devenv/devenv.go:145 +0x60
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).ioError()
+      /src/go-dst-kit/device/simdisk/simdisk.go:649 +0x58
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).writeAt()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2166 +0xd0
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).Write()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2119 +0x50
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.6()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x88
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c000302030 by goroutine 15:
+  runtime.mapassign_fast64()
+      internal/runtime/maps/runtime_fast64_swiss.go:195 +0x3ac
+  github.com/prince776/go-dst-kit/internal/devenv.(*Env).Happens()
+      /src/go-dst-kit/internal/devenv/devenv.go:154 +0x2b4
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).ioError()
+      /src/go-dst-kit/device/simdisk/simdisk.go:649 +0x58
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).writeAt()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2166 +0xd0
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).Write()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2119 +0x50
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.5()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x88
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 16 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:39 +0x88
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x678
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 15 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:44 +0x678
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: device-pair-kit-call
+==================
+WARNING: DATA RACE
+Write at 0x00c0000a8120 by goroutine 10:
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).StopFaults()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2337 +0x14c
+  github.com/prince776/go-dst-kit/device.Disk.StopFaults-fm()
+      <autogenerated>:1 +0x40
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func10()
+      /src/go-dst-kit/dsttest/run.go:532 +0x670
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+      /src/go-dst-kit/internal/simworld/simworld.go:317 +0x4c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous read at 0x00c0000a8120 by goroutine 14:
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).room()
+      /src/go-dst-kit/device/simdisk/simdisk.go:704 +0x39c
+  github.com/prince776/go-dst-kit/device/simdisk.(*Disk).OpenFile()
+      /src/go-dst-kit/device/simdisk/simdisk.go:925 +0x3b0
+  github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile()
+      /src/go-dst-kit/dst/cwdfs.go:144 +0x78
+  github.com/prince776/go-dst-kit/dst.FS.OpenFile-fm()
+      <autogenerated>:1 +0x64
+  github.com/prince776/go-dst-kit/internal/devmark.Ret3x2[go.shape.string,go.shape.int,go.shape.uint32,go.shape.interface { Close() error; Name() string; Read([]uint8) (int, error); ReadAt([]uint8, int64) (int, error); ReadDir(int) ([]io/fs.DirEntry, error); Seek(int64, int) (int64, error); Stat() (io/fs.FileInfo, error); Sync() error; Truncate(int64) error; Write([]uint8) (int, error); WriteAt([]uint8, int64) (int, error) },go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:136 +0x6c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret3x2[go.shape.string,go.shape.int,go.shape.uint32,go.shape.interface { Close() error; Name() string; Read([]uint8) (int, error); ReadAt([]uint8, int64) (int, error); ReadDir(int) ([]io/fs.DirEntry, error); Seek(int64, int) (int64, error); Stat() (io/fs.FileInfo, error); Sync() error; Truncate(int64) error; Write([]uint8) (int, error); WriteAt([]uint8, int64) (int, error) },go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:136 +0xf4
+  github.com/prince776/go-dst-kit/dst.(*trackFS).OpenFile()
+      /src/go-dst-kit/dst/trackfs.go:41 +0xf0
+  github.com/prince776/go-dst-kit/dst.Create()
+      /src/go-dst-kit/dst/fs_funcs.go:24 +0x50
+  github.com/prince776/go-dst-kit/dst.Create()
+      /src/go-dst-kit/dst/fs_funcs.go:24 +0x50
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:43 +0x5a4
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 10 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dsttest.runPathRec()
+      /src/go-dst-kit/dsttest/run.go:509 +0x23b4
+  github.com/prince776/go-dst-kit/dsttest.runPath()
+      /src/go-dst-kit/dsttest/run.go:298 +0x170
+  github.com/prince776/go-dst-kit/dsttest.RunPath()
+      /src/go-dst-kit/dsttest/run.go:282 +0x80
+  github.com/prince776/go-dst-kit/dsttest.RunSeed()
+      /src/go-dst-kit/dsttest/run.go:274 +0x218
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload()
+      /src/go-dst-kit/dsttest/workload_test.go:69 +0x178
+  testing.tRunner()
+      testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      testing/testing.go:1997 +0x3c
+
+Goroutine 14 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Boot()
+      /src/go-dst-kit/internal/simworld/host.go:248 +0xec
+  github.com/prince776/go-dst-kit/dsttest.(*Harness).Host()
+      /src/go-dst-kit/dsttest/host.go:272 +0xaa4
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2()
+      /src/go-dst-kit/dsttest/workload_test.go:36 +0x348
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func10()
+      /src/go-dst-kit/dsttest/run.go:516 +0xac
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+      /src/go-dst-kit/internal/simworld/simworld.go:317 +0x4c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: device-reads-program-buffer
+==================
+WARNING: DATA RACE
+Read at 0x00c00019d00a by goroutine 15:
+  runtime.slicecopy()
+      runtime/slice.go:355 +0x0
+  slices.Clone[go.shape.[]uint8,go.shape.uint8]()
+      slices/slices.go:360 +0x3c4
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).writeAt()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2187 +0x368
+  github.com/prince776/go-dst-kit/device/simdisk.(*file).Write()
+      /src/go-dst-kit/device/simdisk/simdisk.go:2119 +0x50
+  github.com/prince776/go-dst-kit/dst.File.Write-fm()
+      <autogenerated>:1 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }].func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0x5c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Ret1x2[go.shape.[]uint8,go.shape.int,go.shape.interface { Error() string }]()
+      /src/go-dst-kit/internal/devmark/devmark.go:124 +0xd4
+  github.com/prince776/go-dst-kit/dst.(*trackFileV0).Write()
+      /src/go-dst-kit/dst/trackvar.go:3756 +0x140
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.7()
+      /src/go-dst-kit/dsttest/workload_test.go:48 +0x5c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c00019d00a by goroutine 16:
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.8()
+      /src/go-dst-kit/dsttest/workload_test.go:48 +0x3c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 15 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:48 +0x21c
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:46 +0xc8
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 16 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:39 +0x88
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:48 +0x21c
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:46 +0xc8
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: loop-check-vs-harness
+==================
+WARNING: DATA RACE
+Read at 0x00c000201f58 by goroutine 11:
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func5()
+      /src/go-dst-kit/dsttest/run.go:419 +0x50
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep.func1()
+      /src/go-dst-kit/internal/sched/sched.go:2834 +0x44
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop()
+      /src/go-dst-kit/internal/sched/sched.go:2660 +0xdb8
+
+Previous write at 0x00c000201f58 by goroutine 10:
+  github.com/prince776/go-dst-kit/dsttest.(*Harness).Always()
+      /src/go-dst-kit/dsttest/checks.go:73 +0x190
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2()
+      /src/go-dst-kit/dsttest/workload_test.go:31 +0x228
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func10()
+      /src/go-dst-kit/dsttest/run.go:516 +0xac
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+      /src/go-dst-kit/internal/simworld/simworld.go:317 +0x4c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 11 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run()
+      /src/go-dst-kit/internal/sched/sched.go:2497 +0x254
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn()
+      /src/go-dst-kit/internal/simworld/simworld.go:318 +0x1e4
+  github.com/prince776/go-dst-kit/dsttest.runPathRec()
+      /src/go-dst-kit/dsttest/run.go:509 +0x23b4
+  github.com/prince776/go-dst-kit/dsttest.runPath()
+      /src/go-dst-kit/dsttest/run.go:298 +0x170
+  github.com/prince776/go-dst-kit/dsttest.RunPath()
+      /src/go-dst-kit/dsttest/run.go:282 +0x80
+  github.com/prince776/go-dst-kit/dsttest.RunSeed()
+      /src/go-dst-kit/dsttest/run.go:274 +0x218
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload()
+      /src/go-dst-kit/dsttest/workload_test.go:69 +0x178
+  testing.tRunner()
+      testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      testing/testing.go:1997 +0x3c
+
+Goroutine 10 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dsttest.runPathRec()
+      /src/go-dst-kit/dsttest/run.go:509 +0x23b4
+  github.com/prince776/go-dst-kit/dsttest.runPath()
+      /src/go-dst-kit/dsttest/run.go:298 +0x170
+  github.com/prince776/go-dst-kit/dsttest.RunPath()
+      /src/go-dst-kit/dsttest/run.go:282 +0x80
+  github.com/prince776/go-dst-kit/dsttest.RunSeed()
+      /src/go-dst-kit/dsttest/run.go:274 +0x218
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload()
+      /src/go-dst-kit/dsttest/workload_test.go:69 +0x178
+  testing.tRunner()
+      testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      testing/testing.go:1997 +0x3c
+==================
+
+# case: loop-check-reads-program
+==================
+WARNING: DATA RACE
+Read at 0x00c000236240 by goroutine 11:
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Read()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:32 +0x2c
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.2()
+      /src/go-dst-kit/dsttest/workload_test.go:31 +0x2c
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func5()
+      /src/go-dst-kit/dsttest/run.go:420 +0xe4
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep.func1()
+      /src/go-dst-kit/internal/sched/sched.go:2834 +0x44
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop()
+      /src/go-dst-kit/internal/sched/sched.go:2660 +0xdb8
+
+Previous write at 0x00c000236240 by goroutine 15:
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.BumpLocked()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:25 +0x4c
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4.9()
+      /src/go-dst-kit/dsttest/workload_test.go:50 +0x2c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go.func1()
+      /src/go-dst-kit/dst/sync.go:608 +0x6c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Goroutine 11 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run()
+      /src/go-dst-kit/internal/sched/sched.go:2497 +0x254
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn()
+      /src/go-dst-kit/internal/simworld/simworld.go:318 +0x1e4
+  github.com/prince776/go-dst-kit/dsttest.runPathRec()
+      /src/go-dst-kit/dsttest/run.go:509 +0x23b4
+  github.com/prince776/go-dst-kit/dsttest.runPath()
+      /src/go-dst-kit/dsttest/run.go:298 +0x170
+  github.com/prince776/go-dst-kit/dsttest.RunPath()
+      /src/go-dst-kit/dsttest/run.go:282 +0x80
+  github.com/prince776/go-dst-kit/dsttest.RunSeed()
+      /src/go-dst-kit/dsttest/run.go:274 +0x218
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload()
+      /src/go-dst-kit/dsttest/workload_test.go:69 +0x178
+  testing.tRunner()
+      testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      testing/testing.go:1997 +0x3c
+
+Goroutine 15 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/dst.(*WaitGroup).Go()
+      /src/go-dst-kit/dst/sync.go:606 +0x10c
+  github.com/prince776/go-dst-kit/internal/racecorpus/raceprog.Pair()
+      /src/go-dst-kit/internal/racecorpus/raceprog/raceprog.go:38 +0x78
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.scenario.func2.4()
+      /src/go-dst-kit/dsttest/workload_test.go:50 +0x404
+  github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+      /src/go-dst-kit/internal/simworld/process.go:80 +0x64
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+==================
+
+# case: two-runs-loops
+==================
+WARNING: DATA RACE
+Read at 0x000103d12f08 by goroutine 15:
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.func1.scenario.1.3()
+      /src/go-dst-kit/dsttest/workload_test.go:34 +0x28
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func5()
+      /src/go-dst-kit/dsttest/run.go:420 +0xe4
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep.func1()
+      /src/go-dst-kit/internal/sched/sched.go:2834 +0x44
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop()
+      /src/go-dst-kit/internal/sched/sched.go:2660 +0xdb8
+
+Previous write at 0x000103d12f08 by goroutine 13:
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.func1.scenario.1.3()
+      /src/go-dst-kit/dsttest/workload_test.go:34 +0x40
+  github.com/prince776/go-dst-kit/dsttest.runPathRec.func5()
+      /src/go-dst-kit/dsttest/run.go:420 +0xe4
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep.func1()
+      /src/go-dst-kit/internal/sched/sched.go:2834 +0x44
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop()
+      /src/go-dst-kit/internal/sched/sched.go:2660 +0xdb8
+
+Goroutine 15 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run()
+      /src/go-dst-kit/internal/sched/sched.go:2497 +0x254
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn()
+      /src/go-dst-kit/internal/simworld/simworld.go:318 +0x1e4
+  github.com/prince776/go-dst-kit/dsttest.runPathRec()
+      /src/go-dst-kit/dsttest/run.go:509 +0x23b4
+  github.com/prince776/go-dst-kit/dsttest.runPath()
+      /src/go-dst-kit/dsttest/run.go:298 +0x170
+  github.com/prince776/go-dst-kit/dsttest.RunPath()
+      /src/go-dst-kit/dsttest/run.go:282 +0x80
+  github.com/prince776/go-dst-kit/dsttest.RunSeed()
+      /src/go-dst-kit/dsttest/run.go:274 +0x188
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.func1()
+      /src/go-dst-kit/dsttest/workload_test.go:64 +0x20
+
+Goroutine 13 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run()
+      /src/go-dst-kit/internal/sched/sched.go:2497 +0x254
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn()
+      /src/go-dst-kit/internal/simworld/simworld.go:318 +0x1e4
+  github.com/prince776/go-dst-kit/dsttest.runPathRec()
+      /src/go-dst-kit/dsttest/run.go:509 +0x23b4
+  github.com/prince776/go-dst-kit/dsttest.runPath()
+      /src/go-dst-kit/dsttest/run.go:298 +0x170
+  github.com/prince776/go-dst-kit/dsttest.RunPath()
+      /src/go-dst-kit/dsttest/run.go:282 +0x80
+  github.com/prince776/go-dst-kit/dsttest.RunSeed()
+      /src/go-dst-kit/dsttest/run.go:274 +0x188
+  github.com/prince776/go-dst-kit/dsttest.TestWorkload.func1()
+      /src/go-dst-kit/dsttest/workload_test.go:64 +0x20
+==================
+
+# case: device-timer-vs-program-builtin
+==================
+WARNING: DATA RACE
+Read at 0x00c00011b32b by goroutine 10:
+  github.com/prince776/go-dst-kit/dst_test.timerCases.func5()
+      /src/go-dst-kit/dst/racetimer_race_test.go:121 +0x78
+  github.com/prince776/go-dst-kit/dst_test.timerCases.func5()
+      /src/go-dst-kit/dst/racetimer_race_test.go:118 +0x40
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+      /src/go-dst-kit/internal/simworld/simworld.go:317 +0x4c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c00011b32b by goroutine 14:
+  github.com/prince776/go-dst-kit/internal/racecorpus/racedev.(*scrubFile).MmapRead.func1()
+      /src/go-dst-kit/internal/racecorpus/racedev/timers.go:46 +0x8c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Bind.func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:76 +0x40
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+
+Goroutine 10 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Run()
+      /src/go-dst-kit/internal/simworld/simworld.go:313 +0xd8
+  github.com/prince776/go-dst-kit/dst_test.runTimerCase()
+      /src/go-dst-kit/dst/racetimer_race_test.go:362 +0x4b0
+  github.com/prince776/go-dst-kit/dst_test.TestRaceDeviceTimers()
+      /src/go-dst-kit/dst/racetimer_race_test.go:223 +0x5c
+  testing.tRunner()
+      testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      testing/testing.go:1997 +0x3c
+
+Goroutine 14 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireGo()
+      /src/go-dst-kit/internal/sched/racedetect_race.go:503 +0xf0
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+==================
+
+# case: device-timer-vs-program-user
+==================
+WARNING: DATA RACE
+Read at 0x00c00000f3ab by goroutine 10:
+  github.com/prince776/go-dst-kit/dst_test.timerCases.func5()
+      /src/go-dst-kit/dst/racetimer_race_test.go:121 +0x78
+  github.com/prince776/go-dst-kit/dst_test.timerCases.func5()
+      /src/go-dst-kit/dst/racetimer_race_test.go:118 +0x40
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+      /src/go-dst-kit/internal/simworld/simworld.go:317 +0x4c
+  github.com/prince776/go-dst-kit/internal/sched.(*Task).main()
+      /src/go-dst-kit/internal/sched/sched.go:1369 +0x1bc
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn.gowrap1()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x50
+
+Previous write at 0x00c00000f3ab by goroutine 14:
+  github.com/prince776/go-dst-kit/internal/racecorpus/racedev.(*scrubFile).MmapRead.func1()
+      /src/go-dst-kit/internal/racecorpus/racedev/timers.go:46 +0x8c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Bind.func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:76 +0x40
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+
+Goroutine 10 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn()
+      /src/go-dst-kit/internal/sched/sched.go:1298 +0x45c
+  github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Run()
+      /src/go-dst-kit/internal/simworld/simworld.go:313 +0xd8
+  github.com/prince776/go-dst-kit/dst_test.runTimerCase()
+      /src/go-dst-kit/dst/racetimer_race_test.go:362 +0x4b0
+  github.com/prince776/go-dst-kit/dst_test.TestRaceDeviceTimers()
+      /src/go-dst-kit/dst/racetimer_race_test.go:223 +0x5c
+  testing.tRunner()
+      testing/testing.go:1934 +0x164
+  testing.(*T).Run.gowrap1()
+      testing/testing.go:1997 +0x3c
+
+Goroutine 14 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireGo()
+      /src/go-dst-kit/internal/sched/racedetect_race.go:503 +0xf0
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+==================
+
+# case: device-timer-callbacks
+==================
+WARNING: DATA RACE
+Read at 0x00c00000e140 by goroutine 17:
+  github.com/prince776/go-dst-kit/dst_test.timerCases.timerCases.func8.func19.1()
+      /src/go-dst-kit/dst/racetimer_race_test.go:168 +0x84
+  github.com/prince776/go-dst-kit/internal/racecorpus/racedev.(*Notifier).Touch.func1()
+      /src/go-dst-kit/internal/racecorpus/racedev/timers.go:146 +0x6c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Bind.func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:76 +0x40
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+
+Previous write at 0x00c00000e140 by goroutine 16:
+  github.com/prince776/go-dst-kit/dst_test.timerCases.timerCases.func8.func19.1()
+      /src/go-dst-kit/dst/racetimer_race_test.go:168 +0x94
+  github.com/prince776/go-dst-kit/internal/racecorpus/racedev.(*Notifier).Touch.func1()
+      /src/go-dst-kit/internal/racecorpus/racedev/timers.go:146 +0x6c
+  github.com/prince776/go-dst-kit/internal/devmark.Call()
+      /src/go-dst-kit/internal/devmark/devmark.go:49 +0xb4
+  github.com/prince776/go-dst-kit/internal/devmark.Bind.func1()
+      /src/go-dst-kit/internal/devmark/devmark.go:76 +0x40
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+
+Goroutine 17 (running) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireGo()
+      /src/go-dst-kit/internal/sched/racedetect_race.go:503 +0xf0
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+
+Goroutine 16 (finished) created at:
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireGo()
+      /src/go-dst-kit/internal/sched/racedetect_race.go:503 +0xf0
+  github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback()
+      /src/go-dst-kit/internal/sched/sched.go:1734 +0x84
+==================

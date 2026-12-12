@@ -78,6 +78,11 @@ func compare(a, b Result) *Divergence {
 	if isHeapLimit(a.Err) || isHeapLimit(b.Err) {
 		return nil
 	}
+	// Race detection's verdict is left out: the race detector reports a
+	// pair of places once per process, so a seed whose race an earlier
+	// seed of its worker already showed passes there and fails in a
+	// fresh process ([race-two-pass]).
+	a.Err, b.Err = withoutRace(a.Err), withoutRace(b.Err)
 	if a.Fingerprint == b.Fingerprint && outcome(a) == outcome(b) || outerFlip(a.Err) || outerFlip(b.Err) {
 		return nil // a run that failed the test's own t: its rerun can't see it again ([outer-tb-flip])
 	}

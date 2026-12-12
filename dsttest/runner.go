@@ -162,6 +162,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		if name == t.Name() && want == n {
 			checkPriorMet(name, want)
 			r.heapLimit = execution.WorkerHeap()
+			raceQuietT(t) // race detection: the filter, not testing, judges the worker's races
 			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
 				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
 				os.Exit(3)
@@ -207,7 +208,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			env = append(env, priorEnv+"="+file)
 			r.priorFile = file
 		}
-		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts)}, opts.Parallel, b)
+		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts), RaceLog: raceInWorkers(opts)}, opts.Parallel, b)
 	}
 	return r
 }
@@ -583,6 +584,9 @@ func (r *runner) handle(body []byte) []byte {
 		// failure would lose the bundle as "didn't reproduce" ([heap-limit]).
 		o.heapLimit = 0
 	}
+	if raceVerdictOn() && q.Want != wantResult {
+		defer workerRaceLog.skip() // a recording rerun's races are no seed's verdict
+	}
 	switch q.Want {
 	case wantSteps:
 		o.recordSteps = true
@@ -613,7 +617,19 @@ func (r *runner) handle(body []byte) []byte {
 		// the test's process to print.
 		logf = func(format string, args ...any) { fmt.Fprintf(&vlog, format+"\n", args...) }
 	}
-	rr.R = runPath(p, o, r.setup, logf)
+	if raceVerdictOn() && q.Want == wantResult {
+		// Race detection: the seed's race pass, then its invariant pass
+		// (raceverdict.go). A recording rerun (a pin's) is the invariant
+		// pass alone.
+		rr.R = raceSeed(func(o Options) Result {
+			if o.racePass {
+				return runPath(p, o, r.setup, nil) // the event log is the invariant pass's
+			}
+			return runPath(p, o, r.setup, logf)
+		}, o)
+	} else {
+		rr.R = runPath(p, o, r.setup, logf)
+	}
 	rr.Log = vlog.String()
 	rr.R.Wall = time.Since(t0)
 	flipped := !f0 && r.failed()

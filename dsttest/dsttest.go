@@ -407,9 +407,10 @@
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or
 //     -test.cpu is given), each of a sweep's workers runs with
 //     GOMAXPROCS 1, however many there are.
-//   - [worker-races-reported] In a -race build, a data race the race
-//     detector reports in a worker process during a seed's run fails
-//     that seed, and no other seed of that worker, with a RaceError
+//   - [worker-races-reported] In a -race build without race detection
+//     (Options.Race, -dst.race: then [race-verdict] judges), a data race
+//     the race detector reports in a worker process during a seed's run
+//     fails that seed, and no other seed of that worker, with a RaceError
 //     carrying the detector's report. A seed that also failed on its own
 //     keeps both: the RaceError wraps the seed's own failure, so errors.As
 //     finds each and the message shows each; the race decides the Kind,
@@ -745,6 +746,35 @@
 //     the test's process run with it off, and the test logs a line
 //     saying so; in a build without -race it is off, and the test logs a
 //     line saying so.
+//   - [race-verdict] With race detection on, each worker's race detector
+//     writes its own log, and after each seed the worker classifies what
+//     the seed's race pass added (internal/racereport's rules): a race
+//     the filter keeps (two of the program's goroutines; the program
+//     against a device's code) fails the seed with a RaceError naming
+//     both sides (a device side by its own frame, at the program's call)
+//     with their stacks, and ending with the verdict line (the pass's
+//     reports, those kept, those dropped by class, stacks the detector
+//     lost with how to keep them); its safe twin passes; a seed whose
+//     reports the filter all drops (device code on both sides, test-file
+//     pairs) passes, its numbers counting them. The sweep's race-detection
+//     line sums them, and a failing seed's replay line asks for a -race
+//     build and -dst.race.
+//   - [race-two-pass] With race detection on, each seed runs twice in its
+//     worker: a race pass with no callbacks between steps (Always, State,
+//     Progress, the heap check), whose races the verdict judges, then an
+//     invariant pass as without race detection, whose own failures,
+//     checks and exploration signals are the seed's and whose race
+//     reports are skipped. A check reading a word the program races on
+//     doesn't hide the race. A seed that fails both ways reports its own
+//     failure first, deciding the Kind and the Signature, with the races
+//     joined after it, across the worker pipe too; a seed whose two passes
+//     differ (the race pass alone failing) says so. A determinism rerun
+//     isn't nondeterministic for its race findings alone (the race
+//     detector's verdict on a race depends on what its process ran
+//     before).
+//   - [race-history-zero] With race detection on, a worker runs with
+//     GORACE's history_size=0 ahead of the user's own GORACE (which may
+//     raise it) and its race log in the worker's own TMPDIR.
 //   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a

@@ -63,6 +63,7 @@ type resultRecord struct {
 	UAC     uacStats      // R's use-after-close record (its unexported field doesn't cross JSON)
 	Leaks   leakStats     // R's leak-detection numbers (its unexported field doesn't cross JSON)
 	Lockdep lockdep.Stats // R's lockdep numbers (its unexported field doesn't cross JSON)
+	Race    raceStats     // R's race-detection numbers (its unexported field doesn't cross JSON)
 	Stale   []string      // R's stale excuse entries (its unexported lockdepStale)
 	Used    []string      // R's used excuse entries (its unexported lockdepUsed)
 	Error   *errRecord
@@ -124,6 +125,7 @@ func encodeErr(err error) *errRecord {
 		race  *RaceError
 	)
 	parts, own := peelFindings(err)
+	hasRace := errors.As(err, &race)
 	switch {
 	case errors.As(err, &inv):
 		r.Type, r.Name, r.Inner = "invariant", inv.Name, errString(inv.Err)
@@ -145,7 +147,7 @@ func encodeErr(err error) *errRecord {
 		r.Type, r.Msg, r.Stack = "misuse", mis.Message, mis.Stack
 	case errors.As(err, &lim):
 		r.Type, r.Msg, r.Heap = "limit", lim.Message, lim.heap
-	case errors.As(err, &race): // made in the test's process: it crosses to a later run's workers
+	case hasRace && !race.filtered: // made in the test's process: it crosses to a later run's workers
 		r.Type, r.Seed, r.Out = "race", race.Seed, race.Report
 	case len(parts) > 0 && own == nil: // last: a joined error's real failure (an earlier case) decides the Type; Text keeps both
 		// A typed real failure matched an earlier case (errors.As reaches
@@ -153,6 +155,9 @@ func encodeErr(err error) *errRecord {
 		// error) leaves the record untyped -- the wire returns its text,
 		// and the kind stays "fail", as in the worker's own process.
 		r.Type, r.Msg = findingsKind(parts), parts[len(parts)-1].Message
+	}
+	if hasRace && race.filtered {
+		r.Seed = race.Seed // race detection's findings: the seed, for the decode
 	}
 	if len(parts) > 0 && r.Type != "race" {
 		// A joined failure: the seed's own failure decided the Type (an
@@ -208,7 +213,11 @@ func (r *errRecord) decode() error {
 	case "limit":
 		kit = &LimitError{Message: r.Msg, heap: r.Heap}
 	case "race":
-		kit = &RaceError{Seed: r.Seed, Report: r.Out}
+		if r.Out == "" && r.Msg != "" { // race detection's findings alone
+			kit = &RaceError{Seed: r.Seed, Report: r.Msg, filtered: true}
+		} else {
+			kit = &RaceError{Seed: r.Seed, Report: r.Out}
+		}
 	case "leak":
 		kit = &LeakError{Message: r.Msg}
 	case "lockorder":
@@ -234,6 +243,9 @@ func (r *errRecord) decode() error {
 		}
 		for _, f := range r.Findings {
 			kit = joinFinding(kit, f.Kind, f.Message)
+		}
+		if re, ok := kit.(*RaceError); ok && re.filtered {
+			re.Seed = r.Seed
 		}
 		return kit
 	}
@@ -307,6 +319,7 @@ func encodeResult(rr resultRecord) []byte {
 	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection}
 	rr.Leaks, rr.UAC = r.leaks, r.uac
 	rr.Lockdep = r.lockdep
+	rr.Race = r.race
 	rr.Stale = r.lockdepStale
 	rr.Used = r.lockdepUsed
 	rr.Error = encodeErr(rr.R.Err)
@@ -338,6 +351,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	rr.R.Err = rr.Error.decode()
 	r, x := &rr.R, rr.Run
 	r.lockdep = rr.Lockdep
+	r.race = rr.Race
 	r.lockdepStale = rr.Stale
 	r.lockdepUsed = rr.Used
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
@@ -424,9 +438,20 @@ type RaceError struct {
 	Seed   uint64
 	Report string
 	err    error // the seed's own failure, if it had one
+	// filtered: race detection's (Options.Race, -dst.race), the races the
+	// filter kept in the seed's race pass. They join the seed's own
+	// failure as a detector's findings do: the own failure first,
+	// deciding the Kind and the Signature ([race-two-pass]).
+	filtered bool
 }
 
 func (e *RaceError) Error() string {
+	if e.filtered {
+		if e.err != nil {
+			return e.err.Error() + raceJoins + e.Report
+		}
+		return e.Report
+	}
 	msg := fmt.Sprintf("seed %d made a data race (the race detector's report, from its worker):\n%s", e.Seed, strings.TrimRight(e.Report, "\n"))
 	if e.err != nil {
 		msg += "\nThe seed also failed: " + e.err.Error()

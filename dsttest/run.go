@@ -234,6 +234,10 @@ type Result struct {
 	// crosses the worker pipe in a resultRecord: the sweep's summary line
 	// and the edge cap's note are built from every seed's.
 	lockdep lockdep.Stats
+	// race is the seed's race-detection numbers (Options.Race), zero
+	// with On false when it had none. It crosses the worker pipe in the
+	// result record.
+	race raceStats
 	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
 	// that excused nothing in it; the sweep's stale note reports an entry
 	// once only when no seed used it, so lockdepUsed goes alongside.
@@ -365,7 +369,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		},
 	}
 	var hc *heapCheck
-	if opts.heapLimit > 0 {
+	if opts.heapLimit > 0 && !opts.racePass {
 		hc = newHeapCheck(opts.heapLimit)
 	}
 	var newNet func(env *devenv.Env) device.Network
@@ -406,7 +410,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		BreakAt:          opts.breakAt,
 		OnBreak:          opts.breakHook(),
 		Watchdog:         opts.watchdogFor(),
-		AfterStep: func() error {
+		AfterStep: betweenSteps(opts, func() error {
 			if hc != nil {
 				if err := hc.step(); err != nil {
 					return err
@@ -460,7 +464,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 				}
 			}
 			return nil
-		},
+		}),
 	})
 	// Fault-point firings count as coverage, but aren't markers: they
 	// look rare (the swarm turns points off) and forking from them rarely
@@ -733,7 +737,7 @@ func surfaceLines(rep Report, stale bool) []string {
 		}
 		out = append(out, line)
 	}
-	return out
+	return append(out, raceLines(rep)...)
 }
 
 func (r *runner) sweep() Report {
@@ -852,7 +856,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			t.Logf("%s", w)
 		}
 		one := Report{Runs: 1, Results: []Result{r}}
-		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one)} {
+		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one), raceLines(one)} {
 			for _, line := range lines {
 				t.Logf("%s", line)
 			}
@@ -907,6 +911,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Logf("%s", line)
 	}
 	for _, line := range lockdepLines(rep) {
+		t.Logf("%s", line)
+	}
+	for _, line := range raceLines(rep) {
 		t.Logf("%s", line)
 	}
 	for _, w := range nilWorldWarnings(rep) {

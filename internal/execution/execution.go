@@ -25,7 +25,8 @@
 //   - [worker-races-reported] In a -race build, a data race the race
 //     detector finds in a worker during a job is that job's
 //     (Outcome.Race, with the report), as the race fails a test that runs
-//     in this process.
+//     in this process; with Spawn.RaceLog the worker judges its own
+//     ([race-verdict]), and Outcome.Race stays empty.
 //   - [process-end-is-one-seed] A job that ends its worker is one crashed
 //     job, with its output; the rest run.
 //   - [worker-recycle] A worker past its budget is replaced, and so is
@@ -126,7 +127,8 @@ type Outcome struct {
 	Crash  *Crash
 	Worker int
 	// Race is the race detector's report of data races the job made (a
-	// -race build): what the worker printed during the job.
+	// -race build): what the worker printed during the job. Empty for a
+	// worker with a race log (Spawn.RaceLog), which judges its own.
 	Race string
 }
 
@@ -285,6 +287,27 @@ type Spawn struct {
 	// Tag is what the worker must say it serves (Serve's tag): a worker
 	// that reached something else is refused, and Do fails.
 	Tag string
+	// RaceLog (race detection, in a -race build): each worker's race
+	// detector writes its reports to a log of its own in the worker's
+	// TMPDIR (GORACE log_path, named to the worker by RaceLogEnv), with
+	// history_size=0, and the worker judges its jobs' races itself (its
+	// handler reads what each job added): the coordinator doesn't count
+	// them (Outcome.Race stays empty).
+	RaceLog bool
+}
+
+// RaceLogEnv names, in a worker started with Spawn.RaceLog, its race
+// log's base path: the race runtime appends ".<pid>".
+const RaceLogEnv = "DST_EXECUTION_RACELOG"
+
+// RaceLogFile is this worker's race log (Spawn.RaceLog), "" if it has
+// none.
+func RaceLogFile() string {
+	base := os.Getenv(RaceLogEnv)
+	if base == "" || !IsWorker() {
+		return ""
+	}
+	return base + "." + strconv.Itoa(os.Getpid())
 }
 
 // Workers runs jobs in up to n worker processes (n+1 for a moment, when
@@ -364,7 +387,13 @@ func (e *workers) start() (*worker, error) {
 	if d, err := os.MkdirTemp("", "dst-worker"); err == nil {
 		w.tmpDir = d
 	}
-	w.cmd = command(e.spawn, workerEnv+"=1")
+	if e.spawn.RaceLog && w.tmpDir != "" {
+		base := w.tmpDir + string(os.PathSeparator) + "race"
+		w.cmd = command(e.spawn, workerEnv+"=1", RaceLogEnv+"="+base)
+		w.cmd.Env = append(w.cmd.Env, raceLogGORACE(base))
+	} else {
+		w.cmd = command(e.spawn, workerEnv+"=1")
+	}
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
 	if w.tmpDir != "" {
 		w.cmd.Env = append(w.cmd.Env, "TMPDIR="+w.tmpDir)
@@ -540,7 +569,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 				}
 			}
 			o := Outcome{ID: j.ID, Body: ev.m.Body, Worker: w.id}
-			if ev.m.Usage != nil && ev.m.Usage.Races > w.races { // [worker-races-reported]
+			if ev.m.Usage != nil && ev.m.Usage.Races > w.races && !e.spawn.RaceLog { // [worker-races-reported]
 				w.races = ev.m.Usage.Races
 				o.Race = raceReport(w.out)
 			}
@@ -781,6 +810,15 @@ func command(sp Spawn, env ...string) *exec.Cmd {
 	cmd.Env = append(append(os.Environ(), sp.Env...), env...)
 	cmd.Env = append(cmd.Env, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 "+os.Getenv("GORACE")))
 	return cmd
+}
+
+// raceLogGORACE is the GORACE of a worker with a race log
+// (Spawn.RaceLog), replacing command's (os/exec uses the last of a
+// duplicated key): history_size=0, which the user's GORACE may raise
+// (it comes after, and wins); and the log at base, last, since the
+// worker reads its reports there.
+func raceLogGORACE(base string) string {
+	return "GORACE=" + strings.TrimSpace("atexit_sleep_ms=50 history_size=0 "+os.Getenv("GORACE")) + " log_path=" + base
 }
 
 // started is when this process began (near enough: the package's init).
