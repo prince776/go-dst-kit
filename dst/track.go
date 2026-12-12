@@ -43,6 +43,20 @@ type owner struct {
 	taskName string
 }
 
+// ownerOfTask is the task t, on its machine.
+func ownerOfTask(t *sched.Task) owner {
+	return owner{m: t.Machine, inc: t.Machine.Incarnation, taskID: t.ID, taskName: t.Name}
+}
+
+// hostName is what a report calls m's host: the process's own name, or,
+// for a device's internal machine, its host's.
+func hostName(m *sched.Machine) string {
+	if m.Internal && m.Host() != nil {
+		return m.Host().Name
+	}
+	return m.Name
+}
+
 // ownerHere is the running task on machine m.
 func ownerHere(m *sched.Machine) owner {
 	return owner{m: m, inc: m.Incarnation, taskID: currentTaskID(), taskName: currentTaskName()}
@@ -60,7 +74,7 @@ func newEntry[H any](o owner, kind, name string, holder *H, pcs []uintptr, skipO
 	e := &resourcetrack.Entry{
 		Kind:    kind,
 		Name:    name,
-		Host:    o.m.Name,
+		Host:    hostName(o.m),
 		Task:    o.taskName,
 		Inc:     o.inc,
 		M:       o.m,
@@ -129,7 +143,7 @@ type trackClose struct {
 func (t *trackClose) who() (id int, name string, pcs []uintptr) {
 	if t.viaCall {
 		if tk := currentCallTrack(); tk != nil {
-			return tk.originTask(), tk.origin.taskName, tk.stackPCs()
+			return tk.origin.taskID, tk.origin.taskName, tk.stackPCs()
 		}
 	}
 	return currentTaskID(), currentTaskName(), openPCs()

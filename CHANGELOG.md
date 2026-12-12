@@ -10,7 +10,9 @@
   (unreachable-while-open, `LeaksAtExit`, crash drop, use-after-close,
   the same report). Inside a `dst.Call` it belongs to the caller, on
   whichever host the fake's work runs, and is registered only when the
-  call hands its result over. Off, or in the real World, it costs
+  call hands its result over (an inner call's resources move up to the
+  outer one). A device registers through its own `sim.Env` World as well
+  as a process's. Off, or in the real World, it costs
   nothing and allocates nothing; a `dst.Call` with no detector on is
   unchanged. A leak report's first line now reads "leak: 1 handle
   dropped while open (nothing can close it); first: ..." (singular and

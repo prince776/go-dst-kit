@@ -112,7 +112,7 @@ the numbers say which kinds are precise enough to fail on.
 
 ## Your own resources: fakes and devices
 
-The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](/guides/leaks), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](/guides/leaks#your-own-resources-fakes-and-devices)).
+The World's own handles (files, connections, listeners) are tracked for free, in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened`.
 
 A fake is reached through a `dst.Call`, so the kit never sees the value
 it returns. The fake says when it hands a resource out and when it is
@@ -136,15 +136,29 @@ and use-after-close, so the report reads the same.
   error counts as delivered: by Go convention it is usually nil, and if
   it isn't, closing it is the caller's job.
 - **The open site is the program's line,** the first frame outside the
-  kit, the fake's package and test files. If program, wrapper and fake
-  are all in one package, it is the fake's frame, never empty.
+  kit, the fake's package and test files. If the program and the fake
+  share a package (an internal test), it is the first frame outside test
+  files; if every frame is a test file's, the fake's, never empty.
+- **Run `Opened` in the operation,** or in a goroutine it starts with
+  `w.Go`: that goroutine hands out what the operation hands out. A
+  long-lived server goroutine of the fake that answers requests over a
+  channel has no call to belong to, so what it registers belongs to its
+  own machine and is registered at once. This is a limit.
+- **The value must not be tiny.** With tracking on, `Opened` fails the
+  run with a misuse error when the value is zero-size, or has no pointers
+  and is under 16 bytes: Go allocates such values together with others,
+  so one dropped would never read as unreachable. Keep the `Tracker` in
+  the resource (it holds a pointer), or use a larger type.
 - **It costs nothing when off.** With no detector on, and in the real
   World, `Opened` returns a `Tracker` that does nothing and allocates
   nothing, so a resource can always hold one. A fake that doesn't call it
   is [not tracked](/limits#leak-detection-and-what-its-tracking-costs).
 
 A device the program calls directly, with no `dst.Call`, registers the
-same way, and its owner is the calling process.
+same way, through any World of the run, including the one its
+`sim.Env` gave it (`env.World()`). Its owner is the calling process. Where
+no program task runs, such as a timer callback, the owner is the device's
+own machine, reported under its host.
 
 ## When a report surprises you
 

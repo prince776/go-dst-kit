@@ -108,12 +108,21 @@ are a convenience on top. An entry from `Opened` has the same fields, the
 same weak liveness, and the same end-of-process, crash, report and replay
 paths.
 
-Three things are special, all for a fake behind a `dst.Call`:
+Every simulated World of a run finds the run's registry through the
+scheduler, a device's own World (`sim.Env.World()`) and the network's
+included, so a device that passes its own World is tracked like one that
+passes a process's.
+
+Four things are special, all for a fake behind a `dst.Call`:
 
 - **The owner.** With a service host, the operation runs in a task of
   the service host's machine, with no frame of the caller on its stack.
-  `Call` captures the caller's host, incarnation, task and stack when a
-  detector is on, and an entry opened inside the operation takes them.
+  `Call` captures the host, incarnation, task and stack of the goroutine
+  that made it (never the machine of the World it was given) when a
+  detector is on, and an entry opened inside the operation, or in a
+  goroutine the operation started with `w.Go`, takes them. Where no
+  program task runs (a device's timer callback), the owner is the World's
+  own machine, reported under its host.
   With no detector on, `Call` captures nothing and allocates nothing more
   than before.
 - **Delivery.** An entry opened inside a `Call` is parked on the call and
@@ -121,12 +130,18 @@ Three things are special, all for a fake behind a `dst.Call`:
   caller's goroutine. A result that is discarded (`FailAfter`, a stop at a
   step, a caller that gave up) registers nothing. A caller whose
   incarnation has ended registers nothing. A value returned with an error
-  counts as delivered.
+  counts as delivered. An inner `Call` inside an outer one's operation
+  hands its entries up to the outer one, so a discarded outer result
+  discards them too.
+- **Tiny values.** Go places a zero-size or pointer-free value under 16
+  bytes beside others, so a weak pointer to one never reads as dropped.
+  `Opened` refuses them with a misuse error when tracking is on.
 - **The open site.** The captured stack starts in the fake, then, for a
   service host, continues with the caller's. The site is the first frame
   that is not the kit's, not in the package of the function that called
   `Opened`, and not in a `_test.go` file; failing that, the first not in
-  that package; failing that, the first not the kit's. Files keep the
+  that package; failing that, the first not in a `_test.go` file (program
+  and fake in one package); failing that, the first not the kit's. Files keep the
   plain rule (the first frame not the kit's).
 
 ## Use after close

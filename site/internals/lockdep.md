@@ -24,9 +24,15 @@ on in first-seen order. An edge is one recorded order.
   lock), never by the lock object. The bookkeeping holds no lock, so a
   lock a request is done with can be freed while the run goes on
   ([lockdep-no-lock-retention]).
-- Each host process, and each restart of one, has its own graph. Orders
-  never mix across processes, because a schedule cannot make one process
-  wait on another's lock ([lockdep-per-process-graphs]). With a service host (`h.Service`), a fake's locks are the service's process's: the operation of a `dst.Call` runs on the service host's machine, so a fake's lock and a program lock never share a graph ([lockdep-service-host-separate]). A fake that runs in the caller's goroutine, with no service host, is the caller's: its locks are seen like the program's.
+- Each host process, and each restart of one, has its own graph
+  ([lockdep-per-process-graphs]). A cycle that runs through another
+  process, such as a service that takes a program lock while it answers a
+  `Call`, is not predicted. With a service host (`h.Service`), a fake's
+  locks are the service's process's: the operation of a `dst.Call` runs on
+  the service host's machine, so a fake's lock and a program lock never
+  share a graph ([lockdep-service-host-separate]). A fake that runs in the
+  caller's goroutine, with no service host, is the caller's: its locks are
+  seen like the program's.
 
 ## Cycles and findings
 

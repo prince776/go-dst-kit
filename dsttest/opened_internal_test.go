@@ -695,14 +695,28 @@ func TestOpenedNoRunChange(t *testing.T) {
 
 // Verifies: [opened-off-free]
 // With no detector on, and in the real World, Opened, Use and Close
-// allocate nothing, and a dst.Call whose operation calls Opened allocates
-// exactly what the same Call does without (so Call on the off path is not
-// heavier for the feature); with a detector on the same Call allocates
-// more (the control: the counter can see allocations).
-// Fails if: any of the first allocates, the two Calls' counts differ, or
+// allocate nothing, and dst.Call allocates exactly what it did before
+// leak tracking existed: 1 allocation inline, 23 with a service host (the
+// minimum of eight measurements; see below), and no more when its
+// operation calls Opened. The numbers are pinned, so one allocation added
+// to Call's off path fails here. With a detector on the same Call
+// allocates more (the control: the counter can see allocations).
+// Fails if: any of those allocates or differs from its pinned count, or
 // the on-run's Call allocates no more than the off-run's.
+//
+// The service-host count wobbles between 23 and 24 from one measurement to
+// the next whatever the code: the scheduler appends each task it spawns to
+// its task list (internal/sched, spawn: s.tasks = append(...)), whose
+// growth is a fraction of an allocation per task that AllocsPerRun rounds
+// either way. A bare w.Go plus a channel receive, with no Call, wobbles the
+// same (7, 8). So the service-host pin is the minimum over eight runs: a
+// Call that allocates one more raises that minimum to 24.
 func TestOpenedOffAllocs(t *testing.T) {
-	type blob struct{ x int }
+	const (
+		inlineCall  = 1  // dst.Call, no service host, tracking off
+		serviceCall = 23 // dst.Call to a service host, tracking off (minimum of 8)
+	)
+	type blob struct{ p *int }
 	v := &blob{}
 	realW := dst.Current()
 	if a := testing.AllocsPerRun(200, func() {
@@ -732,8 +746,15 @@ func TestOpenedOffAllocs(t *testing.T) {
 					tr.Close()
 					return v, nil
 				}
-				calls = testing.AllocsPerRun(200, func() { _, _ = dst.Call(w, ctx, point, errs, plain) })
-				callsOpened = testing.AllocsPerRun(200, func() { _, _ = dst.Call(w, ctx, point, errs, opened) })
+				least := func(f func()) float64 {
+					m := testing.AllocsPerRun(200, f)
+					for i := 0; i < 7; i++ {
+						m = min(m, testing.AllocsPerRun(200, f))
+					}
+					return m
+				}
+				calls = least(func() { _, _ = dst.Call(w, ctx, point, errs, plain) })
+				callsOpened = least(func() { _, _ = dst.Call(w, ctx, point, errs, opened) })
 				tracker = testing.AllocsPerRun(200, func() {
 					tr := dst.Opened(w, "k", "n", v)
 					tr.Use("Read")
@@ -744,17 +765,18 @@ func TestOpenedOffAllocs(t *testing.T) {
 		return
 	}
 	for _, svc := range []bool{false, true} {
+		pin := float64(inlineCall)
+		if svc {
+			pin = serviceCall
+		}
 		c0, o0, t0 := measure(false, svc)
 		c1, o1, _ := measure(true, svc)
 		t.Logf("service host %v; tracking off: Call %v allocs, Call with Opened/Use/Close %v, Opened/Use/Close alone %v; on: Call %v, with Opened %v", svc, c0, o0, t0, c1, o1)
 		if t0 != 0 {
 			t.Errorf("svc %v, off: Opened+Use+Close allocates %v, want 0", svc, t0)
 		}
-		// A Call to a service host spawns a task and a timer or two, whose
-		// counts wobble by one between measurements (23 and 24 for the
-		// same call); the exact parity is checked against the parent commit.
-		if d := o0 - c0; d > 1 || d < -1 || (!svc && d != 0) {
-			t.Errorf("svc %v, off: a Call whose op calls Opened allocates %v, the plain one %v", svc, o0, c0)
+		if c0 != pin || o0 != pin {
+			t.Errorf("svc %v, off: Call allocates %v (with Opened in its op %v), pinned at %v: something was added to the off path", svc, c0, o0, pin)
 		}
 		if c1 <= c0 {
 			t.Errorf("control, svc %v: Call with tracking on allocates %v, not more than off's %v", svc, c1, c0)

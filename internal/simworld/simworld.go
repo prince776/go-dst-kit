@@ -202,6 +202,7 @@ func New(opts Options) *Sim {
 			s.resources.JudgeEnds() // [leak-judged-at-end]
 		}
 		s.resources.UAC = opts.UseAfterClose // [uac-recorded]
+		s.S.Resources = s.resources          // every World of the run, a device's too, finds it
 	}
 	if opts.Lockdep {
 		// Before any machine is made: each one's crash hook goes on as

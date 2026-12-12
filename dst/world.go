@@ -193,9 +193,16 @@ type World struct {
 	osNet bool
 	// process is a real World's ProcessName (worldhook.Spec.Process).
 	process string
-	// res is the run's leak registry; nil when no detector is on and in
-	// the real World (Opened, Call).
-	res *resourcetrack.Registry
+}
+
+// registry is the run's leak registry: nil when no detector is on and in
+// the real World. Every simulated World sees it, a device's included.
+func (w *World) registry() *resourcetrack.Registry {
+	if w.s == nil || w.s.Resources == nil {
+		return nil
+	}
+	r, _ := w.s.Resources.(*resourcetrack.Registry)
+	return r
 }
 
 func init() {
@@ -239,7 +246,6 @@ func newWorld(sp worldhook.Spec) *World {
 		// holds ([leak-unreachable-while-open]). The reg != nil check:
 		// a producer's nil *Registry in the any field is non-nil here.
 		if reg, ok := sp.Resources.(*resourcetrack.Registry); ok && reg != nil {
-			w.res = reg
 			if w.fs != nil {
 				w.fs = newTrackFS(w.fs, reg, w.m)
 			}
@@ -356,7 +362,10 @@ func (w *World) GoNamed(name string, fn func()) {
 	nilFunc(fn == nil, "World.GoNamed")
 	w.deadUse("start a goroutine")
 	w.s.Current()
-	w.s.Spawn(w.m, name, fn)
+	t := w.s.Spawn(w.m, name, fn)
+	if w.s.Resources != nil {
+		inheritCall(w, t) // a goroutine an op starts hands out what the op hands out
+	}
 	w.s.Yield()
 }
 

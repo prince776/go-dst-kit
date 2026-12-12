@@ -1,6 +1,10 @@
 package dst
 
 import (
+	"reflect"
+	"sync"
+	"unsafe"
+
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -26,23 +30,40 @@ type Tracker struct{ c *trackClose }
 // learned by a device call. The entry carries the host, the task and the
 // incarnation of the process that receives the resource, and the open site
 // is the program's call site: the first frame outside the kit, the fake's
-// package and test files, falling back to less strict frames.
+// package and test files, falling back to less strict frames (the first
+// not in a test file, when program and fake share a package).
 //
-// Inside a dst.Call's operation the resource belongs to the Call's caller,
-// whichever host runs the operation (a service host's fake runs on the
-// service's machine; the program that gets the resource is the caller), and
-// it is registered when the Call hands its result to the caller: a result
+// The owner is never w's machine. Outside a dst.Call it is the running
+// goroutine's process; where no program task runs (a device's timer
+// callback) it is w's machine, the device's own, reported under its host.
+// Inside a dst.Call's operation the resource belongs to the goroutine that
+// made the Call, whichever host runs the operation (a service host's fake
+// runs on the service's machine; the program that gets the resource is the
+// caller), and it is registered when the Call hands its result to the
+// caller (an inner Call's resources move up to the outer Call's): a result
 // the caller never gets (FailAfter, a stop at a Step, a caller that gave up
 // or died) leaks nothing in the program. A value returned together with an
 // error counts as delivered: by Go convention it is usually nil, and if it
 // isn't, closing it is the caller's job. A file the fake opens through its
 // own World is still the fake's process's.
 //
-// w is any World of the run, normally the one the fake was given; a nil w
-// is Or's (inside a simulation it is reported as a nil World). In the real
-// World, with no detector on, and with a nil v, it returns the zero
-// Tracker without allocating; pass cheap arguments. It never waits,
-// yields, fails the run or draws from the random stream.
+// Opened must run in the operation or in a goroutine it started with
+// World.Go: a long-lived server goroutine of the fake that answers
+// requests over a channel has no Call to belong to, so what it registers
+// belongs to its own machine and is registered at once (a limit).
+//
+// v must not be zero-size, nor pointer-free and under 16 bytes: Go
+// allocates such values together with others, so one dropped would never
+// read as unreachable. With tracking on, Opened fails the run with a
+// misuse error for them. Keep the Tracker in the resource (it holds a
+// pointer) or use a larger type.
+//
+// w is any World of the run, a device's (sim.Env.World()) included; a nil
+// w is Or's (inside a simulation it is reported as a nil World). In the
+// real World, with no detector on, and with a nil v, it returns the zero
+// Tracker without allocating; pass cheap arguments. Apart from the misuse
+// error it never waits, yields, fails the run or draws from the random
+// stream.
 //
 // Verified:
 //   - [opened-leak-reported] A resource a fake hands out that the program
@@ -60,7 +81,13 @@ type Tracker struct{ c *trackClose }
 //     service host's crash does not drop it.
 //   - [opened-delivery] A resource opened inside a dst.Call whose result
 //     the caller never received (FailAfter, a caller that gave up, a
-//     caller that died) is not registered.
+//     caller that died) is not registered; neither is one opened in an
+//     inner Call of an outer Call whose result is discarded, nor on a
+//     goroutine the operation started.
+//   - [opened-device-world] A device that registers through its own World
+//     (sim.Env.World()) is tracked like one that uses a process's.
+//   - [opened-tiny] With tracking on, a zero-size value, or a pointer-free
+//     one under 16 bytes, is refused with a misuse error.
 //   - [opened-at-exit] A resource still open when its process exits with
 //     Exit(0) is reported under LeaksAtExit, as a file is.
 //   - [opened-crash-drops] A crash or kill of the receiving process drops
@@ -80,33 +107,92 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker {
 	if w == nil {
 		w = Or(w)
 	}
-	if w.res == nil || v == nil {
+	if v == nil || w.s == nil {
+		return Tracker{}
+	}
+	reg := w.registry()
+	if reg == nil {
+		return Tracker{}
+	}
+	if tinyValue(v) {
+		w.s.Misuse("dst.Opened: " + reflect.TypeFor[T]().String() + " is too small to be tracked (zero size, or under 16 bytes with no pointers): Go allocates such values together with others, so one dropped never reads as unreachable. Keep the Tracker in the resource (it holds a pointer), or use a larger type")
 		return Tracker{}
 	}
 	t := sched.CurrentTask()
-	if t == nil {
-		return Tracker{} // a goroutine no World started: nobody to attribute it to
-	}
 	var trk *callTrack
-	if c, _ := t.Call().(*stepping); c != nil {
-		trk = c.trk
+	var o owner
+	pcs := openPCs()
+	switch {
+	case t != nil:
+		o = ownerOfTask(t)
+		if c, _ := t.Call().(*stepping); c != nil {
+			trk = c.trk
+		}
+	case w.m != nil:
+		// No program task runs (a device's timer callback): the resource
+		// belongs to w's machine, the device's own, reported under its
+		// host.
+		o = owner{m: w.m, inc: w.m.Incarnation, taskID: -1}
+	default:
+		return Tracker{}
 	}
-	o, pcs := ownerHere(t.Machine), openPCs()
 	if trk != nil {
 		o = trk.origin
-		if trk.originTask() != t.ID { // the op runs for a service: the caller's stack follows
+		if t.ID != o.taskID { // the op runs for another task: the caller's stack follows
 			pcs = append(pcs, trk.pcs...)
 		}
 	}
-	th := trackHandle{reg: w.res, m: o.m}
-	tc := &trackClose{th: th, viaCall: true, skipOwn: true}
+	tc := &trackClose{th: trackHandle{reg: reg, m: o.m}, viaCall: true, skipOwn: true}
 	tc.entry = newEntry(o, kind, name, v, pcs, true)
 	if trk != nil {
-		trk.pending = append(trk.pending, tc)
+		trk.add(tc)
 	} else {
-		th.reg.Register(tc.entry)
+		reg.Register(tc.entry)
 	}
 	return Tracker{tc}
+}
+
+// tinyTypes caches, per type, whether it holds no pointers.
+var tinyTypes sync.Map // reflect.Type -> bool (true: no pointers)
+
+// tinyValue reports whether *v is a value Go's allocator may place beside
+// others: zero size, or pointer-free and under 16 bytes. Such a value
+// never reads as dropped (weak pointers to it stay non-nil while any
+// neighbour lives).
+func tinyValue[T any](v *T) bool {
+	sz := unsafe.Sizeof(*v)
+	if sz == 0 {
+		return true
+	}
+	if sz >= 16 {
+		return false
+	}
+	rt := reflect.TypeFor[T]()
+	if p, ok := tinyTypes.Load(rt); ok {
+		return p.(bool)
+	}
+	p := !hasPointers(rt)
+	tinyTypes.Store(rt, p)
+	return p
+}
+
+func hasPointers(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+		return false
+	case reflect.Array:
+		return t.Len() > 0 && hasPointers(t.Elem())
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if hasPointers(t.Field(i).Type) {
+				return true
+			}
+		}
+		return false
+	}
+	return true // pointers, strings, slices, maps, chans, funcs, interfaces
 }
 
 // Use records a use of the resource: a Use after Close is a use-after-
@@ -131,9 +217,9 @@ func (t Tracker) Close() {
 
 // callTrack is what a dst.Call keeps while its operation runs, only when
 // a leak detector is on: who called (the owner of what the operation
-// hands out and the caller's stack, captured in the caller's goroutine)
-// and the resources the operation opened, which are registered when the
-// result is delivered.
+// hands out and the caller's stack, captured from the goroutine that made
+// the Call) and the resources the operation opened, which are registered
+// when the result is delivered.
 type callTrack struct {
 	origin  owner
 	pcs     []uintptr // the caller's stack at the Call
@@ -141,24 +227,59 @@ type callTrack struct {
 	reg     *resourcetrack.Registry
 	svc     bool // the operation runs for a service host: delivery is marked by its reply
 	marked  bool
+	state   int        // callOpen, callDelivered or callDiscarded
+	up      *callTrack // the outer Call this one's entries moved up to (nested Calls)
 }
+
+const (
+	callOpen = iota
+	callDelivered
+	callDiscarded
+)
 
 // newCallTrack is nil unless a detector is on: with none, a Call does
-// nothing more than it did.
+// nothing more than it did. The origin is the goroutine making the Call,
+// never the Call's World's machine.
 func newCallTrack(w *World) *callTrack {
-	if w.res == nil || w.m == nil {
+	reg := w.registry()
+	if reg == nil {
 		return nil
 	}
-	return &callTrack{origin: ownerHere(w.m), pcs: openPCs(), reg: w.res}
+	t := w.s.Running()
+	if t == nil {
+		return nil
+	}
+	return &callTrack{origin: ownerOfTask(t), pcs: openPCs(), reg: reg}
 }
 
-func (k *callTrack) originTask() int { return k.origin.taskID }
+// top is the Call whose delivery decides this one's entries.
+func (k *callTrack) top() *callTrack {
+	for k.up != nil {
+		k = k.up
+	}
+	return k
+}
 
-// stackPCs is the current capture with the caller's stack after it, for a
-// task that isn't the caller's.
+// add parks tc on the call (or registers it, if the call already
+// delivered its result; drops it if the result was discarded).
+func (k *callTrack) add(tc *trackClose) {
+	top := k.top()
+	if top != k {
+		tc.reown(top)
+	}
+	switch top.state {
+	case callOpen:
+		top.pending = append(top.pending, tc)
+	case callDelivered:
+		tc.register(top)
+	}
+}
+
+// stackPCs is the running goroutine's capture with the caller's stack
+// after it, when the running goroutine is not the caller's.
 func (k *callTrack) stackPCs() []uintptr {
 	pcs := openPCs()
-	if t := sched.CurrentTask(); t == nil || t.ID != k.origin.taskID {
+	if cur := sched.CurrentTask(); cur == nil || cur.ID != k.origin.taskID {
 		pcs = append(pcs, k.pcs...)
 	}
 	return pcs
@@ -171,22 +292,45 @@ func (k *callTrack) markDelivered() {
 	}
 }
 
-// deliver registers what the operation opened, in the caller's goroutine
-// as the Call returns its result. A result the service never marked
-// delivered, or a caller incarnation that has since ended, registers
-// nothing; a resource closed before delivery is not registered.
+// discard is the call's result never reaching the caller (FailAfter, a
+// stop, a caller that gave up or died): what the operation opened is not
+// the program's.
+func (k *callTrack) discard() {
+	if k == nil || k.state != callOpen {
+		return
+	}
+	k.state = callDiscarded
+	k.pending = nil
+}
+
+// deliver hands what the operation opened to the caller, in the caller's
+// goroutine as the Call returns its result. Inside another Call's
+// operation (nested), the entries move up to that Call and are registered
+// when its result is delivered; at the outermost level they are registered
+// now. A result the service never marked delivered registers nothing.
 func (k *callTrack) deliver() {
-	if k == nil || (k.svc && !k.marked) {
+	if k == nil || k.state != callOpen || (k.svc && !k.marked) {
 		return
 	}
 	pending := k.pending
 	k.pending = nil
+	if outer := currentCallTrack(); outer != nil && outer.top() != k {
+		k.up = outer.top()
+		for _, tc := range pending {
+			tc.reown(k.up) // the outer Call's caller is the owner
+			k.up.add(tc)
+		}
+		return
+	}
+	k.state = callDelivered
 	for _, tc := range pending {
-		tc.deliver(k)
+		tc.register(k)
 	}
 }
 
-func (t *trackClose) deliver(k *callTrack) {
+// register puts a delivered resource in the registry, unless it was
+// closed meanwhile or the process it was delivered to has ended.
+func (t *trackClose) register(k *callTrack) {
 	t.mu.Lock()
 	closed := t.closed
 	t.mu.Unlock()
@@ -196,13 +340,35 @@ func (t *trackClose) deliver(k *callTrack) {
 	t.th.reg.Register(t.entry)
 }
 
+// reown makes the call's caller the owner: a resource that moved up from a
+// nested Call belongs to the outer Call's caller.
+func (t *trackClose) reown(k *callTrack) {
+	o, e := k.origin, t.entry
+	e.M, e.Host, e.Inc, e.Task = o.m, hostName(o.m), o.inc, o.taskName
+	t.th.m = o.m
+	if cur := sched.CurrentTask(); cur == nil || cur.ID != o.taskID {
+		e.PCs = append(e.PCs[:len(e.PCs):len(e.PCs)], k.pcs...)
+	}
+}
+
 // currentCallTrack is the running task's Call state, nil outside a Call
-// or with no detector on.
+// or with no detector on; the Call that decides its entries.
 func currentCallTrack() *callTrack {
 	if t := sched.CurrentTask(); t != nil {
-		if c, _ := t.Call().(*stepping); c != nil {
-			return c.trk
+		if c, _ := t.Call().(*stepping); c != nil && c.trk != nil {
+			return c.trk.top()
 		}
 	}
 	return nil
+}
+
+// inheritCall gives a goroutine an op started the op's Call state (the
+// resources it opens are the op's, with the same owner), nothing else:
+// no stops, no steps.
+func inheritCall(w *World, child *sched.Task) {
+	if cur := w.s.Running(); cur != nil {
+		if c, _ := cur.Call().(*stepping); c != nil && c.trk != nil {
+			child.SetCall(&stepping{point: c.point, trk: c.trk, inherited: true})
+		}
+	}
 }

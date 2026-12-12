@@ -202,7 +202,8 @@ func (e *Entry) Site() string { return siteOf(e.PCs, e.SkipOwn) }
 // non-kit frame is the registering code's; the site is the first frame
 // after it that is not in that code's package and not in a _test.go file
 // (the wrapper a test puts between program and fake), else the first not
-// in that package, else the first non-kit frame.
+// in that package, else the first not in a _test.go file (program and fake
+// in one package), else the first non-kit frame.
 func SiteOwn(pcs []uintptr) string { return siteOf(pcs, true) }
 
 func siteOf(pcs []uintptr, skipOwn bool) string {
@@ -231,6 +232,11 @@ func siteOf(pcs []uintptr, skipOwn bool) string {
 	}
 	for _, f := range all {
 		if pkgOf(f.Function) != own {
+			return fmtFrame(f)
+		}
+	}
+	for _, f := range all { // program and fake in one package (an internal test)
+		if !strings.HasSuffix(f.File, "_test.go") {
 			return fmtFrame(f)
 		}
 	}

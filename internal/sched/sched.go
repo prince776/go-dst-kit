@@ -296,6 +296,10 @@ type stream struct {
 
 // Scheduler runs tasks one at a time in an order decided by the seed.
 type Scheduler struct {
+	// Resources is the run's leak registry (as any: sched can't import
+	// it), nil with no leak detector on. Every World of the run finds it
+	// here, a device's and the fabric's included (dst.Opened).
+	Resources any
 	// Points, if set, decides dst.Inject and dst.Buggify calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:

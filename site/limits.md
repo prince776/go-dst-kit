@@ -205,8 +205,11 @@ sweep's silence or report doesn't mean what you'd hope:
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.
 - **Deadlocks across hosts are out of scope.** A cycle that runs
-  through RPCs between processes isn't a set of held locks here. With a
-  service host, a fake's locks are the service's process's.
+  through RPCs between processes isn't a set of held locks here. Graphs
+  are per process, so a cycle that runs through another process (a
+  service that takes a program lock while it answers a `Call`) is not
+  predicted. With a service host, a fake's locks are the service's
+  process's.
 - **Read-read cycles on a lock that never sees a writer are reported.**
   A writer queueing between the two read locks would deadlock, so the
   report stands even when this run's lock has no writers. Rare, and
@@ -240,7 +243,10 @@ doesn't mean what you'd hope:
   lease is invisible; the World's files and connections, which the fake
   opens through its World, are tracked as always. A resource opened in a
   call whose result never reached the caller is not registered, and one
-  returned with an error counts as delivered.
+  returned with an error counts as delivered. `Opened` must run in the
+  operation or a goroutine it started with `w.Go`; a long-lived server
+  goroutine of the fake has no call to belong to. A zero-size or tiny
+  pointer-free value is refused with a misuse error.
 - **A registry holds at most 8192 open handles.** Past that, handles work
   but go untracked. The seed's record and the sweep's summary say so, and
   the cap alone fails no seed.

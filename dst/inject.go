@@ -175,6 +175,7 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 		if f != Fail {
 			runOp(w, ctx, &stepping{point: name, trk: trk}, op)
 		}
+		trk.discard()
 		return zero, ctx.Err()
 	}
 	switch f {
@@ -182,6 +183,7 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 		return zero, errs.before()
 	case FailAfter:
 		runOp(w, ctx, &stepping{point: name, trk: trk}, op)
+		trk.discard()
 		return zero, errs.after()
 	}
 	c := chooseStop(w, name)
@@ -189,8 +191,10 @@ func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op 
 	res, err := runOp(w, ctx, c, op)
 	switch {
 	case c.stopped: // no service host to crash: a stop either way
+		trk.discard()
 		return zero, errs.before()
 	case c.stop: // no Step stopped it: it all happened
+		trk.discard()
 		return zero, errs.after()
 	}
 	trk.deliver() // the result reaches the caller: what the op handed out is registered
@@ -268,6 +272,7 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 			sw.Sleep(lat) // the service working: it finishes even if the caller gives up
 		}
 		if f == Fail {
+			trk.discard()
 			ch.Send(reply{err: errs.before()})
 			return
 		}
@@ -279,10 +284,13 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 		res, err := runOp(sw, newServiceCtx(ctx, sw), c, op)
 		switch {
 		case c.stopped && c.crash: // the service died there: no reply comes
+			trk.discard()
 			gate.Crash()
 		case c.stopped:
+			trk.discard()
 			ch.Send(reply{err: errs.before()})
 		case f == FailAfter || c.stop:
+			trk.discard()
 			ch.Send(reply{err: errs.after()})
 		default:
 			trk.markDelivered()
@@ -314,6 +322,7 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 				return got.res, got.err
 			}
 			if !inc.Alive() {
+				trk.discard()
 				return zero, errs.before() // the service host died: no reply comes
 			}
 		}
@@ -322,6 +331,7 @@ func callService[T any](ctx context.Context, w *World, name string, errs Errors,
 	slept := false
 	Select2(w, OnRecv(ch, func(r reply, ok bool) { got, slept = r, ok }), OnDone(ctx, func() {}))
 	if !slept {
+		trk.discard()
 		return zero, ctx.Err() // the caller gave up: the service's work carries on
 	}
 	trk.deliver()
@@ -406,6 +416,7 @@ type stepping struct {
 	stopped     bool // a Step stopped it
 	where       string
 	trk         *callTrack // what the op hands out (opened.go); nil with no detector on
+	inherited   bool       // a goroutine an op started: carries trk only, no stops, no steps
 }
 
 func stepSim(w *World, name string) error {
@@ -414,7 +425,7 @@ func stepSim(w *World, name string) error {
 		return nil
 	}
 	c, _ := t.Call().(*stepping)
-	if c == nil {
+	if c == nil || c.inherited {
 		return nil // not inside a Call's operation
 	}
 	w.s.Points.Stepped(c.point)

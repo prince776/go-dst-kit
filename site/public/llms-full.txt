@@ -5334,7 +5334,7 @@ the numbers say which kinds are precise enough to fail on.
 
 ## Your own resources: fakes and devices
 
-The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](https://go-dst-kit.prince776.dev/guides/leaks.md), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
+The World's own handles (files, connections, listeners) are tracked for free, in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened`.
 
 A fake is reached through a `dst.Call`, so the kit never sees the value
 it returns. The fake says when it hands a resource out and when it is
@@ -5384,15 +5384,29 @@ and use-after-close, so the report reads the same.
   error counts as delivered: by Go convention it is usually nil, and if
   it isn't, closing it is the caller's job.
 - **The open site is the program's line,** the first frame outside the
-  kit, the fake's package and test files. If program, wrapper and fake
-  are all in one package, it is the fake's frame, never empty.
+  kit, the fake's package and test files. If the program and the fake
+  share a package (an internal test), it is the first frame outside test
+  files; if every frame is a test file's, the fake's, never empty.
+- **Run `Opened` in the operation,** or in a goroutine it starts with
+  `w.Go`: that goroutine hands out what the operation hands out. A
+  long-lived server goroutine of the fake that answers requests over a
+  channel has no call to belong to, so what it registers belongs to its
+  own machine and is registered at once. This is a limit.
+- **The value must not be tiny.** With tracking on, `Opened` fails the
+  run with a misuse error when the value is zero-size, or has no pointers
+  and is under 16 bytes: Go allocates such values together with others,
+  so one dropped would never read as unreachable. Keep the `Tracker` in
+  the resource (it holds a pointer), or use a larger type.
 - **It costs nothing when off.** With no detector on, and in the real
   World, `Opened` returns a `Tracker` that does nothing and allocates
   nothing, so a resource can always hold one. A fake that doesn't call it
   is [not tracked](https://go-dst-kit.prince776.dev/limits.md#leak-detection-and-what-its-tracking-costs).
 
 A device the program calls directly, with no `dst.Call`, registers the
-same way, and its owner is the calling process.
+same way, through any World of the run, including the one its
+`sim.Env` gave it (`env.World()`). Its owner is the calling process. Where
+no program task runs, such as a timer callback, the owner is the device's
+own machine, reported under its host.
 
 ## When a report surprises you
 
@@ -6511,8 +6525,11 @@ sweep's silence or report doesn't mean what you'd hope:
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.
 - **Deadlocks across hosts are out of scope.** A cycle that runs
-  through RPCs between processes isn't a set of held locks here. With a
-  service host, a fake's locks are the service's process's.
+  through RPCs between processes isn't a set of held locks here. Graphs
+  are per process, so a cycle that runs through another process (a
+  service that takes a program lock while it answers a `Call`) is not
+  predicted. With a service host, a fake's locks are the service's
+  process's.
 - **Read-read cycles on a lock that never sees a writer are reported.**
   A writer queueing between the two read locks would deadlock, so the
   report stands even when this run's lock has no writers. Rare, and
@@ -6546,7 +6563,10 @@ doesn't mean what you'd hope:
   lease is invisible; the World's files and connections, which the fake
   opens through its World, are tracked as always. A resource opened in a
   call whose result never reached the caller is not registered, and one
-  returned with an error counts as delivered.
+  returned with an error counts as delivered. `Opened` must run in the
+  operation or a goroutine it started with `w.Go`; a long-lived server
+  goroutine of the fake has no call to belong to. A zero-size or tiny
+  pointer-free value is refused with a misuse error.
 - **A registry holds at most 8192 open handles.** Past that, handles work
   but go untracked. The seed's record and the sweep's summary say so, and
   the cap alone fails no seed.
@@ -9389,12 +9409,21 @@ are a convenience on top. An entry from `Opened` has the same fields, the
 same weak liveness, and the same end-of-process, crash, report and replay
 paths.
 
-Three things are special, all for a fake behind a `dst.Call`:
+Every simulated World of a run finds the run's registry through the
+scheduler, a device's own World (`sim.Env.World()`) and the network's
+included, so a device that passes its own World is tracked like one that
+passes a process's.
+
+Four things are special, all for a fake behind a `dst.Call`:
 
 - **The owner.** With a service host, the operation runs in a task of
   the service host's machine, with no frame of the caller on its stack.
-  `Call` captures the caller's host, incarnation, task and stack when a
-  detector is on, and an entry opened inside the operation takes them.
+  `Call` captures the host, incarnation, task and stack of the goroutine
+  that made it (never the machine of the World it was given) when a
+  detector is on, and an entry opened inside the operation, or in a
+  goroutine the operation started with `w.Go`, takes them. Where no
+  program task runs (a device's timer callback), the owner is the World's
+  own machine, reported under its host.
   With no detector on, `Call` captures nothing and allocates nothing more
   than before.
 - **Delivery.** An entry opened inside a `Call` is parked on the call and
@@ -9402,12 +9431,18 @@ Three things are special, all for a fake behind a `dst.Call`:
   caller's goroutine. A result that is discarded (`FailAfter`, a stop at a
   step, a caller that gave up) registers nothing. A caller whose
   incarnation has ended registers nothing. A value returned with an error
-  counts as delivered.
+  counts as delivered. An inner `Call` inside an outer one's operation
+  hands its entries up to the outer one, so a discarded outer result
+  discards them too.
+- **Tiny values.** Go places a zero-size or pointer-free value under 16
+  bytes beside others, so a weak pointer to one never reads as dropped.
+  `Opened` refuses them with a misuse error when tracking is on.
 - **The open site.** The captured stack starts in the fake, then, for a
   service host, continues with the caller's. The site is the first frame
   that is not the kit's, not in the package of the function that called
   `Opened`, and not in a `_test.go` file; failing that, the first not in
-  that package; failing that, the first not the kit's. Files keep the
+  that package; failing that, the first not in a `_test.go` file (program
+  and fake in one package); failing that, the first not the kit's. Files keep the
   plain rule (the first frame not the kit's).
 
 ## Use after close
@@ -9539,9 +9574,15 @@ on in first-seen order. An edge is one recorded order.
   lock), never by the lock object. The bookkeeping holds no lock, so a
   lock a request is done with can be freed while the run goes on
   ([lockdep-no-lock-retention]).
-- Each host process, and each restart of one, has its own graph. Orders
-  never mix across processes, because a schedule cannot make one process
-  wait on another's lock ([lockdep-per-process-graphs]). With a service host (`h.Service`), a fake's locks are the service's process's: the operation of a `dst.Call` runs on the service host's machine, so a fake's lock and a program lock never share a graph ([lockdep-service-host-separate]). A fake that runs in the caller's goroutine, with no service host, is the caller's: its locks are seen like the program's.
+- Each host process, and each restart of one, has its own graph
+  ([lockdep-per-process-graphs]). A cycle that runs through another
+  process, such as a service that takes a program lock while it answers a
+  `Call`, is not predicted. With a service host (`h.Service`), a fake's
+  locks are the service's process's: the operation of a `dst.Call` runs on
+  the service host's machine, so a fake's lock and a program lock never
+  share a graph ([lockdep-service-host-separate]). A fake that runs in the
+  caller's goroutine, with no service host, is the caller's: its locks are
+  seen like the program's.
 
 ## Cycles and findings
 
@@ -11464,7 +11505,9 @@ over workers.
   (unreachable-while-open, `LeaksAtExit`, crash drop, use-after-close,
   the same report). Inside a `dst.Call` it belongs to the caller, on
   whichever host the fake's work runs, and is registered only when the
-  call hands its result over. Off, or in the real World, it costs
+  call hands its result over (an inner call's resources move up to the
+  outer one). A device registers through its own `sim.Env` World as well
+  as a process's. Off, or in the real World, it costs
   nothing and allocates nothing; a `dst.Call` with no detector on is
   unchanged. A leak report's first line now reads "leak: 1 handle
   dropped while open (nothing can close it); first: ..." (singular and
@@ -15333,23 +15376,39 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker
     call. The entry carries the host, the task and the incarnation of the
     process that receives the resource, and the open site is the program's call
     site: the first frame outside the kit, the fake's package and test files,
-    falling back to less strict frames.
+    falling back to less strict frames (the first not in a test file, when
+    program and fake share a package).
 
-    Inside a dst.Call's operation the resource belongs to the Call's caller,
-    whichever host runs the operation (a service host's fake runs on the
-    service's machine; the program that gets the resource is the caller),
-    and it is registered when the Call hands its result to the caller: a result
-    the caller never gets (FailAfter, a stop at a Step, a caller that gave up or
-    died) leaks nothing in the program. A value returned together with an error
-    counts as delivered: by Go convention it is usually nil, and if it isn't,
-    closing it is the caller's job. A file the fake opens through its own World
-    is still the fake's process's.
+    The owner is never w's machine. Outside a dst.Call it is the running
+    goroutine's process; where no program task runs (a device's timer callback)
+    it is w's machine, the device's own, reported under its host. Inside a
+    dst.Call's operation the resource belongs to the goroutine that made the
+    Call, whichever host runs the operation (a service host's fake runs on
+    the service's machine; the program that gets the resource is the caller),
+    and it is registered when the Call hands its result to the caller (an inner
+    Call's resources move up to the outer Call's): a result the caller never
+    gets (FailAfter, a stop at a Step, a caller that gave up or died) leaks
+    nothing in the program. A value returned together with an error counts as
+    delivered: by Go convention it is usually nil, and if it isn't, closing it
+    is the caller's job. A file the fake opens through its own World is still
+    the fake's process's.
 
-    w is any World of the run, normally the one the fake was given; a nil w is
+    Opened must run in the operation or in a goroutine it started with World.Go:
+    a long-lived server goroutine of the fake that answers requests over a
+    channel has no Call to belong to, so what it registers belongs to its own
+    machine and is registered at once (a limit).
+
+    v must not be zero-size, nor pointer-free and under 16 bytes: Go allocates
+    such values together with others, so one dropped would never read as
+    unreachable. With tracking on, Opened fails the run with a misuse error for
+    them. Keep the Tracker in the resource (it holds a pointer) or use a larger
+    type.
+
+    w is any World of the run, a device's (sim.Env.World()) included; a nil w is
     Or's (inside a simulation it is reported as a nil World). In the real World,
     with no detector on, and with a nil v, it returns the zero Tracker without
-    allocating; pass cheap arguments. It never waits, yields, fails the run or
-    draws from the random stream.
+    allocating; pass cheap arguments. Apart from the misuse error it never
+    waits, yields, fails the run or draws from the random stream.
 
     Verified:
       - [opened-leak-reported] A resource a fake hands out that the program
@@ -15366,7 +15425,13 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker
         does not drop it.
       - [opened-delivery] A resource opened inside a dst.Call whose result the
         caller never received (FailAfter, a caller that gave up, a caller that
-        died) is not registered.
+        died) is not registered; neither is one opened in an inner Call of an
+        outer Call whose result is discarded, nor on a goroutine the operation
+        started.
+      - [opened-device-world] A device that registers through its own World
+        (sim.Env.World()) is tracked like one that uses a process's.
+      - [opened-tiny] With tracking on, a zero-size value, or a pointer-free one
+        under 16 bytes, is refused with a misuse error.
       - [opened-at-exit] A resource still open when its process exits with
         Exit(0) is reported under LeaksAtExit, as a file is.
       - [opened-crash-drops] A crash or kill of the receiving process drops its
