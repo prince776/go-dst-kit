@@ -121,11 +121,21 @@ type Options struct {
 	// no deferred functions, so a handle behind a pending
 	// "defer f.Close()" is reported: close before exiting.
 	LeaksAtExit bool
-	// UseAfterClose is for use-after-close reporting (experimental;
-	// -dst.useafterclose): I/O on a handle after its Close. Neither the
-	// recording nor the report is built yet; the flag turns on the same
-	// handle tracking the other two do, in readiness. The run itself is
-	// unchanged.
+	// UseAfterClose records use after close (experimental;
+	// -dst.useafterclose), reporting only: it never fails a seed and
+	// never changes its Kind or Signature. A call that starts on a
+	// handle already closed is recorded with the closing and the using
+	// site: by another goroutine (a lifecycle race), or by the same
+	// goroutine (usually a plain bug), counted apart; so is a second
+	// Close, from another goroutine or the same one. An operation
+	// already blocked in the handle when Close ran is never recorded
+	// (the shutdown idiom: closing a listener to stop its Accept, a
+	// reader loop ended by its conn's Close). The seed's record has the
+	// counts and groups, the sweep's summary lists the counts per kind
+	// and the first sites, and -dst.json carries the groups. Known blind
+	// spots: a call reached through dst.As or Unwrap skips the hook, and
+	// a Close through the unwrapped handle is invisible. Same seed, same
+	// record; the run's schedule is unchanged.
 	UseAfterClose bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.

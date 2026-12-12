@@ -221,7 +221,12 @@ type Result struct {
 	// with On false when detection was off. It crosses the worker pipe
 	// in a resultRecord: the sweep's summary line and the cap's note are
 	// built from every seed's.
-	leaks   leakStats
+	leaks leakStats
+	// uac is the seed's use-after-close record (Options.UseAfterClose),
+	// reporting only: nothing in it fails the seed, changes its Kind or
+	// its Signature. On is false when recording was off. It crosses the
+	// worker pipe in a resultRecord.
+	uac     uacStats
 	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
 	checks  []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
@@ -540,6 +545,12 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if *flagLeaksAtExit {
 		res.detection = append(res.detection, "-dst.leaksatexit")
 	}
+	if *flagUseAfterClose {
+		res.detection = append(res.detection, "-dst.useafterclose")
+	}
+	if opts.UseAfterClose || *flagUseAfterClose {
+		res.uac = uacStats{On: true, Report: h.sim.Resources().UACRecord()}
+	}
 	// The Result is complete: parked goroutines keep shells ([released-runs-hollow]).
 	if h.sim.Release() {
 		for _, fn := range h.onRelease {
@@ -728,6 +739,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Logf("%s: the %d seeds of %d from %d that are this shard's", run.shard, rep.Runs, run.opts.Seeds, rep.FirstSeed)
 	}
 	for _, line := range leakLines(rep) {
+		t.Logf("%s", line)
+	}
+	for _, line := range uacLines(rep) {
 		t.Logf("%s", line)
 	}
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps%s", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps, cappedBy)

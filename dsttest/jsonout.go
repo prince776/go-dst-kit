@@ -43,6 +43,9 @@ type SeedRecord struct {
 	Coverage  map[string]int  `json:"coverage,omitempty"`
 	Features  map[string]bool `json:"features,omitempty"`
 	NilWorlds []NilWorld      `json:"nil_worlds,omitempty"` // dst.Or sites
+	// UseAfterClose lists the run's use-after-close groups (-dst.useafterclose,
+	// reporting only: the outcome is unchanged).
+	UseAfterClose []JSONUseAfterClose `json:"use_after_close,omitempty"`
 }
 
 // JSONFailure is why a run failed. Kind is one of: always, final (a
@@ -104,7 +107,7 @@ func writeJSON(path, test string, call int, rep Report, bundles map[string]strin
 		p := r.Path.String()
 		rec := SeedRecord{Kind: "seed", Schema: JSONSchema, Test: test, Call: call, Index: i, Seed: r.Seed, Path: p,
 			Outcome: "pass", Replay: replayCommand(test, r.Path, r.detection), Bundle: bundles[p], Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds}
+			Steps: r.Steps, SimNS: int64(r.SimTime), WallNS: int64(r.Wall), Coverage: r.Coverage, Features: r.Features, NilWorlds: r.NilWorlds, UseAfterClose: jsonUAC(r)}
 		if r.Err != nil {
 			f := failureOf(r.Err)
 			rec.Outcome = "fail"

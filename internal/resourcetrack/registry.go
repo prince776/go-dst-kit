@@ -47,6 +47,13 @@
 //     (a killed goroutine's frame holds it) is not judged, so a handle
 //     a crash dropped is not a leak. The recorded set is capped like the
 //     others.
+//   - [uac-recorded] With UAC on, a call that starts on a closed handle
+//     is recorded with the kind, the operation, the handle's kind, and
+//     the closing and using sites; a double Close likewise; same-
+//     goroutine ones (the closing task is the using task) under their
+//     own kinds. Equal events (same kind, operation, handle kind and
+//     both sites) are one group with a count; the groups kept are
+//     capped, the counts are not. Recording never fails a run.
 //   - [leak-cap] The registry caps what it keeps (maxOpenHandles): the
 //     open set, so that past the cap a handle is still made and works
 //     like any other but goes unregistered, and the exited set, so that
@@ -154,11 +161,17 @@ type Registry struct {
 	exited      []*Entry       // clean ends' snapshotted entries kept for the report, at most maxOpenHandles, in ID order
 	exitedTotal int            // every entry the clean ends snapshotted, kept or not (Stats.Exited)
 	handled     map[any]int    // machine -> the incarnation whose end was handled, present once handled ([leak-at-exit])
-	judge       bool           // judge each incarnation's end for leaks (JudgeEnds)
-	leaked      []*Entry       // entries judged unreachable while open at an incarnation's end, at most maxOpenHandles
-	capped      bool           // Register refused at least one handle, or a snapshot left entries unkept
-	closed      int
-	nextID      int // IDs start at 1: a refused entry keeps 0, and never appears here
+	// UAC turns use-after-close recording on (set before the run; the
+	// wrappers read it without a lock). RecordUAC and UAC are uac.go's.
+	UAC        bool
+	uacCounts  map[string]int
+	uacGroups  map[uacKey]*uacGroup
+	uacDropped int
+	judge      bool     // judge each incarnation's end for leaks (JudgeEnds)
+	leaked     []*Entry // entries judged unreachable while open at an incarnation's end, at most maxOpenHandles
+	capped     bool     // Register refused at least one handle, or a snapshot left entries unkept
+	closed     int
+	nextID     int // IDs start at 1: a refused entry keeps 0, and never appears here
 }
 
 // New makes a run's registry.

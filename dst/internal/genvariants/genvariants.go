@@ -54,9 +54,18 @@ func (m method) sig() string {
 // variant's receiver ("v *trackConnV3"), inner the field the call goes
 // to ("v.inner").
 func (m method) decl(recv, inner string) string {
+	hook := "\tv.tc.use(\"" + m.name + "\")\n"
+	if quietAfterClose[m.name] {
+		hook = ""
+	}
 	return "func (" + recv + ") " + m.name + m.sig() + m.results +
-		" {\n\treturn " + inner + "." + m.name + "(" + m.call + ")\n}\n"
+		" {\n" + hook + "\treturn " + inner + "." + m.name + "(" + m.call + ")\n}\n"
 }
+
+// quietAfterClose are the accessors that work on a closed handle in the
+// standard library (os.File.Name, net.Conn's addresses, a listener's
+// Addr): the use-after-close hook leaves them out.
+var quietAfterClose = map[string]bool{"Name": true, "LocalAddr": true, "RemoteAddr": true, "Addr": true}
 
 // fakeDecl renders the method on a fake type (receiver "f"), counting
 // the call. fake is the body, one line or several; gofmt fixes the
@@ -384,7 +393,8 @@ var listenerKind = kindSpec{
 	},
 	intercept: map[string]string{
 		"Close": "\tv.tc.close()\n\treturn v.inner.Close()",
-		"Accept": `	c, err := v.inner.Accept()
+		"Accept": `	v.tc.use("Accept")
+	c, err := v.inner.Accept()
 	if err != nil {
 		return nil, err
 	}

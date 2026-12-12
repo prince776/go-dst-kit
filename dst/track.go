@@ -84,22 +84,84 @@ func openPCs() []uintptr {
 
 // trackClose is the Close interception the handles share: unregister
 // once, then let the Close forwarded by the embedding wrapper run
-// verbatim (a second Close reports what the wrapped handle reports).
+// verbatim (a second Close reports what the wrapped handle reports). With
+// the registry's UAC on it also remembers who closed the handle first,
+// for use-after-close reporting.
 type trackClose struct {
 	th     trackHandle
 	entry  *resourcetrack.Entry
 	mu     sync.Mutex
 	closed bool
+	closer *closeInfo // who closed first, with UAC on
+}
+
+// closeInfo is the first Close's task and site, kept for use-after-close.
+type closeInfo struct {
+	task int // the closing task's ID, -1 outside a task
+	name string
+	pcs  []uintptr
+}
+
+func currentTaskID() int {
+	if t := sched.CurrentTask(); t != nil {
+		return t.ID
+	}
+	return -1
 }
 
 // close unregisters the entry, once. The mutex is never held across a
 // forwarded call (a Close that reaches the device must not carry kit
-// state into it).
+// state into it). With UAC on, a second Close is recorded as a double
+// close and the first one's task and site are kept.
 func (t *trackClose) close() {
+	uac := t.th.reg.UAC
+	var first *closeInfo
 	t.mu.Lock()
 	if !t.closed {
 		t.closed = true
+		if uac {
+			t.closer = &closeInfo{task: currentTaskID(), name: currentTaskName(), pcs: openPCs()}
+		}
 		t.th.reg.Closed(t.entry)
+	} else if uac {
+		first = t.closer
 	}
 	t.mu.Unlock()
+	if first != nil {
+		t.recordUAC(first, "Close", resourcetrack.UACDoubleOther, resourcetrack.UACDoubleSame)
+	}
+}
+
+// use is the hook every forwarding method calls first: a call that
+// starts on a handle already closed is recorded (use-after-close,
+// reporting only). It reads one bool when UAC is off; it never waits,
+// yields or calls the device, and a call already blocked inside the
+// handle when Close ran never passes through it again (the shutdown
+// idiom stays quiet).
+func (t *trackClose) use(op string) {
+	if !t.th.reg.UAC {
+		return
+	}
+	t.useSlow(op)
+}
+
+func (t *trackClose) useSlow(op string) {
+	t.mu.Lock()
+	first := t.closer
+	t.mu.Unlock()
+	if first != nil {
+		t.recordUAC(first, op, resourcetrack.UACOther, resourcetrack.UACSame)
+	}
+}
+
+// recordUAC records a use (or second Close) of a closed handle, as
+// "same" when the closing task is the current one.
+func (t *trackClose) recordUAC(first *closeInfo, op, other, same string) {
+	kind := other
+	if first.task == currentTaskID() {
+		kind = same
+	}
+	e := t.entry
+	t.th.reg.RecordUAC(resourcetrack.UACEvent{Kind: kind, Op: op, HandleKind: e.Kind, Name: e.Name, Host: e.Host, Inc: e.Inc,
+		ClosePCs: first.pcs, UsePCs: openPCs(), CloseTask: first.name, UseTask: currentTaskName()})
 }

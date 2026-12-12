@@ -702,6 +702,16 @@
 //   - [leaks-report-caps] A seed whose handle registry hit its cap
 //     records it, and the sweep's summary line says so; the cap alone
 //     fails no seed.
+//   - [uac-shutdown-quiet] With Options.UseAfterClose (or
+//     -dst.useafterclose) the shutdown idioms are never recorded: an
+//     operation already blocked in a handle when it was closed (a
+//     listener closed to stop its Accept, a reader loop ended by its
+//     conn's Close) is not a use after close.
+//   - [uac-reports-not-fails] Use-after-close is reporting only: a seed
+//     with recorded events keeps its fingerprint, steps, Kind and
+//     Signature, the record (counts per kind, the groups with the
+//     closing and using sites) crosses the worker pipe, and shows in the
+//     sweep's lines and -dst.json.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
@@ -720,7 +730,7 @@ var (
 	flagStrict        = flag.Bool("dst.strict", false, "fail a run whose goroutine blocks outside the World for StallWarn (Options.StrictEscapes)")
 	flagLeaks         = flag.Bool("dst.leaks", false, "fail a seed for handles a process opened and dropped while still open, unreachable so nobody can close them (experimental; Options.Leaks)")
 	flagLeaksAtExit   = flag.Bool("dst.leaksatexit", false, "also fail a seed for handles still open when a process exited cleanly (w.Exit(0), a drained termination); implies -dst.leaks (Options.LeaksAtExit)")
-	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "for use-after-close reporting, not implemented yet: turns on the handle tracking only (Options.UseAfterClose)")
+	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "report use after close, never failing a seed (experimental; Options.UseAfterClose): a call that starts on a handle another goroutine already closed, a double Close, and same-goroutine uses counted apart; counts and sites in the sweep summary and -dst.json")
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)

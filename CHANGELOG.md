@@ -7,8 +7,16 @@
 - Leak detection (experimental): `Options.Leaks` / `-dst.leaks` fails a
   seed (kind `leak`, `*dsttest.LeakError`) for handles a process
   dropped while still open; `Options.LeaksAtExit` / `-dst.leaksatexit`
-  also fails it for handles still open at a clean exit. The replay line
-  carries the flags a run had by flag.
+  also fails it for handles still open at a clean exit. A leak is judged
+  at the seed's end and at the end of every process incarnation, so a leak
+  before a restart, an exit or a crash is reported. The replay line
+  carries the flags a run had by flag. Guide: Leak detection.
+- Use-after-close recording (experimental): `Options.UseAfterClose` /
+  `-dst.useafterclose` records a call that starts on a handle another
+  goroutine already closed, a double `Close`, and same-goroutine uses
+  (counted apart), with the closing and using sites. It never fails a
+  seed and never changes its Kind or Signature; the sweep's summary and
+  `-dst.json` (`use_after_close`) carry the counts and sites.
 
 ### Fixes
 

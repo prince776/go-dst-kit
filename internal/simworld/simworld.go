@@ -182,6 +182,7 @@ func New(opts Options) *Sim {
 		if opts.Leaks || opts.LeaksAtExit {
 			s.resources.JudgeEnds() // [leak-judged-at-end]
 		}
+		s.resources.UAC = opts.UseAfterClose // [uac-recorded]
 	}
 	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {

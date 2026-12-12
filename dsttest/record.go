@@ -59,6 +59,7 @@ type request struct {
 type resultRecord struct {
 	R      Result    // its Err, Notes and unexported fields nil: they travel below
 	Run    runRecord // R's unexported fields, but firstProgress
+	UAC    uacStats  // R's use-after-close record (its unexported field doesn't cross JSON)
 	Leaks  leakStats // R's leak-detection numbers (its unexported field doesn't cross JSON)
 	Error  *errRecord
 	Notes  []noteRecord       // R.Notes, each value gob-encoded (its type kept)
@@ -279,7 +280,7 @@ type runRecord struct {
 func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
 	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection}
-	rr.Leaks = r.leaks
+	rr.Leaks, rr.UAC = r.leaks, r.uac
 	rr.Error = encodeErr(rr.R.Err)
 	rr.R.Err = nil
 	for _, n := range rr.R.Notes {
@@ -309,7 +310,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	rr.R.Err = rr.Error.decode()
 	r, x := &rr.R, rr.Run
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
-	r.detection, r.leaks = x.Detection, rr.Leaks
+	r.detection, r.leaks, r.uac = x.Detection, rr.Leaks, rr.UAC
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {
 		var box noteBox
