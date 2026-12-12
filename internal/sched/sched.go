@@ -22,6 +22,12 @@
 //     stall and watchdog goroutine) has stopped: after Run, nothing but
 //     the run's own parked goroutines holds its Tasks, so Release can
 //     clear them.
+//   - [watcher-reads-concurrent-state] The watcher reads, beside the
+//     baton, only what is safe to: atomics, and fields fixed before the
+//     task is visible to it (a Task's ID, Name and Machine, a Machine's
+//     Name). Naming a task reads the machine count from an atomic that
+//     NewProcess updates, never the machines slice the baton holder
+//     appends to; the name's text is unchanged.
 //   - [seed-replays] The same seed and program give the same sequence of
 //     scheduling decisions and the same fingerprint.
 //   - [deadlock-reported] A run where nothing can run or wake fails, listing
@@ -367,6 +373,7 @@ type Scheduler struct {
 	failMu      sync.Mutex // a goroutine outside the World may report misuse
 	failure     error
 	machines    []*Machine
+	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
 	// PCT state.
 	pctRng   *rand.Rand
 	drops    []uint64 // steps at which the running task's priority drops
@@ -1105,6 +1112,7 @@ func (s *Scheduler) NewProcess(h *Host, name string) *Machine {
 	m := &Machine{ID: len(s.machines), Name: name, s: s, host: h}
 	h.procs = append(h.procs, m)
 	s.machines = append(s.machines, m)
+	s.nMachines.Store(int32(len(s.machines)))
 	if s.lockObs != nil {
 		// A crash or kill ends the machine's tasks where they are (they
 		// run no defers): the lock observer drops what they held
@@ -1240,7 +1248,7 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 func (t *Task) internal() bool { return t.Machine != nil && t.Machine.Internal }
 
 func (t *Task) String() string {
-	if t.Machine != nil && len(t.s.machines) > 1 {
+	if t.Machine != nil && t.s.nMachines.Load() > 1 {
 		return fmt.Sprintf("%s/%s#%d", t.Machine.Name, t.Name, t.ID)
 	}
 	return fmt.Sprintf("%s#%d", t.Name, t.ID)

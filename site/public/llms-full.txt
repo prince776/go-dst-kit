@@ -11572,6 +11572,11 @@ over workers.
 
 ### Fixes
 
+- A real data race in the scheduler's stall watcher: naming a task in a
+  stall warning read the machine count while the running task could be
+  making a process, so `go test -race` could report it after a slow step
+  followed by a new process. The count is now an atomic; warnings read
+  the same and name tasks the same way, and no seed moves.
 - The `dst` network helpers (CloseWrite, CloseRead, SetLinger,
   SetNoDelay, the SetKeepAlive family, SetReadBuffer, SetWriteBuffer,
   the UDP read/write helpers, SetAcceptDeadline) checked only for the

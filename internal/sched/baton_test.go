@@ -286,3 +286,30 @@ func TestStallSamplesShared(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// Verifies: [watcher-reads-concurrent-state]
+// Fails if: the stall watcher, which runs beside the baton, names the
+// task in a warning by reading state the running task writes without
+// synchronization (the machine count a new process changes), so the race
+// detector reports it when a task stays outside the World past StallWarn
+// and then makes a process; or the warning's text changes (it names the
+// task by its short form while the run has one machine); or, against
+// vacuity, the stall is never warned of.
+func TestWatcherNamesTaskWithoutRacing(t *testing.T) {
+	holderHook = func() sample { return blockedSm } // the sample is the stalled step's, without waiting for a profile
+	defer func() { holderHook = nil }()
+	s := New(Options{Seed: 1, StallWarn: 40 * time.Millisecond, BusyAfter: time.Hour, Watchdog: time.Hour})
+	m := s.NewMachine("m")
+	root := s.Spawn(m, "root", func() {
+		time.Sleep(200 * time.Millisecond) // outside the World: the watcher warns of it meanwhile
+		s.NewProcess(m.Host(), "p2")       // no synchronization with the watcher's naming of the task
+	})
+	if err := s.Run(root.Done); err != nil {
+		t.Fatal(err)
+	}
+	ws := s.Warnings()
+	s.Shutdown()
+	if len(ws) != 1 || ws[0].Kind != "blocked" || !strings.HasPrefix(ws[0].Task, "root#") {
+		t.Fatalf("a task blocked past StallWarn before it made a process: warnings %+v; want one blocked, naming root#N", ws)
+	}
+}
