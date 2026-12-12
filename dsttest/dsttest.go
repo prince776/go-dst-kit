@@ -755,9 +755,10 @@
 //     dst.Call operation running in the caller's goroutine (no service host)
 //     is seen like a program's lock: an inversion between it and a program
 //     lock is reported with a cycle of the program-only twin's shape; the
-//     same locks in one order are quiet. (With a service host the
-//     operation runs in a task of the service's machine, and the inversion
-//     is not seen: a known gap.)
+//     same locks in one order are quiet.
+//   - [lockdep-service-host-separate] With a service host, a fake's locks
+//     are the service's process's: an inversion between one of them and a
+//     program lock is not reported, as the two are different processes.
 //   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse:
 //     the cycle's functions joined by " <-> ") quiets a cycle it fully
 //     covers: the seed passes, and the sweep's summary counts the excused

@@ -15,19 +15,22 @@ import (
 // lockFake is a fake with a lock of its own that calls back into the
 // program while holding it (a subscription's callback).
 type lockFake struct {
-	mu dst.Mutex
-	cb func()
+	mu             dst.Mutex
+	cb             func()
+	opens, notifys int
 }
 
 func (f *lockFake) Open(ctx context.Context, key string) (openedprog.Reader, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.opens++
 	return &aReader{}, nil
 }
 
 func (f *lockFake) Notify() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.notifys++
 	f.cb()
 }
 
@@ -37,11 +40,16 @@ func (f *lockFake) Notify() {
 // and calls the program's callback taking P (F then P). Sequenced, so the
 // run itself never waits.
 func lockdepFakeRun(svc, notify bool) Result {
-	return RunSeed(1, Options{Lockdep: true, Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
+	res, _ := lockdepFakeRunCounts(svc, notify)
+	return res
+}
+
+func lockdepFakeRunCounts(svc, notify bool) (Result, *lockFake) {
+	fk := &lockFake{}
+	res := RunSeed(1, Options{Lockdep: true, Faults: fault.Mix{}, FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
 		if svc {
 			h.Service("blob", func(w *dst.World) { w.Sleep(time.Hour) })
 		}
-		fk := &lockFake{}
 		var p dst.Mutex
 		fk.cb = openedprog.Callback(&p)
 		done := dst.MakeChan[bool](h.World(), 0)
@@ -61,6 +69,7 @@ func lockdepFakeRun(svc, notify bool) Result {
 			w.Sleep(time.Hour)
 		})
 	}, nil)
+	return res, fk
 }
 
 // lockdepProgramRun is the twin with no fake: the same two orders between
@@ -114,19 +123,25 @@ func TestLockdepFakeLikeProgram(t *testing.T) {
 	}
 }
 
-// With a service host the same inversion is NOT seen: the fake's lock is
-// taken in the serve task of the service host (a goroutine of its own, on
-// the service's machine), and lock-order detection records orders per
-// goroutine, so the program lock the caller holds across the Call and the
-// fake's lock are never held together by one task. This is the lockdep
-// analogue of the open-site/owner problem Opened solves for leaks. A known
-// gap, reported to the maintainer and deliberately not fixed here: the test
-// skips while the gap stays, and fails loudly (asks for a real test) when
-// it closes.
-func TestLockdepFakeServiceHostGap(t *testing.T) {
-	res := lockdepFakeRun(true, true)
-	if res.Err == nil {
-		t.Skip("KNOWN GAP: with a service host the inversion between the program's lock and the fake's is not reported (orders are per goroutine; the fake runs in a serve task)")
+// Verifies: [lockdep-service-host-separate]
+// With a service host, a fake's locks are the service's process's, not the
+// program's: the inversion that is reported with the fake in the caller's
+// goroutine (TestLockdepFakeLikeProgram) is not reported when the same
+// fake runs behind a service host, because the program's lock and the
+// fake's belong to different processes and no schedule makes one wait on
+// the other's lock ([lockdep-per-process-graphs]).
+// Fails if: the inversion between a program lock and a service host's
+// fake's lock is reported, or the run never reached the fake (vacuous), or
+// the control (the same code, no service host) is not reported.
+func TestLockdepServiceHostSeparate(t *testing.T) {
+	res, fk := lockdepFakeRunCounts(true, true)
+	if fk.opens == 0 || fk.notifys == 0 {
+		t.Fatalf("vacuous: the fake saw %d opens and %d notifies", fk.opens, fk.notifys)
 	}
-	t.Errorf("the gap closed (%v): turn this into a law like TestLockdepFakeLikeProgram", res.Err)
+	if res.Err != nil {
+		t.Errorf("a program lock and a service host's fake lock were reported as an inversion: %v", res.Err)
+	}
+	if ctl := lockdepFakeRun(false, true); ctl.Kind != "lockorder" {
+		t.Errorf("control: the same inversion with no service host was not reported: %v", ctl.Err)
+	}
 }

@@ -33,7 +33,9 @@ type Tracker struct{ c *trackClose }
 // service's machine; the program that gets the resource is the caller), and
 // it is registered when the Call hands its result to the caller: a result
 // the caller never gets (FailAfter, a stop at a Step, a caller that gave up
-// or died) leaks nothing in the program. A file the fake opens through its
+// or died) leaks nothing in the program. A value returned together with an
+// error counts as delivered: by Go convention it is usually nil, and if it
+// isn't, closing it is the caller's job. A file the fake opens through its
 // own World is still the fake's process's.
 //
 // w is any World of the run, normally the one the fake was given; a nil w

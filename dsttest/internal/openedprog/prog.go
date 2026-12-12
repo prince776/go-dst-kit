@@ -132,3 +132,25 @@ func LockPair(a, b *dst.Mutex) {
 	b.Unlock()
 	a.Unlock()
 }
+
+// Lease is a resource a device hands out.
+type Lease interface{ Release() error }
+
+// Leaser is a user-written device the program calls directly.
+type Leaser interface {
+	Acquire(name string) (Lease, error)
+}
+
+// TakeLease acquires a lease and, with leak set, drops it unreleased.
+//
+//go:noinline
+func TakeLease(l Leaser, name string, leak bool) error {
+	ls, err := l.Acquire(name)
+	if err != nil {
+		return err
+	}
+	if leak {
+		return nil
+	}
+	return ls.Release()
+}

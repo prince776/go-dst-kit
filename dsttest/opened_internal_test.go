@@ -761,3 +761,66 @@ func TestOpenedOffAllocs(t *testing.T) {
 		}
 	}
 }
+
+// leaseDevice is a user-written device, not a fake behind a wrapper: the
+// program calls Acquire directly, in its own goroutine, and the device
+// registers each lease it hands out with dst.Opened. Nothing in it knows of
+// a Call.
+type leaseDevice struct{ w *dst.World }
+
+type lease struct{ track dst.Tracker }
+
+func (l *lease) Release() error {
+	l.track.Close()
+	return nil
+}
+
+func (d leaseDevice) Acquire(name string) (openedprog.Lease, error) {
+	l := &lease{}
+	l.track = dst.Opened(d.w, "lease", name, l)
+	return l, nil
+}
+
+// Verifies: [opened-site]
+// Verifies: [opened-owner]
+// A user-written device the program calls directly (no dst.Call, no
+// wrapper) registers what it hands out like a fake does: the open site is
+// the program's line in openedprog, not the device's, and the owner is the
+// calling process, on whichever host that runs; a lease released is not a
+// leak.
+// Fails if: a lease dropped by a program on host "other" is not reported
+// with kind "lease", its name, host other, incarnation 0 and a site in
+// openedprog.TakeLease; or it names the device's frame; or the released
+// twin is reported.
+func TestOpenedDirectDevice(t *testing.T) {
+	run := func(leak bool) Result {
+		var h *Harness
+		res := runSeed(1, openedOpts(), func(hh *Harness) {
+			h = hh
+			hh.Host("other", func(w *dst.World) {
+				_ = openedprog.TakeLease(leaseDevice{w}, "l1", leak)
+				w.Sleep(time.Hour)
+			})
+		}, nil)
+		if !res.leaks.On || (!leak && res.leaks.Closed < 1) {
+			t.Errorf("leak=%v: nothing tracked (%+v)", leak, res.leaks)
+		}
+		_ = h
+		return res
+	}
+	le := asLeak(run(true).Err)
+	if le == nil {
+		t.Fatal("the dropped lease was not reported")
+	}
+	for _, want := range []string{`lease "l1", host other incarnation 0`, "openedprog.TakeLease", "prog.go"} {
+		if !strings.Contains(le.Message, want) {
+			t.Errorf("the report lacks %q:\n%s", want, le.Message)
+		}
+	}
+	if strings.Contains(le.Message, "Acquire") {
+		t.Errorf("the site is the device's frame:\n%s", le.Message)
+	}
+	if err := run(false).Err; err != nil {
+		t.Errorf("a released lease was reported: %v", err)
+	}
+}
