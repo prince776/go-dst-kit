@@ -82,6 +82,7 @@ func (r *result) verdict() string {
 }
 
 // Verifies: [race-corpus]
+// Verifies: [callback-program-code]
 // Fails if: a case's verdict under race detection (caught in every
 // seed, missed, a false alarm) differs from its pin, or holds in only some
 // seeds; a reference disagrees with its racy/safe label under plain -race
@@ -123,6 +124,10 @@ func TestRaceCorpus(t *testing.T) {
 	report(t, results)
 }
 
+// since: a case added after the 164 outside kind 1e (stage 7's device
+// capabilities).
+func since(c corpusCase) bool { return strings.HasPrefix(c.name, "cap/") }
+
 // report logs the table and, when every case ran, checks the pairs and
 // logs the totals.
 func report(t *testing.T, results []*result) {
@@ -153,7 +158,7 @@ func report(t *testing.T, results []*result) {
 	for _, g := range []struct {
 		name string
 		in   func(c corpusCase) bool
-	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added since (stage 8: dst.Pool, timer channels, the audit; the review's fixes)", func(c corpusCase) bool { return c.kind == "1e" }}} {
+	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" && !since(c) }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added since (stage 8: dst.Pool, timer channels, the audit; the review's fixes; stage 7: device capabilities)", func(c corpusCase) bool { return c.kind == "1e" || since(c) }}} {
 		n, r, k, f := 0, 0, 0, 0
 		for _, x := range results {
 			if !g.in(x.c) {

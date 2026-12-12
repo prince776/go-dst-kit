@@ -106,6 +106,7 @@ var NotReplacements = map[string]string{
 	"Buggify":      "a fault point in the program's own code",
 	"ErrHostNotIP": "the typed UDP helpers' error for a host with no IP: no std counterpart",
 	"Call":         "a fault point around a service call",
+	"Callback":     "marks a fake's call back into the program for race detection (test code)",
 	"Do":           "a fault point around a service call",
 	"Inject":       "a fault point in a fake",
 	"Opened":       "registers a fake's resource with the leak detectors (test code)",

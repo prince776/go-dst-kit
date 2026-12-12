@@ -135,18 +135,19 @@ func (f *fake) Touch(ctx context.Context, name string) {
 }
 
 // CopyTo writes the fake's 8 bytes to the program's writer from inside
-// the op, 4 at a time (CopyDisk's WriteTo).
+// the op, 4 at a time (CopyDisk's WriteTo), through dst.Callback: the
+// writer is the program's code.
 func (f *fake) CopyTo(ctx context.Context, w io.Writer) {
 	for range 2 {
-		w.Write([]byte("abcd"))
+		dst.Callback(ctx, func() { w.Write([]byte("abcd")) })
 	}
 }
 
 // Walk calls the program's fn on two names from inside the op
-// (WalkDisk's WalkDir).
+// (WalkDisk's WalkDir), through dst.Callback.
 func (f *fake) Walk(ctx context.Context, fn func(string)) {
-	fn("a.txt")
-	fn("b.txt")
+	dst.Callback(ctx, func() { fn("a.txt") })
+	dst.Callback(ctx, func() { fn("b.txt") })
 }
 
 func (f *fake) PutKey(ctx context.Context, k string) { f.vals[k]++ }

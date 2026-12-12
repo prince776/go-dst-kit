@@ -129,7 +129,7 @@ var expect = map[string]expectation{
 	"2b/kv-device-writes-safe":                           {caught: false, fa: false},
 	"2b/disk-retains-write-buf":                          {caught: true, fa: false},
 	"2b/disk-retains-safe":                               {caught: false, fa: false},
-	"2b/kv-two-tasks-device-internal":                    {caught: false, fa: true},
+	"2b/kv-two-tasks-device-internal":                    {caught: false, fa: false}, // stage 7: a named device's package is device code ([race-device-package]); was a false alarm (limit 5)
 	"2c/check-reads-raced-word":                          {caught: true, fa: false},
 	"2c/check-reads-safe":                                {caught: false, fa: false},
 	"3sim/busy-safe":                                     {caught: false, fa: false},
@@ -278,13 +278,13 @@ var expect = map[string]expectation{
 	"fake/notify-callback-safe":           {caught: false, fa: false},
 	"fake/notify-callback-racy+svc":       {caught: false, fa: false},
 	"fake/notify-callback-safe+svc":       {caught: false, fa: false},
-	"fake/copy-fanin-racy":                {caught: false, fa: false},
+	"fake/copy-fanin-racy":                {caught: true, fa: false}, // dst.Callback
 	"fake/copy-fanin-safe":                {caught: false, fa: false},
-	"fake/copy-fanin-racy+svc":            {caught: false, fa: false},
+	"fake/copy-fanin-racy+svc":            {caught: true, fa: false}, // dst.Callback
 	"fake/copy-fanin-safe+svc":            {caught: false, fa: false},
-	"fake/walk-spawn-racy":                {caught: false, fa: false},
+	"fake/walk-spawn-racy":                {caught: true, fa: false}, // dst.Callback
 	"fake/walk-spawn-safe":                {caught: false, fa: false},
-	"fake/walk-spawn-racy+svc":            {caught: false, fa: false},
+	"fake/walk-spawn-racy+svc":            {caught: true, fa: false}, // dst.Callback
 	"fake/walk-spawn-safe+svc":            {caught: false, fa: false},
 	"fake/two-calls-internal":             {caught: false, fa: false},
 	"fake/two-calls-internal+svc":         {caught: false, fa: false},
@@ -295,17 +295,12 @@ var expect = map[string]expectation{
 // pairDiffers lists the twin pairs ("case | twin") whose verdicts differ,
 // each with the reason.
 var pairDiffers = map[string]string{
-	// A fake calling the program back inside its op: the callback runs as
-	// device code (no shim, unlike a device's ReadFrom/WriteTo and
-	// WalkDir, which the World layer runs in devmark.Prog).
-	"rev/copy-fanin-racy | fake/copy-fanin-racy":        "the program's io.Writer called inside the fake's op is device code (no shim)",
-	"rev/copy-fanin-racy | fake/copy-fanin-racy+svc":    "the program's io.Writer called inside the fake's op is device code (no shim)",
-	"rev/walkdir-spawn-racy | fake/walk-spawn-racy":     "the program's callback called inside the fake's op is device code, and its goroutines device goroutines (no shim)",
-	"rev/walkdir-spawn-racy | fake/walk-spawn-racy+svc": "the program's callback called inside the fake's op is device code, and its goroutines device goroutines (no shim)",
-	// Named devices are program code by rule (DESIGN-RACE §9 limit 5); a
-	// fake is a device, so its own internals are dropped (rule 1).
-	"2b/kv-two-tasks-device-internal | fake/two-calls-internal":     "a named device is program code (limit 5); a fake is a device",
-	"2b/kv-two-tasks-device-internal | fake/two-calls-internal+svc": "a named device is program code (limit 5); a fake is a device",
+	// (A fake calling the program back inside its op runs the callback
+	// through dst.Callback, as the World layer runs a device's: the
+	// copy-fanin and walk-spawn twins match.)
+	// (A named device's package is device code since stage 7
+	// ([race-device-package]): kv-two-tasks-device-internal matches its
+	// fake twins.)
 	// Not the same program in Go: a fake's lock is an in-process edge
 	// (its plain reference is quiet); a disk's lock is not an edge real
 	// I/O has (the real reference reports; limit 3).
