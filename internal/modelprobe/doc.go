@@ -38,9 +38,11 @@
 //     by function and file by file: a panic in a device's timer, in a
 //     fault's act and in a device's crash hook, and the goroutine dump of
 //     parked tasks (a Mutex, a channel receive, a Sleep). With race
-//     detection on, the parked tasks' and the device timer's stacks have
-//     no marker frame (internal/devmark), and the fault's and the hook's
-//     only theirs, set aside before comparing.
+//     detection on, the parked tasks' stacks have no marker frame
+//     (internal/devmark), the fault's, the hook's and the device timer's
+//     only theirs, set aside before comparing, and the device timer's
+//     runs on a goroutine of its own: its goroutine frames are its fire
+//     goroutine's (exactly), in place of the loop's.
 //   - [race-device-paths-same] The stack shown on every path by which the
 //     kit calls into a device (construction and attach, lifecycle hooks,
 //     a fault's Choose, Inject and Undo, the harness's network calls,

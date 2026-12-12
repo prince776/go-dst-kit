@@ -1736,7 +1736,7 @@ func (s *Scheduler) callback(what string, owner Inc, fn func()) {
 
 // callbackEnd is callback's deferred half: the panic fn raised, if any,
 // fails the run. (A function of its own, go:norace: race detection runs
-// callbacks on two goroutines, the loop and the sink, and a deferred
+// callbacks on two goroutines, the loop and a device timer's, and a deferred
 // closure's accesses to the scheduler's state would be instrumented.)
 //
 //go:norace

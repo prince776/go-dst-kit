@@ -23,6 +23,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
@@ -90,6 +91,12 @@ func (e *Env) Verbose() bool          { return e.s.Verbose() }
 // if that machine crashed meanwhile.
 func (e *Env) After(d time.Duration, fn func()) (stop func() bool) {
 	m := e.m
+	if sched.RaceSim() {
+		// Race detection: Go's timer edge from the arming goroutine, and
+		// the callback on a goroutine of its own as device code
+		// (sched.DevAfter).
+		return e.s.DevAfter(m.Inc(), m.TrueAfter(max(d, 0)), devmark.Bind(e.s, fn)).Stop
+	}
 	return e.s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), fn).Stop // sched's [dead-runs-nothing]
 }
 

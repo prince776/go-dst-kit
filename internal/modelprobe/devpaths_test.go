@@ -276,7 +276,7 @@ func TestDevicePathsProbe(t *testing.T) {
 				}
 			}
 		}) {
-			stackOut(&out, "PATH "+k, dpMarks(k), dpStacks[k])
+			stackOut(&out, "PATH "+k, dpMarks(k), 0, dpStacks[k])
 		}
 		return out.String()
 	})

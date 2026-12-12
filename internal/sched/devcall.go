@@ -1,5 +1,10 @@
 package sched
 
+import (
+	"time"
+	"unsafe"
+)
+
 // Race detection's device boundary is a frame, not a goroutine
 // (DESIGN-RACE §4.3): a device runs on the goroutine that calls it, as it
 // does with race detection off, and the race filter reads whose code an
@@ -80,3 +85,32 @@ func (s *Scheduler) ProgLeave(d int) {
 		t.devDepth = d
 	}
 }
+
+// DevAfter is AtFor for a device's own timer (sim.Env.After) under race
+// detection (DESIGN-RACE §4.7, fireGo in racedetect_race.go): the
+// calling goroutine, arming it, releases a token of this timer's own,
+// which the callback acquires as it starts on a goroutine of its own.
+// Go's timer edge ($GOROOT/src/runtime/time.go: racerelease in newTimer
+// and Reset, raceacquirectx in unlockAndRun), and no other. Only race
+// detection calls it (devenv's After, under sched.RaceSim); without it a
+// device's timer is AtFor's, run on the loop.
+//
+//go:norace
+func (s *Scheduler) DevAfter(i Inc, when time.Duration, fn func()) Timer {
+	t := &devTimer{s: s, fn: fn}
+	RaceRelease(unsafe.Pointer(t))
+	return s.AtFire(i, when, t)
+}
+
+// devTimer is a device timer DevAfter armed; its address is the timer's
+// token.
+type devTimer struct {
+	s  *Scheduler
+	fn func()
+}
+
+// Fire runs on the loop, in its callback: the callback goes to a
+// goroutine of its own.
+//
+//go:norace
+func (t *devTimer) Fire() { t.s.devTimerFire(t) }

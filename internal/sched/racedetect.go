@@ -15,6 +15,15 @@ package sched
 //     context's cancel seen by Done and Err; a timer's arming before its
 //     AfterFunc; an atomic store seen by a load. The kit's hand-offs of
 //     the baton add no edge between two goroutines.
+//   - [race-device-timer] A device's own timer (sim.Env.After) runs, with
+//     race detection on, ordered after its arming and before nothing:
+//     its writes race with the program's later reads and with what every
+//     other task did before it fired, never with what the arming
+//     goroutine did before arming it; and its own sync is seen, as an
+//     AfterFunc callback's (a device's lock it takes orders it before
+//     the device's later calls that take that lock); for a built-in and
+//     a user-written device alike. Without race detection a device's
+//     timer is a plain scheduler timer on the loop.
 
 // RaceEnv is the environment variable that turns race detection under
 // simulation on for a process (RaceSim): set to "1" by dsttest for the

@@ -68,6 +68,13 @@ func Prog(fn func()) { fn() }
 //go:noinline
 func Body(fn func()) func() { return func() { Go(fn) } }
 
+// Bind is fn as device code to run later, as a callback (a device's
+// timer): a function that runs fn in Call. (A closure of this package,
+// as Body is: the caller adds none of its own.)
+//
+//go:noinline
+func Bind(d Depth, fn func()) func() { return func() { Call(d, fn) } }
+
 // Call1, Call2 and the RetN and RetNxM helpers (N arguments, M results)
 // are Call for a function with its arguments and results. The kit's call sites pass a method or
 // function value, not a closure of their own: a closure added to a

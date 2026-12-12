@@ -93,17 +93,42 @@ func chainMarks(s string, drop bool) (string, int) {
 	return strings.Join(out, "\n"), marks
 }
 
+// The goroutine frames a device timer's stack ends with: on main, and
+// with race detection off, the loop's; with it on, its fire goroutine's
+// (a goroutine of its own per fire, DESIGN-RACE §4.7). Function chains,
+// as chain writes them.
+const (
+	loopTail = "github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop\n  @sched.go\n" +
+		"github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run.func1\n  @sched.go\n" +
+		"created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run in goroutine N\n  @sched.go"
+	fireTail = "github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireCall\n  @racedetect_race.go\n" +
+		"github.com/prince776/go-dst-kit/internal/sched.raceFireRun\n  @racedetect_race.go\n" +
+		"created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).fireGo in goroutine N\n  @racedetect_race.go"
+)
+
 // stackOut writes a stack under its header as chain does. With race
 // detection on (the probe's child), the stack's marker frames are set
-// aside, so the rest compares with main's, and a count of them other
-// than want is written as a line of its own, which main's output never
-// has: a path that lost its marker, or code marked that isn't a device's,
-// fails the probe.
-func stackOut(out *strings.Builder, header string, want int, stack string) {
+// aside, and a stack ending in a fire goroutine's frames (fireTail) has
+// them replaced by the loop's (loopTail), so the rest compares with
+// main's; a count of markers other than want, or of fire tails other
+// than wantFire, is written as a line of its own, which main's output
+// never has: a path that lost its marker, code marked that isn't a
+// device's, or a device timer on the loop (or a callback on a fire
+// goroutine that isn't a device timer's), fails the probe.
+func stackOut(out *strings.Builder, header string, want, wantFire int, stack string) {
 	c, marks := chainMarks(stack, raceOnHere())
+	fires := 0
+	if raceOnHere() {
+		if r, ok := strings.CutSuffix(c, fireTail); ok {
+			c, fires = r+loopTail, 1
+		}
+	}
 	fmt.Fprintf(out, "%s\n%s\n", header, c)
 	if raceOnHere() && marks != want {
 		fmt.Fprintf(out, "MARKERS %s: %d marker frames with race detection on, want %d\n", header, marks, want)
+	}
+	if raceOnHere() && fires != wantFire {
+		fmt.Fprintf(out, "FIRE %s: %d fire-goroutine tails with race detection on, want %d\n", header, fires, wantFire)
 	}
 }
 
@@ -116,7 +141,9 @@ func raceOnHere() bool { return os.Getenv(childEnv) != "" }
 // act, a device's crash hook) or of a parked task's goroutine dump differs
 // from main's, by function, closure number or file; with race detection
 // off or on. (Hand-broken: Sleep calling Park through a closure failed
-// it without -race, at the parked Sleep's dump.)
+// it without -race, at the parked Sleep's dump; a device's timer left on
+// the loop under race detection failed it with race detection on, by its
+// marker and fire counts.)
 func TestStacksProbe(t *testing.T) {
 	check(t, "stacks", func(t *testing.T) string {
 		var out strings.Builder
@@ -151,8 +178,11 @@ func TestStacksProbe(t *testing.T) {
 			first, _, _ := strings.Cut(msg, "\n")
 			// Marker frames with race detection on: a fault's act is
 			// inside Inject's device call, and a crash hook inside
-			// that and its own; a device's timer is the loop's.
-			stackOut(&out, fmt.Sprintf("STACK %s: %s", mode, first), map[string]int{"timer": 0, "fault": 1, "hook": 2}[mode], msg)
+			// that and its own; a device's timer is device code, on
+			// a fire goroutine of its own instead of the loop.
+			marks := map[string]int{"timer": 1, "fault": 1, "hook": 2}[mode]
+			fires := map[string]int{"timer": 1}[mode]
+			stackOut(&out, fmt.Sprintf("STACK %s: %s", mode, first), marks, fires, msg)
 		}
 		// A parked task's goroutine dump: this run's tasks only.
 		dsttest.RunSeed(1, dsttest.Options{}, func(h *dsttest.Harness) {
@@ -172,7 +202,7 @@ func stacksParked(w *dst.World, out *strings.Builder) {
 	w.Go(func() { ids = append(ids, goroutineID()); w.Sleep(time.Hour) })
 	w.Sleep(time.Millisecond)
 	for _, g := range parkedNamed(ids) {
-		stackOut(out, "PARKED", 0, g)
+		stackOut(out, "PARKED", 0, 0, g)
 	}
 	mu.Unlock()
 	ch.Send(1)

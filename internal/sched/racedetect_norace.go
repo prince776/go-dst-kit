@@ -23,15 +23,16 @@ func RaceReleaseMerge(p unsafe.Pointer) {}
 
 type schedRace struct{}
 
-func (s *Scheduler) raceLoopWake()        {}
-func (s *Scheduler) raceWatchGoing()      {}
-func (s *Scheduler) raceWatchFirst()      {}
-func (s *Scheduler) raceTaskWoke()        {}
-func (s *Scheduler) raceTaskJoin(t *Task) {}
-func (s *Scheduler) raceRunJoined()       {}
-func (s *Scheduler) RaceJoinAll()         {}
-func (s *Scheduler) RaceIOWrite()         {}
-func (s *Scheduler) RaceIORead()          {}
+func (s *Scheduler) raceLoopWake()            {}
+func (s *Scheduler) raceWatchGoing()          {}
+func (s *Scheduler) raceWatchFirst()          {}
+func (s *Scheduler) raceTaskWoke()            {}
+func (s *Scheduler) raceTaskJoin(t *Task)     {}
+func (s *Scheduler) raceRunJoined()           {}
+func (s *Scheduler) devTimerFire(t *devTimer) { t.fn() } // never: DevAfter is race detection's
+func (s *Scheduler) RaceJoinAll()             {}
+func (s *Scheduler) RaceIOWrite()             {}
+func (s *Scheduler) RaceIORead()              {}
 
 func raceSpawned(t *Task)        {}
 func raceFirst(p unsafe.Pointer) {}
