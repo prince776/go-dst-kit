@@ -3,9 +3,12 @@ package dsttest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -227,5 +230,82 @@ func TestUACRecordOrderIsTotal(t *testing.T) {
 		for k, n := range texts {
 			t.Logf("%d runs:\n%s", n, k)
 		}
+	}
+}
+
+// logTB is a testing.TB that keeps what the runner logs.
+type logTB struct {
+	testing.TB
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *logTB) Logf(format string, args ...any) {
+	l.mu.Lock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	l.mu.Unlock()
+}
+
+func (l *logTB) Log(args ...any) { l.Logf("%s", fmt.Sprint(args...)) }
+
+func (l *logTB) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
+// Verifies: [uac-reports-not-fails]
+// The use-after-close summary and its -dst.json groups reach the user
+// through Sweep and Explore, with worker processes, as they do through
+// Run: the sweep's lines count the events and name both sites, and the
+// JSON seed records carry use_after_close; the seed still passes.
+// Fails if: Sweep or Explore drops the lines or the JSON (they were
+// printed only by Run), or recording fails the seed.
+func TestSweepAndExploreSurfaceUseAfterClose(t *testing.T) {
+	setup := func(h *Harness) {
+		h.Host("app", func(w *dst.World) {
+			f := uacOpen(h, w)
+			uacClose(f)
+			uacUseRead(f)
+			w.Sleep(time.Hour)
+		})
+	}
+	for _, c := range []struct {
+		name string
+		run  func(testing.TB, Options, func(*Harness)) Report
+		opts Options
+	}{
+		{"Sweep", Sweep, Options{Seeds: 3}},
+		{"Explore", Explore, Options{Seeds: 3, Explore: ExploreOptions{Runs: 3}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "out.json")
+			old := *flagJSON
+			*flagJSON = path
+			defer func() { *flagJSON = old }()
+			o := c.opts
+			o.Parallel = 2
+			o.Faults = fault.Mix{}
+			o.FaultPhase = 200 * time.Millisecond
+			o.RecoveryPhase = 100 * time.Millisecond
+			o.UseAfterClose = true
+			lt := &logTB{TB: t}
+			rep := c.run(lt, o, setup)
+			if !rep.OK() || rep.Runs == 0 {
+				t.Fatalf("the report: ok %v, %d runs: use after close fails nothing", rep.OK(), rep.Runs)
+			}
+			for _, want := range []string{"use-after-close (reporting only", "use after close (same goroutine)", "uacUseRead", "uacClose"} {
+				if !strings.Contains(lt.text(), want) {
+					t.Errorf("%s's log lacks %q:\n%s", c.name, want, lt.text())
+				}
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("-dst.json wrote nothing: %v", err)
+			}
+			if n := strings.Count(string(b), `"use_after_close":[{`); n != rep.Runs {
+				t.Errorf("%d of %d seed records carry use_after_close:\n%s", n, rep.Runs, b)
+			}
+		})
 	}
 }

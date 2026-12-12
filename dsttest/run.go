@@ -613,7 +613,27 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	for _, d := range rep.Nondeterministic {
 		t.Logf("%v", d) // the test judges the report; where the runs differed, as Run says ([nondeterminism-located])
 	}
+	r.surface(rep)
 	return r.done(rep)
+}
+
+// surface gives the detectors' output of a report to the user, as Run
+// does for its own: the leak and use-after-close summary lines, and with
+// -dst.json the seed records (use_after_close among them). Sweep,
+// Explore and Plants call it for the report they return; Run has its
+// own copy of the lines in its report order ([uac-reports-not-fails]).
+func (r *runner) surface(rep Report) {
+	for _, line := range leakLines(rep) {
+		r.t.Logf("%s", line)
+	}
+	for _, line := range uacLines(rep) {
+		r.t.Logf("%s", line)
+	}
+	if *flagJSON != "" {
+		if err := writeJSON(*flagJSON, r.t.Name(), runCall(r.t), rep, nil); err != nil {
+			r.t.Errorf("dsttest: -dst.json: %v", err)
+		}
+	}
 }
 
 func (r *runner) sweep() Report {
