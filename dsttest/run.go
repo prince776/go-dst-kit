@@ -487,7 +487,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	var problem string
-	h.points, problem = newRegistry(seed, opts, h.faults, h.coverAdd, h.Logf)
+	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.coverAdd(name) }, h.Logf)
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
