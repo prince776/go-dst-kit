@@ -67,77 +67,15 @@ func (s *Scheduler) Live() bool {
 	return r
 }
 
-func (s *Scheduler) Misuse(msg string) {
-	raceOff()
-	s.misuseSync(msg)
-	raceOn()
-}
-
-func (s *Scheduler) Escape(msg string) {
-	raceOff()
-	s.escapeSync(msg)
-	raceOn()
-}
-
-func (s *Scheduler) Park(why string) {
-	raceOff()
-	s.parkSync(why)
-	raceOn()
-}
-
-func (s *Scheduler) ParkLazy(why func() string) {
-	raceOff()
-	s.parkLazySync(why)
-	raceOn()
-}
-
-func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
-	raceOff()
-	s.atomicPointSync(addr, write)
-	raceOn()
-}
-
 func (s *Scheduler) AtomicWrote() {
 	raceOff()
 	s.atomicWroteSync()
 	raceOn()
 }
 
-func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
-	raceOff()
-	r := s.yieldOnSync(kind, id)
-	raceOn()
-	return r
-}
-
-func (s *Scheduler) Yield() bool {
-	raceOff()
-	r := s.yieldSync()
-	raceOn()
-	return r
-}
-
-func (s *Scheduler) YieldToOthers() {
-	raceOff()
-	s.yieldToOthersSync()
-	raceOn()
-}
-
 func (s *Scheduler) Ready(t *Task) {
 	raceOff()
 	s.readySync(t)
-	raceOn()
-}
-
-func (s *Scheduler) ParkOn(key any, why string) {
-	raceOff()
-	s.parkOnSync(key, why)
-	raceOn()
-}
-
-func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Scheduler) string) {
-	raceOff()
-	s.parkOnLockSync(key, why, heldBy)
 	raceOn()
 }
 

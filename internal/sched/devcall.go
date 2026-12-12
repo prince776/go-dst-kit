@@ -59,11 +59,31 @@ func (s *Scheduler) DevLeave(v any) {
 }
 
 // ProgEnter and ProgLeave bracket the program's code called back from
-// inside a device call (devmark.Prog): its synchronisation is seen again
-// (AW2-c), and hidden again after.
+// inside a device call (devmark.Prog). ProgEnter sets the task's
+// device-call depth to 0 and returns what it was, so a goroutine the
+// callback starts is the program's (race POC AW3, REVIEW-AW2 F3: a
+// parallel walk's workers were device code), and a device call the
+// callback makes counts from 0 again; ProgLeave restores it. Under
+// AW2-c the callback's synchronisation is also seen again.
 //
 //go:norace
-func (s *Scheduler) ProgEnter() { s.raceProgEnter(s.cur) }
+func (s *Scheduler) ProgEnter() int {
+	t := s.cur
+	if t == nil {
+		return 0
+	}
+	s.raceProgEnter(t)
+	d := t.devDepth
+	t.devDepth = 0
+	return d
+}
 
 //go:norace
-func (s *Scheduler) ProgLeave() { s.raceProgLeave(s.cur) }
+func (s *Scheduler) ProgLeave(d int) {
+	t := s.cur
+	if t == nil {
+		return
+	}
+	t.devDepth = d
+	s.raceProgLeave(t)
+}

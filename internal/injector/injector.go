@@ -199,9 +199,17 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 		l.As(c, func() {
 			if u.Do != nil {
 				l.env.Logf("inject: %s ends", c.Fault)
-				devmark.Call(l.s, u.Do)
+				if sched.RaceSim() {
+					devmark.Call(l.s, u.Do) // race POC AW: as device code
+				} else {
+					u.Do()
+				}
 			}
 			if u.Next != nil {
+				if !sched.RaceSim() {
+					l.undo(c, u.Next())
+					return
+				}
 				var nx fault.Undo
 				devmark.Call(l.s, func() { nx = u.Next() })
 				l.undo(c, nx)
@@ -217,7 +225,11 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 // it ([nested-injection]). It reports whether anything was injected.
 func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, class string) bool {
 	var on []fault.Target
-	devmark.Call(l.s, func() { on = f.inj.Choose(sys, r) }) // race POC AW: faults act on devices, as device code
+	if sched.RaceSim() {
+		devmark.Call(l.s, func() { on = f.inj.Choose(sys, r) }) // race POC AW: faults act on devices, as device code
+	} else {
+		on = f.inj.Choose(sys, r)
+	}
 	if drop || len(on) == 0 {
 		return false
 	}
@@ -226,7 +238,11 @@ func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, c
 	prevOut := l.out
 	l.out = out
 	var u fault.Undo
-	l.As(c, func() { devmark.Call(l.s, func() { u = f.inj.Inject(on, r) }) })
+	if sched.RaceSim() {
+		l.As(c, func() { devmark.Call(l.s, func() { u = f.inj.Inject(on, r) }) }) // race POC AW
+	} else {
+		l.As(c, func() { u = f.inj.Inject(on, r) })
+	}
 	l.out = prevOut
 	if out.refused && !out.acted {
 		if out.by != "" {

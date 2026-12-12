@@ -13,6 +13,7 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // What a timeline Entry says went wrong. The runner records Down, Paused
@@ -196,7 +197,11 @@ func (h *Harness) Timeline() Timeline {
 			}
 			name := devT{m, i}.Name()
 			var tl []device.Period
-			devmark.Call(h.sim.S, func() { tl = sr.Timeline() }) // race POC AW: as device code
+			if sched.RaceSim() {
+				devmark.Call(h.sim.S, func() { tl = sr.Timeline() }) // race POC AW: as device code
+			} else {
+				tl = sr.Timeline()
+			}
 			for _, sp := range tl {
 				target := name
 				if sp.Target != "" {
@@ -222,7 +227,11 @@ func (h *Harness) Timeline() Timeline {
 	}
 	if sr, ok := dst.As[device.TimelineReporter](h.sim.Net); ok {
 		var tl []device.Period
-		devmark.Call(h.sim.S, func() { tl = sr.Timeline() })
+		if sched.RaceSim() {
+			devmark.Call(h.sim.S, func() { tl = sr.Timeline() })
+		} else {
+			tl = sr.Timeline()
+		}
 		for _, sp := range tl {
 			if sp.Fault != "" {
 				add(0, sp.Fault, sp.What, sp.Target, sp.Span)

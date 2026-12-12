@@ -582,6 +582,13 @@ func (ru Rules) classifyMarked(r Report) Verdict {
 		return v
 	}
 	for k, a := range r.Accesses {
+		if dev[k] {
+			// race POC AW3 (REVIEW-AW2 F1): the kit-goroutine rule is only
+			// for the sides that aren't device code (POC-AW2 §5.1 8.4): a
+			// device timer runs on the loop, and its accesses are the
+			// device's, judged against the program's other side.
+			continue
+		}
 		if !a.Main && mr.KitGoroutine(r.Goroutines[a.Goroutine]) {
 			v.Why = "access " + strconv.Itoa(k) + " is by the scheduler's goroutine " + strconv.Itoa(a.Goroutine) + " (created at " + r.Goroutines[a.Goroutine].Created[0].String() + ")"
 			return v

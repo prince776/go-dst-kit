@@ -97,6 +97,9 @@ type TempMaker interface {
 // errors.ErrUnsupported.
 func Chmod(fsys FS, name string, mode fs.FileMode) error {
 	if c, s, ok := asDev[Chmoder](fsys); ok {
+		if s == nil {
+			return c.Chmod(name, mode) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return c.Chmod(name, mode) })
 	}
 	return &fs.PathError{Op: "chmod", Path: name, Err: errors.ErrUnsupported}
@@ -106,6 +109,9 @@ func Chmod(fsys FS, name string, mode fs.FileMode) error {
 // returns errors.ErrUnsupported.
 func Chtimes(fsys FS, name string, atime, mtime time.Time) error {
 	if c, s, ok := asDev[Chtimeser](fsys); ok {
+		if s == nil {
+			return c.Chtimes(name, atime, mtime) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return c.Chtimes(name, atime, mtime) })
 	}
 	return &fs.PathError{Op: "chtimes", Path: name, Err: errors.ErrUnsupported}
@@ -115,6 +121,9 @@ func Chtimes(fsys FS, name string, atime, mtime time.Time) error {
 // returns errors.ErrUnsupported.
 func Truncate(fsys FS, name string, size int64) error {
 	if t, s, ok := asDev[Truncater](fsys); ok {
+		if s == nil {
+			return t.Truncate(name, size) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return t.Truncate(name, size) })
 	}
 	return &fs.PathError{Op: "truncate", Path: name, Err: errors.ErrUnsupported}
@@ -125,6 +134,9 @@ func Truncate(fsys FS, name string, size int64) error {
 func MkdirTemp(fsys FS, dir, pattern string) (string, error) {
 	if t, s, ok := asDev[TempMaker](fsys); ok {
 		var n string
+		if s == nil {
+			return t.MkdirTemp(dir, pattern) // main's path
+		}
 		err := devErr(s, func() (err error) { n, err = t.MkdirTemp(dir, pattern); return })
 		return n, err
 	}
@@ -136,6 +148,9 @@ func MkdirTemp(fsys FS, dir, pattern string) (string, error) {
 func CreateTemp(fsys FS, dir, pattern string) (File, error) {
 	if t, s, ok := asDev[TempMaker](fsys); ok {
 		var f File
+		if s == nil {
+			return t.CreateTemp(dir, pattern) // main's path
+		}
 		err := devErr(s, func() (err error) { f, err = t.CreateTemp(dir, pattern); return })
 		if s != nil && f != nil {
 			f = newAWFile(s, f) // race POC AW: the file is reached through the World layer
@@ -149,6 +164,9 @@ func CreateTemp(fsys FS, dir, pattern string) (File, error) {
 // returns errors.ErrUnsupported.
 func FileChmod(f File, mode fs.FileMode) error {
 	if c, s, ok := asDev[interface{ Chmod(fs.FileMode) error }](f); ok {
+		if s == nil {
+			return c.Chmod(mode) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return c.Chmod(mode) })
 	}
 	return &fs.PathError{Op: "chmod", Path: f.Name(), Err: errors.ErrUnsupported}
@@ -159,6 +177,9 @@ func FileChmod(f File, mode fs.FileMode) error {
 func Readdirnames(f File, n int) ([]string, error) {
 	if r, s, ok := asDev[interface{ Readdirnames(int) ([]string, error) }](f); ok {
 		var names []string
+		if s == nil {
+			return r.Readdirnames(n) // main's path
+		}
 		err := devErr(s, func() (err error) { names, err = r.Readdirnames(n); return })
 		return names, err
 	}
@@ -178,6 +199,9 @@ func Readdir(f File, n int) ([]fs.FileInfo, error) {
 		Readdir(int) ([]fs.FileInfo, error)
 	}](f); ok {
 		var infos []fs.FileInfo
+		if s == nil {
+			return r.Readdir(n) // main's path
+		}
 		err := devErr(s, func() (err error) { infos, err = r.Readdir(n); return })
 		return infos, err
 	}
@@ -205,6 +229,9 @@ func WalkDir(fsys FS, root string, fn fs.WalkDirFunc) error {
 	if w, s, ok := asDev[interface {
 		WalkDir(string, fs.WalkDirFunc) error
 	}](fsys); ok {
+		if s == nil {
+			return w.WalkDir(root, progWalkDir(s, fn)) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return w.WalkDir(root, progWalkDir(s, fn)) })
 	}
 	info, err := fsys.Stat(root)
@@ -254,6 +281,9 @@ func Walk(fsys FS, root string, fn filepath.WalkFunc) error {
 	if w, s, ok := asDev[interface {
 		Walk(string, filepath.WalkFunc) error
 	}](fsys); ok {
+		if s == nil {
+			return w.Walk(root, progWalk(s, fn)) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return w.Walk(root, progWalk(s, fn)) })
 	}
 	info, err := fsys.Stat(root)
@@ -319,6 +349,9 @@ func walk(fsys FS, path string, info fs.FileInfo, fn filepath.WalkFunc) error {
 func Getwd(fsys FS) (string, error) {
 	if g, s, ok := asDev[interface{ Getwd() (string, error) }](fsys); ok {
 		var d string
+		if s == nil {
+			return g.Getwd() // main's path
+		}
 		err := devErr(s, func() (err error) { d, err = g.Getwd(); return })
 		return d, err
 	}
@@ -336,6 +369,9 @@ func Getwd(fsys FS) (string, error) {
 func Abs(fsys FS, name string) (string, error) {
 	if a, s, ok := asDev[interface{ Abs(string) (string, error) }](fsys); ok {
 		var r string
+		if s == nil {
+			return a.Abs(name) // main's path
+		}
 		err := devErr(s, func() (err error) { r, err = a.Abs(name); return })
 		return r, err
 	}
@@ -366,6 +402,9 @@ func Abs(fsys FS, name string) (string, error) {
 //     goroutines. A filesystem without one returns errors.ErrUnsupported.
 func Chdir(fsys FS, dir string) error {
 	if c, s, ok := asDev[interface{ Chdir(string) error }](fsys); ok {
+		if s == nil {
+			return c.Chdir(dir) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return c.Chdir(dir) })
 	}
 	return &fs.PathError{Op: "chdir", Path: dir, Err: errors.ErrUnsupported}
@@ -379,6 +418,9 @@ func Glob(fsys FS, pattern string) ([]string, error) {
 		Glob(string) ([]string, error)
 	}](fsys); ok {
 		var m []string
+		if s == nil {
+			return g.Glob(pattern) // main's path
+		}
 		err := devErr(s, func() (err error) { m, err = g.Glob(pattern); return })
 		return m, err
 	}
@@ -462,6 +504,9 @@ func hasMeta(path string) bool {
 func DirFS(fsys FS, dir string) fs.FS {
 	if d, s, ok := asDev[interface{ DirFS(string) fs.FS }](fsys); ok {
 		var r fs.FS
+		if s == nil {
+			return d.DirFS(dir) // main's path
+		}
 		devCall(s, func() { r = d.DirFS(dir) }) // race POC AW: a device's own fs.FS isn't wrapped (POC-AW.md)
 		return r
 	}

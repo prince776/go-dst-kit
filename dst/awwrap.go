@@ -29,6 +29,8 @@ package dst
 //     combination;
 //   - it calls nothing on the device the program didn't call: no Name,
 //     no RemoteAddr; only type assertions to pick the variant;
+//   - a device's ReadFrom/WriteTo gets a shim around the program's reader
+//     or writer, whose calls run as the program's (devmark.Prog);
 //   - the dst helpers that find a capability through As (Chmod, LockFile,
 //     Fdatasync, SetNoDelay, WalkDir, ...) find it past the wrapper and
 //     run it as device code (asDev); WalkDir's and Walk's callbacks run
@@ -152,8 +154,7 @@ func progWalkDir(s *sched.Scheduler, fn fs.WalkDirFunc) fs.WalkDirFunc {
 		return fn
 	}
 	return func(p string, d fs.DirEntry, err error) (r error) {
-		s.ProgEnter()
-		defer s.ProgLeave()
+		defer s.ProgLeave(s.ProgEnter())
 		devmark.Prog(func() { r = fn(p, d, err) })
 		return
 	}
@@ -311,16 +312,20 @@ func (k *awFile) ReadDir(n int) (es []fs.DirEntry, err error) {
 
 // The optional methods (awvar.go has them only where the inner does).
 // ReadFrom writes the file (ioSync's release); WriteTo reads it (the
-// acquire, with no error). The program's reader or writer is called from
-// inside the device's method: it can't be wrapped without changing what
-// the device sees (its own type assertions on it), so it runs as device
-// code (a limit: see POC-AW.md).
+// acquire, with no error). The device's method calls the program's
+// reader or writer from inside the device call; under the switch it gets
+// a shim whose Read or Write runs as the program's code (devmark.Prog,
+// the depth reset: race POC AW3, REVIEW-AW2 F4), as a WalkDir callback
+// does. The shim is the one difference the device can see: its own type
+// assertions on the reader or writer (*os.File's for *io.LimitedReader,
+// copy_file_range and splice) find the shim, under the switch only.
 
 func (k *awFile) readFrom(r io.Reader) (n int64, err error) {
 	if !sched.RaceSim() {
 		return k.in.(io.ReaderFrom).ReadFrom(r)
 	}
 	k.s.RaceIOWrite()
+	r = &awProgReader{s: k.s, r: r}
 	devmark.Call(k.s, func() { n, err = k.in.(io.ReaderFrom).ReadFrom(r) })
 	return
 }
@@ -329,10 +334,36 @@ func (k *awFile) writeTo(w io.Writer) (n int64, err error) {
 	if !sched.RaceSim() {
 		return k.in.(io.WriterTo).WriteTo(w)
 	}
+	w = &awProgWriter{s: k.s, w: w}
 	devmark.Call(k.s, func() { n, err = k.in.(io.WriterTo).WriteTo(w) })
 	if err == nil {
 		k.s.RaceIORead()
 	}
+	return
+}
+
+// awProgReader and awProgWriter are the program's reader and writer
+// handed to a device's ReadFrom and WriteTo under the switch: each call
+// runs as the program's code.
+type awProgReader struct {
+	s *sched.Scheduler
+	r io.Reader
+}
+
+func (p *awProgReader) Read(b []byte) (n int, err error) {
+	defer p.s.ProgLeave(p.s.ProgEnter())
+	devmark.Prog(func() { n, err = p.r.Read(b) })
+	return
+}
+
+type awProgWriter struct {
+	s *sched.Scheduler
+	w io.Writer
+}
+
+func (p *awProgWriter) Write(b []byte) (n int, err error) {
+	defer p.s.ProgLeave(p.s.ProgEnter())
+	devmark.Prog(func() { n, err = p.w.Write(b) })
 	return
 }
 
@@ -496,6 +527,7 @@ func (k *awConn) readFrom(r io.Reader) (n int64, err error) {
 		return k.in.(io.ReaderFrom).ReadFrom(r)
 	}
 	k.s.RaceIOWrite()
+	r = &awProgReader{s: k.s, r: r}
 	devmark.Call(k.s, func() { n, err = k.in.(io.ReaderFrom).ReadFrom(r) })
 	return
 }
@@ -504,6 +536,7 @@ func (k *awConn) writeTo(w io.Writer) (n int64, err error) {
 	if !sched.RaceSim() {
 		return k.in.(io.WriterTo).WriteTo(w)
 	}
+	w = &awProgWriter{s: k.s, w: w}
 	devmark.Call(k.s, func() { n, err = k.in.(io.WriterTo).WriteTo(w) })
 	if err == nil {
 		k.s.RaceIORead()
@@ -604,8 +637,7 @@ func progWalk(s *sched.Scheduler, fn filepath.WalkFunc) filepath.WalkFunc {
 		return fn
 	}
 	return func(p string, info fs.FileInfo, err error) (r error) {
-		s.ProgEnter()
-		defer s.ProgLeave()
+		defer s.ProgLeave(s.ProgEnter())
 		devmark.Prog(func() { r = fn(p, info, err) })
 		return
 	}

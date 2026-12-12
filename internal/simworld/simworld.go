@@ -247,13 +247,21 @@ func (s *Sim) Release() bool {
 	for _, m := range s.order {
 		for _, p := range m.parts {
 			if r, ok := p.Value.(device.Releaser); ok {
-				devmark.Call(nil, r.Release) // race POC AW2: the kit's call into a device
+				if sched.RaceSim() {
+					devmark.Call(nil, r.Release) // race POC AW2: the kit's call into a device
+				} else {
+					r.Release()
+				}
 			}
 		}
 		m.sim, m.Start, m.Procs, m.Comps, m.parts, m.devices = nil, nil, nil, nil, nil, nil
 	}
 	if r, ok := s.Net.(device.Releaser); ok {
-		devmark.Call(nil, r.Release)
+		if sched.RaceSim() {
+			devmark.Call(nil, r.Release)
+		} else {
+			r.Release()
+		}
 	}
 	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
 	return true

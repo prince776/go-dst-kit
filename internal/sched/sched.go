@@ -1619,8 +1619,10 @@ func (s *Scheduler) liveSync() bool { return s.live.Load() > 0 && !s.ended.Load(
 // Misuse fails the run with msg as a misuse of the World, from the
 // running task, which it ends: it returns only to a goroutine of no run
 // ([foreign-caller-survives]).
-func (s *Scheduler) misuseSync(msg string) {
+func (s *Scheduler) Misuse(msg string) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	s.raise(&MisuseError{msg: msg, Stack: callerStack()})
+	raceOn()
 }
 
 // raise is how every failure the run's own code causes ends that code:
@@ -1713,11 +1715,14 @@ func (e *EscapeError) Error() string { return e.msg + "\n" + e.Stack }
 // caller makes as it ends, and the task holding the baton (when the
 // caller is foreign) at its next World operation. Aborting would let the
 // loop clear its state under a task still running.
-func (s *Scheduler) escapeSync(msg string) {
+func (s *Scheduler) Escape(msg string) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if !s.Live() {
+		raceOn()
 		return
 	}
 	s.raise(&EscapeError{msg: msg, Stack: callerStack()})
+	raceOn()
 }
 
 // InTask reports whether a task holds the baton (false inside timer
@@ -1737,9 +1742,11 @@ func (s *Scheduler) CallbackMachine() *Machine { return s.cbOwner.m }
 // wait, for deadlock reports.
 //
 //go:norace
-func (s *Scheduler) parkSync(why string) {
+func (s *Scheduler) Park(why string) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return // a goroutine of no run ([foreign-caller-survives])
 	}
 	t.state = parked
@@ -1751,19 +1758,23 @@ func (s *Scheduler) parkSync(why string) {
 	if t.killed {
 		t.end()
 	}
+	raceOn()
 }
 
-// parkLazySync is Park with a reason built only when someone reads it (a
+// ParkLazy is Park with a reason built only when someone reads it (a
 // deadlock report): a wait formats nothing, so no fmt state is shared
 // between tasks inside the race spike's hidden regions.
-func (s *Scheduler) parkLazySync(why func() string) {
+func (s *Scheduler) ParkLazy(why func() string) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return
 	}
 	t.blockedFn = why
-	s.parkSync("")
+	s.Park("")
 	t.blockedFn = nil
+	raceOn()
 }
 
 // spinReads is how often a task may read one atomic variable, with
@@ -1794,12 +1805,15 @@ const (
 // a deadlock ([atomic-spin-progresses]).
 //
 //go:norace
-func (s *Scheduler) atomicPointSync(addr uintptr, write bool) {
+func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if s.hooking {
+		raceOn()
 		return // a crash hook's: it only releases state
 	}
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return
 	}
 	if write {
@@ -1826,10 +1840,12 @@ func (s *Scheduler) atomicPointSync(addr uintptr, write bool) {
 			if t.killed {
 				t.end()
 			}
+			raceOn()
 			return
 		}
 	}
 	if len(s.runnable) == 0 {
+		raceOn()
 		return // no one else could run first ([atomic-skip-when-alone])
 	}
 	s.atomicStep = true
@@ -1841,6 +1857,7 @@ func (s *Scheduler) atomicPointSync(addr uintptr, write bool) {
 	if t.killed {
 		t.end()
 	}
+	raceOn()
 }
 
 // AtomicWrote tells the scheduler that the task holding the baton wrote
@@ -1882,7 +1899,8 @@ func (s *Scheduler) wakeSoftSpinners() bool {
 // only Yield.
 //
 //go:norace
-func (s *Scheduler) yieldOnSync(kind string, id *ObjID) bool {
+func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	if s.opts.RecordSteps && s.Current() != nil {
 		v := id.v.Load()
 		if v>>32 != uint64(s.serial) { // first met in this run
@@ -1892,7 +1910,9 @@ func (s *Scheduler) yieldOnSync(kind string, id *ObjID) bool {
 		}
 		s.pendingOn = kind + "#" + strconv.FormatUint(v&(1<<32-1), 10)
 	}
-	return s.Yield()
+	r := s.Yield()
+	raceOn()
+	return r
 }
 
 // ObjID is an object's number in the run that records its steps
@@ -1904,10 +1924,13 @@ type ObjID struct{ v atomic.Uint64 }
 var serials atomic.Uint32
 
 //go:norace
-func (s *Scheduler) yieldSync() bool {
+func (s *Scheduler) Yield() bool {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
-		return false
+		r := false
+		raceOn()
+		return r
 	}
 	t.state = runnable
 	s.runnable = append(s.runnable, t)
@@ -1917,7 +1940,9 @@ func (s *Scheduler) yieldSync() bool {
 	if t.killed {
 		t.end()
 	}
-	return true
+	r := true
+	raceOn()
+	return r
 }
 
 // YieldToOthers is World.Yield: the current task waits until another task
@@ -1928,9 +1953,11 @@ func (s *Scheduler) yieldSync() bool {
 // than a loop that never ends.
 //
 //go:norace
-func (s *Scheduler) yieldToOthersSync() {
+func (s *Scheduler) YieldToOthers() {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return
 	}
 	t.state = parked
@@ -1944,6 +1971,7 @@ func (s *Scheduler) yieldToOthersSync() {
 	if t.killed {
 		t.end()
 	}
+	raceOn()
 }
 
 // wakeSpinners makes every task waiting in YieldToOthers runnable.
@@ -1988,13 +2016,16 @@ func (s *Scheduler) noteWoke(how string, t *Task) {
 // pointer to a mutex or wait group).
 //
 //go:norace
-func (s *Scheduler) parkOnSync(key any, why string) {
+func (s *Scheduler) ParkOn(key any, why string) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return
 	}
 	s.setQueue(key, append(s.queueOf(key), t))
 	s.Park(why)
+	raceOn()
 }
 
 // ParkOnLock is ParkOn for a wait on a lock: if the run deadlocks while
@@ -2005,15 +2036,18 @@ func (s *Scheduler) parkOnSync(key any, why string) {
 // closure, so a wait allocates nothing more.
 //
 //go:norace
-func (s *Scheduler) parkOnLockSync(key any, why string, heldBy func(key any, s *Scheduler) string) {
+func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Scheduler) string) {
+	raceOff() // race POC AW3: A's hidden sync, folded back into the entry point (main's frames)
 	t := s.Current()
 	if t == nil {
+		raceOn()
 		return
 	}
 	t.heldBy, t.parkKey = heldBy, key
 	s.setQueue(key, append(s.queueOf(key), t))
 	s.Park(why)
 	t.heldBy, t.parkKey = nil, nil
+	raceOn()
 }
 
 // WakeOne readies the longest-waiting live task parked on key.

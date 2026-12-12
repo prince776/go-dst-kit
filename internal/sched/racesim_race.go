@@ -190,6 +190,7 @@ type schedRace struct {
 	devTok   byte // race POC AW-2: every device call's history (DST_AW_TOKEN=1)
 	timerTok byte // race POC AW2-a: device calls' clocks, for device timers (DST_AW_TIMERTOK=1)
 	polled   int  // the report count at the last racePoll
+	noJoin   bool // race POC AW3-T: the sink's next job takes no task's clock (joinTok)
 	// queues stands for Scheduler.queues under the switch: the runtime
 	// instruments a map's own code (go:norace or not), and every task's
 	// Lock/Unlock/Wait touches the map, so each pair of tasks would be a
@@ -257,6 +258,50 @@ func (s *Scheduler) DevTimer(fn func()) {
 		return
 	}
 	devmark.Call(s, fn)
+}
+
+// raceAW3Timer (race POC AW3-T, DST_AW3_TIMERGO=1, a measurement): a
+// device's timer callback runs on the sink, as Go runs an AfterFunc
+// callback on a goroutine of its own, with Go's timer edge and no other:
+// the goroutine that armed it released a token of the timer's own as it
+// armed it (DevArm: $GOROOT/src/runtime/time.go's racerelease in newTimer
+// and Reset, raceacquirectx in unlockAndRun), and the callback acquires
+// it. The sink takes the loop's clock (no task's history, under L) and,
+// for these jobs, not joinTok; it never releases to a task. So the
+// callback's writes aren't ordered before the tasks' later steps
+// (REVIEW-AW2 F2), and what the arming task did before arming is ordered
+// before the callback (a program's callback a device calls from its
+// timer).
+var raceAW3Timer = os.Getenv("DST_AW3_TIMERGO") == "1"
+
+// DevArm is called by the goroutine arming a device timer, under the
+// switch: the timer's token, released now (AW3-T), or nil.
+//
+//go:norace
+func (s *Scheduler) DevArm() *byte {
+	if !raceSim || !raceAW3Timer {
+		return nil
+	}
+	tok := new(byte)
+	RaceRelease(unsafe.Pointer(tok))
+	return tok
+}
+
+// DevTimerArmed is DevTimer for a timer DevArm armed.
+//
+//go:norace
+func (s *Scheduler) DevTimerArmed(tok *byte, fn func()) {
+	if tok == nil || raceNoSink {
+		s.DevTimer(fn)
+		return
+	}
+	owner := s.cbOwner
+	s.r.noJoin = true
+	s.onSink(func() {
+		raceAtDepth(raceSinkDepth, runtime.RaceAcquire, unsafe.Pointer(tok))
+		s.callback("", owner, func() { devmark.Call(s, fn) })
+	})
+	s.r.noJoin = false
 }
 
 // raceAWToken (race POC AW-2, a measurement): a device call acquires the
@@ -731,7 +776,9 @@ func raceSinkRun(s *Scheduler, job <-chan func(), done chan<- bool, goexit *stri
 	started <- goid.Cheap()
 	for fn := range job {
 		raceAtDepth(raceSinkDepth, runtime.RaceAcquire, unsafe.Pointer(&s.r.sinkTok))
-		raceAtDepth(raceSinkDepth, runtime.RaceAcquire, unsafe.Pointer(&s.r.joinTok))
+		if !s.r.noJoin {
+			raceAtDepth(raceSinkDepth, runtime.RaceAcquire, unsafe.Pointer(&s.r.joinTok))
+		}
 		raceSinkCall(fn, done, goexit)
 		done <- true
 	}

@@ -37,6 +37,9 @@ func LockFile(fsys FS, name string) (unlock func() error, err error) {
 	if !ok {
 		return nil, fmt.Errorf("lock %s: %w", name, errors.ErrUnsupported)
 	}
+	if s == nil {
+		return l.LockFile(name) // main's path
+	}
 	err = devErr(s, func() (err error) { unlock, err = l.LockFile(name); return })
 	return devFunc(s, unlock), err
 }
@@ -68,6 +71,9 @@ func Link(fsys FS, oldname, newname string) error {
 	l, s, ok := asDev[Linker](fsys)
 	if !ok {
 		return &os.LinkError{Op: "link", Old: oldname, New: newname, Err: errors.ErrUnsupported}
+	}
+	if s == nil {
+		return l.Link(oldname, newname) // main's path: no closure, no marker
 	}
 	return devErr(s, func() error { return l.Link(oldname, newname) })
 }

@@ -405,7 +405,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	}
 	h.inject = injector.NewLoop(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
 	if l, ok := dst.As[device.LatencyReporter](h.sim.Net); ok {
-		devmark.Call(h.sim.S, func() { h.settings.MinLatency, h.settings.MeanLatency = l.Latency() }) // a latency spike's included
+		if sched.RaceSim() {
+			devmark.Call(h.sim.S, func() { h.settings.MinLatency, h.settings.MeanLatency = l.Latency() }) // race POC AW: as device code
+		} else {
+			h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
+		}
 	}
 	h.faults.Fire = func(c *injector.Call) { h.cover[c.Marker]++ }
 	for _, p := range h.faults.Resolved.Problems {
@@ -445,11 +449,19 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.points.SetActive(false) // and every outage with it
 		h.faults.Active = false   // no per-call fault fires from now on
 		h.phase = Recovery
-		devmark.Call(h.sim.S, h.sim.Net.StopFaults) // first, so the last heal resets nothing (race POC AW: as device code)
+		if sched.RaceSim() {
+			devmark.Call(h.sim.S, h.sim.Net.StopFaults) // race POC AW: as device code
+		} else {
+			h.sim.Net.StopFaults() // first, so the last heal resets nothing
+		}
 		h.Heal()
 		for _, m := range h.hosts {
 			for _, d := range m.m.Disks {
-				devmark.Call(h.sim.S, d.StopFaults) // no more power loss inside I/O
+				if sched.RaceSim() {
+					devmark.Call(h.sim.S, d.StopFaults)
+				} else {
+					d.StopFaults() // no more power loss inside I/O
+				}
 			}
 			// Every process of every host that isn't lost runs again:
 			// thawed, then restarted if dead, sidecars included

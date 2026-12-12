@@ -426,7 +426,11 @@ func (h *Harness) block(from, to string) {
 		}
 		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
-	devmark.Call(h.sim.S, func() { h.sim.Net.Block(from, to) }) // race POC AW: as device code
+	if sched.RaceSim() {
+		devmark.Call(h.sim.S, func() { h.sim.Net.Block(from, to) }) // race POC AW: as device code
+	} else {
+		h.sim.Net.Block(from, to)
+	}
 }
 
 // Heal ends every partition.
@@ -437,7 +441,11 @@ func (h *Harness) Heal() {
 			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 		}
 	}
-	devmark.Call(h.sim.S, h.sim.Net.Heal) // race POC AW: as device code
+	if sched.RaceSim() {
+		devmark.Call(h.sim.S, h.sim.Net.Heal) // race POC AW: as device code
+	} else {
+		h.sim.Net.Heal()
+	}
 }
 
 // Interval is a stretch of a run in true time, as Harness.Now reads it.
@@ -517,6 +525,9 @@ func (h *Harness) Link(from, to string) LinkInfo {
 	lr, ok := dst.As[device.LinkReporter](h.sim.Net)
 	if !ok {
 		return LinkInfo{}
+	}
+	if !sched.RaceSim() {
+		return lr.Link(from, to)
 	}
 	var li LinkInfo
 	devmark.Call(h.sim.S, func() { li = lr.Link(from, to) }) // race POC AW: as device code

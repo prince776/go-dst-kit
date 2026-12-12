@@ -43,6 +43,9 @@ import (
 // does more.
 func Fdatasync(f File) error {
 	if d, s, ok := asDev[interface{ Fdatasync() error }](f); ok {
+		if s == nil {
+			return d.Fdatasync() // main's path
+		}
 		return devErr(s, d.Fdatasync)
 	}
 	if of, ok := As[*os.File](f); ok {
@@ -57,6 +60,9 @@ func Fdatasync(f File) error {
 // fallocate on an os.File on Linux, else nothing (nil).
 func Preallocate(f File, off, n int64) error {
 	if p, s, ok := asDev[interface{ Preallocate(off, n int64) error }](f); ok {
+		if s == nil {
+			return p.Preallocate(off, n) // main's path: no closure, no marker
+		}
 		return devErr(s, func() error { return p.Preallocate(off, n) })
 	}
 	if of, ok := As[*os.File](f); ok {
@@ -69,6 +75,9 @@ func Preallocate(f File, off, n int64) error {
 // available blocks), ok false if fsys can't tell.
 func FreeSpace(fsys FS) (free uint64, ok bool) {
 	if fr, s, ok := asDev[interface{ FreeSpace() (uint64, bool) }](fsys); ok {
+		if s == nil {
+			return fr.FreeSpace() // main's path
+		}
 		devCall(s, func() { free, ok = fr.FreeSpace() })
 		return free, ok
 	}
@@ -84,6 +93,9 @@ func MmapRead(f File) (data []byte, unmap func() error, err error) {
 	if m, s, ok := asDev[interface {
 		MmapRead() ([]byte, func() error, error)
 	}](f); ok {
+		if s == nil {
+			return m.MmapRead() // main's path
+		}
 		err = devErr(s, func() (err error) { data, unmap, err = m.MmapRead(); return })
 		return data, devFunc(s, unmap), err
 	}

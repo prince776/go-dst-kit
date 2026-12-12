@@ -524,7 +524,11 @@ func (m *Host) OpenFiles() []string {
 	var names []string
 	for _, d := range m.m.Disks {
 		if ol, ok := dst.As[device.OpenFileLister](d); ok {
-			devmark.Call(m.h.sim.S, func() { names = append(names, ol.OpenFiles()...) }) // race POC AW: as device code
+			if sched.RaceSim() {
+				devmark.Call(m.h.sim.S, func() { names = append(names, ol.OpenFiles()...) }) // race POC AW: as device code
+			} else {
+				names = append(names, ol.OpenFiles()...)
+			}
 		}
 	}
 	slices.Sort(names)
