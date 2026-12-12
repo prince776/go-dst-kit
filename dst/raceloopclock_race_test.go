@@ -53,13 +53,74 @@ type clockState struct {
 // World can't run the program (a device's timer, a fork, AtGo). A safe
 // case must report nothing of this file's.
 type clockCase struct {
-	name   string
-	real   bool
-	safe   bool
-	check  func(st *clockState)
-	device bool // over racedev's NotifyDisk, whose watchers run from a device timer
-	forks  []sched.Fork
-	prog   func(w *dst.World, st *clockState)
+	name    string
+	real    bool
+	safe    bool
+	check   func(st *clockState)
+	device  bool // over racedev's NotifyDisk, whose watchers run from a device timer
+	forks   []sched.Fork
+	leaks   bool // leak tracking on (dst.Opened registers)
+	lockdep bool // lock-order detection on
+	prog    func(w *dst.World, st *clockState)
+}
+
+// kitProbe is probe with kit calls on both sides: A calls a after its
+// write, B calls b before its read. The kit's own sync inside them (its
+// atomics, mutexes, maps) must not order B after A.
+func kitProbe(w *dst.World, st *clockState, a, b func()) {
+	wait2(w, func() {
+		st.b.x = 1
+		a()
+	}, func() {
+		w.Sleep(5 * time.Millisecond)
+		b()
+		_ = st.b.x
+	})
+}
+
+// openedRes is a resource a kitProbe side registers with dst.Opened.
+type openedRes struct{ trk dst.Tracker }
+
+// kitOps are the kit calls a program task makes in the kit-* cases, by
+// name; each case runs one on both sides.
+var kitOps = []struct {
+	name string
+	op   func(w *dst.World, side string)
+}{
+	{"newprocess", func(w *dst.World, side string) { // the machine count (an atomic the watcher reads)
+		t := sched.CurrentTask()
+		t.Sched().NewProcess(t.Machine.Host(), side)
+	}},
+	{"mark", func(w *dst.World, side string) { sched.CurrentTask().Sched().Mark(side) }},
+	{"logf", func(w *dst.World, side string) { sched.CurrentTask().Sched().Logf("kit call %s", side) }},
+	{"points", func(w *dst.World, side string) { _ = dst.Buggify(w, "kit."+side); _ = dst.Inject(w, "kit."+side) }},
+	{"now-rand", func(w *dst.World, side string) { _ = w.Now(); _ = w.Rand().Int64() }},
+	{"opened", func(w *dst.World, side string) { // the leak registry, tinyTypes
+		r := &openedRes{}
+		r.trk = dst.Opened(w, "kit res", side, r)
+		r.trk.Use("Read")
+		r.trk.Close()
+	}},
+	{"call", func(w *dst.World, side string) { // dst.Call: the fault decision, a Call's leak tracking
+		_, _ = dst.Call(w, context.Background(), "kit.call", dst.Errors{}, func(ctx context.Context) (int, error) {
+			r := &openedRes{}
+			r.trk = dst.Opened(dst.FromContext(ctx), "kit res", side, r)
+			r.trk.Close()
+			return 1, nil
+		})
+	}},
+	{"own-mutex", func(w *dst.World, side string) { // each side its own lock: lockdep's graph is shared
+		var mu, mu2 dst.Mutex
+		mu.Lock()
+		mu2.Lock()
+		mu2.Unlock()
+		mu.Unlock()
+	}},
+	{"file", func(w *dst.World, side string) { // the World layer's tracking
+		if f, err := w.FS().OpenFile(side, os.O_RDWR|os.O_CREATE, 0o644); err == nil {
+			f.Close()
+		}
+	}},
 }
 
 // probe is every case's racy pair: A writes b.x, then touch; B reads it
@@ -83,6 +144,27 @@ func deadlineCase(name string, touch func(ctx context.Context)) clockCase {
 }
 
 func clockCases() []clockCase {
+	return append(baseClockCases(), kitClockCases()...)
+}
+
+// kitClockCases: kit calls only between A's write and B's read, one kind
+// per case, with no detector, leak tracking, and lock-order detection on: the kit's own atomics, locks
+// and maps (the machine count, coverage, the log, fault points, the leak
+// registry, the World layer) order nothing.
+func kitClockCases() []clockCase {
+	var cs []clockCase
+	for _, k := range kitOps {
+		for _, det := range []string{"", "+leaks", "+lockdep"} {
+			name := "kit-" + k.name + det
+			cs = append(cs, clockCase{name: name, leaks: det == "+leaks", lockdep: det == "+lockdep", prog: func(w *dst.World, st *clockState) {
+				kitProbe(w, st, func() { k.op(w, "a") }, func() { k.op(w, "b") })
+			}})
+		}
+	}
+	return cs
+}
+
+func baseClockCases() []clockCase {
 	return []clockCase{
 		{name: "control", real: true, prog: func(w *dst.World, st *clockState) { probe(w, st, func() {}) }},
 		// The kit's own callbacks.
@@ -157,6 +239,9 @@ func clockCases() []clockCase {
 		{name: "fork", forks: []sched.Fork{{Step: 3, Seed: 99}}, prog: func(w *dst.World, st *clockState) {
 			probe(w, st, func() { w.Sleep(time.Millisecond) })
 		}},
+		// Kit calls only between A's write and B's read: the kit's own
+		// atomics, locks and maps (the machine count, coverage, the log,
+		// fault points, the leak registry, the World layer) order nothing.
 		// A scheduler timer from AtGo (a harness's, as dsttest's grace
 		// kill) whose callback takes A's mutex; armed by the run's main
 		// task, so its arming carries nothing of A's.
@@ -177,7 +262,11 @@ const loopClockEnv = "DST_RACELOOPCLOCK"
 // in between (a sleep's wake, a timer's or ticker's send, an AfterFunc, a
 // Cond's timeout, a context's deadline after A used the context, an
 // AfterStep check taking A's atomic or mutex, a device's timer, a fork,
-// an AtGo timer) carried A's clock to the loop and the loop to B; or the
+// an AtGo timer) carried A's clock to the loop and the loop to B, or kit
+// calls on both sides (kit-calls: NewProcess and Task.String, Mark, Logf,
+// Buggify, Inject, Now, Rand, Opened with Use and Close, dst.Call, each
+// side's own Mutex, a file of the World layer; with no detector, leak
+// tracking or lock-order detection on) ordered B after A; or the
 // program's reference under plain -race doesn't report it; or, the safe
 // case, two AfterStep checks' own state reported (the checks unordered
 // with each other). (Hand-broken:
@@ -185,7 +274,8 @@ const loopClockEnv = "DST_RACELOOPCLOCK"
 // deadline-* case but deadline-err unreported; AfterStep back on the
 // loop leaves afterstep-atomic and afterstep-mutex unreported; AtGo as
 // AtFor leaves atgo-callback unreported; without the checks' chain
-// afterstep-stateful reports.)
+// afterstep-stateful reports; Opened's Register unhidden leaves
+// kit-opened+leaks unreported in every seed.)
 func TestRaceLoopTakesNoTaskClock(t *testing.T) {
 	if spec := os.Getenv(loopClockEnv); spec != "" {
 		runLoopClockCase(spec)
@@ -276,7 +366,7 @@ func runLoopClockCase(spec string) {
 			time.Sleep(10 * time.Millisecond) // the check's goroutine, done
 			return
 		}
-		opts := simworld.Options{Seed: seed, Forks: c.forks}
+		opts := simworld.Options{Seed: seed, Forks: c.forks, Leaks: c.leaks, Lockdep: c.lockdep}
 		if c.check != nil {
 			opts.AfterStep = func() error { c.check(st); return nil }
 		}

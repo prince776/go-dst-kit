@@ -1152,7 +1152,9 @@ func (s *Scheduler) NewProcess(h *Host, name string) *Machine {
 	m := &Machine{ID: len(s.machines), Name: name, s: s, host: h}
 	h.procs = append(h.procs, m)
 	s.machines = append(s.machines, m)
+	raceOff() // race detection: the kit's sync hidden ([race-loop-no-task-clock], kit-newprocess)
 	s.nMachines.Store(int32(len(s.machines)))
+	raceOn()
 	if s.lockObs != nil {
 		// A crash or kill ends the machine's tasks where they are (they
 		// run no defers): the lock observer drops what they held
@@ -1340,7 +1342,10 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func(), acq unsaf
 func (t *Task) internal() bool { return t.Machine != nil && t.Machine.Internal }
 
 func (t *Task) String() string {
-	if t.Machine != nil && t.s.nMachines.Load() > 1 {
+	raceOff() // race detection: the kit's sync hidden (NewProcess's Store too)
+	n := t.s.nMachines.Load()
+	raceOn()
+	if t.Machine != nil && n > 1 {
 		return fmt.Sprintf("%s/%s#%d", t.Machine.Name, t.Name, t.ID)
 	}
 	return fmt.Sprintf("%s#%d", t.Name, t.ID)
