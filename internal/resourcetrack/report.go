@@ -170,9 +170,11 @@ func siteFunc(site string) string {
 }
 
 // kitFrames are the packages whose frames are hidden above the user's
-// code: the tracking layer (dst's), the scheduler and the world under it.
+// code: the tracking layer (dst's), the scheduler and the world under it,
+// and race detection's device marker (a fake's op runs inside it).
 var kitFrames = []string{
 	"github.com/prince776/go-dst-kit/internal/sched.",
+	"github.com/prince776/go-dst-kit/internal/devmark.",
 	"github.com/prince776/go-dst-kit/internal/resourcetrack.",
 	"github.com/prince776/go-dst-kit/dst.",
 	"github.com/prince776/go-dst-kit/internal/simworld.",

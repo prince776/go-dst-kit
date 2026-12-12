@@ -103,6 +103,11 @@ type Tracker struct{ c *trackClose }
 //     fake behind dst.Call with and without a service host.
 //   - [opened-parity] The same scenario through a file and through Opened
 //     gives reports of the same shape.
+//   - [opened-race] With race detection on as well (a -race build), a
+//     resource a service host's fake hands out behind dst.Call is
+//     tracked as without it: dropped, a leak at the program's line and no
+//     race reported; closed, nothing; a program race in the same seed is
+//     reported beside the leak.
 //   - [opened-off-free] In the real World and in a simulated World with
 //     no leak detector on, Opened, Use and Close allocate nothing, and a
 //     dst.Call allocates no more than it does without Opened.
