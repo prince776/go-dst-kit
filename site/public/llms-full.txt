@@ -5213,8 +5213,7 @@ func appendEntry(w *dst.World, entry []byte) error {
 When a process runs it, the seed fails with a `LeakError`, kind `leak`:
 
 ```text
-leak: leaked handles (unreachable while open, so nothing can ever close
-them): 1 handles; first: file opened in example.com/store.appendEntry
+leak: 1 handle dropped while open (nothing can close it); first: file opened in example.com/store.appendEntry
 unreachable while open (nobody can close them):
   file "wal.log", host db incarnation 0, opened at
   example.com/store.appendEntry (/src/store/store.go:14)
@@ -9338,6 +9337,14 @@ name, kind, host and incarnation, never by an ID, an address or the order
 things happened in. Equal findings are merged. A worker process gives the
 same text as the test process.
 
+The first line is one plain sentence whose grammar follows its count:
+`leak: 1 handle dropped while open (nothing can close it); first: file
+opened in example.com/store.appendEntry`, or `2 handles ... (nothing can
+close them)`, with `, 2 handles still open at a clean exit` added when
+the run has exit findings. `Signature` folds the singular and the plural
+into one, so a bug that leaks one handle in one seed and two in another is
+one signature.
+
 ## Failing a seed
 
 All detectors share one shape, in `dsttest/findings.go`.
@@ -11303,6 +11310,17 @@ over workers.
 
 ### Features
 
+- Leak tracking for fakes and user-written devices: `dst.Opened(w, kind,
+  name, v)` registers a resource a fake hands out, and the `dst.Tracker`
+  it returns takes `Use` and `Close`; the resource gets what a file gets
+  (unreachable-while-open, `LeaksAtExit`, crash drop, use-after-close,
+  the same report). Inside a `dst.Call` it belongs to the caller, on
+  whichever host the fake's work runs, and is registered only when the
+  call hands its result over. Off, or in the real World, it costs
+  nothing and allocates nothing; a `dst.Call` with no detector on is
+  unchanged. A leak report's first line now reads "leak: 1 handle
+  dropped while open (nothing can close it); first: ..." (singular and
+  plural agree, `Signature` folds them).
 - Lock-order-inversion detection, experimental and off by default
   (`Options.Lockdep`, `-dst.lockdep`): a seed whose goroutines took two
   locks in opposite orders fails at its end with a `LockOrderError`
@@ -15144,6 +15162,87 @@ func (t *Timer) Stop() bool
     before go 1.23 (or with GODEBUG asynctimerchan=1) a value sent before Stop
     may still be received after it.
 
+type Tracker struct {
+	// Has unexported fields.
+}
+    Tracker is a fake's, or a user-written device's, record that it handed out
+    one resource. Keep it in the resource, call Use from the resource's methods
+    and Close from its Close. The zero Tracker is valid and does nothing:
+    it is what Opened returns when no leak detector is on and in the real World,
+    so a resource can hold one unconditionally.
+
+    Use it in test code (a fake, a test-side device), never in production code.
+
+func Opened[T any](w *World, kind, name string, v *T) Tracker
+    Opened registers a resource a fake or a user-written device hands to
+    the program, for the leak detectors (dsttest's Leaks, LeaksAtExit and
+    UseAfterClose options): exactly what a file or a connection from the
+    World's FS or Net gets, through the same registry. The resource is judged
+    unreachable-while-open by a weak pointer to v, so v is the pointer the
+    program ends up holding (what the fake returns), not an interior field.
+    kind names it in reports ("blob reader", "db tx", "lease"); name is what
+    the caller asked for (the key, the id), never something learned by a device
+    call. The entry carries the host, the task and the incarnation of the
+    process that receives the resource, and the open site is the program's call
+    site: the first frame outside the kit, the fake's package and test files,
+    falling back to less strict frames.
+
+    Inside a dst.Call's operation the resource belongs to the Call's caller,
+    whichever host runs the operation (a service host's fake runs on the
+    service's machine; the program that gets the resource is the caller),
+    and it is registered when the Call hands its result to the caller: a result
+    the caller never gets (FailAfter, a stop at a Step, a caller that gave up
+    or died) leaks nothing in the program. A file the fake opens through its own
+    World is still the fake's process's.
+
+    w is any World of the run, normally the one the fake was given; a nil w is
+    Or's (inside a simulation it is reported as a nil World). In the real World,
+    with no detector on, and with a nil v, it returns the zero Tracker without
+    allocating; pass cheap arguments. It never waits, yields, fails the run or
+    draws from the random stream.
+
+    Verified:
+      - [opened-leak-reported] A resource a fake hands out that the program
+        drops open fails the seed like a dropped file: with the kind and name
+        the fake gave, the program's host and incarnation, and the open site;
+        one closed, or still held, does not.
+      - [opened-site] The open site is the program's call site: the first frame
+        outside the kit, the fake's package and test files, whichever package
+        the fake is in, with or without a service host; when no such frame
+        exists it is the nearest frame outside the kit, never empty.
+      - [opened-owner] The resource belongs to the process that receives it:
+        inside a dst.Call, the caller's host, incarnation and task, even when
+        the operation runs on a service host's machine; the service host's crash
+        does not drop it.
+      - [opened-delivery] A resource opened inside a dst.Call whose result the
+        caller never received (FailAfter, a caller that gave up, a caller that
+        died) is not registered.
+      - [opened-at-exit] A resource still open when its process exits with
+        Exit(0) is reported under LeaksAtExit, as a file is.
+      - [opened-crash-drops] A crash or kill of the receiving process drops its
+        open resources; the restarted incarnation begins clean.
+      - [opened-uac] Use after Close and a second Close record the same
+        use-after-close events as a file's, attributing a program's own
+        goroutine as one goroutine across Calls.
+      - [opened-no-run-change] Tracking changes nothing in the run: same seed,
+        same fingerprint, steps and simulated time, on or off, with a fake
+        behind dst.Call with and without a service host.
+      - [opened-parity] The same scenario through a file and through Opened
+        gives reports of the same shape.
+      - [opened-off-free] In the real World and in a simulated World with no
+        leak detector on, Opened, Use and Close allocate nothing, and a dst.Call
+        allocates no more than it does without Opened.
+
+func (t Tracker) Close()
+    Close records that the resource was closed, once; a second Close is a
+    double-close event. Call it where the resource's own Close does its work.
+    It forwards nothing: the fake's Close goes on as before.
+
+func (t Tracker) Use(op string)
+    Use records a use of the resource: a Use after Close is a use-after- close
+    event (dsttest's UseAfterClose), reported like a file's. op names the method
+    ("Read").
+
 type Truncater interface {
 	Truncate(name string, size int64) error
 }
@@ -16238,6 +16337,12 @@ Verified:
     conservative: locks serialising each other (a gate taken around both orders)
     are reported too, unless an excuse (Options.LockdepExcuse) covers the whole
     cycle.
+  - [lockdep-fake-like-program] A fake's dst.Mutex taken inside a dst.Call
+    operation running in the caller's goroutine (no service host) is seen like a
+    program's lock: an inversion between it and a program lock is reported with
+    a cycle of the program-only twin's shape; the same locks in one order are
+    quiet. (With a service host the operation runs in a task of the service's
+    machine, and the inversion is not seen: a known gap.)
   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse: the cycle's
     functions joined by " <-> ") quiets a cycle it fully covers: the seed
     passes, and the sweep's summary counts the excused cycles. Without the entry

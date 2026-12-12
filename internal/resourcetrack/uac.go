@@ -39,20 +39,26 @@ type UACEvent struct {
 	UsePCs     []uintptr
 	CloseTask  string
 	UseTask    string
+	// SkipOwn: both captures start inside a fake (dst.Opened).
+	SkipOwn bool
 }
 
 type uacKey struct {
 	kind, op, hk string
-	close, use   [16]uintptr
+	close, use   [pcKeyLen]uintptr
 }
+
+// pcKeyLen is how many PCs of a capture tell two call paths apart: a
+// fake's stack, then the caller's of the Call that ran it.
+const pcKeyLen = 32
 
 type uacGroup struct {
 	ev    UACEvent
 	count int
 }
 
-func pcKey(pcs []uintptr) [16]uintptr {
-	var k [16]uintptr
+func pcKey(pcs []uintptr) [pcKeyLen]uintptr {
+	var k [pcKeyLen]uintptr
 	copy(k[:], pcs)
 	return k
 }
@@ -120,7 +126,7 @@ func (r *Registry) UACRecord() UACReport {
 	}
 	for _, g := range r.uacGroups {
 		rep.Groups = append(rep.Groups, UACGroup{Kind: g.ev.Kind, Op: g.ev.Op, HandleKind: g.ev.HandleKind, Name: g.ev.Name,
-			Host: g.ev.Host, Inc: g.ev.Inc, CloseSite: Site(g.ev.ClosePCs), UseSite: Site(g.ev.UsePCs),
+			Host: g.ev.Host, Inc: g.ev.Inc, CloseSite: siteOf(g.ev.ClosePCs, g.ev.SkipOwn), UseSite: siteOf(g.ev.UsePCs, g.ev.SkipOwn),
 			CloseTask: g.ev.CloseTask, UseTask: g.ev.UseTask, Count: g.count,
 			closeFrames: frames(g.ev.ClosePCs), useFrames: frames(g.ev.UsePCs)})
 	}

@@ -35,5 +35,9 @@ func Signature(err error) string {
 		s = head + ": " + tail
 	}
 	s = sigHex.ReplaceAllString(s, "N")
-	return sigNumber.ReplaceAllString(s, "N")
+	s = sigNumber.ReplaceAllString(s, "N")
+	// A leak line's grammar follows its count ("1 handle ... close it",
+	// "2 handles ... close them"); one bug is one signature.
+	s = strings.Replace(s, "N handle ", "N handles ", 1)
+	return strings.Replace(s, "nothing can close it)", "nothing can close them)", 1)
 }

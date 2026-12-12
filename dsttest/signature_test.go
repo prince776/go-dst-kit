@@ -18,6 +18,8 @@ func TestSignature(t *testing.T) {
 			"final check \"linearizable\" failed: not linearizable (partition \"c\"):\n  7 operations"},
 		{`final check "acked" failed: write op177 was acknowledged but no node applied it`,
 			`final check "acked" failed: write op9 was acknowledged but no node applied it`},
+		{"leak: 1 handle dropped while open (nothing can close it); first: file opened in a.f",
+			"leak: 2 handles dropped while open (nothing can close them); first: file opened in a.f"},
 		{"goroutine n0/x#18 panicked: timeout after 1.5s", "goroutine n2/x#3 panicked: timeout after 250ms"},
 	}
 	for _, p := range same {

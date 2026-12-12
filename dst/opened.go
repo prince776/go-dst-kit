@@ -1,0 +1,206 @@
+package dst
+
+import (
+	"github.com/prince776/go-dst-kit/internal/resourcetrack"
+	"github.com/prince776/go-dst-kit/internal/sched"
+)
+
+// Tracker is a fake's, or a user-written device's, record that it handed
+// out one resource. Keep it in the resource, call Use from the resource's
+// methods and Close from its Close. The zero Tracker is valid and does
+// nothing: it is what Opened returns when no leak detector is on and in
+// the real World, so a resource can hold one unconditionally.
+//
+// Use it in test code (a fake, a test-side device), never in production
+// code.
+type Tracker struct{ c *trackClose }
+
+// Opened registers a resource a fake or a user-written device hands to
+// the program, for the leak detectors (dsttest's Leaks, LeaksAtExit and
+// UseAfterClose options): exactly what a file or a connection from the
+// World's FS or Net gets, through the same registry. The resource is
+// judged unreachable-while-open by a weak pointer to v, so v is the
+// pointer the program ends up holding (what the fake returns), not an
+// interior field. kind names it in reports ("blob reader", "db tx", "lease");
+// name is what the caller asked for (the key, the id), never something
+// learned by a device call. The entry carries the host, the task and the
+// incarnation of the process that receives the resource, and the open site
+// is the program's call site: the first frame outside the kit, the fake's
+// package and test files, falling back to less strict frames.
+//
+// Inside a dst.Call's operation the resource belongs to the Call's caller,
+// whichever host runs the operation (a service host's fake runs on the
+// service's machine; the program that gets the resource is the caller), and
+// it is registered when the Call hands its result to the caller: a result
+// the caller never gets (FailAfter, a stop at a Step, a caller that gave up
+// or died) leaks nothing in the program. A file the fake opens through its
+// own World is still the fake's process's.
+//
+// w is any World of the run, normally the one the fake was given; a nil w
+// is Or's (inside a simulation it is reported as a nil World). In the real
+// World, with no detector on, and with a nil v, it returns the zero
+// Tracker without allocating; pass cheap arguments. It never waits,
+// yields, fails the run or draws from the random stream.
+//
+// Verified:
+//   - [opened-leak-reported] A resource a fake hands out that the program
+//     drops open fails the seed like a dropped file: with the kind and
+//     name the fake gave, the program's host and incarnation, and the
+//     open site; one closed, or still held, does not.
+//   - [opened-site] The open site is the program's call site: the first
+//     frame outside the kit, the fake's package and test files, whichever
+//     package the fake is in, with or without a service host; when no
+//     such frame exists it is the nearest frame outside the kit, never
+//     empty.
+//   - [opened-owner] The resource belongs to the process that receives
+//     it: inside a dst.Call, the caller's host, incarnation and task,
+//     even when the operation runs on a service host's machine; the
+//     service host's crash does not drop it.
+//   - [opened-delivery] A resource opened inside a dst.Call whose result
+//     the caller never received (FailAfter, a caller that gave up, a
+//     caller that died) is not registered.
+//   - [opened-at-exit] A resource still open when its process exits with
+//     Exit(0) is reported under LeaksAtExit, as a file is.
+//   - [opened-crash-drops] A crash or kill of the receiving process drops
+//     its open resources; the restarted incarnation begins clean.
+//   - [opened-uac] Use after Close and a second Close record the same
+//     use-after-close events as a file's, attributing a program's own
+//     goroutine as one goroutine across Calls.
+//   - [opened-no-run-change] Tracking changes nothing in the run: same
+//     seed, same fingerprint, steps and simulated time, on or off, with a
+//     fake behind dst.Call with and without a service host.
+//   - [opened-parity] The same scenario through a file and through Opened
+//     gives reports of the same shape.
+//   - [opened-off-free] In the real World and in a simulated World with
+//     no leak detector on, Opened, Use and Close allocate nothing, and a
+//     dst.Call allocates no more than it does without Opened.
+func Opened[T any](w *World, kind, name string, v *T) Tracker {
+	if w == nil {
+		w = Or(w)
+	}
+	if w.res == nil || v == nil {
+		return Tracker{}
+	}
+	t := sched.CurrentTask()
+	if t == nil {
+		return Tracker{} // a goroutine no World started: nobody to attribute it to
+	}
+	var trk *callTrack
+	if c, _ := t.Call().(*stepping); c != nil {
+		trk = c.trk
+	}
+	o, pcs := ownerHere(t.Machine), openPCs()
+	if trk != nil {
+		o = trk.origin
+		if trk.originTask() != t.ID { // the op runs for a service: the caller's stack follows
+			pcs = append(pcs, trk.pcs...)
+		}
+	}
+	th := trackHandle{reg: w.res, m: o.m}
+	tc := &trackClose{th: th, viaCall: true, skipOwn: true}
+	tc.entry = newEntry(o, kind, name, v, pcs, true)
+	if trk != nil {
+		trk.pending = append(trk.pending, tc)
+	} else {
+		th.reg.Register(tc.entry)
+	}
+	return Tracker{tc}
+}
+
+// Use records a use of the resource: a Use after Close is a use-after-
+// close event (dsttest's UseAfterClose), reported like a file's. op names
+// the method ("Read").
+func (t Tracker) Use(op string) {
+	if t.c == nil {
+		return
+	}
+	t.c.use(op)
+}
+
+// Close records that the resource was closed, once; a second Close is a
+// double-close event. Call it where the resource's own Close does its
+// work. It forwards nothing: the fake's Close goes on as before.
+func (t Tracker) Close() {
+	if t.c == nil {
+		return
+	}
+	t.c.close()
+}
+
+// callTrack is what a dst.Call keeps while its operation runs, only when
+// a leak detector is on: who called (the owner of what the operation
+// hands out and the caller's stack, captured in the caller's goroutine)
+// and the resources the operation opened, which are registered when the
+// result is delivered.
+type callTrack struct {
+	origin  owner
+	pcs     []uintptr // the caller's stack at the Call
+	pending []*trackClose
+	reg     *resourcetrack.Registry
+	svc     bool // the operation runs for a service host: delivery is marked by its reply
+	marked  bool
+}
+
+// newCallTrack is nil unless a detector is on: with none, a Call does
+// nothing more than it did.
+func newCallTrack(w *World) *callTrack {
+	if w.res == nil || w.m == nil {
+		return nil
+	}
+	return &callTrack{origin: ownerHere(w.m), pcs: openPCs(), reg: w.res}
+}
+
+func (k *callTrack) originTask() int { return k.origin.taskID }
+
+// stackPCs is the current capture with the caller's stack after it, for a
+// task that isn't the caller's.
+func (k *callTrack) stackPCs() []uintptr {
+	pcs := openPCs()
+	if t := sched.CurrentTask(); t == nil || t.ID != k.origin.taskID {
+		pcs = append(pcs, k.pcs...)
+	}
+	return pcs
+}
+
+// markDelivered is the service side saying its reply carries a result.
+func (k *callTrack) markDelivered() {
+	if k != nil {
+		k.marked = true
+	}
+}
+
+// deliver registers what the operation opened, in the caller's goroutine
+// as the Call returns its result. A result the service never marked
+// delivered, or a caller incarnation that has since ended, registers
+// nothing; a resource closed before delivery is not registered.
+func (k *callTrack) deliver() {
+	if k == nil || (k.svc && !k.marked) {
+		return
+	}
+	pending := k.pending
+	k.pending = nil
+	for _, tc := range pending {
+		tc.deliver(k)
+	}
+}
+
+func (t *trackClose) deliver(k *callTrack) {
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed || !k.origin.m.Inc().Alive() || k.origin.m.Incarnation != k.origin.inc {
+		return
+	}
+	t.th.reg.Register(t.entry)
+}
+
+// currentCallTrack is the running task's Call state, nil outside a Call
+// or with no detector on.
+func currentCallTrack() *callTrack {
+	if t := sched.CurrentTask(); t != nil {
+		if c, _ := t.Call().(*stepping); c != nil {
+			return c.trk
+		}
+	}
+	return nil
+}

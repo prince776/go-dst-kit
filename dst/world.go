@@ -193,6 +193,9 @@ type World struct {
 	osNet bool
 	// process is a real World's ProcessName (worldhook.Spec.Process).
 	process string
+	// res is the run's leak registry; nil when no detector is on and in
+	// the real World (Opened, Call).
+	res *resourcetrack.Registry
 }
 
 func init() {
@@ -236,6 +239,7 @@ func newWorld(sp worldhook.Spec) *World {
 		// holds ([leak-unreachable-while-open]). The reg != nil check:
 		// a producer's nil *Registry in the any field is non-nil here.
 		if reg, ok := sp.Resources.(*resourcetrack.Registry); ok && reg != nil {
+			w.res = reg
 			if w.fs != nil {
 				w.fs = newTrackFS(w.fs, reg, w.m)
 			}

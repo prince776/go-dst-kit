@@ -166,6 +166,14 @@ name, kind, host and incarnation, never by an ID, an address or the order
 things happened in. Equal findings are merged. A worker process gives the
 same text as the test process.
 
+The first line is one plain sentence whose grammar follows its count:
+`leak: 1 handle dropped while open (nothing can close it); first: file
+opened in example.com/store.appendEntry`, or `2 handles ... (nothing can
+close them)`, with `, 2 handles still open at a clean exit` added when
+the run has exit findings. `Signature` folds the singular and the plural
+into one, so a bug that leaks one handle in one seed and two in another is
+one signature.
+
 ## Failing a seed
 
 All detectors share one shape, in `dsttest/findings.go`.

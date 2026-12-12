@@ -33,8 +33,7 @@ This function forgets to close the file on its error path:
 When a process runs it, the seed fails with a `LeakError`, kind `leak`:
 
 ```text
-leak: leaked handles (unreachable while open, so nothing can ever close
-them): 1 handles; first: file opened in example.com/store.appendEntry
+leak: 1 handle dropped while open (nothing can close it); first: file opened in example.com/store.appendEntry
 unreachable while open (nobody can close them):
   file "wal.log", host db incarnation 0, opened at
   example.com/store.appendEntry (/src/store/store.go:14)
