@@ -132,23 +132,28 @@ func raceDepth() int {
 	return 0
 }
 
+// raceOff and raceOn stay inlinable (one call each): they run around
+// every hidden region, and a call more each costs 1.2x on a raft seed.
+// The depth check, the kit's own binaries only, swaps in raceDisable and
+// raceEnable that track it.
 func raceOff() {
 	if raceSim {
-		runtime.RaceDisable()
-		if raceDepthCheck {
-			raceDepthAdd(1)
-		}
+		raceDisable()
 	}
 }
 
 func raceOn() {
 	if raceSim {
-		if raceDepthCheck {
-			raceDepthAdd(-1)
-		}
-		runtime.RaceEnable()
+		raceEnable()
 	}
 }
+
+var raceDisable, raceEnable = func() (func(), func()) {
+	if raceDepthCheck {
+		return func() { runtime.RaceDisable(); raceDepthAdd(1) }, func() { raceDepthAdd(-1); runtime.RaceEnable() }
+	}
+	return runtime.RaceDisable, runtime.RaceEnable
+}()
 
 // RaceOff and RaceOn hide the calling goroutine's synchronisation between
 // them (the kit's bookkeeping in dst). They nest.
