@@ -89,11 +89,13 @@ func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
 	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
-	if t.fn != nil && sched.RaceSim() {
+	if sched.RaceSim() {
 		// Race detection: arming happens before the callback (Fire's
-		// SpawnAfter acquires it). The callback's name was read on the
-		// task that made the timer (AfterFunc), so the loop never reads
-		// the program's closure.
+		// SpawnAfter acquires it), or before the receive of the value
+		// Fire sends ([race-timer-chan-edge]), as resetTimer's release
+		// in Go. The callback's name was read on the task that made the
+		// timer (AfterFunc), so the loop never reads the program's
+		// closure.
 		sched.RaceRelease(unsafe.Pointer(t))
 	}
 	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
@@ -118,7 +120,7 @@ func (f *timerFire) Fire() {
 		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), t.fn)
 		return
 	}
-	t.C.sim.TrySend(t.w.Now())
+	t.C.sim.TrySendTimer(t.w.Now(), unsafe.Pointer(t)) // the value carries the arming ([race-timer-chan-edge])
 }
 
 // Stop is (*time.Timer).Stop. In a simulated World, as in Go 1.23+, no
@@ -134,10 +136,8 @@ func (t *Timer) Stop() bool {
 		return false // a timer of another run ([misuse-reported])
 	}
 	stopped := t.ev.Stop()
-	if t.C.sim != nil {
-		if _, _, got := t.C.sim.TryRecv(); got {
-			stopped = true // fired but not yet received: as if stopped in time
-		}
+	if t.C.sim != nil && t.C.sim.DrainTimer() {
+		stopped = true // fired but not yet received: as if stopped in time
 	}
 	return stopped
 }
@@ -177,9 +177,20 @@ func (w *World) NewTicker(d time.Duration) *Ticker {
 	w.deadUse("start a ticker")
 	t := &Ticker{C: Chan[time.Time]{sim: newTimerChan(w.s)}, w: w, d: d}
 	if w.s.Owns() {
+		t.armed()
 		t.arm()
 	}
 	return t
+}
+
+// armed is a ticker's arming, from the task that made or reset it: under
+// race detection it happens before the receive of every tick it sends
+// ([race-timer-chan-edge]), as newTimer's and resetTimer's release in Go
+// (a tick's own re-arm, on the loop, releases nothing).
+func (t *Ticker) armed() {
+	if sched.RaceSim() {
+		sched.RaceRelease(unsafe.Pointer(t))
+	}
 }
 
 func (t *Ticker) arm() {
@@ -200,7 +211,7 @@ type tickFire Ticker
 
 func (f *tickFire) Fire() {
 	t := (*Ticker)(f)
-	t.C.sim.TrySend(t.w.Now())
+	t.C.sim.TrySendTimer(t.w.Now(), unsafe.Pointer(t)) // the tick carries the arming ([race-timer-chan-edge])
 	t.arm()
 }
 
@@ -214,7 +225,7 @@ func (t *Ticker) Stop() {
 		return
 	}
 	t.ev.Stop()
-	t.C.sim.TryRecv()
+	t.C.sim.DrainTimer()
 }
 
 // Reset is (*time.Ticker).Reset.
@@ -231,6 +242,7 @@ func (t *Ticker) Reset(d time.Duration) {
 	}
 	t.Stop()
 	t.d = d
+	t.armed()
 	t.arm()
 }
 

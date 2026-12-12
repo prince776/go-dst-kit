@@ -43,6 +43,7 @@ type SelState struct {
 
 // Waiter is a task blocked on a channel, alone or as one arm of a select.
 type Waiter[T any] struct {
+	r           waiterRace // race detection's state (nothing without -race); first, so it takes no padding
 	t           *Task
 	sel         *SelState
 	idx         int
@@ -201,6 +202,27 @@ func (c *Chan[T]) TryRecv() (v T, ok, done bool) {
 	}
 	raceOn()
 	return v, false, false
+}
+
+// DrainTimer drops a timer's buffered value, if any, and reports whether
+// there was one: a timer's Stop or Reset, as the runtime's timerchandrain
+// (no receive: no race edge).
+//
+//go:norace
+func (c *Chan[T]) DrainTimer() bool {
+	if len(c.buf) == 0 {
+		return false
+	}
+	raceOff()
+	c.raceDrainBuf()
+	var zero T
+	c.buf[0] = zero
+	c.buf = c.buf[1:]
+	if len(c.buf) == 0 {
+		c.buf = c.buf[:0:0]
+	}
+	raceOn()
+	return true
 }
 
 // Send is c <- v from the current task.

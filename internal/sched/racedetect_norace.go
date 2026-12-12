@@ -42,6 +42,11 @@ func raceGoing(p unsafe.Pointer) {}
 
 type chanRace struct{}
 
+type waiterRace struct{}
+
+func (c *Chan[T]) TrySendTimer(v T, tok unsafe.Pointer) bool { return c.TrySend(v) }
+func (c *Chan[T]) raceDrainBuf()                             {}
+
 func (c *Chan[T]) raceSendTo(r *Waiter[T])          {}
 func (c *Chan[T]) raceSendBuf()                     {}
 func (c *Chan[T]) raceRecvBuf()                     {}

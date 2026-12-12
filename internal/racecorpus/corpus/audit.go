@@ -41,6 +41,40 @@ var auditCases = []raceCase{
 		tk.Stop()
 		wait2(w, func() { b.x = 1; tk.Reset(time.Millisecond) }, func() { tk.C.Recv(); tk.Stop(); _ = b.x })
 	}},
+	// The same edge received in a select, from After and from Tick: each
+	// value carries its timer's arming ([race-timer-chan-edge]).
+	{"safe/timer-reset-then-select", false, func(w *dst.World) {
+		b := &box{}
+		t := w.NewTimer(time.Hour)
+		t.Stop()
+		never := dst.MakeChan[int](w, 0)
+		wait2(w, func() { b.x = 1; t.Reset(time.Millisecond) }, func() {
+			dst.Select2(w, dst.OnRecv(t.C, nil), dst.OnRecv(never, nil))
+			_ = b.x
+		})
+	}},
+	{"racy/timer-write-after-reset-select", true, func(w *dst.World) {
+		b := &box{}
+		t := w.NewTimer(time.Hour)
+		t.Stop()
+		never := dst.MakeChan[int](w, 0)
+		wait2(w, func() { t.Reset(time.Millisecond); b.x = 1 }, func() {
+			dst.Select2(w, dst.OnRecv(t.C, nil), dst.OnRecv(never, nil))
+			_ = b.x
+		})
+	}},
+	// After and Tick arm at creation, so their channel reaches another
+	// goroutine only through an edge after its arming: no safe case can
+	// isolate the timer's edge. The racy case shows the value carries the
+	// arming and nothing later: A writes after handing the channel over.
+	{"racy/after-write-after-arm", true, func(w *dst.World) { timerHandoff(w, func() dst.Chan[time.Time] { return w.After(time.Millisecond) }) }},
+	{"racy/tick-write-after-arm", true, func(w *dst.World) { timerHandoff(w, func() dst.Chan[time.Time] { return w.Tick(time.Millisecond) }) }},
+	{"racy/ticker-write-after-reset", true, func(w *dst.World) {
+		b := &box{}
+		tk := w.NewTicker(time.Hour)
+		tk.Stop()
+		wait2(w, func() { tk.Reset(time.Millisecond); b.x = 1 }, func() { tk.C.Recv(); tk.Stop(); _ = b.x })
+	}},
 	// TrySend and TryRecv are a channel's send and receive.
 	{"safe/chan-trysend-tryrecv", false, func(w *dst.World) {
 		b := &box{}
@@ -122,4 +156,16 @@ var auditCases = []raceCase{
 			_ = b.x
 		})
 	}},
+}
+
+// timerHandoff: A makes a timer channel (mk), hands it to B, then writes;
+// B receives the timer's value and reads.
+func timerHandoff(w *dst.World, mk func() dst.Chan[time.Time]) {
+	b := &box{}
+	slot := dst.MakeChan[dst.Chan[time.Time]](w, 1)
+	wait2(w, func() { slot.Send(mk()); b.x = 1 }, func() {
+		c, _ := slot.Recv()
+		c.Recv()
+		_ = b.x
+	})
 }

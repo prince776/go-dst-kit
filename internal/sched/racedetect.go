@@ -15,6 +15,16 @@ package sched
 //     context's cancel seen by Done and Err; a timer's arming before its
 //     AfterFunc; an atomic store seen by a load. The kit's hand-offs of
 //     the baton add no edge between two goroutines.
+//   - [race-timer-chan-edge] With race detection on, a timer's or
+//     ticker's arming (NewTimer, NewTicker, Reset; After and Tick)
+//     happens before the receive of a value it sends on its channel
+//     (plain, select or TryRecv), as Go's resetTimer release reaches the
+//     receive through the timer's run and its send: the value carries
+//     the timer's token from the loop's send, and the loop itself never
+//     acquires it (rule L). A write after the arming still races with
+//     the receive; a dropped tick and a Stop's drain carry no edge.
+//     Not copied: Go's per-P timer context, which also orders a timer's
+//     receiver after every other timer that P ran before.
 //   - [race-device-timer] A device's own timer (sim.Env.After) runs, with
 //     race detection on, ordered after its arming and before nothing:
 //     its writes race with the program's later reads and with what every

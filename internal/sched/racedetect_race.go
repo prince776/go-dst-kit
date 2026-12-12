@@ -308,6 +308,15 @@ func raceGoing(p unsafe.Pointer) {
 //     releases its own clock at the waiter's address before parking, and
 //     acquires it when woken: whoever completes its operation merges into
 //     it what the waiter must see.
+//   - A timer's value ([race-timer-chan-edge]): the loop sends it
+//     (TrySendTimer) and never releases a task's clock (rule L), so the
+//     value carries its timer's token instead, the address its arming
+//     (NewTimer, NewTicker, Reset) released: timerTok while the loop's
+//     send runs, then the buffered value's toks entry or the woken
+//     receiver's waiter token, which the receive acquires. Go's chain is
+//     the same edge: resetTimer's release, the timer's run acquiring it,
+//     then sendTime's send (runtime/time.go, time/sleep.go). A tick
+//     dropped for a full channel carries nothing, as in Go.
 type chanRace struct {
 	slots    []byte
 	freed    []unsafe.Pointer
@@ -315,6 +324,26 @@ type chanRace struct {
 	sendx    uint64
 	recvx    uint64
 	closeTok byte
+	timerTok unsafe.Pointer
+}
+
+// waiterRace is a waiter's race state: tok, the timer token of the value
+// that completed it (a receive woken by a timer's send).
+type waiterRace struct{ tok unsafe.Pointer }
+
+// TrySendTimer is TrySend for a timer's value, from the loop: under race
+// detection the value carries tok, its timer's token, to the receive
+// that takes it ([race-timer-chan-edge]).
+//
+//go:norace
+func (c *Chan[T]) TrySendTimer(v T, tok unsafe.Pointer) bool {
+	if !raceSim {
+		return c.TrySend(v)
+	}
+	c.r.timerTok = tok
+	ok := c.TrySend(v)
+	c.r.timerTok = nil
+	return ok
 }
 
 //go:norace
@@ -333,6 +362,7 @@ func (c *Chan[T]) raceSendTo(r *Waiter[T]) {
 		return
 	}
 	p := unsafe.Pointer(r)
+	r.r.tok = c.r.timerTok // a timer's value: the receive acquires its token (RaceWoke)
 	if c.size == 0 {
 		RaceAcquire(p) // the receive happens before the send completes
 		RaceRelease(p)
@@ -359,7 +389,7 @@ func (c *Chan[T]) raceSendBuf() {
 	RaceAcquire(c.r.freed[i]) // the receive C before
 	tok := unsafe.Pointer(&c.r.slots[i])
 	if c.Kind&ChanTimer != 0 {
-		tok = nil // a timer's send (the loop's): no edge
+		tok = c.r.timerTok // a timer's send (the loop's): its timer's token, no release
 	} else {
 		RaceRelease(tok)
 	}
@@ -382,6 +412,21 @@ func (c *Chan[T]) raceRecvBuf() {
 	p := unsafe.Pointer(&c.r.slots[i])
 	RaceRelease(p)
 	c.r.freed[i] = p
+	c.r.recvx++
+}
+
+// raceDrainBuf: a timer's Stop or Reset dropped the buffered value, as
+// the runtime's timerchandrain does: no edge.
+//
+//go:norace
+func (c *Chan[T]) raceDrainBuf() {
+	if !raceSim {
+		return
+	}
+	c.raceInit()
+	c.r.toks[0] = nil
+	c.r.toks = c.r.toks[1:]
+	c.r.freed[c.r.recvx%uint64(c.size)] = nil
 	c.r.recvx++
 }
 
@@ -431,6 +476,9 @@ func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {
 		return
 	}
 	RaceAcquire(unsafe.Pointer(w))
+	if w.r.tok != nil {
+		RaceAcquire(w.r.tok) // a timer's value: its arming ([race-timer-chan-edge])
+	}
 }
 
 // raceRelease drops the run's race state with the rest of it (Release).

@@ -19,9 +19,14 @@ var expect = map[string]expectation{
 	"1/racy/pool-write-after-put": {caught: true, fa: false},  // added (stage 8b, [race-pool-edge])
 	"1/safe/pool-put-then-get":    {caught: false, fa: false}, // added (stage 8b, [race-pool-edge])
 	// stage 8b's audit of dst's other edges (audit.go):
-	"1/safe/timer-reset-then-recv":                       {caught: false, fa: true}, // GAP (stage 8b, open): a timer's channel value carries no edge from its Reset (the loop sends it)
+	"1/safe/timer-reset-then-recv":                       {caught: false, fa: false}, // moved: FA until [race-timer-chan-edge] (stage 8c)
 	"1/racy/timer-write-after-reset":                     {caught: true, fa: false},
-	"1/safe/ticker-reset-then-recv":                      {caught: false, fa: true}, // GAP (stage 8b, open): as the timer's
+	"1/safe/ticker-reset-then-recv":                      {caught: false, fa: false}, // moved: FA until [race-timer-chan-edge] (stage 8c)
+	"1/safe/timer-reset-then-select":                     {caught: false, fa: false},
+	"1/racy/timer-write-after-reset-select":              {caught: true, fa: false},
+	"1/racy/after-write-after-arm":                       {caught: true, fa: false},
+	"1/racy/tick-write-after-arm":                        {caught: true, fa: false},
+	"1/racy/ticker-write-after-reset":                    {caught: true, fa: false},
 	"1/safe/chan-trysend-tryrecv":                        {caught: false, fa: false},
 	"1/safe/afterdone-cancel":                            {caught: false, fa: false},
 	"1/racy/afterdone-write-after-cancel":                {caught: true, fa: false},

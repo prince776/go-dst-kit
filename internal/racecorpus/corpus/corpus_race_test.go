@@ -144,7 +144,7 @@ func report(t *testing.T, results []*result) {
 	for _, g := range []struct {
 		name string
 		in   func(c corpusCase) bool
-	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added in stage 8b (dst.Pool, the audit)", func(c corpusCase) bool { return c.kind == "1e" }}} {
+	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added in stage 8 (dst.Pool, timer channels, the audit)", func(c corpusCase) bool { return c.kind == "1e" }}} {
 		n, r, k, f := 0, 0, 0, 0
 		for _, x := range results {
 			if !g.in(x.c) {
@@ -520,11 +520,37 @@ func reportKey(rep racereport.Report, v racereport.Verdict) string {
 // sync.Pool) disagrees. (Hand-broken: the two annotations in dst/pool.go
 // off -> the safe case's false alarm, 3 of 3 seeds.)
 func TestRacePoolEdge(t *testing.T) {
+	edgeCases(t, func(name string) bool { return strings.Contains(name, "/pool-") })
+}
+
+// Verifies: [race-timer-chan-edge]
+// Fails if: the receive of a timer's or ticker's value (plain, select)
+// isn't ordered after its Reset under race detection (a safe case's
+// false alarm), or a write after the arming (Reset, After, Tick) isn't
+// reported (a racy case missed); or a plain -race reference disagrees.
+// (Hand-broken: TrySendTimer's token dropped -> the safe cases' false
+// alarms.)
+func TestRaceTimerChanEdge(t *testing.T) {
+	edgeCases(t, func(name string) bool {
+		for _, k := range []string{"/timer-", "/ticker-", "/after-write", "/tick-write"} {
+			if strings.Contains(name, k) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// edgeCases runs the kind-1 cases picked by name: racy ones caught in
+// every seed, none with a false alarm.
+func edgeCases(t *testing.T, pick func(name string) bool) {
 	dir := t.TempDir()
+	n := 0
 	for _, c := range allCases() {
-		if !strings.Contains(c.name, "/pool-") {
+		if c.kind != "1e" || !pick(c.name) {
 			continue
 		}
+		n++
 		r := runCase(t, dir, c)
 		if c.racy && r.caught != r.seeds {
 			t.Errorf("%s: %s, want caught in every seed", c.name, r.verdict())
@@ -532,5 +558,8 @@ func TestRacePoolEdge(t *testing.T) {
 		if len(r.falseAlarms) > 0 {
 			t.Errorf("%s: %s: %v", c.name, r.verdict(), r.falseAlarms)
 		}
+	}
+	if n == 0 {
+		t.Fatal("no case picked")
 	}
 }
