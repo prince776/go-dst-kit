@@ -69,6 +69,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -246,13 +247,13 @@ func (s *Sim) Release() bool {
 	for _, m := range s.order {
 		for _, p := range m.parts {
 			if r, ok := p.Value.(device.Releaser); ok {
-				r.Release()
+				devmark.Call(nil, r.Release) // race POC AW2: the kit's call into a device
 			}
 		}
 		m.sim, m.Start, m.Procs, m.Comps, m.parts, m.devices = nil, nil, nil, nil, nil, nil
 	}
 	if r, ok := s.Net.(device.Releaser); ok {
-		r.Release()
+		devmark.Call(nil, r.Release)
 	}
 	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
 	return true

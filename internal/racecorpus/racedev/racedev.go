@@ -5,8 +5,10 @@
 package racedev
 
 import (
+	"encoding/binary"
 	"io"
 	"io/fs"
+	"sync"
 	"time"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -280,3 +282,89 @@ func (m *MemFile) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 func (m *MemFile) WriteAt(p []byte, off int64) (int, error) { return copy(m.B[off:], p), nil }
+
+// LockDisk (race POC AW2) wraps a disk and holds one sync.Mutex around
+// every call into it and its files: a user device written defensively,
+// as if calls could come concurrently (under the baton they never do).
+// Its Unlock and Lock are real synchronisation on the calling task's
+// goroutine.
+type LockDisk struct {
+	device.Disk
+	mu locker
+}
+
+// locker is the lock a LockDisk holds: a sync.Mutex, or (NewWorldLockDisk)
+// a dst.Mutex, the World's.
+type locker interface {
+	Lock()
+	Unlock()
+}
+
+// NewLockDisk holds a sync.Mutex; NewWorldLockDisk a dst.Mutex.
+func NewLockDisk(d device.Disk) *LockDisk      { return &LockDisk{Disk: d, mu: &sync.Mutex{}} }
+func NewWorldLockDisk(d device.Disk) *LockDisk { return &LockDisk{Disk: d, mu: &dst.Mutex{}} }
+
+func (d *LockDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	f, err := d.Disk.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &lockFile{File: f, d: d}, nil
+}
+
+func (d *LockDisk) Stat(name string) (fs.FileInfo, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.Disk.Stat(name)
+}
+
+type lockFile struct {
+	dst.File
+	d *LockDisk
+}
+
+func (f *lockFile) Unwrap() any { return f.File }
+
+func (f *lockFile) WriteAt(p []byte, off int64) (int, error) {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	return f.File.WriteAt(p, off)
+}
+
+func (f *lockFile) ReadAt(p []byte, off int64) (int, error) {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	return f.File.ReadAt(p, off)
+}
+
+func (f *lockFile) Close() error {
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	return f.File.Close()
+}
+
+// StdLeakDisk (race POC AW2) is LeakDisk with Leak set whose file keeps
+// its cache with encoding/binary (a 4-byte little-endian word at offset
+// 0): the device's write to the leaked memory is made by std code, as a
+// program's read of it with encoding/binary is. It measures the
+// std-shared-state rule's blind spot.
+type StdLeakDisk struct{ device.Disk }
+
+func (d *StdLeakDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	f, err := d.Disk.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return &stdLeakFile{LeakFile: NewLeakFile(f, true)}, nil
+}
+
+type stdLeakFile struct{ *LeakFile }
+
+func (f *stdLeakFile) WriteAt(p []byte, off int64) (int, error) {
+	if f.cache != nil && off == 0 && len(p) >= 4 && len(f.cache) >= 4 {
+		binary.LittleEndian.PutUint32(f.cache, binary.LittleEndian.Uint32(p))
+	}
+	return f.LeakFile.File.WriteAt(p, off)
+}

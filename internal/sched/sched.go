@@ -786,6 +786,7 @@ type Task struct {
 	// devDepth counts the device calls the task is inside (race POC AW:
 	// devmark.Call), so a goroutine started from one runs as device code.
 	devDepth int
+	devHid   bool // AW2-c: the task's goroutine hides its sync for its device call
 	// The task's atomic reads since the run's epoch last moved
 	// (AtomicPoint): spinAddr is the first variable it read then, and
 	// spinN how often it has read it since.
@@ -1239,15 +1240,20 @@ func (s *Scheduler) SpawnFor(i Inc, name string, fn func()) *Task {
 // end it.
 func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func()) *Task {
 	raceOff() // the go statement too: the child gets the spawner's clock by raceSpawned only
-	t := s.spawnSync(i, name, parent, fn)
+	t, labels, start := s.spawnSync(i, name, parent, fn)
+	if start {
+		// Here, not in spawnSync: a task's goroutine is "created by"
+		// spawn, as on main (panic and misuse stacks show it).
+		go t.main(fn, labels) // the labels now: a task the run never starts may first run after Release
+	}
 	raceOn()
 	return t
 }
 
 //go:norace
-func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task {
+func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) (*Task, context.Context, bool) {
 	if !s.Owns() {
-		return &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true} // never starts
+		return &Task{ID: -1, Name: name, Machine: i.m, s: s, state: finished, killed: true}, nil, false // never starts
 	}
 	t := &Task{ID: len(s.tasks), Name: name, Machine: i.m, Parent: parent, s: s, state: runnable}
 	if s.pctRng != nil {
@@ -1257,7 +1263,7 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	if s.shuttingDown || !i.Alive() {
 		t.state, t.killed = finished, true
 		s.Logf("spawn %s: not started (its process is dead, or the run is over)", t)
-		return t
+		return t, nil, false
 	}
 	t.wake = make(chan struct{})
 	s.runnable = append(s.runnable, t)
@@ -1265,8 +1271,7 @@ func (s *Scheduler) spawnSync(i Inc, name string, parent *Task, fn func()) *Task
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
 	raceRebornSpawn(t)
-	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
-	return t
+	return t, s.st.labels, true
 }
 
 // internal reports whether t is the simulation's own (a device's, the

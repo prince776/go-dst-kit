@@ -19,7 +19,7 @@ func TestPOCClassifyLogs(t *testing.T) {
 		t.Skip("DST_POC_LOGS not set")
 	}
 	files, _ := filepath.Glob(glob)
-	ru := Rules{Kit: "github.com/prince776/go-dst-kit", KitUser: []string{"examples", "site", "internal/racecorpus"}, Marked: true, Beside: os.Getenv("DST_AW_BESIDE") == "1"}
+	ru := Rules{Kit: "github.com/prince776/go-dst-kit", KitUser: []string{"examples", "site", "internal/racecorpus"}, Marked: true, Beside: os.Getenv("DST_AW_BESIDE") == "1", Loops: os.Getenv("DST_AW_LOOPSEEN") == "1", StdShared: os.Getenv("DST_AW_STDRULE") == "1"}
 	why := map[string]int{}
 	kept := map[string]int{}
 	n, unrestored := 0, 0

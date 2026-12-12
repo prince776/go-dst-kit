@@ -312,6 +312,16 @@ type Rules struct {
 	// task): those two are truly concurrent, so their race is the kit's
 	// bug, not baton-serialized bookkeeping.
 	Beside bool
+	// Loops (race POC AW2-L, with Marked) keeps a report whose two
+	// accesses are by two schedulers' loops (goroutines Run made): a run
+	// has one loop, so they are two runs, truly concurrent in one process.
+	Loops bool
+	// StdShared (race POC AW2-c, measured): drop a report with exactly
+	// one side device code when both accesses are made by the same
+	// standard-library package's code (frame 0, not a hand-off's range):
+	// std's process-wide state (a sync.Pool's objects: fmt's printers)
+	// used by device code, whose sync is hidden, and by the program.
+	StdShared bool
 }
 
 // receiver is the frame's method receiver type as "pkg.Name" ("" for a
@@ -427,7 +437,7 @@ func (ru Rules) KitGoroutine(g Goroutine) bool {
 		return false
 	}
 	top := g.Created[0].Func
-	return funcPkg(top) == ru.Kit+"/internal/sched" && !strings.HasSuffix(top, ".spawnSync")
+	return funcPkg(top) == ru.Kit+"/internal/sched" && !strings.HasSuffix(top, ".spawn") && !strings.HasSuffix(top, ".spawnSync")
 }
 
 // Verdict is a report's classification: Keep, the program's race; else
@@ -557,6 +567,15 @@ func (ru Rules) classifyMarked(r Report) Verdict {
 		v.Why = "both accesses are device code (marker frames): run under the baton, one goroutine at a time"
 		return v
 	}
+	if ru.StdShared && dev[0] != dev[1] && sameStdTop(r) {
+		v.Why = "std's shared state: both accesses by " + r.Accesses[0].Frames[0].Pkg() + ", one side device code"
+		return v
+	}
+	if ru.Loops && mr.twoLoops(r) {
+		v.Keep = true
+		v.Why = "kit: two runs' loops"
+		return v
+	}
 	if ru.Beside && mr.besideOne(r) {
 		v.Keep = true
 		v.Why = "kit: one goroutine beside the baton, one under it"
@@ -601,4 +620,39 @@ func (ru Rules) besideOne(r Report) bool {
 		}
 	}
 	return n == 1
+}
+
+// twoLoops: both of r's accesses are by goroutines Run made (loops).
+func (ru Rules) twoLoops(r Report) bool {
+	for _, a := range r.Accesses {
+		if a.Main {
+			return false
+		}
+		g := r.Goroutines[a.Goroutine]
+		if len(g.Created) == 0 || g.Created[0].Func != ru.Kit+"/internal/sched.(*Scheduler).Run" {
+			return false
+		}
+	}
+	return r.Accesses[0].Goroutine != r.Accesses[1].Goroutine
+}
+
+// sameStdTop: both accesses were made by code of one std package (the
+// first frame past the runtime's), and neither is a hand-off's range.
+func sameStdTop(r Report) bool {
+	var pkg [2]string
+	for k, a := range r.Accesses {
+		if len(a.Frames) == 0 || HandOff(a.Frames[0]) {
+			return false
+		}
+		for _, f := range a.Frames { // past the runtime's own (slicecopy, mapassign): the code that made the access
+			if p := f.Pkg(); p != "runtime" {
+				pkg[k] = p
+				break
+			}
+		}
+		if pkg[k] == "" || !Std(pkg[k]) {
+			return false
+		}
+	}
+	return pkg[0] == pkg[1]
 }

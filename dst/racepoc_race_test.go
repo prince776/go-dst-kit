@@ -25,6 +25,7 @@ package dst_test
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -644,7 +645,8 @@ func allPOCCases() []pocCase {
 	out = append(out, leakCases(userDisk, "user")...)
 	out = append(out, userVariants()...)
 	if os.Getenv("DST_POC_EXTRAS") != "" {
-		out = append(out, awExtras()...) // race POC AW's extra cases, outside the 94-case comparison
+		out = append(out, awExtras()...)  // race POC AW's extra cases, outside the 94-case comparison
+		out = append(out, aw2Extras()...) // race POC AW2's extra cases
 	}
 	return out
 }
@@ -1130,4 +1132,141 @@ func pocKey(rules racereport.Rules, r racereport.Report) string {
 		return top + " (attr " + filepath.Base(f.File) + fmt.Sprintf(":%d", f.Line) + ")" + call + created
 	}
 	return r.Accesses[0].Op + " " + side(r.Accesses[0]) + "  vs  " + r.Accesses[1].Op + " " + side(r.Accesses[1])
+}
+
+// aw2Extras (race POC AW2): program races that only a happens-before edge
+// made inside device code (or by the loop on a device's behalf) could
+// hide. Real Go reports each: no syscall but read/write has an edge
+// ($GOROOT/src/syscall/syscall_unix.go), and the kernel's own locks are
+// not seen by the race detector.
+func aw2Extras() []pocCase {
+	byName := func(n string) pocCase {
+		for _, c := range deviceCases {
+			if c.name == n {
+				return c
+			}
+		}
+		panic(n)
+	}
+	lockOn := func(base baseDisk) func(m *simworld.MachineOptions) {
+		return func(m *simworld.MachineOptions) {
+			m.NewDisk = func(env *devenv.Env, mount string) device.Disk { return racedev.NewLockDisk(base(env)) }
+		}
+	}
+	worldLockOn := func(base baseDisk) func(m *simworld.MachineOptions) {
+		return func(m *simworld.MachineOptions) {
+			m.NewDisk = func(env *devenv.Env, mount string) device.Disk { return racedev.NewWorldLockDisk(base(env)) }
+		}
+	}
+	stat, iosync := byName("1d/write-then-stat-racy"), byName("1d/write-then-read-iosync-safe")
+	// A writes b.x, then writes to a conn; B only sleeps, then reads b.x:
+	// nothing orders them (B never reads the conn).
+	netSleep := func(w *dst.World) {
+		c, s := pocConn(w)
+		b := &box{}
+		wait2(w, func() { b.x = 1; c.Write([]byte("hi")) }, func() { w.Sleep(50 * time.Millisecond); use(b.x) })
+		c.Close()
+		s.Close()
+	}
+	netSleepSafe := func(w *dst.World) {
+		c, s := pocConn(w)
+		b := &box{}
+		done := dst.MakeChan[int](w, 1)
+		wait2(w, func() { b.x = 1; done.Send(1); c.Write([]byte("hi")) }, func() { w.Sleep(50 * time.Millisecond); done.Recv(); use(b.x) })
+		c.Close()
+		s.Close()
+	}
+	// A writes b.x, then dials; B accepts, then reads b.x. connect and
+	// accept have no edge in Go.
+	dialAccept := func(w *dst.World) {
+		ln, err := w.Net().Listen("tcp", "localhost:0")
+		if err != nil {
+			panic(err)
+		}
+		b := &box{}
+		var c, s net.Conn
+		wait2(w, func() { b.x = 1; c, _ = w.Net().Dial("tcp", ln.Addr().String()) }, func() { s, _ = ln.Accept(); use(b.x) })
+		c.Close()
+		s.Close()
+		ln.Close()
+	}
+	// A writes b.x, then sends a datagram; B receives it, then reads b.x
+	// (Sendto and Recvfrom have no ioSync edge).
+	udp := func(w *dst.World) {
+		p1, err := w.Net().ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			panic(err)
+		}
+		p2, err := w.Net().ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			panic(err)
+		}
+		b := &box{}
+		wait2(w, func() { b.x = 1; p1.WriteTo([]byte("hi"), p2.LocalAddr()) }, func() { buf := make([]byte, 8); p2.ReadFrom(buf); use(b.x) })
+		p1.Close()
+		p2.Close()
+	}
+	// Device-made results read by the program on two tasks: the dialer's
+	// and the acceptor's conns and their addresses (made by the device,
+	// on whichever goroutine it ran).
+	acceptResults := func(w *dst.World) {
+		ln, err := w.Net().Listen("tcp", "localhost:0")
+		if err != nil {
+			panic(err)
+		}
+		var c, s net.Conn
+		wait2(w, func() {
+			c, _ = w.Net().Dial("tcp", ln.Addr().String())
+			use(c.LocalAddr().String())
+			use(c.RemoteAddr().String())
+		}, func() {
+			s, _ = ln.Accept()
+			use(s.LocalAddr().String())
+			use(s.RemoteAddr().String())
+		})
+		c.Close()
+		s.Close()
+		ln.Close()
+	}
+	stdLeakOn := func(base baseDisk) func(m *simworld.MachineOptions) {
+		return func(m *simworld.MachineOptions) {
+			m.NewDisk = func(env *devenv.Env, mount string) device.Disk { return &racedev.StdLeakDisk{Disk: base(env)} }
+		}
+	}
+	// The device writes its leaked word with encoding/binary while the
+	// program reads it with encoding/binary, unordered.
+	stdLeak := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		data, _, _ := dst.MmapRead(f)
+		wait2(w, func() { use(binary.LittleEndian.Uint32(data)) }, func() { f.WriteAt([]byte("jell"), 0) })
+		f.Close()
+	}
+	return []pocCase{
+		{name: "aw2/std-both-sides-leak-on-builtin", kind: "2b", racy: true, mo: stdLeakOn(builtinDisk), planted: deviceVsProgramStd, prog: stdLeak},
+		{name: "aw2/std-both-sides-leak-on-user", kind: "2b", racy: true, mo: stdLeakOn(userDisk), planted: deviceVsProgramStd, prog: stdLeak},
+		{name: "aw2/lockdisk-write-then-stat-racy", kind: "1d", racy: true, real: true, prog: stat.prog, mo: lockOn(builtinDisk)},
+		{name: "aw2/lockdisk-write-then-stat-racy+user", kind: "1d", racy: true, real: true, prog: stat.prog, mo: lockOn(userDisk)},
+		{name: "aw2/lockdisk-write-then-read-iosync-safe", kind: "1d", real: true, prog: iosync.prog, mo: lockOn(builtinDisk)},
+		{name: "aw2/lockdisk-write-then-read-iosync-safe+user", kind: "1d", real: true, prog: iosync.prog, mo: lockOn(userDisk)},
+		{name: "aw2/worldlockdisk-write-then-stat-racy", kind: "1d", racy: true, real: true, prog: stat.prog, mo: worldLockOn(builtinDisk)},
+		{name: "aw2/worldlockdisk-write-then-stat-racy+user", kind: "1d", racy: true, real: true, prog: stat.prog, mo: worldLockOn(userDisk)},
+		{name: "aw2/worldlockdisk-write-then-read-iosync-safe", kind: "1d", real: true, prog: iosync.prog, mo: worldLockOn(builtinDisk)},
+		{name: "aw2/worldlockdisk-write-then-read-iosync-safe+user", kind: "1d", real: true, prog: iosync.prog, mo: worldLockOn(userDisk)},
+		{name: "aw2/net-write-then-sleep-racy", kind: "1d", racy: true, real: true, prog: netSleep},
+		{name: "aw2/net-write-then-sleep-racy+user", kind: "1d", racy: true, real: true, prog: netSleep, userNet: true},
+		{name: "aw2/net-write-then-sleep-safe", kind: "1d", real: true, prog: netSleepSafe},
+		{name: "aw2/net-write-then-sleep-safe+user", kind: "1d", real: true, prog: netSleepSafe, userNet: true},
+		{name: "aw2/dial-then-accept-racy", kind: "1d", racy: true, real: true, prog: dialAccept},
+		{name: "aw2/dial-then-accept-racy+user", kind: "1d", racy: true, real: true, prog: dialAccept, userNet: true},
+		{name: "aw2/udp-send-then-recv-racy", kind: "1d", racy: true, real: true, prog: udp},
+		{name: "aw2/accept-results-safe", kind: "1d", real: true, prog: acceptResults},
+		{name: "aw2/accept-results-safe+user", kind: "1d", real: true, prog: acceptResults, userNet: true},
+	}
+}
+
+// deviceVsProgramStd (AW2's std-leak case): one side encoding/binary
+// called from the device's file, the other the program's; placed by
+// call site, so either attribution counts.
+func deviceVsProgramStd(a, b racereport.Frame) bool {
+	return (isDev(a) || isProgram(a)) && (isDev(b) || isProgram(b))
 }

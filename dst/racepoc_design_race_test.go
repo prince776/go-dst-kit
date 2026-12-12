@@ -16,7 +16,9 @@ import (
 func pocDesign() string { return "AW" }
 
 var awRules = racereport.Rules{Kit: "github.com/prince776/go-dst-kit", KitUser: []string{"examples", "site", "internal/racecorpus"}, Marked: true, KeepHarness: true,
-	Beside: os.Getenv("DST_AW_BESIDE") == "1"} // AW-1
+	Beside:    os.Getenv("DST_AW_BESIDE") == "1",                                          // AW-1
+	Loops:     os.Getenv("DST_AW_LOOPSEEN") == "1" || os.Getenv("DST_AW_LOOPRULE") == "1", // AW2-L
+	StdShared: os.Getenv("DST_AW_STDRULE") == "1"}
 
 // pocKept is AW's filter (the workers' rules with Marked, harness races
 // kept: the corpus lives in test files). The device packages the child

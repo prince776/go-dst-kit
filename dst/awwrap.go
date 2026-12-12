@@ -152,6 +152,8 @@ func progWalkDir(s *sched.Scheduler, fn fs.WalkDirFunc) fs.WalkDirFunc {
 		return fn
 	}
 	return func(p string, d fs.DirEntry, err error) (r error) {
+		s.ProgEnter()
+		defer s.ProgLeave()
 		devmark.Prog(func() { r = fn(p, d, err) })
 		return
 	}
@@ -602,6 +604,8 @@ func progWalk(s *sched.Scheduler, fn filepath.WalkFunc) filepath.WalkFunc {
 		return fn
 	}
 	return func(p string, info fs.FileInfo, err error) (r error) {
+		s.ProgEnter()
+		defer s.ProgLeave()
 		devmark.Prog(func() { r = fn(p, info, err) })
 		return
 	}

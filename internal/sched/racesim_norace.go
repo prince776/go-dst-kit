@@ -40,8 +40,13 @@ func (s *Scheduler) RaceIORead()          {}
 func (s *Scheduler) raceDevTokAcquire()   {}
 
 // DevTimer runs a device's timer callback as device code (racesim_race.go).
-func (s *Scheduler) DevTimer(fn func()) { devmark.Call(s, fn) }
-func (s *Scheduler) raceDevTokRelease() {}
+func (s *Scheduler) DevTimer(fn func())   { devmark.Call(s, fn) }
+func (s *Scheduler) raceDevTokRelease()   {}
+func (s *Scheduler) raceDevHide(*Task)    {}
+func (s *Scheduler) raceTimerTokRelease() {}
+func (s *Scheduler) raceDevUnhide(*Task)  {}
+func (s *Scheduler) raceProgEnter(*Task)  {}
+func (s *Scheduler) raceProgLeave(*Task)  {}
 
 // RaceOwner: no reports without -race.
 func (s *Scheduler) RaceOwner(i int) (t *Task, loop, ok bool) { return nil, false, false }

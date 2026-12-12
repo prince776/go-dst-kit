@@ -40,6 +40,7 @@ func (s *Scheduler) DevEnter() any {
 		t.devDepth++
 		if t.devDepth == 1 {
 			s.raceDevTokAcquire() // AW-2 only (DST_AW_TOKEN=1)
+			s.raceDevHide(t)      // AW2-c (DST_AW_DEVHIDE=1)
 		}
 	}
 	return t
@@ -50,7 +51,19 @@ func (s *Scheduler) DevLeave(v any) {
 	if t, _ := v.(*Task); t != nil {
 		t.devDepth--
 		if t.devDepth == 0 {
+			s.raceDevUnhide(t)
 			s.raceDevTokRelease()
+			s.raceTimerTokRelease() // AW2-a (DST_AW_TIMERTOK=1)
 		}
 	}
 }
+
+// ProgEnter and ProgLeave bracket the program's code called back from
+// inside a device call (devmark.Prog): its synchronisation is seen again
+// (AW2-c), and hidden again after.
+//
+//go:norace
+func (s *Scheduler) ProgEnter() { s.raceProgEnter(s.cur) }
+
+//go:norace
+func (s *Scheduler) ProgLeave() { s.raceProgLeave(s.cur) }

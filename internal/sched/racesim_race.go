@@ -19,6 +19,7 @@ package sched
 import (
 	"os"
 	"runtime"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -84,7 +85,31 @@ func raceAtAlways(op func(unsafe.Pointer), p unsafe.Pointer) {
 	if !raceSim || p == nil {
 		return
 	}
+	if raceLoopSeen && isLoopG() {
+		return // AW2-L (BD-2's): the loop, at depth 0, makes no program edge
+	}
+	if raceAWDevHideKit && isHidG() {
+		return // AW2-c': no program edge from inside a device call
+	}
 	raceTry(op, p, 0, raceMaxDepth)
+}
+
+// raceLoopSeen (race POC AW2-L, DST_AW_LOOPSEEN=1; BD-2's change ported):
+// the loop's and the watcher's own sync is seen (they run at depth 0, not
+// raceLoopDepth), so a real lock between two runs' loops orders their
+// accesses, and a run's loop is ordered after the previous run's through
+// Run's caller. The loop still never acquires a task's clock: its
+// program-edge annotations are skipped (isLoopG), and everything it
+// shares with a task's goroutine is hidden on the task's side (the kit's
+// entry points; device calls under AW2-c).
+var raceLoopSeen = os.Getenv("DST_AW_LOOPSEEN") == "1"
+
+//go:norace
+func isLoopG() bool {
+	runtime.RaceDisable()
+	_, ok := loops.Load(goid.Cheap())
+	runtime.RaceEnable()
+	return ok
 }
 
 func raceTry(op func(unsafe.Pointer), p unsafe.Pointer, from, to int) {
@@ -106,6 +131,9 @@ func raceReleaseAt(op func(unsafe.Pointer), p unsafe.Pointer) {
 	if raceNoEdges || !raceSim || p == nil {
 		return
 	}
+	if raceAWDevHideKit && isHidG() {
+		return // AW2-c'
+	}
 	raceTry(op, p, 0, raceMaxDepth)
 	raceTry(op, p, raceLoopDepth, raceLoopDepth+raceMaxDepth)
 }
@@ -120,7 +148,7 @@ func RaceReleaseMerge(p unsafe.Pointer) { raceReleaseAt(runtime.RaceReleaseMerge
 // raceLoopDepth for good: its synchronisation is never seen, and it never
 // acquires, so its clock never holds any task's history.
 func raceLoopEnter() {
-	if raceSim {
+	if raceSim && !raceLoopSeen {
 		for range raceLoopDepth {
 			runtime.RaceDisable()
 		}
@@ -133,6 +161,10 @@ func raceLoopEnter() {
 // acquires.
 func raceLoopRelease(p unsafe.Pointer) {
 	if !raceSim {
+		return
+	}
+	if raceLoopSeen {
+		runtime.RaceRelease(p)
 		return
 	}
 	for range raceLoopDepth {
@@ -156,6 +188,7 @@ type schedRace struct {
 	sink     *raceSink
 	ioSync   byte // race POC AW: syscall's ioSync, per run
 	devTok   byte // race POC AW-2: every device call's history (DST_AW_TOKEN=1)
+	timerTok byte // race POC AW2-a: device calls' clocks, for device timers (DST_AW_TIMERTOK=1)
 	polled   int  // the report count at the last racePoll
 	// queues stands for Scheduler.queues under the switch: the runtime
 	// instruments a map's own code (go:norace or not), and every task's
@@ -211,6 +244,13 @@ var raceAWSink = os.Getenv("DST_AW_SINK") == "1"
 //
 //go:norace
 func (s *Scheduler) DevTimer(fn func()) {
+	if raceSim && raceAWTimerTok {
+		if raceLoopSeen {
+			runtime.RaceAcquire(unsafe.Pointer(&s.r.timerTok))
+		} else {
+			raceAtDepth(raceLoopDepth, runtime.RaceAcquire, unsafe.Pointer(&s.r.timerTok))
+		}
+	}
 	if raceSim && raceAWSink && !raceNoSink {
 		owner := s.cbOwner
 		s.onSink(func() { s.callback("", owner, func() { devmark.Call(s, fn) }) })
@@ -236,8 +276,135 @@ func (s *Scheduler) raceDevTokRelease() {
 	}
 }
 
+// raceAWTimerTok (race POC AW2-a, a measurement): a task's device call
+// release-merges its clock into the run's timer token as it ends, and a
+// device's timer callback on the loop acquires it first, so the task's
+// device accesses are ordered before the timer's (most of the reports AW
+// drops). The loop's clock then holds tasks' histories, and it gives it
+// to every task at its wake-up (loopTok): the measurement of that leak.
+var raceAWTimerTok = os.Getenv("DST_AW_TIMERTOK") == "1"
+
+func (s *Scheduler) raceTimerTokRelease() {
+	if raceSim && raceAWTimerTok {
+		RaceReleaseMerge(unsafe.Pointer(&s.r.timerTok))
+	}
+}
+
+// raceAWDevHide (race POC AW2-c, DST_AW_DEVHIDE=1): a program task's
+// device call runs with its synchronisation hidden, beyond the depth any
+// annotation tries (raceDevHideDepth > raceMaxDepth): neither the real
+// sync a device uses (a sync.Mutex, a channel) nor the kit's program
+// edges for the World's primitives it uses (dst.Mutex, Chan, Cond) make
+// an edge into or out of the task while it is in device code. So no
+// task's history reaches another task through a device: only ioSync,
+// recorded on the caller outside the call, as syscall.Read and Write do.
+// As the call ends, the task acquires the loop's clock (which holds no
+// task's history): a wake inside the call skipped it.
+var raceAWDevHide = os.Getenv("DST_AW_DEVHIDE") == "1"
+
+// raceAWDevHideKit (AW2-c', DST_AW_DEVHIDE=kit): only the kit's own
+// program edges (the World's primitives used inside a device call) are
+// skipped; the device's real sync (a sync.Mutex, a sync.Pool's own
+// annotations) stays seen. The task's goroutine is noted in hidG.
+var raceAWDevHideKit = os.Getenv("DST_AW_DEVHIDE") == "kit"
+
+var hidG sync.Map // goid -> true: a task's goroutine inside a device call (AW2-c')
+
+// hidSet and hidDel change hidG with sync hidden: the map's own
+// synchronisation (its atomics and mutex) would otherwise be an edge
+// between every two tasks that enter a device call.
+//
+//go:norace
+func hidSet(g uint64, on bool) {
+	runtime.RaceDisable()
+	if on {
+		hidG.Store(g, true)
+	} else {
+		hidG.Delete(g)
+	}
+	runtime.RaceEnable()
+}
+
+//go:norace
+func isHidG() bool {
+	runtime.RaceDisable()
+	_, ok := hidG.Load(goid.Cheap())
+	runtime.RaceEnable()
+	return ok
+}
+
+const raceDevHideDepth = raceMaxDepth + 1
+
+//go:norace
+func (s *Scheduler) raceDevHide(t *Task) {
+	if !raceSim || !(raceAWDevHide || raceAWDevHideKit) || t.goid == 0 || goid.Cheap() != t.goid {
+		return
+	}
+	t.devHid = true
+	if raceAWDevHideKit {
+		hidSet(t.goid, true)
+		return
+	}
+	for range raceDevHideDepth {
+		runtime.RaceDisable()
+	}
+}
+
+//go:norace
+func (s *Scheduler) raceDevUnhide(t *Task) {
+	if !t.devHid {
+		return
+	}
+	t.devHid = false
+	if raceAWDevHideKit {
+		hidSet(t.goid, false)
+	} else {
+		for range raceDevHideDepth {
+			runtime.RaceEnable()
+		}
+	}
+	RaceAcquire(unsafe.Pointer(&s.r.loopTok))
+}
+
+//go:norace
+func (s *Scheduler) raceProgEnter(t *Task) {
+	if t != nil && t.devHid && raceAWDevHideKit && goid.Cheap() == t.goid {
+		hidSet(t.goid, false)
+		return
+	}
+	if t != nil && t.devHid && goid.Cheap() == t.goid {
+		for range raceDevHideDepth {
+			runtime.RaceEnable()
+		}
+	}
+}
+
+//go:norace
+func (s *Scheduler) raceProgLeave(t *Task) {
+	if t != nil && t.devHid && raceAWDevHideKit && goid.Cheap() == t.goid {
+		hidSet(t.goid, true)
+		return
+	}
+	if t != nil && t.devHid && goid.Cheap() == t.goid {
+		for range raceDevHideDepth {
+			runtime.RaceDisable()
+		}
+	}
+}
+
 func (s *Scheduler) raceTaskJoin(t *Task) {
 	s.raceNoteOwner(t)
+	if t != nil && t.devHid && raceAWDevHide {
+		// AW2-c: a handoff inside a device call, at the hidden depth.
+		// joinTok and the machine's token go only to Run's caller, the
+		// sink, a Final check and a restarted incarnation, never to
+		// another task of this incarnation: no leak.
+		raceTry(runtime.RaceReleaseMerge, unsafe.Pointer(&s.r.joinTok), raceDevHideDepth, raceDevHideDepth+raceMaxDepth)
+		if t.Machine != nil {
+			raceTry(runtime.RaceReleaseMerge, unsafe.Pointer(&t.Machine.r.tok), raceDevHideDepth, raceDevHideDepth+raceMaxDepth)
+		}
+		return
+	}
 	RaceReleaseMerge(unsafe.Pointer(&s.r.joinTok))
 	if t != nil && t.Machine != nil {
 		RaceReleaseMerge(unsafe.Pointer(&t.Machine.r.tok))
@@ -322,7 +489,7 @@ func (s *Scheduler) raceRunJoined() {
 // it first (raceStarted). A go statement made with sync hidden gives the
 // child nothing, so this is the spawn's edge.
 func raceSpawned(t *Task) {
-	if raceSim {
+	if raceSim && !(raceAWDevHideKit && isHidG()) {
 		raceTry(runtime.RaceRelease, unsafe.Pointer(t), 0, raceMaxDepth)
 		raceTry(runtime.RaceRelease, unsafe.Pointer(t), raceLoopDepth, raceLoopDepth+raceMaxDepth)
 	}
