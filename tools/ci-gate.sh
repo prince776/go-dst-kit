@@ -63,6 +63,8 @@ library() {
 			step "library $v: test -race -short (dsttest)" go test -race -short -count=1 ./dsttest
 			step "library $v: test -race -short (rest)" bash -c 'go test -race -short -count=1 $(go list ./... | grep -vE "go-dst-kit/(device/devicetest|dsttest)$")'
 			step "library $v: determinism golden (full)" go test -count=1 ./internal/determinism
+			step "library $v: determinism golden (lockdep on)" go test -count=1 ./internal/determinism -args -dst.lockdep
+			step "library $v: determinism golden (leaks on)" go test -count=1 ./internal/determinism -args -dst.leaks -dst.leaksatexit -dst.useafterclose
 			step "library $v: !race files" bash -c 'go test -count=1 $(grep -rl --include="*_test.go" "^//go:build !race" . | xargs -n1 dirname | sort -u)'
 		else
 			step "library $v: test" go test -count=1 ./...

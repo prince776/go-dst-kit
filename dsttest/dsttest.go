@@ -465,8 +465,15 @@
 //     load.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: the test binary's build tags,
-//     -run for the top-level test, -v, the package, the seed or path, and
-//     -dst.v.
+//     -run for the top-level test, -v, the package, the seed or path,
+//     -dst.v, and the detection flags the run had by flag (-dst.lockdep
+//     when detection was on by it, -dst.lockdepmax=N when the cap was
+//     set by it): a replay is a fresh process, and without them a
+//     lockorder seed's replay passes; Options' own Lockdep and
+//     LockdepMaxOrders the test sets itself. The run's record carries
+//     those flags (the run's record), and every replay line -- go test,
+//     Bazel, the corpus, the JSON output, the bundle -- appends what it
+//     recorded, so a new detection flag plugs into the same list.
 //   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
 //     explores each sweep, as Run does, so a plant only guided
 //     exploration reaches is caught.
@@ -701,6 +708,12 @@
 //     drained), reachable or not and behind an unrun defer too, fails
 //     the seed; w.Exit with another code and kills are not clean, and
 //     Leaks alone doesn't report them.
+//   - [findings-join-in-order] A seed both lock-order detection and leak
+//     detection fail shows both in one error: the seed's own failure first
+//     when it had one (its Kind and Signature are the seed's own), then
+//     the lock-order findings, then the leaks; errors.As finds every
+//     part, and Kind, Signature and text are the same in this process,
+//     over a record's encoding and over a worker's pipe.
 //   - [leaks-deterministic] The same seed gives the same leak report,
 //     the same text and the same Signature, in this process and in a
 //     worker's: findings are sorted by open site, name, kind, host and
@@ -723,6 +736,142 @@
 //     Signature, the record (counts per kind, the groups with the
 //     closing and using sites) crosses the worker pipe, and shows in the
 //     sweep's lines and -dst.json.
+//   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
+//     a seed whose goroutines took two locks in opposite orders (or a
+//     cycle of three or more) fails at the seed's end with a
+//     *LockOrderError, kind "lockorder", naming each order's first site;
+//     a cycle is reported once, never twice -- the same cycle (the same
+//     sites, in the same order) in another process or after a restart is
+//     the same finding, while the same sites through other locks of one
+//     process are other cycles -- though a search returns one
+//     cycle at a time and does not enumerate every cycle through the
+//     edge that completed it (an excuse is judged over the whole region the
+//     new order closes cycles in, see [lockdep-excuse-every-site]); a
+//     consistent order passes. The
+//     report is conservative: locks serialising each other (a gate taken
+//     around both orders) are reported too, unless an excuse
+//     (Options.LockdepExcuse) covers the whole cycle.
+//   - [lockdep-excuse-passes] An excuse entry (Options.LockdepExcuse:
+//     the cycle's functions joined by " <-> ") quiets a cycle it fully
+//     covers: the seed passes, and the sweep's summary counts the excused
+//     cycles. Without the entry the same cycle fails the seed.
+//   - [lockdep-excuse-every-site] An excuse covers a cycle only when
+//     both functions of every recorded pair of every one of the cycle's
+//     orders match one of the entry's names (exactly, or as a suffix at
+//     a package boundary) and every name matches a function: each order
+//     records the pair -- where the held lock was taken, where the new
+//     one was -- so a cycle whose order is also taken from a function
+//     the entry doesn't name, or under a first lock a different function
+//     took, is reported as usual, and an edge that saw more pairs than
+//     its bound is never excusable. An excuse never hides a different
+//     path that takes the same order, nor another cycle the same orders
+//     close: an entry covering the cycle a search found excuses it only
+//     if it also covers every order between the locks the new order can
+//     close a cycle through (the locks reachable from the new lock that
+//     reach the held one); otherwise the cycle is reported, a cycle
+//     through an order the entry doesn't name when one is found.
+//   - [lockdep-excuse-stale] An excuse entry that excused nothing across
+//     the whole sweep is reported once in the sweep's output (a note, as
+//     a plant's KnownBase reports its stale entries), not a failure.
+//   - [lockdep-cycle-canonical] A cycle's finding text starts at a
+//     seed-independent edge (the one whose site reads smallest), not at
+//     the lowest lock number (first-seen order in the run): two seeds
+//     that meet the same cycle's locks in a different order report the
+//     same Signature.
+//   - [lockdep-excuse-malformed] A malformed excuse entry (fewer than two
+//     names, or an empty one), and a negative LockdepMaxOrders, fail the
+//     sweep once, before any seed or worker process starts, with the
+//     entry or the knob named (not every seed ended by a worker's
+//     panic).
+//   - [lockdep-reads-are-locks] Read locks take part: two goroutines
+//     reading two RWMutexes in opposite orders are reported (a writer
+//     queueing between the two reads would deadlock).
+//   - [lockdep-recursive-read] A goroutine read-locking an RWMutex it
+//     already read-locks is reported -- once per lock per incarnation,
+//     not for a second instance, a re-lock after an unlock, or a
+//     successful TryRLock (which could not have blocked).
+//   - [lockdep-tryleaves-no-edge] A successful TryLock adds no order
+//     into the lock it took (an order closed only through a try isn't a
+//     deadlock), but the try-held lock's outgoing orders are real and
+//     still reported.
+//   - [lockdep-joins-seed-failure] A seed that failed by another check
+//     fails by that check (its kind, first): the lock-order findings
+//     travel with it -- errors.As finds the *LockOrderError in-process
+//     and after a record's round trip, a worker's Result crossing it --
+//     the message says both with the seed's own failure first, and a
+//     joined failure's Signature stays the seed's own failure's (a
+//     finding must not hijack it); only a seed whose own failure was the
+//     inversions is "lockorder", and it stays so through the round trip.
+//   - [lockdep-kills-drop-state] A killed or crashed process's held
+//     locks leave the detector's bookkeeping (its graph and held sets
+//     go, another process's stay), so a fresh incarnation's orders are
+//     judged on their own and no dead goroutine's waits are invented.
+//     The graph's edge count goes with it: the run's order count and the
+//     graph's edge cap count the live bookkeeping.
+//   - [lockdep-holder-ends] A goroutine that ends while holding locks
+//     leaves no held entries or owner-index entries behind.
+//   - [lockdep-unlock-by-other] An unlock by another goroutine than the
+//     holder (Go allows it) clears the lock from the holder's bookkeeping:
+//     the holder's next acquisition adds no order from it. When several
+//     distinct goroutines hold the lock and the releasing goroutine holds
+//     none of it (a read handoff a third goroutine released), whose hold
+//     the release freed can't be told, and the lock leaves every holder's
+//     bookkeeping: the wrong holder's held set would invent orders the
+//     run never proved, while a missing one only misses edges.
+//   - [lockdep-callback-releases] A lock a callback between steps takes
+//     and releases was never taken to the detector, and its release must
+//     not be reported either: reported, it would clear a goroutine's hold
+//     of the same lock and hide the goroutines' orders -- a check that
+//     read-locks and unlocks would hide real cycles. A callback
+//     releasing what a goroutine took is still reported
+//     ([lockdep-unlock-by-other]).
+//   - [lockdep-shared-reads] An RWMutex read-locked by several goroutines
+//     at once tracks each holder's hold separately: one reader's RUnlock
+//     removes its own hold only, so that reader's later acquisitions add
+//     no order from the lock it no longer holds (no false cycle), and the
+//     other reader's orders under the shared read lock are all recorded
+//     (no missed cycle).
+//   - [lockdep-per-process-graphs] Orders are recorded per process
+//     incarnation: a lock shared across processes keeps each process's
+//     orders in its own graph, and two processes' orders never mix into
+//     a false cycle.
+//   - [lockdep-report-caps] The report caps at 100 findings (counting the
+//     rest, "and N more") and the graph at a bounded number of recorded
+//     orders -- the run's live ones: a crashed incarnation's edges go
+//     with its graph, freeing their places, and the graph itself is
+//     freed (its held cycles settle at the crash; nothing kept for the
+//     run's rest refers to it). A seed that reaches the order
+//     cap says so -- in its report when it had findings, in its record's
+//     Stats when it didn't -- and the sweep says it once (a note beside
+//     the other warnings) however its seeds fared; the order cap alone
+//     never fails a seed. A run's lockdep summary line names the max
+//     locks, max orders in a seed and findings of its sweep.
+//   - [lockdep-searches-new-edges] The graph is searched for a cycle
+//     when an acquisition adds a new edge, and not when it adds none:
+//     a repeat acquisition of a known order (a per-key lock taken under
+//     its table lock a thousand times) walks nothing, however large the
+//     graph has grown, and the findings are the ones the new edges
+//     complete.
+//   - [lockdep-repeat-capture-free] A repeat of a known order costs no
+//     stack capture and records no site pair unless the run has excuses
+//     (the only reader of them): detection's cost without excuses stays
+//     near detection off. With excuses a repeat joins the edge's pairs,
+//     naming each distinct stack once.
+//   - [lockdep-stable-text] A finding's text carries no addresses or
+//     argument values (the frames come from PCs: function and file:line
+//     only), so the same seed's finding is byte-identical across
+//     processes.
+//   - [lockdep-no-lock-retention] Detection holds no lock objects: a
+//     lock's number in the run is its identity, so locks a run is done
+//     with are freeable while the run and the sweep go on, and a run's
+//     memory grows with its distinct orders, not with the locks it took.
+//     A finished run's detection goes with it: Release drops the
+//     scheduler's observer, so no lock the run touched keeps the run's
+//     detector reachable.
+//   - [lockdep-no-schedule-change] Detection doesn't schedule: the same
+//     seed gives the same fingerprint, steps and simulated time with it
+//     on and off, and an excuse (Options.LockdepExcuse) changes no
+//     fingerprint either.
 //
 // Depends on: dst, dstbugs, internal/simworld
 package dsttest
@@ -742,6 +891,8 @@ var (
 	flagLeaks         = flag.Bool("dst.leaks", false, "fail a seed for handles a process opened and dropped while still open, unreachable so nobody can close them (experimental; Options.Leaks)")
 	flagLeaksAtExit   = flag.Bool("dst.leaksatexit", false, "also fail a seed for handles still open when a process exited cleanly (w.Exit(0), a drained termination); implies -dst.leaks (Options.LeaksAtExit)")
 	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "report use after close, never failing a seed (experimental; Options.UseAfterClose): a call that starts on a handle another goroutine already closed, a double Close, and same-goroutine uses counted apart; counts and sites in the sweep summary and -dst.json")
+	flagLockdep       = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
+	flagLockdepMax    = flag.Int("dst.lockdepmax", 0, "the per-run cap on recorded lock orders for the sweep (experimental; Options.LockdepMaxOrders): 0 is the default (32768); raise it when a sweep's note says a seed reached the cap")
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)

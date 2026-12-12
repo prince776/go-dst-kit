@@ -37,6 +37,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.leaks` | off | fail a seed that dropped handles while they were still open (files, advisory locks, connections, listeners, UDP sockets): nothing reaches them, so nobody can close them; the report gives each one's kind, name, host, incarnation and open site (`Options.Leaks`, experimental) |
 | `-dst.leaksatexit` | off | also fail a seed for handles still open when a process exited cleanly (`w.Exit(0)`, or a termination that drained), reachable or not; implies `-dst.leaks` (`Options.LeaksAtExit`) |
 | `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](/guides/leaks)) |
+| `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](/guides/lockdep)) |
+| `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders for the sweep (experimental, `Options.LockdepMaxOrders`): `0` is the default, 32768; a seed that reaches the cap says so (the sweep's note names this knob), and raising it is for sweeps whose runs take far more distinct orders than the default ([Lock-order detection](/guides/lockdep#large-lock-graphs)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -72,7 +74,7 @@ it doesn't know. With `-`, pick out the lines that start with
 | `test`, `call`, `index` | the test, which call in it (0 first), and the run's position in the sweep |
 | `seed`, `path` | the seed, and the path (`-dst.path`'s value; the seed itself, unless an exploration forked it) |
 | `outcome` | `pass` or `fail` |
-| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `leak`, `ended`, `misuse`, `limit` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
+| `failure` | with `fail`: `kind` (`always`, `final`, `stuck`, `unfinished`, `deadlock`, `escape`, `panic`, `race`, `leak`, `ended`, `misuse`, `limit`, `lockorder` or `fail`), `check` for a check's failure, and `message`, the whole error as the report prints it |
 | `replay` | the command that reruns this seed with its event log |
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |

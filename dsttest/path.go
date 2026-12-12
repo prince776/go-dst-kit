@@ -186,8 +186,10 @@ func (p Path) schedForks() []sched.Fork {
 
 // replayCommand is the command that replays p in the test named name: the build tags
 // the test binary was built with, -run for the top-level test, -v so the
-// event log shows, the package, then the path and -dst.v
-// ([replay-command]).
+// event log shows, the package, then the path, -dst.v and the detection
+// flags the run had by flag, as its record carries them (Result.
+// Detection: -dst.leaks, -dst.leaksatexit, -dst.useafterclose,
+// -dst.lockdep, -dst.lockdepmax=N; [replay-command]).
 func replayCommand(name string, p Path, detection []string) string {
 	if target := os.Getenv(envTestTarget); target != "" {
 		return bazelReplayLine(target, name, p, detection)
@@ -234,9 +236,9 @@ func replayLine(name string, p Path, tags, pkg string, detection []string) strin
 	cmd += " " + p.flag() + " -dst.v"
 	// The detection flags the run had by flag, as its record carries
 	// them ([replay-command]): a replay is a fresh process, and without
-	// them a leak seed's replay passes. Options' own Leaks the test sets
-	// itself. (Lockdep's branch carries the same list for -dst.lockdep;
-	// they unify at merge.)
+	// them a leak or lockorder seed's replay passes. Options' own Leaks,
+	// LeaksAtExit, UseAfterClose, Lockdep and LockdepMaxOrders the test
+	// sets itself.
 	for _, f := range detection {
 		cmd += " " + f
 	}

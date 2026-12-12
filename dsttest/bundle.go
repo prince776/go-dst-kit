@@ -176,7 +176,7 @@ func failureOf(err error) bundle.Failure {
 	var lim *LimitError
 	var pe *PanicError
 	var race *RaceError
-	var leak *LeakError
+	parts, own := peelFindings(err)
 	switch {
 	case errors.As(err, &race):
 		f.Kind = "race"
@@ -201,14 +201,14 @@ func failureOf(err error) bundle.Failure {
 		f.Kind = "misuse"
 	case errors.As(err, &lim):
 		f.Kind = "limit"
-	case errors.As(err, &leak): // last: a joined error's real failure (an earlier case) decides the Kind
-		if leak.err != nil {
+	case len(parts) > 0: // last: a joined error's real failure (an earlier case) decides the Kind
+		if own != nil {
 			// A real failure with no case of its own (h.Fail's plain
-			// error, say): it still decides, not the wrapper.
-			inner := failureOf(leak.err)
+			// error, say): it still decides, not the wrappers.
+			inner := failureOf(own)
 			f.Kind, f.Check = inner.Kind, inner.Check
 		} else {
-			f.Kind = "leak"
+			f.Kind = findingsKind(parts)
 		}
 	default:
 		f.Kind = "fail"

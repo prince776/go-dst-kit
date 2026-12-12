@@ -53,7 +53,8 @@ type SeedRecord struct {
 // JSONFailure is why a run failed. Kind is one of: always, final (a
 // check: Check names it), stuck, unfinished, deadlock, escape, panic,
 // race, leak (Options.Leaks), ended (the process ended), misuse, limit,
-// or fail (h.Fail, and any other error).
+// lockorder (lock-order detection found inversions), or fail (h.Fail,
+// and any other error).
 // Message is the error, as the report prints it (lines and all).
 type JSONFailure struct {
 	Kind    string `json:"kind"`

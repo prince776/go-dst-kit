@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -57,17 +58,20 @@ type request struct {
 }
 
 type resultRecord struct {
-	R      Result    // its Err, Notes and unexported fields nil: they travel below
-	Run    runRecord // R's unexported fields, but firstProgress
-	UAC    uacStats  // R's use-after-close record (its unexported field doesn't cross JSON)
-	Leaks  leakStats // R's leak-detection numbers (its unexported field doesn't cross JSON)
-	Error  *errRecord
-	Notes  []noteRecord       // R.Notes, each value gob-encoded (its type kept)
-	Prog   []progressRecord   // R.firstProgress (a map JSON can't key)
-	Checks []string           // the Always and Final checks the harness registered
-	Steps  []sched.StepRecord // wantSteps
-	Sites  map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
-	Bundle string             // wantBundle: why there is none ("" when written)
+	R       Result        // its Err, Notes and unexported fields nil: they travel below
+	Run     runRecord     // R's unexported fields, but firstProgress
+	UAC     uacStats      // R's use-after-close record (its unexported field doesn't cross JSON)
+	Leaks   leakStats     // R's leak-detection numbers (its unexported field doesn't cross JSON)
+	Lockdep lockdep.Stats // R's lockdep numbers (its unexported field doesn't cross JSON)
+	Stale   []string      // R's stale excuse entries (its unexported lockdepStale)
+	Used    []string      // R's used excuse entries (its unexported lockdepUsed)
+	Error   *errRecord
+	Notes   []noteRecord       // R.Notes, each value gob-encoded (its type kept)
+	Prog    []progressRecord   // R.firstProgress (a map JSON can't key)
+	Checks  []string           // the Always and Final checks the harness registered
+	Steps   []sched.StepRecord // wantSteps
+	Sites   map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
+	Bundle  string             // wantBundle: why there is none ("" when written)
 }
 
 // errRecord is an error: the kit's own types by their fields, any other
@@ -89,12 +93,15 @@ type errRecord struct {
 	Out   string // EndedError's Output, RaceError's Report
 	Seed  uint64 // EndedError, RaceError
 	Heap  bool   // LimitError: the heap limit's
-	// Leak is a joined failure's findings' part: the seed's own failure
-	// decided the Type above, and its text (Text) ends with the findings
-	// after leakJoins -- this field carries the findings so the decode
-	// rejoins them with the *LeakError's type kept, as in-process
-	// ([leaks-joins-seed-failure]).
-	Leak string
+	// Findings are a joined failure's detectors' parts, innermost
+	// first (findings.go): the seed's own failure decided the Type above
+	// (or, when it had none, the innermost detector's findings did, and
+	// they are the Type's and Msg), and its text (Text) ends with each
+	// detector's findings after its join text -- this field carries the
+	// rest so the decode rejoins them, each with its error type kept, as
+	// in-process ([leaks-joins-seed-failure],
+	// [lockdep-joins-seed-failure], [findings-join-in-order]).
+	Findings []findingPart
 }
 
 func encodeErr(err error) *errRecord {
@@ -114,8 +121,8 @@ func encodeErr(err error) *errRecord {
 		mis   *MisuseError
 		lim   *LimitError
 		race  *RaceError
-		leak  *LeakError
 	)
+	parts, own := peelFindings(err)
 	switch {
 	case errors.As(err, &inv):
 		r.Type, r.Name, r.Inner = "invariant", inv.Name, errString(inv.Err)
@@ -139,26 +146,38 @@ func encodeErr(err error) *errRecord {
 		r.Type, r.Msg, r.Heap = "limit", lim.Message, lim.heap
 	case errors.As(err, &race): // made in the test's process: it crosses to a later run's workers
 		r.Type, r.Seed, r.Out = "race", race.Seed, race.Report
-	case errors.As(err, &leak): // last: a joined error's real failure (an earlier case) decides the Type; Text keeps both
+	case len(parts) > 0 && own == nil: // last: a joined error's real failure (an earlier case) decides the Type; Text keeps both
 		// A typed real failure matched an earlier case (errors.As reaches
 		// it through Unwrap); one with no type of its own (h.Fail's plain
 		// error) leaves the record untyped -- the wire returns its text,
 		// and the kind stays "fail", as in the worker's own process.
-		if leak.err == nil {
-			r.Type, r.Msg = "leak", leak.Message
-		}
+		r.Type, r.Msg = findingsKind(parts), parts[len(parts)-1].Message
 	}
-	if r.Type != "leak" && r.Type != "race" {
+	if len(parts) > 0 && r.Type != "race" {
 		// A joined failure: the seed's own failure decided the Type (an
-		// earlier case, or none), so the findings' part would be lost with
-		// it -- it travels in its own field, and the decode rejoins the
-		// two with the *LeakError's type kept.
-		var joined *LeakError
-		if errors.As(err, &joined) && joined.err != nil {
-			r.Leak = joined.Message
+		// earlier case, or none), so the findings' parts would be lost
+		// with it -- they travel in their own field, innermost first
+		// (the findings alone's innermost are the Type's), and the decode
+		// rejoins them with their error types kept.
+		inner := parts
+		if own == nil {
+			inner = parts[:len(parts)-1]
+		}
+		for i := len(inner) - 1; i >= 0; i-- {
+			r.Findings = append(r.Findings, inner[i])
 		}
 	}
 	return r
+}
+
+// findingsText is the text the joined findings add after the failure's,
+// innermost first, as the errors' own Error methods put it.
+func (r *errRecord) findingsText() string {
+	var b strings.Builder
+	for _, f := range r.Findings {
+		b.WriteString(joinsOf(f.Kind) + f.Message)
+	}
+	return b.String()
 }
 
 func (r *errRecord) decode() error {
@@ -191,26 +210,31 @@ func (r *errRecord) decode() error {
 		kit = &RaceError{Seed: r.Seed, Report: r.Out}
 	case "leak":
 		kit = &LeakError{Message: r.Msg}
+	case "lockorder":
+		kit = &LockOrderError{Message: r.Msg}
 	default:
-		if r.Leak == "" {
+		if len(r.Findings) == 0 {
 			return textError(r.Text)
 		}
 		// A joined failure whose real failure had no typed case (h.Fail's
 		// plain error, say): the text without the findings' part is the
 		// real failure's.
-		kit = textError(strings.TrimSuffix(r.Text, leakJoins+r.Leak))
+		kit = textError(strings.TrimSuffix(r.Text, r.findingsText()))
 	}
-	if r.Leak != "" {
+	if len(r.Findings) > 0 {
 		// The joined failure: kit is the seed's own failure, rejoined with
-		// the findings' part so errors.As finds both after the round trip
+		// the findings' parts so errors.As finds each after the round trip
 		// as in-process, and the text is the whole error's.
-		inner := strings.TrimSuffix(r.Text, leakJoins+r.Leak)
+		inner := strings.TrimSuffix(r.Text, r.findingsText())
 		if kit.Error() != inner {
 			// The real failure's text is not its type's fields alone (a
 			// wrapper's text around it): keep it whole under the type.
 			kit = &wrapped{text: inner, err: kit}
 		}
-		return &LeakError{Message: r.Leak, err: kit}
+		for _, f := range r.Findings {
+			kit = joinFinding(kit, f.Kind, f.Message)
+		}
+		return kit
 	}
 	if kit.Error() == r.Text {
 		return kit
@@ -281,6 +305,9 @@ func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
 	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection}
 	rr.Leaks, rr.UAC = r.leaks, r.uac
+	rr.Lockdep = r.lockdep
+	rr.Stale = r.lockdepStale
+	rr.Used = r.lockdepUsed
 	rr.Error = encodeErr(rr.R.Err)
 	rr.R.Err = nil
 	for _, n := range rr.R.Notes {
@@ -309,6 +336,9 @@ func decodeResult(body []byte) (resultRecord, error) {
 	}
 	rr.R.Err = rr.Error.decode()
 	r, x := &rr.R, rr.Run
+	r.lockdep = rr.Lockdep
+	r.lockdepStale = rr.Stale
+	r.lockdepUsed = rr.Used
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
 	r.detection, r.leaks, r.uac = x.Detection, rr.Leaks, rr.UAC
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
@@ -404,6 +434,39 @@ func (e *RaceError) Error() string {
 }
 
 func (e *RaceError) Unwrap() error { return e.err }
+
+// lockdepJoins joins a seed's own failure to the lock-order findings
+// that travel with it in a joined LockOrderError's text. The seed's own
+// failure goes first, so the joined failure's first line -- its
+// Signature -- is the seed's own failure's: exploration, shrinking and
+// dstbench count signatures, and a finding must not hijack the seed's.
+const lockdepJoins = "\nThe seed also made lock-order findings:\n"
+
+// LockOrderError fails a seed whose lock-order detection (Options.Lockdep,
+// -dst.lockdep) found lock-order inversions: cycles of "acquired while
+// holding" orders between dst.Mutex and RWMutex instances, deadlocks a
+// schedule between the run's steps could reach even though this run didn't.
+// Message is lockdep's report, each cycle on its line with its edges'
+// first sites.
+//
+// When the seed also failed on its own (a deadlock, a check, a panic),
+// that failure decides the Kind and stays the seed's story: Unwrap returns
+// it, the message shows both with the seed's own failure first, and the
+// failure's Signature stays its own. Only an otherwise clean seed's Kind
+// is "lockorder".
+type LockOrderError struct {
+	Message string
+	err     error // the seed's own failure, if it had one
+}
+
+func (e *LockOrderError) Error() string {
+	if e.err == nil {
+		return e.Message
+	}
+	return e.err.Error() + lockdepJoins + e.Message
+}
+
+func (e *LockOrderError) Unwrap() error { return e.err }
 
 type EndedError struct {
 	Seed   uint64

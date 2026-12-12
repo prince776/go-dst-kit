@@ -158,8 +158,8 @@ overrides).
 (with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
-`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`, `LeakError`,
-classified by `IsDeadlock` and `Signature`.
+`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
+`LeakError`, `LockOrderError`, classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
 

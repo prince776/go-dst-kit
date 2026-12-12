@@ -2,8 +2,37 @@
 
 ## Unreleased
 
-### Added
+### Features
 
+- Lock-order-inversion detection, experimental and off by default
+  (`Options.Lockdep`, `-dst.lockdep`): a seed whose goroutines took two
+  locks in opposite orders fails at its end with a `LockOrderError`
+  (kind `lockorder`), naming each order's first site -- a deadlock
+  another schedule could reach. The run itself is unchanged: same seed,
+  same schedule, on or off. A finding's text names functions and
+  file:line, never addresses, so the same seed's finding is identical
+  in every process; each sweep prints a one-line summary of its
+  detection, and a seed whose lock graph reached the detector's cap says
+  so -- in the sweep's output, whether it found anything or not -- while
+  the cap alone never fails a seed. The cap (32768 orders a run by
+  default) is the sweep's `Options.LockdepMaxOrders` (`-dst.lockdepmax`),
+  and the cap's note names the knob. `Options.LockdepExcuse` quiets the
+  cycles an API contract keeps apart: each entry names the cycle's
+  functions (joined by ` <-> `), and excuses a cycle only when both ends
+  of every one of its orders' recorded pairs match -- where the held
+  lock was taken, where the new one was -- so an excuse never hides a
+  different path to the same order, nor another cycle the same orders
+  close: the entry must cover every order between the locks the new
+  order can close a cycle through, not only the cycle found; excused cycles are counted in the summary, and an entry that
+  excused nothing in any seed is reported once as stale. A cycle's
+  finding starts at the edge whose site reads smallest, so one cycle has
+  one signature whichever lock a seed took first, and the same cycle taken
+  by several processes or by restarted incarnations is one finding.
+- Lock-order and leak detection can fail the same seed: both findings
+  show in the one error (the seed's own failure first, then the
+  lock-order findings, then the leaks), `errors.As` finds each type, and
+  the kind and signature are the same in the process and across a
+  worker's pipe.
 - Leak detection (experimental): `Options.Leaks` / `-dst.leaks` fails a
   seed (kind `leak`, `*dsttest.LeakError`) for handles a process
   dropped while still open; `Options.LeaksAtExit` / `-dst.leaksatexit`

@@ -145,6 +145,47 @@ type Options struct {
 	// a Close through the unwrapped handle is invisible. Same seed, same
 	// record; the run's schedule is unchanged (no collection runs).
 	UseAfterClose bool
+	// Lockdep turns lock-order-inversion detection on for the sweep
+	// (experimental; -dst.lockdep): a seed whose goroutines took two
+	// locks in opposite orders fails at its end with a LockOrderError
+	// (Kind "lockorder"), a deadlock another schedule could reach. The
+	// run itself is unchanged: same seed, same schedule, on or off.
+	Lockdep bool
+	// LockdepExcuse quiets the cycles Lockdep would otherwise report, for
+	// orders an API contract keeps apart (a gate lock, an ownership
+	// handoff): see the guide's "Excusing a known-safe cycle". Each entry
+	// is the cycle's functions joined by " <-> " (two or more names; a
+	// name matches a function exactly or as a suffix at a package
+	// boundary, so "mypkg.(*Stream).Read" matches
+	// "example.com/mod/mypkg.(*Stream).Read"). Each recorded order
+	// records the pair of functions -- where the held lock was taken,
+	// where the new one was -- and an entry excuses a cycle only when
+	// both functions of every recorded pair of every one of the cycle's
+	// orders match one of its names and every name matches a function,
+	// so it never hides a different path that takes the same order (a
+	// first lock taken by another function is a different path, even
+	// when the same function takes the second), nor another cycle the
+	// same orders close: the entry must cover every order between the
+	// locks the new order can close a cycle through, not only the cycle
+	// found. Excused cycles are
+	// counted in the sweep's summary ("N excused"), an entry that
+	// excused nothing in any seed is reported once as stale (a note, not
+	// a failure -- a seed that never reaches the cycle doesn't make the
+	// entry stale), and a malformed entry fails the sweep before a seed
+	// runs.
+	// Detection must be on for an excuse to apply.
+	LockdepExcuse []string
+	// LockdepMaxOrders is the per-run cap on recorded lock orders
+	// (edges; -dst.lockdepmax): 0, the default, is 32768 -- measured
+	// at about 330 B an order from a shallow stack and about 500 B from
+	// a 40-frame one (about 30 B more with LockdepExcuse), so the
+	// bookkeeping is 11 to 17 MB at the cap.
+	// Raise it when a sweep's runs take far more distinct orders than
+	// that (a seed that reaches the cap says so, in the sweep's note and
+	// its own record; the cap alone never fails a seed, but a cycle
+	// through the unrecorded orders would be missed). A negative value
+	// fails the sweep before a seed runs.
+	LockdepMaxOrders int
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

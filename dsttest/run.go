@@ -19,6 +19,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -179,11 +180,11 @@ type Result struct {
 	// Kind is the failure's kind, for the kit's own errors: "always",
 	// "final", "stuck", "unfinished", "deadlock", "escape", "panic",
 	// "race", "misuse", "limit", "ended" (the run ended its process),
-	// "leak" (leak detection found handles; a seed that also failed on
-	// its own keeps its own kind, the findings riding with the error);
-	// "fail" for any other error, "" for a pass.
+	// "leak" (leak detection found handles) or "lockorder" (lock-order
+	// detection found inversions); a seed that also failed on its own
+	// keeps its own kind, the findings riding with the error; "fail" for
+	// any other error, "" for a pass.
 	Kind string
-
 	// What exploration and the determinism check read; they cross the
 	// worker pipe in a runRecord.
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
@@ -212,10 +213,10 @@ type Result struct {
 	via string
 	// detection is the detection flags the run had by flag (a replay is
 	// a fresh process and needs them; [replay-command]): "-dst.leaks",
-	// "-dst.leaksatexit". Every replay line -- go test, Bazel, the
+	// "-dst.leaksatexit", "-dst.useafterclose", "-dst.lockdep",
+	// "-dst.lockdepmax=N". Every replay line -- go test, Bazel, the
 	// corpus, the JSON output, the bundle -- appends what this recorded;
-	// Options' own Leaks and LeaksAtExit the test sets itself, so they
-	// are not here.
+	// Options' own settings the test makes itself, so they are not here.
 	detection []string
 	// leaks is the seed's leak-detection numbers (Options.Leaks), zero
 	// with On false when detection was off. It crosses the worker pipe
@@ -226,9 +227,22 @@ type Result struct {
 	// reporting only: nothing in it fails the seed, changes its Kind or
 	// its Signature. On is false when recording was off. It crosses the
 	// worker pipe in a resultRecord.
-	uac     uacStats
-	stepLog []sched.StepRecord // every step, when recorded (pinpoint)
-	checks  []string           // the Always and Final checks the harness registered
+	uac uacStats
+	// lockdep is the seed's lock-order-detection numbers
+	// (Options.Lockdep), zero with On false when detection was off. It
+	// crosses the worker pipe in a resultRecord: the sweep's summary line
+	// and the edge cap's note are built from every seed's.
+	lockdep lockdep.Stats
+	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
+	// that excused nothing in it; the sweep's stale note reports an entry
+	// once only when no seed used it, so lockdepUsed goes alongside.
+	lockdepStale []string
+	// lockdepUsed is the seed's excuse entries that excused at least one
+	// cycle: the sweep's stale note is over the whole sweep, and an entry
+	// any seed used is not stale.
+	lockdepUsed []string
+	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
 	downed []string
@@ -278,11 +292,37 @@ func runPath(path Path, opts Options, setup func(h *Harness), logf func(format s
 	return runPathRec(path, opts, setup, logf, nil)
 }
 
+// lockdepConfigErr is the error in the run's lockdep settings, if any: a
+// malformed LockdepExcuse entry, or a negative edge cap
+// (Options.LockdepMaxOrders; -dst.lockdepmax wins when set). It names
+// the bad entry or knob. It holds whether or not detection is on: the
+// settings are checked as written.
+func lockdepConfigErr(opts Options) error {
+	_, err := lockdep.NewWithExcuses(opts.LockdepExcuse, lockdepMaxOrders(opts))
+	return err
+}
+
+// lockdepMaxOrders is the run's edge cap setting: -dst.lockdepmax when
+// set, else Options.LockdepMaxOrders (0: the default).
+func lockdepMaxOrders(opts Options) int {
+	if *flagLockdepMax != 0 {
+		return *flagLockdepMax
+	}
+	return opts.LockdepMaxOrders
+}
+
 // runPathRec is runPath with a recorder (a failure bundle's rerun): it
 // takes the run's log in place of logf.
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
+	// A malformed LockdepExcuse entry or a negative cap is also caught
+	// here for a caller that runs one seed itself (RunSeed, RunPath); the
+	// sweeps catch it once before any seed or worker starts, in
+	// newRunner ([lockdep-excuse-malformed]).
+	if err := lockdepConfigErr(opts); err != nil {
+		panic("dsttest: " + err.Error())
+	}
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
 	if !opts.Start.IsZero() {
 		settings.Start = opts.Start
@@ -335,32 +375,35 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	leaksAtExit := opts.LeaksAtExit || *flagLeaksAtExit
 	leaksOn := opts.Leaks || *flagLeaks || leaksAtExit
 	h.sim = simworld.New(simworld.Options{
-		Hooks:         hooks,
-		NewNet:        newNet,
-		Seed:          seed,
-		Logf:          logf,
-		MaxTime:       opts.FaultPhase + opts.RecoveryPhase + time.Hour,
-		MaxSteps:      opts.MaxSteps,
-		StallWarn:     opts.stallAfter(opts.StallWarn),
-		BusyAfter:     opts.stallAfter(opts.BusyAfter),
-		StrictEscapes: opts.StrictEscapes || *flagStrict,
-		Leaks:         leaksOn,
-		LeaksAtExit:   leaksAtExit,
-		UseAfterClose: opts.UseAfterClose || *flagUseAfterClose,
-		Net:           settings.net(),
-		Faults:        opts.Faults,
-		FaultRun:      fault.Run{FaultPhase: opts.FaultPhase},
-		PCTDepth:      settings.PCTDepth,
-		PCTHorizon:    settings.PCTHorizon,
-		Start:         settings.Start,
-		Procs:         settings.GOMAXPROCS,
-		CPUs:          settings.NumCPU,
-		Forks:         path.schedForks(),
-		Pairs:         opts.recordPairs,
-		RecordSteps:   opts.recordSteps,
-		BreakAt:       opts.breakAt,
-		OnBreak:       opts.breakHook(),
-		Watchdog:      opts.watchdogFor(),
+		Hooks:            hooks,
+		NewNet:           newNet,
+		Seed:             seed,
+		Logf:             logf,
+		MaxTime:          opts.FaultPhase + opts.RecoveryPhase + time.Hour,
+		MaxSteps:         opts.MaxSteps,
+		StallWarn:        opts.stallAfter(opts.StallWarn),
+		BusyAfter:        opts.stallAfter(opts.BusyAfter),
+		StrictEscapes:    opts.StrictEscapes || *flagStrict,
+		Leaks:            leaksOn,
+		LeaksAtExit:      leaksAtExit,
+		UseAfterClose:    opts.UseAfterClose || *flagUseAfterClose,
+		Lockdep:          opts.Lockdep || *flagLockdep,
+		LockdepExcuse:    opts.LockdepExcuse,
+		LockdepMaxOrders: lockdepMaxOrders(opts),
+		Net:              settings.net(),
+		Faults:           opts.Faults,
+		FaultRun:         fault.Run{FaultPhase: opts.FaultPhase},
+		PCTDepth:         settings.PCTDepth,
+		PCTHorizon:       settings.PCTHorizon,
+		Start:            settings.Start,
+		Procs:            settings.GOMAXPROCS,
+		CPUs:             settings.NumCPU,
+		Forks:            path.schedForks(),
+		Pairs:            opts.recordPairs,
+		RecordSteps:      opts.recordSteps,
+		BreakAt:          opts.breakAt,
+		OnBreak:          opts.breakHook(),
+		Watchdog:         opts.watchdogFor(),
 		AfterStep: func() error {
 			if hc != nil {
 				if err := hc.step(); err != nil {
@@ -521,6 +564,18 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+	// Lock-order detection (Options.Lockdep): the run's numbers go into
+	// the seed's record (the sweep's summary line and the edge cap's note
+	// are built from them), and the findings the run collected fail the
+	// seed at its end. A seed that failed on its own keeps its failure: it
+	// decides the Kind, and the cycles travel with it, the message showing
+	// both ([lockdep-joins-seed-failure]).
+	res.lockdep = h.sim.LockdepStats()
+	res.lockdepStale = h.sim.LockdepStaleExcuses()
+	res.lockdepUsed = h.sim.LockdepUsedExcuses()
+	if report := h.sim.LockdepReport(); report != "" {
+		res.Err = joinFinding(res.Err, "lockorder", report)
+	}
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
 	}
@@ -538,7 +593,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	res.downed = h.downed
 	// The detection flags the run had by flag, recorded for the replay
 	// lines ([replay-command]): a replay is a fresh process, and
-	// Options' own Leaks and LeaksAtExit the test sets itself.
+	// the Options' own settings the test makes itself.
 	if *flagLeaks {
 		res.detection = append(res.detection, "-dst.leaks")
 	}
@@ -547,6 +602,12 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	}
 	if *flagUseAfterClose {
 		res.detection = append(res.detection, "-dst.useafterclose")
+	}
+	if *flagLockdep {
+		res.detection = append(res.detection, "-dst.lockdep")
+	}
+	if n := *flagLockdepMax; n != 0 {
+		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
 	}
 	if opts.UseAfterClose || *flagUseAfterClose {
 		res.uac = uacStats{On: true, Report: h.sim.Resources().UACRecord()}
@@ -572,11 +633,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		if leaksOn {
 			res.leaks = leakSt
 			if leakReport != "" {
-				if res.Err == nil {
-					res.Err = &LeakError{Message: leakReport}
-				} else {
-					res.Err = &LeakError{Message: leakReport, err: res.Err}
-				}
+				res.Err = joinFinding(res.Err, "leak", leakReport)
 				res.Kind = failureOf(res.Err).Kind
 				res.TLog = tlog
 			}
@@ -618,7 +675,8 @@ func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 }
 
 // surface gives the detectors' output of a report to the user, as Run
-// does for its own: the leak and use-after-close summary lines, and with
+// does for its own: the leak, use-after-close and lock-order summary
+// lines, and with
 // -dst.json the seed records (use_after_close among them). Sweep,
 // Explore and Plants call it for the report they return; Run has its
 // own copy of the lines in its report order ([uac-reports-not-fails]).
@@ -627,6 +685,9 @@ func (r *runner) surface(rep Report) {
 		r.t.Logf("%s", line)
 	}
 	for _, line := range uacLines(rep) {
+		r.t.Logf("%s", line)
+	}
+	for _, line := range lockdepLines(rep) {
 		r.t.Logf("%s", line)
 	}
 	if *flagJSON != "" {
@@ -726,6 +787,12 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
+		one := Report{Runs: 1, Results: []Result{r}}
+		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one)} {
+			for _, line := range lines {
+				t.Logf("%s", line)
+			}
+		}
 		if r.Err != nil {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
@@ -773,6 +840,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
 	if line := statesLine(rep); line != "" {
+		t.Logf("%s", line)
+	}
+	for _, line := range lockdepLines(rep) {
 		t.Logf("%s", line)
 	}
 	for _, w := range nilWorldWarnings(rep) {

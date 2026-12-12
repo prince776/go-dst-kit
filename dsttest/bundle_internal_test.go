@@ -195,6 +195,9 @@ func TestBundleComplete(t *testing.T) {
 }
 
 // Verifies: [bundle-complete] (the failure's kind)
+// Verifies: [lockdep-joins-seed-failure] (the kinds a LockOrderError
+// takes: its own, and a joined seed failure's -- the joiner is last, so
+// the other failure decides)
 // Fails if failureOf names the wrong kind for an error as a Result carries
 // it: the runner's checks, and the scheduler's errors after ownErrors (an
 // escape or a strict stall is dsttest's own type there, not sched's).
@@ -213,6 +216,11 @@ func TestFailureKinds(t *testing.T) {
 		{&sched.PanicError{Task: "t", Value: "v"}, "panic"},
 		{&sched.MisuseError{Stack: "s"}, "misuse"},
 		{&sched.LimitError{}, "limit"},
+		{&LockOrderError{Message: "m"}, "lockorder"},
+		// A lock-order failure joined with the seed's real failure: the
+		// other failure decides the kind (the lockorder case is last).
+		{&LockOrderError{Message: "m", err: &FinalError{Name: "f", Err: errors.New("x")}}, "final"},
+		{&LockOrderError{Message: "m", err: errors.New("x")}, "fail"},
 		{errors.New("other"), "fail"},
 	} {
 		if got := failureOf(ownErrors(c.err)).Kind; got != c.kind {

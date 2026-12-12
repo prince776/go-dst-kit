@@ -184,6 +184,99 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 	return rep
 }
 
+// lockdepSummary is the sweep's lockdep numbers across its seeds'
+// records (Result's unexported lockdep stats): the high-water marks for
+// the one-line summary and the edge cap's and stale excuses' notes.
+type lockdepSummary struct {
+	On          bool // detection ran for at least one seed
+	Seeds       int
+	MaxLocks    int // the most distinct locks in one seed
+	MaxOrders   int // the most recorded orders in one seed
+	Findings    int // every seed's findings summed
+	Excused     int // every seed's excused cycles summed
+	Capped      int // seeds that reached the edge cap
+	FirstCapped uint64
+	Cap         int // the edge cap the capped seeds hit
+	// Stale are the excuse entries that excused nothing in any seed:
+	// add collects what each detection-on seed reported as unused, and
+	// finalize drops the entries any seed used -- a seed that never
+	// reaches the cycle doesn't make the entry stale.
+	Stale     []string
+	staleSeen map[string]bool // Stale, deduplicated in the seeds' order
+	used      map[string]bool // the entries any seed used
+}
+
+// finalize drops from Stale the entries some seed used: an entry a seed
+// never reaches (its cycle is seed-dependent) is not stale while another
+// seed excused it.
+func (s *lockdepSummary) finalize() {
+	if len(s.used) == 0 {
+		return
+	}
+	s.Stale = slices.DeleteFunc(s.Stale, func(e string) bool { return s.used[e] })
+}
+
+func (s *lockdepSummary) add(r Result) {
+	if !r.lockdep.On {
+		return
+	}
+	s.On = true
+	s.Seeds++
+	s.MaxLocks = max(s.MaxLocks, r.lockdep.Locks)
+	s.MaxOrders = max(s.MaxOrders, r.lockdep.Orders)
+	s.Findings += r.lockdep.Findings
+	s.Excused += r.lockdep.Excused
+	s.Cap = r.lockdep.Cap
+	if r.lockdep.Capped {
+		s.Capped++
+		if s.Capped == 1 {
+			s.FirstCapped = r.Seed
+		}
+	}
+	for _, e := range r.lockdepStale {
+		if s.staleSeen == nil {
+			s.staleSeen = map[string]bool{}
+		}
+		if !s.staleSeen[e] {
+			s.staleSeen[e] = true
+			s.Stale = append(s.Stale, e)
+		}
+	}
+	for _, e := range r.lockdepUsed {
+		if s.used == nil {
+			s.used = map[string]bool{}
+		}
+		s.used[e] = true
+	}
+}
+
+// lockdepLines is Run's lockdep lines for a sweep when detection was on
+// for any of its seeds: the one-line summary (max locks, max orders in
+// a seed, findings and excused), and -- when a seed reached the edge cap
+// -- the note that its later orders went unrecorded, once per sweep
+// whether the seeds failed or not ([lockdep-report-caps]); plus one note
+// per excuse entry that excused nothing in the sweep, as a plant's
+// KnownBase reports its stale entries ([lockdep-excuse-stale]). nil when
+// detection was off.
+func lockdepLines(rep Report) []string {
+	var s lockdepSummary
+	for _, r := range rep.Results {
+		s.add(r)
+	}
+	if !s.On {
+		return nil
+	}
+	s.finalize()
+	lines := []string{fmt.Sprintf("lockdep: %d seeds: max %d locks, %d orders in a seed; %d findings, %d excused", s.Seeds, s.MaxLocks, s.MaxOrders, s.Findings, s.Excused)}
+	if s.Capped > 0 {
+		lines = append(lines, fmt.Sprintf("lockdep: %d of %d seeds hit the cap of %d orders (first %d): later lock orders were not recorded, so inversions after that point may be missed; raise it with Options.LockdepMaxOrders or -dst.lockdepmax", s.Capped, s.Seeds, s.Cap, s.FirstCapped))
+	}
+	for _, e := range s.Stale {
+		lines = append(lines, fmt.Sprintf("lockdep: the excuse %q excused nothing in the sweep (stale: a typo, or the cycle it covered is gone)", e))
+	}
+	return lines
+}
+
 // featureList is "\nfeatures: a on, b off", or "" with no features.
 // deviceList is the report's line for the test's own devices.
 func deviceList(d []string) string {

@@ -142,7 +142,13 @@ the hook, and a `Close` through the unwrapped handle is invisible.
 
 The shape follows the other detectors: the findings are a `LeakError`
 (kind `leak`); a seed that also failed on its own keeps its failure first,
-its kind and its signature, and the findings are joined after it. The
+its kind and its signature, and the findings are joined after it. When
+lock-order detection (`-dst.lockdep`) and leak detection both fail one
+seed, both findings are in the one error, the lock-order findings first
+and the leaks after, `errors.As` finds each type, and with no failure of
+the seed's own the kind is `lockorder`, the first detector's; the two
+detectors share one join, split and wire shape (`dsttest/findings.go`),
+so a third adds a row. The
 record crosses the worker pipe, and a replay line carries `-dst.leaks` and
 `-dst.leaksatexit` when the run had them by flag, because a replay is a
 fresh process.

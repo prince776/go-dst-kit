@@ -53,7 +53,7 @@
 //     point, or renaming onto one, fails with EBUSY and changes nothing.
 //
 // Depends on: dst, device, internal/devenv, internal/resourcetrack,
-// internal/sched, device/simdisk, device/simnet
+// internal/sched, internal/lockdep, device/simdisk, device/simnet
 package simworld
 
 import (
@@ -68,6 +68,7 @@ import (
 	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -134,6 +135,22 @@ type Options struct {
 	Leaks         bool
 	LeaksAtExit   bool
 	UseAfterClose bool
+	// Lockdep turns on lock-order-inversion detection for the run
+	// (internal/lockdep watches every dst.Mutex/dst.RWMutex take and
+	// release by simulated goroutines; LockdepReport collects the
+	// findings for the end of the seed). The run itself is unchanged:
+	// same seed, same schedule, on or off.
+	Lockdep bool
+	// LockdepExcuse is the sweep's excuse list (dsttest's
+	// Options.LockdepExcuse), already parsed for the sweep (the runner
+	// rejects a malformed entry before any seed runs): a cycle it fully
+	// covers is counted as excused, not a finding.
+	LockdepExcuse []string
+	// LockdepMaxOrders is the run's cap on recorded lock orders
+	// (dsttest's Options.LockdepMaxOrders, -dst.lockdepmax): 0 or less
+	// takes the default. The runner rejects a negative one before any
+	// seed runs, so it can't reach here.
+	LockdepMaxOrders int
 }
 
 // Sim is one simulated run.
@@ -150,6 +167,7 @@ type Sim struct {
 	// it survives Release: the entries stay readable after it (the
 	// leaks scan itself runs before Release, which drops pending timers).
 	resources *resourcetrack.Registry
+	lockdep   *lockdep.Detector // the run's lock-order detection (Options.Lockdep); nil when off
 	hooks     *devenv.Hooks
 	machines  map[string]*Machine
 	order     []*Machine
@@ -185,6 +203,18 @@ func New(opts Options) *Sim {
 		}
 		s.resources.UAC = opts.UseAfterClose // [uac-recorded]
 	}
+	if opts.Lockdep {
+		// Before any machine is made: each one's crash hook goes on as
+		// it's made (sched.NewProcess), and the fabric is next. The
+		// excuse list is already parsed for the sweep (the runner
+		// rejected a malformed entry), so NewWithExcuses can't fail here.
+		var err error
+		s.lockdep, err = lockdep.NewWithExcuses(opts.LockdepExcuse, opts.LockdepMaxOrders)
+		if err != nil {
+			panic("simworld: " + err.Error())
+		}
+		s.S.SetLockObserver(s.lockdep)
+	}
 	s.Faults = injector.NewFaults(s.S, opts.Faults, append(faults.All(), opts.Catalog...), faults.Groups(), opts.FaultRun)
 	for _, g := range s.Faults.GroupOff {
 		s.S.Logf("group %s: %s off this run", g.Group, strings.Join(g.Off, ", "))
@@ -213,6 +243,50 @@ func (s *Sim) Machines() []*Machine { return s.order }
 // lockdep's detector, whose report is read before): the entries stay
 // readable after it.
 func (s *Sim) Resources() *resourcetrack.Registry { return s.resources }
+
+// LockdepReport is the run's lock-order findings, rendered for the
+// end-of-seed failure, and "" when the run had none (or detection was
+// off). Read it after RunOn, before Release.
+func (s *Sim) LockdepReport() string {
+	if s.lockdep == nil {
+		return ""
+	}
+	return s.lockdep.Report()
+}
+
+// LockdepStats is the run's lock-order-detection numbers (the seed's
+// record: the sweep's summary line and the edge cap's note are built
+// from them), zeroed with On false when detection was off. Read it
+// after RunOn, before Release.
+func (s *Sim) LockdepStats() lockdep.Stats {
+	if s.lockdep == nil {
+		return lockdep.Stats{}
+	}
+	return s.lockdep.Stats()
+}
+
+// LockdepStaleExcuses is the run's excuse entries (Options.LockdepExcuse)
+// that excused nothing, for the sweep's stale note; nil when detection
+// was off, there were no excuses, or every one excused a cycle. An
+// entry unused by this run is not yet stale: the sweep's note is over
+// the whole sweep, and LockdepUsedExcuses' entries are subtracted from
+// these. Read it after RunOn, before Release.
+func (s *Sim) LockdepStaleExcuses() []string {
+	if s.lockdep == nil {
+		return nil
+	}
+	return s.lockdep.StaleExcuses()
+}
+
+// LockdepUsedExcuses is the run's excuse entries that excused at least
+// one cycle: with LockdepStaleExcuses' it gives the sweep's stale note
+// its meaning over the whole sweep. Read it after RunOn, before Release.
+func (s *Sim) LockdepUsedExcuses() []string {
+	if s.lockdep == nil {
+		return nil
+	}
+	return s.lockdep.UsedExcuses()
+}
 
 // Result is the outcome of a run.
 type Result struct {
@@ -284,6 +358,6 @@ func (s *Sim) Release() bool {
 		r.Release()
 	}
 	// s.resources stays: the detectors read it after Release (Resources).
-	s.Faults, s.hooks, s.machines, s.order = nil, nil, nil, nil
+	s.Faults, s.hooks, s.machines, s.order, s.lockdep = nil, nil, nil, nil, nil
 	return true
 }

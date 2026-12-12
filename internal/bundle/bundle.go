@@ -82,8 +82,9 @@ type Failure struct {
 	Message string `json:"message"` // the error, as the report prints it
 	// Kind is the failure's kind: "always", "final" (a check: Check names
 	// it), "stuck", "unfinished", "deadlock", "escape", "panic", "race",
-	// "ended" (the process ended), "misuse", "limit", or "fail" (Fail,
-	// Failf, and any other error).
+	// "ended" (the process ended), "misuse", "limit", "lockorder"
+	// (lock-order detection found inversions), or "fail" (Fail, Failf,
+	// and any other error).
 	Kind  string `json:"kind"`
 	Check string `json:"check,omitempty"` // the check's name (Always, Final)
 	Site  string `json:"site,omitempty"`  // the check's file:line (Always, Final)
