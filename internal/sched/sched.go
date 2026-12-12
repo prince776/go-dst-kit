@@ -1341,11 +1341,18 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func(), acq unsaf
 // fabric's), not the program's: its steps make no pairs.
 func (t *Task) internal() bool { return t.Machine != nil && t.Machine.Internal }
 
-func (t *Task) String() string {
-	raceOff() // race detection: the kit's sync hidden (NewProcess's Store too)
+// machines is the scheduler's machine count, the load hidden under race
+// detection (NewProcess's store too): kit bookkeeping, never a program
+// edge.
+func (t *Task) machines() int32 {
+	raceOff()
 	n := t.s.nMachines.Load()
 	raceOn()
-	if t.Machine != nil && n > 1 {
+	return n
+}
+
+func (t *Task) String() string {
+	if t.Machine != nil && t.machines() > 1 {
 		return fmt.Sprintf("%s/%s#%d", t.Machine.Name, t.Name, t.ID)
 	}
 	return fmt.Sprintf("%s#%d", t.Name, t.ID)
