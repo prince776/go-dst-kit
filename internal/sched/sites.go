@@ -21,6 +21,8 @@ const (
 )
 
 // noteSite records where t hands off (Park, Yield).
+//
+//go:norace
 func (s *Scheduler) noteSite(t *Task) {
 	if !s.opts.Pairs && !s.opts.RecordSteps {
 		return
@@ -179,6 +181,7 @@ func pairKey(a, b uint64) uint64 {
 // (pkg.Func)". It is a record only: no step, no draw, nothing in the
 // fingerprint.
 func (s *Scheduler) NoteNilWorld(fromCtx bool) {
+	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	site := nilWorldSite()
 	if s.nilWorlds == nil {
 		s.nilWorlds = map[string]int{}
@@ -195,6 +198,7 @@ func (s *Scheduler) NoteNilWorld(fromCtx bool) {
 		}
 	}
 	s.nilWorlds[site]++
+	raceOn()
 }
 
 // NilWorldSite is a site where a nil World fell back, and how often;

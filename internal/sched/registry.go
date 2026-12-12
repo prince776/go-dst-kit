@@ -43,15 +43,23 @@ var (
 // Foreign reports whether the calling goroutine is none of a running
 // simulation's: not a task's, not a scheduler loop's. Safe from any
 // goroutine; cheap (no load) when no simulation runs.
+//
+// Under race detection its sync (the maps' and the atomic's) is the
+// kit's, hidden from the race detector (raceOff, raceOn before each
+// return; nothing without it).
 func Foreign() bool {
+	raceOff()
 	if atomic.LoadInt32(&active) == 0 {
+		raceOn()
 		return false // no task anywhere: nothing it could be foreign to
 	}
 	g := goid.Cheap()
 	if _, ok := registry.Load(g); ok {
+		raceOn()
 		return false
 	}
 	_, ok := loops.Load(g)
+	raceOn()
 	return !ok
 }
 
@@ -75,12 +83,16 @@ var loopsRunning atomic.Int64
 // CurrentLoop returns the scheduler whose Run loop is the calling
 // goroutine (a callback between steps), or nil.
 func CurrentLoop() *Scheduler {
+	raceOff() // the kit's sync, hidden under race detection (Foreign)
 	if atomic.LoadInt32(&active) == 0 {
+		raceOn()
 		return nil
 	}
 	if v, ok := loops.Load(goid.Cheap()); ok {
+		raceOn()
 		return v.(*Scheduler)
 	}
+	raceOn()
 	return nil
 }
 
@@ -103,10 +115,13 @@ func unregister(t *Task) {
 // CurrentTask returns the task running on this goroutine, or nil if the
 // goroutine isn't a simulated one.
 func CurrentTask() *Task {
+	raceOff() // the kit's sync, hidden under race detection (Foreign)
 	if atomic.LoadInt32(&active) == 0 {
+		raceOn()
 		return nil
 	}
 	v, ok := registry.Load(goid.Cheap())
+	raceOn()
 	if !ok {
 		return nil
 	}

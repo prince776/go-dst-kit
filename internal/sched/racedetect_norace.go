@@ -1,0 +1,63 @@
+//go:build !race
+
+package sched
+
+import "unsafe"
+
+// Race detection's hooks, without -race: nothing, and the switch a
+// constant false, so the race paths compile away (racedetect_race.go).
+
+const raceSim = false
+
+// RaceSim reports whether race detection under simulation is on in this
+// process: never without -race.
+func RaceSim() bool { return false }
+
+func raceOff()                          {}
+func raceOn()                           {}
+func RaceOff()                          {}
+func RaceOn()                           {}
+func RaceAcquire(p unsafe.Pointer)      {}
+func RaceRelease(p unsafe.Pointer)      {}
+func RaceReleaseMerge(p unsafe.Pointer) {}
+
+type schedRace struct{}
+
+func (s *Scheduler) raceLoopWake()        {}
+func (s *Scheduler) raceWatchGoing()      {}
+func (s *Scheduler) raceWatchFirst()      {}
+func (s *Scheduler) raceTaskWoke()        {}
+func (s *Scheduler) raceTaskJoin(t *Task) {}
+func (s *Scheduler) raceRunJoined()       {}
+func (s *Scheduler) RaceJoinAll()         {}
+func (s *Scheduler) RaceIOWrite()         {}
+func (s *Scheduler) RaceIORead()          {}
+
+func raceSpawned(t *Task)        {}
+func raceFirst(p unsafe.Pointer) {}
+func raceGoing(p unsafe.Pointer) {}
+
+type chanRace struct{}
+
+func (c *Chan[T]) raceSendTo(r *Waiter[T])          {}
+func (c *Chan[T]) raceSendBuf()                     {}
+func (c *Chan[T]) raceRecvBuf()                     {}
+func (c *Chan[T]) raceMoveIn(sw *Waiter[T])         {}
+func (c *Chan[T]) raceRecvFrom(sw *Waiter[T])       {}
+func (c *Chan[T]) raceRecvClosed()                  {}
+func (c *Chan[T]) raceClose()                       {}
+func (w *Waiter[T]) racePark()                      {}
+func (c *Chan[T]) RaceWoke(w *Waiter[T], recv bool) {}
+
+type machineRace struct{}
+
+func raceRestarted(m *Machine) {}
+func raceRebornSpawn(t *Task)  {}
+func raceReborn(t *Task)       {}
+
+func (s *Scheduler) raceRelease()                    {}
+func (s *Scheduler) raceQueueOf(key any) []*Task     { return nil }
+func (s *Scheduler) raceSetQueue(key any, q []*Task) {}
+
+// RaceBuild is whether this is a -race build.
+const RaceBuild = false

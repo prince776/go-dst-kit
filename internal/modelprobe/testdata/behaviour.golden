@@ -1,0 +1,15 @@
+type-assert file: direct=true As=true(*modelprobe.oddFile)
+listener type *simnet.listener
+conn *simnet.endpoint raw: CloseWrite=true SetNoDelay=true WriterTo=false listener-SetDeadline=true; helpers: SetNoDelay=<nil> SetAcceptDeadline=<nil>
+io.Copy conn: n=5 err=<nil> "hello"
+results: FileInfo simdisk.info err *fs.PathError unlockable=false
+plain: err=<nil>
+panic: task=main/main#0 value=device bug in Write
+panic-funcs: github.com/prince776/go-dst-kit/internal/modelprobe.(*oddFile).Write < github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.behaveProg.3 < github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+misuse: main/root: used wrongly
+misuse-funcs: main/root: used wrongly < github.com/prince776/go-dst-kit/internal/devenv.(*Env).Misuse < github.com/prince776/go-dst-kit/internal/modelprobe.(*oddFile).Write < github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.behaveProg.4 < github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1 < github.com/prince776/go-dst-kit/internal/sched.(*Task).main < created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn
+stall warning: main/main#0 was blocked outside the World for D of wall time, in time.Sleep at github.com/prince776/go-dst-kit/internal/modelprobe.(*oddFile).Write (FILE): it waits in real time, which the seed doesn't control (an escape)
+stall: 1 warnings err=false
+breakat: step3:devframe=true,task=true,top=github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.1 step4:devframe=false,task=true,top=github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.1 step5:devframe=false,task=true,top=github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.1 step6:devframe=true,task=true,top=github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.1 step7:devframe=true,task=true,top=github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.1 step8:devframe=true,task=true,top=github.com/prince776/go-dst-kit/internal/modelprobe.TestBehaviourProbe.func1.1
+parked-stack: github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton < github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park < github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).ParkOn < github.com/prince776/go-dst-kit/dst.(*Cond).WaitAs < github.com/prince776/go-dst-kit/device/simnet.(*endpoint).wait < github.com/prince776/go-dst-kit/device/simnet.(*endpoint).Read < github.com/prince776/go-dst-kit/internal/modelprobe.parkedProg.func1 < github.com/prince776/go-dst-kit/internal/sched.(*Task).main < created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn
+parked: err=false parked=1 its goroutines: before Release 1, after 1

@@ -242,6 +242,7 @@ type Result struct {
 	// any seed used is not stale.
 	lockdepUsed []string
 	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	vlog        string             // a replay's -dst.v event log, from the worker it ran in (race detection)
 	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
@@ -541,6 +542,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			return
 		}
 		h.phase = Checking
+		// Race detection: Final checks look at the state the workload
+		// left; the kit's wait for its end is hidden, so order it here
+		// (nothing without it).
+		h.sim.S.RaceJoinAll()
 		for _, f := range h.final {
 			if err := f.fn(w); err != nil {
 				if h.rec != nil {
@@ -594,6 +599,14 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// The detection flags the run had by flag, recorded for the replay
 	// lines ([replay-command]): a replay is a fresh process, and
 	// the Options' own settings the test makes itself.
+	if sched.RaceSim() {
+		// Race detection was on (a -race build's worker): the replay
+		// needs -race, a build flag, which replayLine puts first.
+		res.detection = append(res.detection, "-race")
+	}
+	if *flagRace {
+		res.detection = append(res.detection, "-dst.race")
+	}
 	if *flagLeaks {
 		res.detection = append(res.detection, "-dst.leaks")
 	}
@@ -780,7 +793,32 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		opts.testName = t.Name()
 		failed := treeFailed(t, false)
 		f0, own0 := failed(), t.Failed()
-		r := RunPath(path, opts, setup, logf)
+		var r Result
+		if raceInWorkers(opts) && execution.Supported() && !*flagInProcess && !opts.inProcess && opts.breakAt == 0 && t.Name() != "" {
+			// Race detection runs in worker processes: the path runs in
+			// one, as a sweep's seeds do, and its event log (-dst.v) comes
+			// back with its result.
+			o := opts
+			o.Parallel = 1
+			rn := newRunner(t, o, setup) // in the worker: serves, and exits
+			r = rn.Run([]Path{path}, variant{})[0]
+			rn.Close()
+			if logf != nil {
+				fmt.Fprint(os.Stdout, r.vlog)
+			}
+		} else {
+			why := ""
+			switch {
+			case opts.breakAt != 0:
+				why = "-dst.breakat stops this process in a debugger"
+			case *flagInProcess:
+				why = "-dst.inprocess"
+			case !execution.Supported() || opts.inProcess || t.Name() == "":
+				why = inProcessWhy(opts, t)
+			}
+			raceNote(t, opts, why)
+			r = RunPath(path, opts, setup, logf)
+		}
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())
 		}

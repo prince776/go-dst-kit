@@ -9942,6 +9942,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.useafterclose` | off | report use after close, never failing a seed: a call that starts on a handle another goroutine already closed, a double `Close`, and same-goroutine uses counted apart; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
 | `-dst.lockdep` | off | turn lock-order-inversion detection on for the sweep (experimental, `Options.Lockdep`): a seed whose goroutines took two locks in opposite orders fails at its end with a `LockOrderError` (kind `lockorder`), a deadlock another schedule could reach; the run itself is unchanged, same seed, same schedule, on or off ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
 | `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders for the sweep (experimental, `Options.LockdepMaxOrders`): `0` is the default, 32768; a seed that reaches the cap says so (the sweep's note names this knob), and raising it is for sweeps whose runs take far more distinct orders than the default ([Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md#large-lock-graphs)) |
+| `-dst.race` | off | turn race detection on for the sweep (experimental, `Options.Race`): under `go test -race`, the program's data races in a simulated run are reported and the simulation's own aren't; seeds and replays run in worker processes with it on, and a replay line asks for `-race`; in a build without `-race` it is off, and the test logs a line saying so |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -15991,10 +15992,12 @@ Verified:
     never an obscure parse error. The entries every earlier release saved
     (internal/compat/testdata/vX.Y.Z/corpus) load.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
-    is a command that replays it: the test binary's build tags, -run for the
-    top-level test, -v, the package, the seed or path, -dst.v, and the detection
-    flags the run had by flag (-dst.lockdep when detection was on by it,
-    -dst.lockdepmax=N when the cap was set by it): a replay is a fresh process,
+    is a command that replays it: -race when the run had race detection
+    (Options.Race or -dst.race in a -race build; Bazel's race setting under
+    Bazel), the test binary's build tags, -run for the top-level test, -v,
+    the package, the seed or path, -dst.v, and the detection flags the run
+    had by flag (-dst.lockdep when detection was on by it, -dst.lockdepmax=N
+    when the cap was set by it, -dst.race): a replay is a fresh process,
     and without them a lockorder seed's replay passes; Options' own Lockdep and
     LockdepMaxOrders the test sets itself. The run's record carries those flags
     (the run's record), and every replay line -- go test, Bazel, the corpus,
@@ -16233,6 +16236,12 @@ Verified:
     recorded events keeps its fingerprint, steps, Kind and Signature, the record
     (counts per kind, the groups with the closing and using sites) crosses the
     worker pipe, and shows in the sweep's lines and -dst.json.
+  - [race-switch] Race detection is opt-in: in a -race build, the seeds of a
+    sweep with Options.Race (or any sweep with -dst.race), and a replay of one
+    (-dst.seed, -dst.path), run in worker processes with it on, and every other
+    run with it off. Seeds a sweep runs in the test's process run with it off,
+    and the test logs a line saying so; in a build without -race it is off,
+    and the test logs a line saying so.
   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep), a seed
     whose goroutines took two locks in opposite orders (or a cycle of three or
     more) fails at the seed's end with a *LockOrderError, kind "lockorder",
@@ -17405,6 +17414,18 @@ type Options struct {
 	// through the unrecorded orders would be missed). A negative value
 	// fails the sweep before a seed runs.
 	LockdepMaxOrders int
+	// Race turns race detection on for the sweep (experimental;
+	// -dst.race): under go test -race, the race detector reports the
+	// program's data races in a simulated run as it would in the real
+	// program, and none of the simulation's own. It needs a -race build:
+	// without one the option is accepted, race detection is off, and the
+	// test logs a line saying so. Seeds run in worker processes, where it
+	// is on for the whole process; a sweep whose seeds run in the test's
+	// own process (-dst.inprocess, a platform without workers) and
+	// RunSeed and RunPath run without it, the sweep saying so. A replay
+	// (-dst.seed, -dst.path) runs in a worker too, and its replay line
+	// asks for -race. The run itself is the same run, on or off.
+	Race bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

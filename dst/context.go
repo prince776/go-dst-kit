@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -244,10 +245,17 @@ func (c *simCtx) Deadline() (time.Time, bool) {
 }
 
 func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
+
+// Err and cancel are go:norace (race detection): c.err stands for
+// context's atomic err, and its order is the explicit edge (RaceRelease
+// in cancel, RaceAcquire here).
+//
+//go:norace
 func (c *simCtx) Err() error {
 	if c.foreign("Err") {
 		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
 	}
+	sched.RaceAcquire(unsafe.Pointer(&c.err)) // race detection: the cancel happens before
 	return c.err
 }
 
@@ -287,6 +295,7 @@ func (c *simCtx) AfterFunc(f func()) (stop func() bool) {
 	}
 }
 
+//go:norace
 func (c *simCtx) cancel(err, cause error) {
 	if c.err != nil {
 		return
@@ -295,7 +304,8 @@ func (c *simCtx) cancel(err, cause error) {
 		cause = err
 	}
 	c.err, c.cause = err, cause
-	c.innerCancel(cause) // closes Done and cancels standard children, synchronously
+	sched.RaceRelease(unsafe.Pointer(&c.err)) // race detection: for Err (context's err is an atomic: cancel happens before an Err that sees it)
+	c.innerCancel(cause)                      // closes Done and cancels standard children, synchronously
 	c.sig.CloseNow()
 	c.timer.Stop()
 	if c.unlink != nil {
@@ -328,9 +338,16 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 	if c := simCtxOf(ctx); c != nil {
 		nilFunc(f == nil, "AfterDone")
 		inc := c.w.m.Inc()
+		name := ""
+		if sched.RaceSim() {
+			name = funcName(f) // on the caller's task, not the canceller's: the kit never reads the program's closure from another task (race detection)
+		}
 		return c.AfterFunc(func() {
+			if name == "" {
+				name = funcName(f)
+			}
 			// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
-			c.w.s.SpawnFor(inc, "AfterDone "+funcName(f), f)
+			c.w.s.SpawnFor(inc, "AfterDone "+name, f)
 		})
 	}
 	return afterDoneStd(ctx, f)

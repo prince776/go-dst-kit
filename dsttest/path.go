@@ -184,12 +184,14 @@ func (p Path) schedForks() []sched.Fork {
 	return out
 }
 
-// replayCommand is the command that replays p in the test named name: the build tags
-// the test binary was built with, -run for the top-level test, -v so the
-// event log shows, the package, then the path, -dst.v and the detection
-// flags the run had by flag, as its record carries them (Result.
-// Detection: -dst.leaks, -dst.leaksatexit, -dst.useafterclose,
-// -dst.lockdep, -dst.lockdepmax=N; [replay-command]).
+// replayCommand is the command that replays p in the test named name:
+// -race when the run had race detection, the build tags the test binary
+// was built with, -run for the top-level test, -v so the event log shows,
+// the package, then the path, -dst.v and the detection flags the run had
+// by flag, as its record carries them (Result.detection: -dst.leaks,
+// -dst.leaksatexit, -dst.useafterclose, -dst.lockdep, -dst.lockdepmax=N,
+// -dst.race; and "-race" when race detection was on, which is the
+// build's; [replay-command]).
 func replayCommand(name string, p Path, detection []string) string {
 	if target := os.Getenv(envTestTarget); target != "" {
 		return bazelReplayLine(target, name, p, detection)
@@ -214,7 +216,12 @@ func bazelReplayLine(target, name string, p Path, detection []string) string {
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
-	cmd := "bazel test " + target + " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	race, detection := raceBuildFlag(detection)
+	cmd := "bazel test " + target
+	if race {
+		cmd += " --@io_bazel_rules_go//go/config:race"
+	}
+	cmd += " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v"
 	for _, f := range detection {
 		cmd += " --test_arg=" + f
 	}
@@ -225,7 +232,11 @@ func replayLine(name string, p Path, tags, pkg string, detection []string) strin
 	if i := strings.Index(name, "/"); i >= 0 {
 		name = name[:i]
 	}
+	race, detection := raceBuildFlag(detection)
 	cmd := "go test"
+	if race {
+		cmd += " -race"
+	}
 	if tags != "" {
 		cmd += " -tags " + tags
 	}
@@ -243,6 +254,22 @@ func replayLine(name string, p Path, tags, pkg string, detection []string) strin
 		cmd += " " + f
 	}
 	return cmd
+}
+
+// raceBuildFlag takes "-race" out of a run's detection flags: the run had
+// race detection, and its replay needs a -race build, which is a build
+// flag, not the test binary's.
+func raceBuildFlag(detection []string) (bool, []string) {
+	var rest []string
+	race := false
+	for _, f := range detection {
+		if f == "-race" {
+			race = true
+		} else {
+			rest = append(rest, f)
+		}
+	}
+	return race, rest
 }
 
 // bi0 is the package path of a test binary built from files named on

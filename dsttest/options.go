@@ -186,6 +186,18 @@ type Options struct {
 	// through the unrecorded orders would be missed). A negative value
 	// fails the sweep before a seed runs.
 	LockdepMaxOrders int
+	// Race turns race detection on for the sweep (experimental;
+	// -dst.race): under go test -race, the race detector reports the
+	// program's data races in a simulated run as it would in the real
+	// program, and none of the simulation's own. It needs a -race build:
+	// without one the option is accepted, race detection is off, and the
+	// test logs a line saying so. Seeds run in worker processes, where it
+	// is on for the whole process; a sweep whose seeds run in the test's
+	// own process (-dst.inprocess, a platform without workers) and
+	// RunSeed and RunPath run without it, the sweep saying so. A replay
+	// (-dst.seed, -dst.path) runs in a worker too, and its replay line
+	// asks for -race. The run itself is the same run, on or off.
+	Race bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.

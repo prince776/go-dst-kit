@@ -1,0 +1,102 @@
+STACK timer: goroutine a timer callback at t=1.000021ms panicked: device timer panics
+github.com/prince776/go-dst-kit/internal/modelprobe.(*stDisk).OpenFile.func1
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run.func1
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run in goroutine N
+  @sched.go
+STACK fault: goroutine test/main#0 panicked: fault act panics
+github.com/prince776/go-dst-kit/internal/modelprobe.TestStacksProbe.func1.TestStacksProbe.func1.1.4
+  @stacks_test.go
+github.com/prince776/go-dst-kit/fault.Scheduled[...].func2
+  @declare.go
+github.com/prince776/go-dst-kit/fault.(*scheduledRun).Inject
+  @declare.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.func1
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+  @run.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+  @simworld.go
+STACK hook: goroutine test/main#0 panicked: device Crash hook panics
+github.com/prince776/go-dst-kit/internal/modelprobe.(*stDisk).Crash
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.hostT.PowerOff
+  @system.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestStacksProbe.func1.TestStacksProbe.func1.1.5
+  @stacks_test.go
+github.com/prince776/go-dst-kit/fault.Scheduled[...].func2
+  @declare.go
+github.com/prince776/go-dst-kit/fault.(*scheduledRun).Inject
+  @declare.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject.func1
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func10
+  @run.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1
+  @simworld.go
+PARKED
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).ParkOnLock
+  @sched.go
+github.com/prince776/go-dst-kit/dst.(*Mutex).Lock
+  @sync.go
+github.com/prince776/go-dst-kit/internal/modelprobe.stacksParked.func1
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PARKED
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Chan[...]).Recv
+  @chan.go
+github.com/prince776/go-dst-kit/dst.Chan[...].Recv
+  @chan.go
+github.com/prince776/go-dst-kit/internal/modelprobe.stacksParked.func2
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PARKED
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Sleep
+  @sched.go
+github.com/prince776/go-dst-kit/dst.(*World).Sleep
+  @world.go
+github.com/prince776/go-dst-kit/internal/modelprobe.stacksParked.func3
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go

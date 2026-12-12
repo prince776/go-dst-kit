@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 // The stall watcher: when a task holds the baton for StallWarn of wall
@@ -246,22 +247,32 @@ func init() {
 
 // samplerRegister adds a watcher, starting the sampler on the first, and
 // returns how to unregister (the sampler stops when the last is gone).
+//
+//go:norace
 func samplerRegister() func() {
 	sampler.mu.Lock()
 	sampler.serving++
 	if !sampler.running {
 		sampler.running = true
+		raceGoing(unsafe.Pointer(&sampler))
 		go samplerRun()
 	}
 	sampler.mu.Unlock()
-	return func() {
-		sampler.mu.Lock()
-		sampler.serving--
-		if sampler.serving == 0 {
-			sampler.changed.Broadcast() // no one to serve: the sampler stops
-		}
-		sampler.mu.Unlock()
+	return samplerUnregister
+}
+
+// samplerUnregister is samplerRegister's undo. (go:norace, as
+// samplerRegister: under race detection the sampler's fields are the
+// kit's, and their accesses aren't the detector's business.)
+//
+//go:norace
+func samplerUnregister() {
+	sampler.mu.Lock()
+	sampler.serving--
+	if sampler.serving == 0 {
+		sampler.changed.Broadcast() // no one to serve: the sampler stops
 	}
+	sampler.mu.Unlock()
 }
 
 // profileHook, set by tests only, runs when the sampler has taken a
@@ -275,6 +286,7 @@ var holdProfiles chan struct{}
 // samplerRun takes profiles as watchers ask for them, one at a time,
 // until no watcher is served.
 func samplerRun() {
+	raceFirst(unsafe.Pointer(&sampler))
 	sampler.mu.Lock()
 	defer func() {
 		sampler.running = false

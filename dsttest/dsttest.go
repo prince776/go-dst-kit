@@ -464,11 +464,13 @@
 //     every earlier release saved (internal/compat/testdata/vX.Y.Z/corpus)
 //     load.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
-//     entry's, is a command that replays it: the test binary's build tags,
+//     entry's, is a command that replays it: -race when the run had race
+//     detection (Options.Race or -dst.race in a -race build; Bazel's race
+//     setting under Bazel), the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path,
 //     -dst.v, and the detection flags the run had by flag (-dst.lockdep
 //     when detection was on by it, -dst.lockdepmax=N when the cap was
-//     set by it): a replay is a fresh process, and without them a
+//     set by it, -dst.race): a replay is a fresh process, and without them a
 //     lockorder seed's replay passes; Options' own Lockdep and
 //     LockdepMaxOrders the test sets itself. The run's record carries
 //     those flags (the run's record), and every replay line -- go test,
@@ -736,6 +738,13 @@
 //     Signature, the record (counts per kind, the groups with the
 //     closing and using sites) crosses the worker pipe, and shows in the
 //     sweep's lines and -dst.json.
+//   - [race-switch] Race detection is opt-in: in a -race build, the
+//     seeds of a sweep with Options.Race (or any sweep with -dst.race),
+//     and a replay of one (-dst.seed, -dst.path), run in worker processes
+//     with it on, and every other run with it off. Seeds a sweep runs in
+//     the test's process run with it off, and the test logs a line
+//     saying so; in a build without -race it is off, and the test logs a
+//     line saying so.
 //   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a
@@ -893,6 +902,7 @@ var (
 	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "report use after close, never failing a seed (experimental; Options.UseAfterClose): a call that starts on a handle another goroutine already closed, a double Close, and same-goroutine uses counted apart; counts and sites in the sweep summary and -dst.json")
 	flagLockdep       = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
 	flagLockdepMax    = flag.Int("dst.lockdepmax", 0, "the per-run cap on recorded lock orders for the sweep (experimental; Options.LockdepMaxOrders): 0 is the default (32768); raise it when a sweep's note says a seed reached the cap")
+	flagRace          = flag.Bool("dst.race", false, "turn race detection on for the sweep (experimental; Options.Race): under go test -race, the program's data races in a simulated run are reported, the simulation's own aren't; without -race it is off, and the test says so")
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)

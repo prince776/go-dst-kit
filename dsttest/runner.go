@@ -181,6 +181,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		r.deadline, r.cutoff = d, cutoffOf(d, procStart)
 	}
 	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
+		raceNote(t, opts, inProcessWhy(opts, t))
 		b := budget(opts.Parallel)
 		if opts.budget != nil {
 			b = *opts.budget
@@ -194,6 +195,10 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			b = *opts.budget
 		}
 		env := []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}
+		raceNote(t, opts, "")
+		if raceInWorkers(opts) {
+			env = append(env, sched.RaceEnv+"=1") // the workers' runs have race detection
+		}
 		file, err := writePrior(r)
 		if err != nil {
 			t.Fatalf("dsttest: handing the earlier runs' reports to the workers: %v", err)
@@ -205,6 +210,19 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts)}, opts.Parallel, b)
 	}
 	return r
+}
+
+// inProcessWhy is why a runner runs its seeds in this process.
+func inProcessWhy(o Options, t testing.TB) string {
+	switch {
+	case *flagInProcess:
+		return "-dst.inprocess"
+	case !execution.Supported():
+		return "no worker processes on this platform"
+	case t.Name() == "":
+		return "a testing.TB with no name"
+	}
+	return "the kit's own in-process runner"
 }
 
 // replayed is what a skipped runner's next call returns: the report the
@@ -445,6 +463,7 @@ func (r *runner) Run(paths []Path, v variant) []Result {
 	}
 	r.run(reqs, func(i int, rr resultRecord, _ int) ([]followUp, bool) {
 		out[i] = rr.R
+		out[i].vlog = rr.Log
 		return nil, false
 	})
 	return out
@@ -586,7 +605,16 @@ func (r *runner) handle(body []byte) []byte {
 	}
 	t0 := time.Now()
 	f0, own0 := r.failed(), r.t.Failed()
-	rr.R = runPath(p, o, r.setup, nil)
+	var logf func(string, ...any)
+	var vlog strings.Builder
+	if execution.IsWorker() && *flagVerbose && (*flagSeed != 0 || *flagPath != "") {
+		// A replay (-dst.seed, -dst.path with -dst.v) run in a worker
+		// (race detection): its event log goes back with the result, for
+		// the test's process to print.
+		logf = func(format string, args ...any) { fmt.Fprintf(&vlog, format+"\n", args...) }
+	}
+	rr.R = runPath(p, o, r.setup, logf)
+	rr.Log = vlog.String()
 	rr.R.Wall = time.Since(t0)
 	flipped := !f0 && r.failed()
 	// In a worker, which runs this one test, any flip is the run's; in this

@@ -3,6 +3,7 @@ package dst
 import (
 	"math"
 	"time"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -30,6 +31,7 @@ type Timer struct {
 	w    *World
 	ev   sched.Timer
 	fn   func() // AfterFunc
+	name string // AfterFunc's goroutine name, read on the arming task (race detection)
 }
 
 // NewTimer is time.NewTimer.
@@ -81,16 +83,35 @@ func (t *Timer) arm(d time.Duration) {
 	s, m := t.w.s, t.w.m
 	// d by this host's clock; a timer whose incarnation died never
 	// fires ([dead-runs-nothing]).
+	if t.fn != nil && sched.RaceSim() {
+		// Race detection: arming happens before the callback; and the
+		// callback's name is read here, on the task, so the loop never
+		// reads the program's closure.
+		if t.name == "" {
+			t.name = funcName(t.fn)
+		}
+		sched.RaceRelease(unsafe.Pointer(t))
+	}
 	t.ev = s.AtFire(m.Inc(), m.TrueAfter(d), (*timerFire)(t))
 }
 
 // timerFire is a Timer's expiry, as a sched.Firer (no closure per arm).
 type timerFire Timer
 
+// Fire runs on the scheduler's loop and reads what the arming task wrote:
+// go:norace, as the scheduler's own state is (race detection).
+//
+//go:norace
 func (f *timerFire) Fire() {
 	t := (*Timer)(f)
 	if t.fn != nil {
-		t.w.s.Spawn(t.w.m, "AfterFunc "+funcName(t.fn), t.fn)
+		fn, name := t.fn, t.name
+		if sched.RaceSim() {
+			fn = func() { sched.RaceAcquire(unsafe.Pointer(t)); t.fn() }
+		} else {
+			name = funcName(t.fn)
+		}
+		t.w.s.Spawn(t.w.m, "AfterFunc "+name, fn)
 		return
 	}
 	t.C.sim.TrySend(t.w.Now())

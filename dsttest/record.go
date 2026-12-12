@@ -72,6 +72,7 @@ type resultRecord struct {
 	Steps   []sched.StepRecord // wantSteps
 	Sites   map[uint64]string  // wantSteps: the names of the sites in Steps (names are per process)
 	Bundle  string             // wantBundle: why there is none ("" when written)
+	Log     string             // a replay's -dst.v event log, run in a worker (race detection)
 }
 
 // errRecord is an error: the kit's own types by their fields, any other
