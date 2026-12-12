@@ -11,8 +11,28 @@ package corpus
 type expectation struct {
 	caught bool // a racy case: its planted race kept in every seed
 	fa     bool // a report kept that is not the planted race
-
+	// tsanMay: the race detector itself may miss the planted race in some
+	// seeds (tsanMayMiss); the case passes when at least one seed
+	// catches it, and the totals count it as caught only in every seed.
+	tsanMay bool
 }
+
+// tsanMayMiss is why a case is pinned tsanMay. aw2/std-both-sides
+// (stage 7, after merging main d7b71c4): seed 3 (the program's read
+// finishes before the device's write) is caught in 2-12 of 12 runs of
+// the same binary, the schedule identical in caught and missed runs (read
+// then write, same values). Its catch rate moves with unrelated changes
+// and not with any edge: c83bad0 12/12, plus main's watcher fix
+// (nMachines atomic) 5/12; on the merged tree, the atomic's Store and
+// Load both hidden (RaceDisable, which does hide an atomic's edge,
+// checked in a scratch program) 6/12, the count as a plain go:norace word
+// 4/12, no stall-watcher ticks 5/12, GOGC=off 7/12, GORACE history_size
+// 0/2/7 6/5/2 of 12. The raced word sees only the cache fill, the read
+// and the write, under v3's 4 shadow cells, so shadow eviction is not
+// shown either; the miss is inside the race detector's runtime. Plain
+// -race has the same exposure: it can miss a race it would report in
+// another run.
+const tsanMayMiss = "the race detector may miss it in some runs (tsanMayMiss)"
 
 var expect = map[string]expectation{
 	"1/racy/plain-ww":             {caught: true, fa: false},
@@ -203,8 +223,8 @@ var expect = map[string]expectation{
 	"awx/two-reads-one-buf-safe":                         {caught: false, fa: false},
 	"awx/two-reads-one-buf+user":                         {caught: true, fa: false},
 	"awx/two-reads-one-buf-safe+user":                    {caught: false, fa: false},
-	"aw2/std-both-sides-leak-on-builtin":                 {caught: true, fa: false},
-	"aw2/std-both-sides-leak-on-user":                    {caught: true, fa: false},
+	"aw2/std-both-sides-leak-on-builtin":                 {caught: true, fa: false, tsanMay: true}, // tsanMayMiss
+	"aw2/std-both-sides-leak-on-user":                    {caught: true, fa: false, tsanMay: true}, // tsanMayMiss
 	"aw2/lockdisk-write-then-stat-racy":                  {caught: false, fa: false},
 	"aw2/lockdisk-write-then-stat-racy+user":             {caught: false, fa: false},
 	"aw2/lockdisk-write-then-read-iosync-safe":           {caught: false, fa: false},

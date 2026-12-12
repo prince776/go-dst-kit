@@ -103,10 +103,16 @@ func TestRaceCorpus(t *testing.T) {
 				t.Errorf("no expected outcome pinned for %s (%s)", c.name, r.verdict())
 				return
 			}
-			if c.racy && (r.caught != 0 && r.caught != r.seeds) {
+			if e.tsanMay {
+				if r.caught == 0 {
+					t.Errorf("%s: caught in no seed; pinned caught in at least one (%s)", c.name, tsanMayMiss)
+				} else if r.caught != r.seeds {
+					t.Logf("%s: caught in %d of %d seeds, as pinned: %s", c.name, r.caught, r.seeds, tsanMayMiss)
+				}
+			} else if c.racy && (r.caught != 0 && r.caught != r.seeds) {
 				t.Errorf("%s: caught in %d of %d seeds: a verdict must hold in every seed", c.name, r.caught, r.seeds)
 			}
-			if got := c.racy && r.caught == r.seeds; got != e.caught {
+			if got := c.racy && (r.caught == r.seeds || e.tsanMay && r.caught > 0); got != e.caught {
 				t.Errorf("%s: caught=%v, pinned %v (%s)", c.name, got, e.caught, r.verdict())
 			}
 			if got := len(r.falseAlarms) > 0; got != e.fa {
@@ -186,7 +192,7 @@ func report(t *testing.T, results []*result) {
 		}
 		for _, u := range twins {
 			a, b := r.verdict(), u.verdict()
-			if a == b {
+			if a == b || expect[r.c.name].tsanMay && expect[u.c.name].tsanMay && r.caught > 0 && u.caught > 0 {
 				continue
 			}
 			if why, ok := pairDiffers[r.c.name+" | "+u.c.name]; ok {
