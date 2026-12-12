@@ -8996,8 +8996,11 @@ calling the function counts as close.
 A leak is a handle that became **unreachable while open**. The registry
 judges at two moments:
 
-1. **At the end of a seed**, once the run is released (the goroutines the
-   run left parked hold only shells), `runtime.GC()` runs twice (a
+1. **At the end of a seed**, once the run is over and before it is
+   released (Release drops the scheduler's pending timers, and a handle
+   that only a pending timer callback reaches, the idle-reaper idiom
+   `w.AfterFunc(idle, func() { f.Close() })`, is not a leak),
+   `runtime.GC()` runs twice (a
    `sync.Pool`'s victim cache survives one collection), and every open
    entry whose weak pointer is nil is a leak.
 2. **At the end of every process incarnation**, before its entries are
@@ -15604,17 +15607,19 @@ Verified:
     LeaksAtExit and UseAfterClose options (or their flags) on, the same seed
     gives the same fingerprint, steps and simulated time as with them off:
     the World's tracking wrappers forward verbatim and never wait or yield.
-  - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks), a seed
-    in which a process dropped a handle (file, file lock, connection, listener,
-    packet connection) while it was still open -- nothing reaches it, so nobody
-    can close it -- fails at its end with a *LeakError, kind "leak", naming the
-    handle's kind, the name the program gave, its host, incarnation and open
-    function; a handle still reachable (a variable, a goroutine's frame) is not
-    one, and the safe twin that closes it passes, on the built-in devices and
-    on user-written ones alike. The end is judged after the run is released,
-    with two garbage collections, and each incarnation's end is judged the same
-    way before its handles are dropped or snapshotted ([leak-judged-at-end]):
-    a leak before a restart, an Exit or a crash is a leak.
+  - [leaks-unreachable-while-open] With Options.Leaks (or -dst.leaks),
+    a seed in which a process dropped a handle (file, file lock, connection,
+    listener, packet connection) while it was still open -- nothing reaches it,
+    so nobody can close it -- fails at its end with a *LeakError, kind "leak",
+    naming the handle's kind, the name the program gave, its host, incarnation
+    and open function; a handle still reachable (a variable, a goroutine's
+    frame) is not one, and the safe twin that closes it passes, on the built-in
+    devices and on user-written ones alike; so is one only a pending timer
+    callback reaches (an idle reaper). The end is judged with two garbage
+    collections before the run is released (Release drops pending timers),
+    and each incarnation's end is judged the same way before its handles are
+    dropped or snapshotted ([leak-judged-at-end]): a leak before a restart,
+    an Exit or a crash is a leak.
   - [leaks-crash-quiet] Handles a crash, kill or power loss dropped are never
     leaks.
   - [leaks-at-exit-reports] With Options.LeaksAtExit (or -dst.leaksatexit),

@@ -65,8 +65,9 @@ const leakCapNote = "note: the run's handle registry hit its cap (%d): handles o
 // collection), then every registry entry still open whose handle is no
 // longer reachable is a leak, and with atExit every entry a clean exit
 // left open is one too. It returns the report ("" for none) and the
-// numbers. The run is over and released: its goroutines hold shells, and
-// the collections can't change what the run did.
+// numbers. The run is over but not yet released (Release drops the
+// scheduler's pending timers, and a handle only a timer callback reaches
+// is not a leak): the collections can't change what the run did.
 //
 // The report is a pure function of the findings, sorted by open site,
 // name, kind, host and incarnation -- never by address or registration

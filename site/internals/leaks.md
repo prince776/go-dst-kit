@@ -66,8 +66,11 @@ calling the function counts as close.
 A leak is a handle that became **unreachable while open**. The registry
 judges at two moments:
 
-1. **At the end of a seed**, once the run is released (the goroutines the
-   run left parked hold only shells), `runtime.GC()` runs twice (a
+1. **At the end of a seed**, once the run is over and before it is
+   released (Release drops the scheduler's pending timers, and a handle
+   that only a pending timer callback reaches, the idle-reaper idiom
+   `w.AfterFunc(idle, func() { f.Close() })`, is not a leak),
+   `runtime.GC()` runs twice (a
    `sync.Pool`'s victim cache survives one collection), and every open
    entry whose weak pointer is nil is a leak.
 2. **At the end of every process incarnation**, before its entries are

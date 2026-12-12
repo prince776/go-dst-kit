@@ -551,30 +551,34 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if opts.UseAfterClose || *flagUseAfterClose {
 		res.uac = uacStats{On: true, Report: h.sim.Resources().UACRecord()}
 	}
+	// Leak detection ([leaks-unreachable-while-open]): the end is judged
+	// before Release, which drops the scheduler's pending timers: a
+	// handle only a pending callback reaches (w.AfterFunc(idle, func(){
+	// f.Close() }), the reaper idiom) is still reachable, as it is at an
+	// incarnation's end ([leak-judged-at-end]). A run the watchdog
+	// aborts (Release false, below) isn't judged: its last goroutine may
+	// still be running, and its report is dropped.
+	var leakReport string
+	var leakSt leakStats
+	if leaksOn {
+		leakReport, leakSt = leakCheck(h.sim.Resources(), leaksAtExit)
+	}
 	// The Result is complete: parked goroutines keep shells ([released-runs-hollow]).
 	if h.sim.Release() {
 		for _, fn := range h.onRelease {
 			fn()
 		}
 		h.release()
-		// Leak detection ([leaks-unreachable-while-open]): after Release,
-		// which hollows what the parked goroutines held, so the
-		// collections see only what the program itself still reaches. A
-		// run the watchdog aborted is left whole (Release false) and
-		// isn't judged: its last goroutine may still be running.
 		if leaksOn {
-			{
-				report, st := leakCheck(h.sim.Resources(), leaksAtExit)
-				res.leaks = st
-				if report != "" {
-					if res.Err == nil {
-						res.Err = &LeakError{Message: report}
-					} else {
-						res.Err = &LeakError{Message: report, err: res.Err}
-					}
-					res.Kind = failureOf(res.Err).Kind
-					res.TLog = tlog
+			res.leaks = leakSt
+			if leakReport != "" {
+				if res.Err == nil {
+					res.Err = &LeakError{Message: leakReport}
+				} else {
+					res.Err = &LeakError{Message: leakReport, err: res.Err}
 				}
+				res.Kind = failureOf(res.Err).Kind
+				res.TLog = tlog
 			}
 		}
 	}

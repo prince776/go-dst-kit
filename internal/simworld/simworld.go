@@ -146,8 +146,8 @@ type Sim struct {
 	Net    device.Network
 	// resources is the run's handle tracking (Options.Leaks, LeaksAtExit,
 	// UseAfterClose); nil when tracking is off. Unlike lockdep's detector
-	// it survives Release: the leaks scan dereferences the entries after
-	// Release, once the devices' pins are gone.
+	// it survives Release: the entries stay readable after it (the
+	// leaks scan itself runs before Release, which drops pending timers).
 	resources *resourcetrack.Registry
 	hooks     *devenv.Hooks
 	machines  map[string]*Machine
@@ -209,8 +209,8 @@ func (s *Sim) Machines() []*Machine { return s.order }
 
 // Resources is the run's handle registry (nil when tracking was off),
 // for the detectors at the seed's end. It survives Release (unlike
-// lockdep's detector, whose report is read before): the leaks scan
-// dereferences the entries once the devices' pins are gone.
+// lockdep's detector, whose report is read before): the entries stay
+// readable after it.
 func (s *Sim) Resources() *resourcetrack.Registry { return s.resources }
 
 // Result is the outcome of a run.

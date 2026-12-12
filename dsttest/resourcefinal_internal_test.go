@@ -3,6 +3,7 @@ package dsttest
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"testing"
 	"time"
 
@@ -114,4 +115,57 @@ func TestTrackedDirFSUsesTheDevicesOwn(t *testing.T) {
 		}
 		return finalErr(err)
 	}, RootDisk(func(env sim.Env) device.Disk { return dirFSDisk{DefaultDisk(env)} }))
+}
+
+// A user-written disk: it delegates to the default one and nothing more.
+type plainUserDisk struct{ device.Disk }
+
+// Verifies: [leaks-unreachable-while-open]
+// The idle-reaper idiom: a handle whose only reference is a pending
+// timer callback (w.AfterFunc(idle, func() { f.Close() })) is still
+// reachable at the seed's end, so it is not a leak, on the built-in
+// disk and on a user-written one; the same program whose timer doesn't
+// hold the handle is reported.
+// Fails if: the seed's end is judged after the scheduler's pending
+// timers are dropped (Release): the reaper's handle then reads
+// unreachable; or the twin is not reported (the check can't fail).
+func TestLeaksIdleReaperQuietAtSeedEnd(t *testing.T) {
+	run := func(reaper bool, opts ...HostOption) Result {
+		o := finalOpts()
+		o.Leaks = true
+		return runSeed(1, o, func(h *Harness) {
+			h.Host("app", func(w *dst.World) {
+				arm := func() { // the handle's last holder is the timer, or nothing
+					f, err := w.FS().OpenFile("idle", os.O_CREATE|os.O_RDWR, 0o644)
+					if err != nil {
+						h.Fail(err)
+						return
+					}
+					if reaper {
+						w.AfterFunc(10*time.Hour, func() { _ = f.Close() })
+					} else {
+						w.AfterFunc(10*time.Hour, func() {})
+					}
+				}
+				arm()
+				w.Sleep(time.Hour)
+			}, opts...)
+		}, nil)
+	}
+	for _, c := range []struct {
+		name string
+		opts []HostOption
+	}{
+		{"built-in disk", nil},
+		{"user disk", []HostOption{RootDisk(func(env sim.Env) device.Disk { return plainUserDisk{DefaultDisk(env)} })}},
+	} {
+		if res := run(true, c.opts...); res.Err != nil {
+			t.Errorf("%s: a handle a pending timer will close was reported: %v", c.name, res.Err)
+		}
+		res := run(false, c.opts...)
+		var le *LeakError
+		if !errors.As(res.Err, &le) {
+			t.Errorf("%s: the twin whose timer drops the handle was not reported: %v", c.name, res.Err)
+		}
+	}
 }

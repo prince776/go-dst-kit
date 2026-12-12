@@ -677,8 +677,10 @@
 //     the program gave, its host, incarnation and open function; a
 //     handle still reachable (a variable, a goroutine's frame) is not
 //     one, and the safe twin that closes it passes, on the built-in
-//     devices and on user-written ones alike. The end is judged after
-//     the run is released, with two garbage collections, and each
+//     devices and on user-written ones alike; so is one only a pending
+//     timer callback reaches (an idle reaper). The end is judged with
+//     two garbage collections before the run is released (Release
+//     drops pending timers), and each
 //     incarnation's end is judged the same way before its handles are
 //     dropped or snapshotted ([leak-judged-at-end]): a leak before a
 //     restart, an Exit or a crash is a leak.
