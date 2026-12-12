@@ -55,6 +55,12 @@ type request struct {
 	Fingerprint uint64
 	Variant     variant
 	Pairs       bool // record interleaving pairs (exploring)
+	// Race is, for wantBundle, the report of the race detection that
+	// alone failed the run (a RaceError with no failure of the seed's
+	// own): the recording rerun's races are no verdict (they would be the
+	// same reports, read twice), so the bundle records this failure
+	// ([race-bundle-failure]).
+	Race string
 }
 
 type resultRecord struct {

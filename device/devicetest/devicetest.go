@@ -147,12 +147,20 @@ func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 
 // Net runs the network checks against a simulated network: each check on a
 // host of a run whose network newNet makes, with no faults, for 20
-// seeds. Failures are reported as FS's are.
+// seeds. Failures are reported as FS's are. In a -race build it also
+// checks net/race-between-calls, as FS checks fs/race-between-calls.
+//
+// Verified:
+//   - [net-race-between-calls] In a -race build, Net fails a network
+//     that orders its callers with a lock of its own (around every Dial
+//     and connection Write), naming net/race-between-calls, and passes
+//     the built-in network and a user-written one that doesn't.
 func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
 	for _, c := range netChecks {
 		simCheck(t, c, netSeeds, dsttest.Options{Network: newNet})
 	}
+	netRaceSeen(t, newNet) // a -race build only
 }
 
 // simCheck runs c on host "dut" for seeds 1..n.

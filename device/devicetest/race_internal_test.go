@@ -3,6 +3,8 @@
 package devicetest
 
 import (
+	"flag"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/blobfs"
+	"github.com/prince776/go-dst-kit/internal/racecorpus/userdev/hubnet"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -43,11 +46,69 @@ func TestRaceSeenBetweenCalls(t *testing.T) {
 		{"lock disk (sync.Mutex)", func(env sim.Env) device.Disk { return racedev.NewLockDisk(dsttest.DefaultDisk(env)) }, true},
 		{"lock disk (dst.Mutex)", func(env sim.Env) device.Disk { return racedev.NewWorldLockDisk(dsttest.DefaultDisk(env)) }, true},
 	} {
-		r := &raceRecorder{TB: t}
-		fsRaceSeen(r, c.disk)
-		failed := len(r.errs) > 0 && strings.Contains(r.errs[0], "fs/race-between-calls")
-		if failed != c.fail {
-			t.Errorf("%s: fs/race-between-calls failed=%v, want %v (%d errors)", c.name, failed, c.fail, len(r.errs))
+		// On the default GOMAXPROCS, and on one CPU: one worker serves
+		// both seeds, and the second seed's race (the same pair of
+		// stacks) must still be reported in it (REVIEW-B F6).
+		for _, procs := range []int{0, 1} {
+			prev := runtime.GOMAXPROCS(procs)
+			now := runtime.GOMAXPROCS(0)
+			r := &raceRecorder{TB: t}
+			fsRaceSeen(r, c.disk)
+			runtime.GOMAXPROCS(prev)
+			failed := len(r.errs) > 0 && strings.Contains(r.errs[0], "fs/race-between-calls")
+			if failed != c.fail {
+				t.Errorf("%s (GOMAXPROCS %d): fs/race-between-calls failed=%v, want %v (%d errors)", c.name, now, failed, c.fail, len(r.errs))
+			}
+		}
+	}
+}
+
+// Verifies: [fs-race-between-calls] (in-process)
+// Fails if: with -dst.inprocess (race detection, which runs in worker
+// processes, off), fs/race-between-calls fails a disk, even one that
+// hides races: it can't judge one there, so it says so and passes.
+func TestRaceSeenInProcess(t *testing.T) {
+	if err := flag.Set("dst.inprocess", "true"); err != nil {
+		t.Fatal(err)
+	}
+	defer flag.Set("dst.inprocess", "false")
+	r := &raceRecorder{TB: t}
+	fsRaceSeen(r, func(env sim.Env) device.Disk { return racedev.NewLockDisk(dsttest.DefaultDisk(env)) })
+	if len(r.errs) > 0 {
+		t.Errorf("fs/race-between-calls in-process: %d errors (%s), want none: race detection is off there", len(r.errs), r.errs[0])
+	}
+}
+
+// Verifies: [net-race-between-calls]
+// Fails if: in a -race build, net/race-between-calls fails the built-in
+// network or a user-written one (hubnet), or (negative) passes a network
+// that holds a lock across every Dial and connection Write; on the
+// default GOMAXPROCS and on one CPU. (Hand-broken: the planted write
+// moved before the tasks start, so no race -> the built-in network
+// fails.)
+func TestRaceNetSeenBetweenCalls(t *testing.T) {
+	if !execution.Supported() {
+		t.Skip("no worker processes here: race detection runs in them")
+	}
+	for _, c := range []struct {
+		name string
+		net  func(env sim.Env) device.Network
+		fail bool
+	}{
+		{"simnet", dsttest.DefaultNetwork, false},
+		{"hubnet (a user's network)", func(env sim.Env) device.Network { return hubnet.New(env, hubnet.Bugs{}) }, false},
+		{"lock network (sync.Mutex)", func(env sim.Env) device.Network { return racedev.NewLockNet(dsttest.DefaultNetwork(env)) }, true},
+	} {
+		for _, procs := range []int{0, 1} {
+			prev := runtime.GOMAXPROCS(procs)
+			now := runtime.GOMAXPROCS(0)
+			r := &raceRecorder{TB: t}
+			netRaceSeen(r, c.net)
+			runtime.GOMAXPROCS(prev)
+			failed := len(r.errs) > 0 && strings.Contains(r.errs[0], "net/race-between-calls")
+			if failed != c.fail {
+				t.Errorf("%s (GOMAXPROCS %d): net/race-between-calls failed=%v, want %v (%d errors)", c.name, now, failed, c.fail, len(r.errs))
+			}
 		}
 	}
 }

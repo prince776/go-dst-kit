@@ -39,3 +39,19 @@ func Pair(w *dst.World, a, b func()) {
 	wg.Go(w, b)
 	wg.Wait()
 }
+
+// Marker is what the program reaches a run's markers through (a
+// *dsttest.Harness).
+type Marker interface {
+	Mark(name string)
+	Count(name string) int
+}
+
+// MarkLog is the program's log hook that marks each message (as an
+// adopter's log writer does): the program's code calling the harness's
+// Mark and Count.
+func MarkLog(m Marker, msg string) {
+	if m.Count("log: "+msg) < 1<<20 {
+		m.Mark("log: " + msg)
+	}
+}

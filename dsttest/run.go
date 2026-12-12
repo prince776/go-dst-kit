@@ -482,12 +482,12 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
 		}
 	}
-	h.faults.Fire = func(c *injector.Call) { h.cover[c.Marker]++ }
+	h.faults.Fire = func(c *injector.Call) { h.coverAdd(c.Marker) }
 	for _, p := range h.faults.Resolved.Problems {
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	var problem string
-	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
+	h.points, problem = newRegistry(seed, opts, h.faults, h.coverAdd, h.Logf)
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
@@ -616,29 +616,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// The detection flags the run had by flag, recorded for the replay
 	// lines ([replay-command]): a replay is a fresh process, and
 	// the Options' own settings the test makes itself.
-	if sched.RaceSim() {
-		// Race detection was on (a -race build's worker): the replay
-		// needs -race, a build flag, which replayLine puts first.
-		res.detection = append(res.detection, "-race")
-	}
-	if *flagRace {
-		res.detection = append(res.detection, "-dst.race")
-	}
-	if *flagLeaks {
-		res.detection = append(res.detection, "-dst.leaks")
-	}
-	if *flagLeaksAtExit {
-		res.detection = append(res.detection, "-dst.leaksatexit")
-	}
-	if *flagUseAfterClose {
-		res.detection = append(res.detection, "-dst.useafterclose")
-	}
-	if *flagLockdep {
-		res.detection = append(res.detection, "-dst.lockdep")
-	}
-	if n := *flagLockdepMax; n != 0 {
-		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
-	}
+	// Race detection was on (a -race build's worker): the replay needs
+	// -race, a build flag, which replayLine puts first.
+	res.detection = detectionFlags(sched.RaceSim())
 	if opts.UseAfterClose || *flagUseAfterClose {
 		res.uac = uacStats{On: true, Report: h.sim.Resources().UACRecord()}
 	}
@@ -1000,6 +980,34 @@ func (o Options) watchdogFor() time.Duration {
 func (o Options) stallAfter(d time.Duration) time.Duration {
 	if o.breakAt != 0 {
 		return paused
+	}
+	return d
+}
+
+// detectionFlags are the detection flags a run had by flag, for its replay
+// line; race says race detection was on (a build flag: -race first).
+func detectionFlags(race bool) []string {
+	var d []string
+	if race {
+		d = append(d, "-race")
+	}
+	if *flagRace {
+		d = append(d, "-dst.race")
+	}
+	if *flagLeaks {
+		d = append(d, "-dst.leaks")
+	}
+	if *flagLeaksAtExit {
+		d = append(d, "-dst.leaksatexit")
+	}
+	if *flagUseAfterClose {
+		d = append(d, "-dst.useafterclose")
+	}
+	if *flagLockdep {
+		d = append(d, "-dst.lockdep")
+	}
+	if n := *flagLockdepMax; n != 0 {
+		d = append(d, fmt.Sprintf("-dst.lockdepmax=%d", n))
 	}
 	return d
 }

@@ -512,6 +512,10 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 			p, _ := ParsePath(paths[o.ID])
 			rr.R = Result{Seed: p.Seed, Path: p, Err: &EndedError{Seed: p.Seed, How: o.Crash.How, Output: o.Crash.Output}}
 			rr.R.Kind = failureOf(rr.R.Err).Kind
+			// The worker's record never came back: its detection flags are
+			// the ones its runs had (REVIEW-B N8: a race worker's replay
+			// line needs -race).
+			rr.R.detection = detectionFlags(raceInWorkers(r.opts))
 		} else {
 			var err error
 			if rr, err = decodeResult(o.Body); err != nil {
@@ -597,7 +601,7 @@ func (r *runner) handle(body []byte) []byte {
 	case wantSteps:
 		o.recordSteps = true
 		if q.BundleDir != "" { // a nondeterministic seed's run: its bundle, whatever it did
-			res, err := bundleAt(q.Test, o, r.setup, p, 0, q.BundleDir)
+			res, err := bundleAt(q.Test, o, r.setup, p, 0, q.BundleDir, nil)
 			rr.R = res
 			if err != nil {
 				rr.Bundle = err.Error()
@@ -606,7 +610,11 @@ func (r *runner) handle(body []byte) []byte {
 			return encodeResult(rr)
 		}
 	case wantBundle:
-		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir)
+		var raceErr error
+		if q.Race != "" {
+			raceErr = &RaceError{Seed: p.Seed, Report: q.Race, filtered: true}
+		}
+		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir, raceErr)
 		rr.R = res
 		if err != nil {
 			rr.Bundle = err.Error()
@@ -771,7 +779,11 @@ func (r *runner) bundle(res Result) (string, error) {
 	}
 	var why string
 	var crashed error
-	r.run([]request{{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Fingerprint: res.Fingerprint}}, func(_ int, rr resultRecord, _ int) ([]followUp, bool) {
+	q := request{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Fingerprint: res.Fingerprint}
+	if re := (*RaceError)(nil); errors.As(res.Err, &re) && re.err == nil {
+		q.Race = re.Report // race detection alone failed it ([race-bundle-failure])
+	}
+	r.run([]request{q}, func(_ int, rr resultRecord, _ int) ([]followUp, bool) {
 		why = rr.Bundle
 		var end *EndedError
 		if errors.As(rr.R.Err, &end) {

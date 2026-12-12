@@ -775,6 +775,24 @@
 //   - [race-history-zero] With race detection on, a worker runs with
 //     GORACE's history_size=0 ahead of the user's own GORACE (which may
 //     raise it) and its race log in the worker's own TMPDIR.
+//   - [race-bundle-failure] A failing seed's bundle records the failure
+//     race detection alone gave it (kind "race", its report): the
+//     bundle's recording rerun judges no races, so it carries the sweep's.
+//   - [race-mark-bookkeeping] The harness's marker bookkeeping
+//     (Harness.Mark and Count, the scheduler's marks) touched by a device
+//     marking a behaviour and by the program's code marking one, with
+//     nothing ordering them, is the kit's race, not the program's: a
+//     kit frame stays in each side's stack on every supported toolchain
+//     (Go 1.27 included), so the filter drops it.
+//   - [race-log-offset] A race-detection worker's log reader keeps its
+//     offset across the truncation of what it read: a read that finds
+//     nothing new doesn't send the next one back to the file's start.
+//   - [race-gorace-pinned] A race-detection worker sets, over the
+//     user's GORACE, halt_on_error=0 (no report ends it),
+//     suppress_equal_stacks=0 and suppress_equal_addresses=0 (each seed's
+//     races are reported in that seed, not once per process), drops
+//     strip_path_prefix (the filter reads full paths) and sets log_path
+//     last; the user's other keys (history_size among them) are kept.
 //   - [race-testing-field] Race detection's verdict reaches into the
 //     testing package (testing.common's unexported lastRaceErrors and
 //     parent, so testing doesn't fail a worker's T for the reports the

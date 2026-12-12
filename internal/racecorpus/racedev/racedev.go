@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"io"
 	"io/fs"
+	"net"
 	"sync"
 	"time"
 
@@ -367,4 +368,47 @@ func (f *stdLeakFile) WriteAt(p []byte, off int64) (int, error) {
 		binary.LittleEndian.PutUint32(f.cache, binary.LittleEndian.Uint32(p))
 	}
 	return f.LeakFile.File.WriteAt(p, off)
+}
+
+// LockNet is a network that holds a lock of its own across every Dial and
+// every connection's Write: a network that orders its callers, hiding the
+// program's races between them (the device contract's rule 4), for
+// devicetest.Net's race check's negative case.
+type LockNet struct {
+	device.Network
+	mu sync.Locker
+}
+
+func NewLockNet(n device.Network) *LockNet { return &LockNet{Network: n, mu: &sync.Mutex{}} }
+
+func (n *LockNet) Unwrap() any { return n.Network }
+
+func (n *LockNet) Attach(h sim.Host) device.HostNet {
+	return &lockHostNet{HostNet: n.Network.Attach(h), mu: n.mu}
+}
+
+type lockHostNet struct {
+	device.HostNet
+	mu sync.Locker
+}
+
+func (h *lockHostNet) Dial(network, address string) (net.Conn, error) {
+	h.mu.Lock()
+	c, err := h.HostNet.Dial(network, address)
+	h.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &lockConn{Conn: c, mu: h.mu}, nil
+}
+
+type lockConn struct {
+	net.Conn
+	mu sync.Locker
+}
+
+func (c *lockConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Conn.Write(p)
 }

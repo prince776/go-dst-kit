@@ -293,6 +293,12 @@ type Spawn struct {
 	// history_size=0, and the worker judges its jobs' races itself (its
 	// handler reads what each job added): the coordinator doesn't count
 	// them (Outcome.Race stays empty).
+	//
+	// Verified:
+	//   - [race-log-required] A worker started with Spawn.RaceLog whose
+	//     directory (and so its race log) can't be made isn't started: the
+	//     Executor's Do fails, naming the race log, rather than the worker's
+	//     races going uncounted.
 	RaceLog bool
 }
 
@@ -386,8 +392,16 @@ func (e *workers) start() (*worker, error) {
 	// os.Exit, so its t.TempDir() directories would leak.
 	if d, err := os.MkdirTemp("", "dst-worker"); err == nil {
 		w.tmpDir = d
+	} else if e.spawn.RaceLog {
+		// Race detection's verdict needs the worker's own log: without it
+		// the worker's races would go uncounted, silently (REVIEW-B N5).
+		jobsR.Close()
+		jobsW.Close()
+		resR.Close()
+		resW.Close()
+		return nil, fmt.Errorf("race detection: making the worker's directory for its race log: %w", err)
 	}
-	if e.spawn.RaceLog && w.tmpDir != "" {
+	if e.spawn.RaceLog {
 		base := w.tmpDir + string(os.PathSeparator) + "race"
 		w.cmd = command(e.spawn, workerEnv+"=1", RaceLogEnv+"="+base)
 		w.cmd.Env = append(w.cmd.Env, raceLogGORACE(base))
@@ -815,10 +829,39 @@ func command(sp Spawn, env ...string) *exec.Cmd {
 // raceLogGORACE is the GORACE of a worker with a race log
 // (Spawn.RaceLog), replacing command's (os/exec uses the last of a
 // duplicated key): history_size=0, which the user's GORACE may raise
-// (it comes after, and wins); and the log at base, last, since the
-// worker reads its reports there.
+// (it comes after, and wins); then the settings the worker's verdict
+// relies on, which override the user's ([race-gorace-pinned]):
+//
+//   - halt_on_error=0: the first report of any kind (most are the
+//     simulation's own, which the filter drops) must not end the worker;
+//   - suppress_equal_stacks=0 and suppress_equal_addresses=0: the race
+//     runtime (TSan) otherwise reports a pair of stacks, or an address,
+//     once per process, so a worker's later seeds racing on the same pair
+//     would pass (each seed's races must be reported in that seed: the
+//     sweep's count of racy seeds, the shrinker's reruns, devicetest's
+//     race check on one CPU);
+//   - strip_path_prefix is dropped: the filter reads full file paths;
+//   - log_path=base, last: the worker reads its reports there.
 func raceLogGORACE(base string) string {
-	return "GORACE=" + strings.TrimSpace("atexit_sleep_ms=50 history_size=0 "+os.Getenv("GORACE")) + " log_path=" + base
+	return "GORACE=" + strings.TrimSpace("atexit_sleep_ms=50 history_size=0 "+userGORACE()) +
+		" halt_on_error=0 suppress_equal_stacks=0 suppress_equal_addresses=0 log_path=" + base
+}
+
+// racePinned are the GORACE keys a race-detection worker sets itself
+// (raceLogGORACE): the user's are dropped.
+var racePinned = []string{"halt_on_error", "suppress_equal_stacks", "suppress_equal_addresses", "strip_path_prefix", "log_path"}
+
+// userGORACE is the environment's GORACE without the keys race detection
+// pins.
+func userGORACE() string {
+	var keep []string
+	for _, f := range strings.Fields(os.Getenv("GORACE")) {
+		k, _, _ := strings.Cut(f, "=")
+		if !slices.Contains(racePinned, k) {
+			keep = append(keep, f)
+		}
+	}
+	return strings.Join(keep, " ")
 }
 
 // started is when this process began (near enough: the package's init).

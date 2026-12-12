@@ -4,6 +4,7 @@ package dsttest
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/raceprog"
+	"github.com/prince776/go-dst-kit/sim"
+	"io/fs"
 )
 
 // Race detection's verdict in workers (raceverdict.go). Each program runs
@@ -158,14 +163,16 @@ func TestRaceTwoPasses(t *testing.T) {
 	}
 }
 
-// Verifies: [race-history-zero]
+// Verifies: [race-history-zero], [race-gorace-pinned]
 // Fails if: a worker with race detection doesn't run with GORACE's
-// history_size=0 before the user's own GORACE (which may raise it) and
-// its race log, in the worker's own TMPDIR, last.
+// history_size=0 before the user's own GORACE (which may raise it), then
+// halt_on_error=0 and both suppress flags 0 over the user's (whose
+// halt_on_error=1 and strip_path_prefix are dropped), and its race log,
+// in the worker's own TMPDIR, last.
 func TestRaceWorkerGORACE(t *testing.T) {
 	needRaceWorkers(t)
 	if !execution.IsWorker() { // the worker runs this again: its GORACE is the one it started with
-		t.Setenv("GORACE", "history_size=3")
+		t.Setenv("GORACE", "history_size=3 halt_on_error=1 strip_path_prefix=/x suppress_equal_stacks=1")
 	}
 	res := runVerdict(t, "gorace")
 	var gorace, log string
@@ -177,7 +184,7 @@ func TestRaceWorkerGORACE(t *testing.T) {
 			log = n.Value.(string)
 		}
 	}
-	if !regexp.MustCompile(`^atexit_sleep_ms=50 history_size=0 history_size=3 log_path=\S+race$`).MatchString(gorace) {
+	if !regexp.MustCompile(`^atexit_sleep_ms=50 history_size=0 history_size=3 halt_on_error=0 suppress_equal_stacks=0 suppress_equal_addresses=0 log_path=\S+race$`).MatchString(gorace) {
 		t.Errorf("the worker's GORACE: %q", gorace)
 	}
 	_, base, _ := strings.Cut(gorace, "log_path=")
@@ -211,5 +218,111 @@ func TestRaceReplayLine(t *testing.T) {
 	}
 	if !regexp.MustCompile(`race detection: 1 seeds, \d+ race reports in their race passes, \d+ kept \(1 seeds failed by them\)`).Match(out) {
 		t.Errorf("no race-detection line in:\n%s", out)
+	}
+}
+
+// Verifies: [race-bundle-failure]
+// Fails if: the bundle of a seed race detection alone failed records no
+// failure (its recording rerun's races are no verdict), instead of the
+// race failure, kind "race", with its report; or (negative) a passing
+// seed's rerun is given one.
+func TestRaceBundleRecordsFailure(t *testing.T) {
+	needRaceWorkers(t)
+	if err := flag.Set("dst.bundle", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer flag.Set("dst.bundle", "")
+	r := newRunner(t, raceVerdictOpts, verdictProg("racy"))
+	defer r.Close()
+	res := r.Run([]Path{{Seed: 1}}, variant{})[0]
+	var re *RaceError
+	if !errors.As(res.Err, &re) {
+		t.Fatalf("the racy seed: %v, want a RaceError", res.Err)
+	}
+	if execution.IsWorker() {
+		return
+	}
+	dir, err := r.bundle(res)
+	if err != nil || dir == "" {
+		t.Fatalf("no bundle: %q, %v", dir, err)
+	}
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := b.Manifest.Failure; f.Kind != "race" || !strings.Contains(f.Message, "data race") {
+		t.Errorf("the bundle's failure: kind %q, message %q; want the race failure", f.Kind, f.Message)
+	}
+}
+
+// Verifies: [replay-command] (a race worker that ended)
+// Fails if: a seed that ended its race-detection worker (os.Exit in the
+// program) gets a replay line without -race: its record never came back,
+// and the line must still ask for the build its race detection needs.
+func TestRaceEndedReplayLine(t *testing.T) {
+	needRaceWorkers(t)
+	r := newRunner(t, raceVerdictOpts, func(h *Harness) {
+		h.Host("dut", func(w *dst.World) { os.Exit(7) })
+	})
+	defer r.Close()
+	res := r.Run([]Path{{Seed: 1}}, variant{})[0]
+	if execution.IsWorker() {
+		return
+	}
+	var end *EndedError
+	if !errors.As(res.Err, &end) {
+		t.Fatalf("the seed: %v, want an EndedError", res.Err)
+	}
+	if line := replayCommand(t.Name(), res.Path, res.detection); !strings.Contains(line, "go test -race ") {
+		t.Errorf("the ended seed's replay line %q has no -race", line)
+	}
+}
+
+// markDisk is a user-written disk whose OpenFile marks a behaviour through
+// its sim.Env, as the built-in disk marks its errors.
+type markDisk struct {
+	device.Disk
+	env sim.Env
+}
+
+func (d *markDisk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, error) {
+	d.env.Mark("log: open")
+	return d.Disk.OpenFile(name, flag, perm)
+}
+
+// Verifies: [race-mark-bookkeeping]
+// Fails if: with race detection on, the harness's marker bookkeeping
+// (Harness.Mark and Count's coverage map, the scheduler's marks), touched
+// by a device marking a behaviour and by the program's log hook marking
+// one, unordered, fails the seed as the program's race: the kit's frames
+// lost from the program's side. Run it on Go 1.27 too
+// (GOTOOLCHAIN=go1.27.4), where a single-result map read reports its
+// runtime function in place of its caller's frame. (Hand-broken on Go
+// 1.27: the scheduler's Mark go:norace again, so Harness.Mark's frame
+// shows through no instrumented entry -> seeds 1 and 3 fail with the
+// wal-g false alarm; on Go 1.25 the norace frame survives as the caller
+// pc.)
+func TestRaceMarkBookkeeping(t *testing.T) {
+	needRaceWorkers(t)
+	r := newRunner(t, raceVerdictOpts, func(h *Harness) {
+		h.Host("a", func(w *dst.World) {
+			raceprog.Pair(w, func() {
+				f, err := dst.Create(w.FS(), "f")
+				if err == nil {
+					f.Close()
+				}
+			}, func() { raceprog.MarkLog(h, "hello") })
+			w.Sleep(time.Millisecond)
+		}, RootDisk(func(env sim.Env) device.Disk { return &markDisk{DefaultDisk(env), env} }))
+	})
+	defer r.Close()
+	res := r.Run([]Path{{Seed: 1}, {Seed: 2}, {Seed: 3}}, variant{})
+	if execution.IsWorker() {
+		return
+	}
+	for _, x := range res {
+		if x.Err != nil {
+			t.Errorf("seed %d: %v", x.Seed, x.Err)
+		}
 	}
 }

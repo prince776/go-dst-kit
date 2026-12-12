@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/runhook"
 )
 
@@ -11,6 +12,12 @@ func init() {
 	runhook.New = func(t testing.TB, opts, setup any) runhook.Runner {
 		t.Helper()
 		return hooked{newRunner(t, opts.(Options), setup.(func(h *Harness)))}
+	}
+	runhook.RaceOffWhy = func(t testing.TB) string {
+		if *flagInProcess || !execution.Supported() || t.Name() == "" {
+			return inProcessWhy(Options{}, t)
+		}
+		return ""
 	}
 	runhook.InProcess = func(opts any) any {
 		o := opts.(Options)

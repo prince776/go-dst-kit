@@ -101,11 +101,13 @@ func (l *raceLog) read(each func(racereport.Report)) error {
 	if err != nil {
 		return err
 	}
-	if fi.Size() < l.readTo {
-		l.readTo = 0 // truncated under us and rewritten from the start
-	}
+	// A size below readTo is the log as read() truncated it, with nothing
+	// written since: the race runtime writes at its own offset, which is
+	// at least readTo, so readTo stays. (Resetting it to 0 here made the
+	// next read scan the whole hole before that offset: a per-seed cost
+	// growing with the worker's age, REVIEW-B F8.)
 	if each == nil {
-		l.readTo = fi.Size()
+		l.readTo = max(l.readTo, fi.Size())
 	} else {
 		const piece = 8 << 20
 		buf := make([]byte, piece)

@@ -1053,8 +1053,20 @@ func (s *Scheduler) fork(seed uint64) {
 // Mark records that the marker name was reached (a marker): it anchors
 // forks, and its first step is reported by FirstMarks.
 //
+// Mark itself is race-instrumented and never inlined, its bookkeeping in
+// mark (go:norace): a race report's stack shows a caller's frame only
+// through its callee's instrumented entry, so a go:norace function called
+// directly leaves its caller (Harness.Mark, the kit's) out of the report,
+// and its own frame, given only by the access's caller pc, is lost on Go
+// 1.27 for a single-result map read (runtime.mapaccess1_faststr reports
+// itself as its caller): the race between two sides of the kit's
+// bookkeeping then read as the program's ([race-mark-bookkeeping]).
+//
+//go:noinline
+func (s *Scheduler) Mark(name string) { s.mark(name) }
+
 //go:norace
-func (s *Scheduler) Mark(name string) {
+func (s *Scheduler) mark(name string) {
 	s.marks[name]++
 	if s.marks[name] == 1 {
 		s.firstAt[name] = s.steps
