@@ -57,8 +57,15 @@ const guide = [
     items: [
       { text: 'When a seed fails', link: '/guides/debugging' },
       { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
-      { text: 'Leak detection', link: '/guides/leaks' },
-      { text: 'Lock-order detection', link: '/guides/lockdep' },
+      {
+        text: 'Detectors',
+        link: '/guides/detectors',
+        collapsed: false,
+        items: [
+          { text: 'Leaks', link: '/guides/leaks' },
+          { text: 'Lock order', link: '/guides/lockdep' },
+        ],
+      },
       { text: 'Running in CI', link: '/guides/ci' },
       { text: 'Using Bazel', link: '/guides/bazel' },
     ],

@@ -4,6 +4,7 @@
 package leaks
 
 import (
+	"context"
 	"os"
 	"runtime"
 	"testing"
@@ -58,6 +59,36 @@ func appendEntry(w *dst.World, entry []byte) error {
 }
 
 // #endregion error-path
+
+// #region fake-resource
+// blobReader is a reader a fake hands out. It lives in test code: the
+// program never sees dst.Opened.
+type blobReader struct {
+	track dst.Tracker // the zero Tracker does nothing
+	data  []byte
+}
+
+type blobFake struct{}
+
+// Open registers the reader it hands out: the kind, the key the caller
+// asked for, and the pointer the program will hold.
+func (blobFake) Open(ctx context.Context, key string) (*blobReader, error) {
+	r := &blobReader{data: []byte("...")}
+	r.track = dst.Opened(dst.FromContext(ctx), "blob reader", key, r)
+	return r, nil
+}
+
+func (r *blobReader) Read(p []byte) (int, error) {
+	r.track.Use("Read") // optional: reports a Read after Close
+	return copy(p, r.data), nil
+}
+
+func (r *blobReader) Close() error {
+	r.track.Close()
+	return nil
+}
+
+// #endregion fake-resource
 
 // #region liveness
 func waitForever(w *dst.World, wait time.Duration) {

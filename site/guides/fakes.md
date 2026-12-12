@@ -152,6 +152,12 @@ thousand crash seeds with instant calls and fail most of them once the
 calls are slow.
 :::
 
+## Resources your fake hands out
+
+The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](/guides/leaks), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](/guides/leaks#your-own-resources-fakes-and-devices)).
+
+<<< @/snippets/leaks/leaks.go#fake-resource
+
 ## When a run ends
 
 Goroutines that are still blocked when a run ends stay parked for good,

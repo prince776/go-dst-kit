@@ -115,6 +115,12 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	}
 	dev := s.S.NewProcess(sm.Host(), name+"/devices")
 	dev.Internal = true
+	if s.resources != nil {
+		// What a device registers with dst.Opened where no program task
+		// runs (a timer callback) belongs to the device's own machine; a
+		// power loss of its host drops it, as it drops the processes'.
+		dev.OnCrash(func() { s.resources.Discard(dev, dev.Incarnation) })
+	}
 	m := &Machine{Name: name, M: sm, Dev: dev, sim: s}
 	m.DevWorld = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: dev, Epoch: s.start, Procs: s.procs, CPUs: s.cpus}).(*dst.World)
 	newDisk := func(dir string, o simdisk.Options) device.Disk {

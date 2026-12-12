@@ -108,6 +108,10 @@ power loss:
 So the planted bug, which reuses a session ID across restarts, fails:
 after a kill, the ID belongs to no one.
 
+## Resources your device hands out
+
+The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](/guides/leaks), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](/guides/leaks#your-own-resources-fakes-and-devices)).
+
 ## When a run ends
 
 At the end of a run, the runner calls `Release()` on each device that

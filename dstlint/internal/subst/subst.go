@@ -108,6 +108,8 @@ var NotReplacements = map[string]string{
 	"Call":         "a fault point around a service call",
 	"Do":           "a fault point around a service call",
 	"Inject":       "a fault point in a fake",
+	"Opened":       "registers a fake's resource with the leak detectors (test code)",
+	"Tracker":      "a fake's leak-tracking record (Opened's result)",
 	"Step":         "a stop point inside a Call (its result is a Result entry)",
 	"Device":       "the World's devices",
 	"Devices":      "the World's devices",

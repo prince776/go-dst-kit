@@ -34,24 +34,63 @@ type trackHandle struct {
 	m   *sched.Machine
 }
 
-// newTracked registers a handle the user holds in holder: the entry's
+// owner is who a handle belongs to: the process incarnation and the task
+// that holds it.
+type owner struct {
+	m        *sched.Machine
+	inc      int
+	taskID   int
+	taskName string
+}
+
+// ownerOfTask is the task t, on its machine.
+func ownerOfTask(t *sched.Task) owner {
+	return owner{m: t.Machine, inc: t.Machine.Incarnation, taskID: t.ID, taskName: t.Name}
+}
+
+// hostName is what a report calls m's host: the process's own name, or,
+// for a device's internal machine, its host's.
+func hostName(m *sched.Machine) string {
+	if m.Internal && m.Host() != nil {
+		return m.Host().Name
+	}
+	return m.Name
+}
+
+// ownerHere is the running task on machine m.
+func ownerHere(m *sched.Machine) owner {
+	return owner{m: m, inc: m.Incarnation, taskID: currentTaskID(), taskName: currentTaskName()}
+}
+
+// newEntry builds the entry for a handle the user holds in holder: its
 // liveness is holder's, weakly -- when holder is unreachable the handle
 // is gone from the user's view, whatever the device or the scheduler
-// still pins ([leak-unreachable-while-open]). It returns the entry
-// whether or not the registry took it: at the cap the handle works like
-// any other but stays unregistered ([leak-cap]).
-func newTracked[H any](th trackHandle, kind, name string, holder *H) *resourcetrack.Entry {
+// still pins ([leak-unreachable-while-open]). It does not register it:
+// the one registration path is the registry's Register, called by
+// newTracked (the FS and Net wrappers) and by Opened (a fake's or a
+// device's own resources) alike. skipOwn marks pcs as starting inside a
+// fake, whose frames the open site skips (Opened).
+func newEntry[H any](o owner, kind, name string, holder *H, pcs []uintptr, skipOwn bool) *resourcetrack.Entry {
 	e := &resourcetrack.Entry{
-		Kind: kind,
-		Name: name,
-		Host: th.m.Name,
-		Task: currentTaskName(),
-		Inc:  th.m.Incarnation,
-		M:    th.m,
-		PCs:  openPCs(),
+		Kind:    kind,
+		Name:    name,
+		Host:    hostName(o.m),
+		Task:    o.taskName,
+		Inc:     o.inc,
+		M:       o.m,
+		PCs:     pcs,
+		SkipOwn: skipOwn,
 	}
 	wp := weak.Make(holder)
 	e.Alive = func() bool { return wp.Value() != nil }
+	return e
+}
+
+// newTracked registers a handle the user holds in holder. It returns the
+// entry whether or not the registry took it: at the cap the handle works
+// like any other but stays unregistered ([leak-cap]).
+func newTracked[H any](th trackHandle, kind, name string, holder *H) *resourcetrack.Entry {
+	e := newEntry(ownerHere(th.m), kind, name, holder, openPCs(), false)
 	th.reg.Register(e)
 	return e
 }
@@ -93,6 +132,21 @@ type trackClose struct {
 	mu     sync.Mutex
 	closed bool
 	closer *closeInfo // who closed first, with UAC on
+	// viaCall and skipOwn are set by Opened: the handle is a fake's, so
+	// "the task" and "the site" of a close or use are the program's (the
+	// Call's caller, when the fake runs for a service host), and the
+	// fake's own frames are skipped in the site.
+	viaCall, skipOwn bool
+}
+
+// who is the task and the capture a close or use is attributed to.
+func (t *trackClose) who() (id int, name string, pcs []uintptr) {
+	if t.viaCall {
+		if tk := currentCallTrack(); tk != nil {
+			return tk.origin.taskID, tk.origin.taskName, tk.stackPCs()
+		}
+	}
+	return currentTaskID(), currentTaskName(), openPCs()
 }
 
 // closeInfo is the first Close's task and site, kept for use-after-close.
@@ -120,7 +174,8 @@ func (t *trackClose) close() {
 	if !t.closed {
 		t.closed = true
 		if uac {
-			t.closer = &closeInfo{task: currentTaskID(), name: currentTaskName(), pcs: openPCs()}
+			id, name, pcs := t.who()
+			t.closer = &closeInfo{task: id, name: name, pcs: pcs}
 		}
 		t.th.reg.Closed(t.entry)
 	} else if uac {
@@ -157,11 +212,12 @@ func (t *trackClose) useSlow(op string) {
 // recordUAC records a use (or second Close) of a closed handle, as
 // "same" when the closing task is the current one.
 func (t *trackClose) recordUAC(first *closeInfo, op, other, same string) {
+	id, name, pcs := t.who()
 	kind := other
-	if first.task == currentTaskID() {
+	if first.task == id {
 		kind = same
 	}
 	e := t.entry
 	t.th.reg.RecordUAC(resourcetrack.UACEvent{Kind: kind, Op: op, HandleKind: e.Kind, Name: e.Name, Host: e.Host, Inc: e.Inc,
-		ClosePCs: first.pcs, UsePCs: openPCs(), CloseTask: first.name, UseTask: currentTaskName()})
+		ClosePCs: first.pcs, UsePCs: pcs, CloseTask: first.name, UseTask: name, SkipOwn: t.skipOwn})
 }
