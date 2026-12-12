@@ -202,7 +202,7 @@ type Options struct {
 	// races fail the seed, and an invariant pass as without race
 	// detection, whose failures and signals are the seed's. Measured at
 	// GORACE's history_size=0, the two passes cost 1.03x to 3.1x the race
-	// pass alone, and 1.6x to 8x a -race run without race detection (a
+	// pass alone, and 1.6x to 9x a -race run without race detection (a
 	// program whose checks run often costs the most: the invariant pass's
 	// checks are run, and reported, under the race detector).
 	Race bool
