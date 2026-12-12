@@ -196,10 +196,13 @@ func reviewFixCases() []corpusCase {
 		}),
 		// WaitGroup (A-S2): an Add from 0 unordered with a Wait that
 		// blocks is a race on the sema word (sync/waitgroup.go).
+		// The reference runs on real time: the Add must come before the
+		// Wait blocks, and the Done after, on a loaded CI runner too
+		// (100µs and 1ms missed both tries there).
 		prim("racy/wg-add-from-zero-vs-wait", true, func(w *dst.World) {
 			var wg dst.WaitGroup
-			w.Go(func() { wg.Add(1); w.Sleep(time.Millisecond); wg.Done() })
-			w.Sleep(100 * time.Microsecond)
+			w.Go(func() { wg.Add(1); w.Sleep(50 * time.Millisecond); wg.Done() })
+			w.Sleep(10 * time.Millisecond)
 			wg.Wait()
 		}),
 		prim("safe/wg-add-then-wait", false, func(w *dst.World) {
