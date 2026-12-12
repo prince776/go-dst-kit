@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -68,16 +69,54 @@ func (t *trackFS) CreateTemp(dir, pattern string) (File, error) {
 	return newTrackedFile(t.th, name, f), nil
 }
 
-// DirFS is the tree at dir, as an fs.FS whose opens come back through
-// the wrapper and so register ([leak-registered]). Without this method
-// DirFS's As-walk would find the DirFS of the filesystem below (in a
-// simulation the cwdFS's, cwdfs.go) and hand out bare, untracked
-// handles -- fs.ReadFile, fs.WalkDir and http.FS over the World's
-// filesystem would all miss the registry. cwd resolution still happens
-// in the wrapped filesystem below, at each open, as for every other
-// open.
+// DirFS is the tree at dir exactly as the untracked World gives it: the
+// wrapped filesystem's own answer (in a simulation the cwdFS's, which
+// resolves dir against the working directory once, now, and then defers
+// to the device's own DirFS method if it has one). Only the handles that
+// answer opens are wrapped, so they register ([leak-registered]) -- the
+// same device calls, the same semantics (DirFS(fsys, "") included), a
+// tracked handle on the way out. An open that yields a file which isn't
+// a File (a user device's own fs.FS may hand out any fs.File) stays
+// untracked: a gap in coverage, never a change in behaviour.
 func (t *trackFS) DirFS(dir string) fs.FS {
-	return dirFS{t, dir}
+	return trackedDirFS{inner: DirFS(t.FS, dir), dir: dir, th: t.th}
+}
+
+// trackedDirFS is an fs.FS whose Open registers the handle it gets from
+// the fs.FS below; every other method forwards to what the fs.FS below
+// does for it, through the fs package's own fallbacks, so the device
+// sees the calls it would see without the wrapper.
+type trackedDirFS struct {
+	inner fs.FS
+	dir   string // the user's argument: the entry's name is built from it
+	th    trackHandle
+}
+
+func (d trackedDirFS) Open(name string) (fs.File, error) {
+	f, err := d.inner.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if ff, ok := f.(File); ok {
+		// The entry's name is the user's arguments, dir and name
+		// ([leak-registered]), joined as os.DirFS joins them.
+		full := d.dir + "/" + name
+		if strings.HasSuffix(d.dir, "/") {
+			full = d.dir + name
+		}
+		return newTrackedFile(d.th, full, ff), nil
+	}
+	return f, nil
+}
+
+func (d trackedDirFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(d.inner, name) }
+func (d trackedDirFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return fs.ReadDir(d.inner, name)
+}
+func (d trackedDirFS) Stat(name string) (fs.FileInfo, error) { return fs.Stat(d.inner, name) }
+func (d trackedDirFS) ReadLink(name string) (string, error)  { return fs.ReadLink(d.inner, name) }
+func (d trackedDirFS) Lstat(name string) (fs.FileInfo, error) {
+	return fs.Lstat(d.inner, name)
 }
 
 // lockHandle is a held advisory lock. The entry's liveness is the unlock

@@ -417,14 +417,16 @@ func TestTrackDirFS(t *testing.T) {
 		t.Errorf("stats after Close: %+v, want 0 open, 1 closed", st)
 	}
 
-	// fs.ReadFile over the subtree: its transient open registers and
-	// closes like any other (it never shows as held).
+	// fs.ReadFile over the subtree goes to the subtree's own ReadFile,
+	// the same device calls as without tracking: its open and close
+	// happen inside the device's call, so nothing registers and nothing
+	// ever shows as held.
 	b, err := fs.ReadFile(sub, "b.log")
 	if err != nil || len(b) != 0 {
 		t.Fatalf("fs.ReadFile: (%q, %v)", b, err)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
-		t.Errorf("stats after fs.ReadFile: %+v, want the transient open closed (0 open, 2 closed)", st)
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+		t.Errorf("stats after fs.ReadFile: %+v, want unchanged (0 open, 1 closed)", st)
 	}
 
 	// A name the subtree rejects registers nothing: os.DirFS checks
@@ -432,7 +434,7 @@ func TestTrackDirFS(t *testing.T) {
 	if _, err := sub.Open("../x"); err == nil {
 		t.Fatal(`Open("../x") succeeded, want an error`)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
+	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
 		t.Errorf("stats after the rejected open: %+v, want unchanged", st)
 	}
 }
