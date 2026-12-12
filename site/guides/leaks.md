@@ -44,7 +44,8 @@ goroutine's frame, is not a leak under `-dst.leaks`, closed or not.
 
 What it tracks is whatever a simulated process opens through its World:
 files (`Open`, `Create`, `OpenFile`, temp files, `DirFS` opens), advisory
-file locks (`dst.LockFile`), connections, listeners and UDP sockets,
+file locks (`dst.LockFile`), connections, listeners and UDP sockets (`dst.NetPipe` and `dst.Pipe`
+are not tracked),
 whether the filesystem and network are the built-in ones or
 [your own](/guides/devices).
 
@@ -130,7 +131,14 @@ reported yet.
   lifecycle race), with the closing site and the using site;
 - a **double `Close`** from a different goroutine than the first;
 - a use or a second `Close` **in the goroutine that closed it**, counted
-  apart as "same goroutine": usually a plain bug rather than a race.
+  apart as "same goroutine": a plain bug rather than a race, or, for
+  a second `Close`, the `defer f.Close()` plus an explicit `f.Close()`
+  idiom that checks the error.
+
+A shutdown idiom that is not blocked at the `Close` can still show up:
+a proxy whose two copy halves each close both connections records a
+double close from another goroutine every time. Expect some noise and
+read the groups by site.
 
 An operation already blocked in the handle when `Close` ran is never
 reported: closing a listener to stop its `Accept`, or a reader loop that
@@ -153,6 +161,9 @@ say which kinds are precise enough to fail on.
   and the sweep's summary say so, and the cap alone fails no seed.
 
 ## What it costs
+
+A seed the watchdog aborted is not judged: its last goroutine may still
+be running.
 
 On an example with a process terminated and restarted every few hundred
 milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to

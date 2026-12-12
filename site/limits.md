@@ -195,7 +195,7 @@ under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
 open at once) was hit, the seed's record and the sweep's summary say so;
 the cap alone fails nothing.
 
-The wrappers cost a tracking-on run six things:
+The wrappers cost a tracking-on run these things:
 
 - **Raw interface assertions on optional methods fail.** Code you
   don't control that writes `c.(interface{ SetNoDelay(bool) error })`
@@ -204,6 +204,19 @@ The wrappers cost a tracking-on run six things:
   tracking off it succeeds — a different path, possibly a different
   schedule. *Fix:* convert the assertion to the `dst` helper of the
   same name (`dst.SetNoDelay(c, true)`): it works through the wrapper.
+- **The `FS` and `Net` values have the wrapper's method set.** The
+  tracked filesystem has fewer methods than the one under it (the
+  working-directory layer's `Chmod`, `Link`, `Walk` and the rest are
+  reached through `Unwrap`), so `w.FS().(dst.Linker)` succeeds with
+  tracking off and fails on. *Fix:* use the `dst` helper (`dst.Link`).
+- **A device's `ReadFrom` and `WriteTo` receive wrappers.** When
+  `io.Copy` hands a tracked conn to your device's `ReadFrom`, the
+  argument is the wrapper, so a zero-copy fast path that asserts
+  `r.(*myConn)` stops matching. *Fix:* `dst.As[*myConn](r)`.
+- **Not tracked:** `dst.NetPipe` and `dst.Pipe` (in-memory, no device),
+  and an `fs.File` that a device's own `DirFS` hands out when it isn't a
+  `dst.File`. A lock has no use-after-close record: a double unlock is
+  not recorded.
 - **Assertions on a concrete type never match.** `f.(*os.File)` or an
   assertion on your device's concrete file type fails: with tracking
   on, the handle is a wrapper type. `dst.As[*myType](h)` reaches the

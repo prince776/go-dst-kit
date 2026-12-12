@@ -133,7 +133,8 @@ type Options struct {
 	// never changes its Kind or Signature. A call that starts on a
 	// handle already closed is recorded with the closing and the using
 	// site: by another goroutine (a lifecycle race), or by the same
-	// goroutine (usually a plain bug), counted apart; so is a second
+	// goroutine (a plain bug, or the defer-plus-explicit-Close idiom),
+	// counted apart; so is a second
 	// Close, from another goroutine or the same one. An operation
 	// already blocked in the handle when Close ran is never recorded
 	// (the shutdown idiom: closing a listener to stop its Accept, a

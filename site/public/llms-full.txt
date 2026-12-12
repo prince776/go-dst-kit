@@ -5211,7 +5211,8 @@ goroutine's frame, is not a leak under `-dst.leaks`, closed or not.
 
 What it tracks is whatever a simulated process opens through its World:
 files (`Open`, `Create`, `OpenFile`, temp files, `DirFS` opens), advisory
-file locks (`dst.LockFile`), connections, listeners and UDP sockets,
+file locks (`dst.LockFile`), connections, listeners and UDP sockets (`dst.NetPipe` and `dst.Pipe`
+are not tracked),
 whether the filesystem and network are the built-in ones or
 [your own](https://go-dst-kit.prince776.dev/guides/devices.md).
 
@@ -5327,7 +5328,14 @@ reported yet.
   lifecycle race), with the closing site and the using site;
 - a **double `Close`** from a different goroutine than the first;
 - a use or a second `Close` **in the goroutine that closed it**, counted
-  apart as "same goroutine": usually a plain bug rather than a race.
+  apart as "same goroutine": a plain bug rather than a race, or, for
+  a second `Close`, the `defer f.Close()` plus an explicit `f.Close()`
+  idiom that checks the error.
+
+A shutdown idiom that is not blocked at the `Close` can still show up:
+a proxy whose two copy halves each close both connections records a
+double close from another goroutine every time. Expect some noise and
+read the groups by site.
 
 An operation already blocked in the handle when `Close` ran is never
 reported: closing a listener to stop its `Accept`, or a reader loop that
@@ -5350,6 +5358,9 @@ say which kinds are precise enough to fail on.
   and the sweep's summary say so, and the cap alone fails no seed.
 
 ## What it costs
+
+A seed the watchdog aborted is not judged: its last goroutine may still
+be running.
 
 On an example with a process terminated and restarted every few hundred
 milliseconds, `-dst.leaks` took about 3 ms more per seed (7.5 ms to
@@ -6242,7 +6253,7 @@ under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
 open at once) was hit, the seed's record and the sweep's summary say so;
 the cap alone fails nothing.
 
-The wrappers cost a tracking-on run six things:
+The wrappers cost a tracking-on run these things:
 
 - **Raw interface assertions on optional methods fail.** Code you
   don't control that writes `c.(interface{ SetNoDelay(bool) error })`
@@ -6251,6 +6262,19 @@ The wrappers cost a tracking-on run six things:
   tracking off it succeeds — a different path, possibly a different
   schedule. *Fix:* convert the assertion to the `dst` helper of the
   same name (`dst.SetNoDelay(c, true)`): it works through the wrapper.
+- **The `FS` and `Net` values have the wrapper's method set.** The
+  tracked filesystem has fewer methods than the one under it (the
+  working-directory layer's `Chmod`, `Link`, `Walk` and the rest are
+  reached through `Unwrap`), so `w.FS().(dst.Linker)` succeeds with
+  tracking off and fails on. *Fix:* use the `dst` helper (`dst.Link`).
+- **A device's `ReadFrom` and `WriteTo` receive wrappers.** When
+  `io.Copy` hands a tracked conn to your device's `ReadFrom`, the
+  argument is the wrapper, so a zero-copy fast path that asserts
+  `r.(*myConn)` stops matching. *Fix:* `dst.As[*myConn](r)`.
+- **Not tracked:** `dst.NetPipe` and `dst.Pipe` (in-memory, no device),
+  and an `fs.File` that a device's own `DirFS` hands out when it isn't a
+  `dst.File`. A lock has no use-after-close record: a double unlock is
+  not recorded.
 - **Assertions on a concrete type never match.** `f.(*os.File)` or an
   assertion on your device's concrete file type fails: with tracking
   on, the handle is a wrapper type. `dst.As[*myType](h)` reaches the
@@ -9488,7 +9512,7 @@ it doesn't know. With `-`, pick out the lines that start with
 | `bundle` | the bundle's directory, for the seed the report wrote one for (`dst explain DIR`) |
 | `fingerprint`, `steps`, `sim_ns`, `wall_ns` | the run's fingerprint, scheduling steps, and simulated and real time |
 | `coverage`, `features`, `nil_worlds` | its marker counts (`Sometimes`, `Mark`, the runner's), feature settings and `dst.Or` sites |
-| `use_after_close` | with `-dst.useafterclose` and at least one event: the seed's groups, each with `kind`, `op`, `handle_kind`, `name`, `close_site`, `use_site` and `count`, in a fixed order. Reporting only: the outcome is unchanged ([guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
+| `use_after_close` | with `-dst.useafterclose` and at least one event: the seed's groups, each with `kind`, `op`, `handle_kind`, `name`, `host`, `incarnation`, `close_site`, `use_site` and `count`, in a fixed order. Reporting only: the outcome is unchanged ([guide](https://go-dst-kit.prince776.dev/guides/leaks.md)) |
 
 The summary has `test`, `call`, `first_seed`, `runs`, `failures`, `ok`
 (nothing was wrong), `nondeterministic` (`seed`, `step`, and each run's
@@ -16520,6 +16544,8 @@ type JSONUseAfterClose struct {
 	Op         string `json:"op"`
 	HandleKind string `json:"handle_kind"`
 	Name       string `json:"name"`
+	Host       string `json:"host,omitempty"`
+	Inc        int    `json:"incarnation,omitempty"`
 	CloseSite  string `json:"close_site"`
 	UseSite    string `json:"use_site"`
 	Count      int    `json:"count"`
@@ -16677,7 +16703,8 @@ type Options struct {
 	// never changes its Kind or Signature. A call that starts on a
 	// handle already closed is recorded with the closing and the using
 	// site: by another goroutine (a lifecycle race), or by the same
-	// goroutine (usually a plain bug), counted apart; so is a second
+	// goroutine (a plain bug, or the defer-plus-explicit-Close idiom),
+	// counted apart; so is a second
 	// Close, from another goroutine or the same one. An operation
 	// already blocked in the handle when Close ran is never recorded
 	// (the shutdown idiom: closing a listener to stop its Accept, a

@@ -98,6 +98,8 @@ type JSONUseAfterClose struct {
 	Op         string `json:"op"`
 	HandleKind string `json:"handle_kind"`
 	Name       string `json:"name"`
+	Host       string `json:"host,omitempty"`
+	Inc        int    `json:"incarnation,omitempty"`
 	CloseSite  string `json:"close_site"`
 	UseSite    string `json:"use_site"`
 	Count      int    `json:"count"`
@@ -106,7 +108,7 @@ type JSONUseAfterClose struct {
 func jsonUAC(r Result) []JSONUseAfterClose {
 	var out []JSONUseAfterClose
 	for _, g := range r.uac.Report.Groups {
-		out = append(out, JSONUseAfterClose{g.Kind, g.Op, g.HandleKind, g.Name, g.CloseSite, g.UseSite, g.Count})
+		out = append(out, JSONUseAfterClose{g.Kind, g.Op, g.HandleKind, g.Name, g.Host, g.Inc, g.CloseSite, g.UseSite, g.Count})
 	}
 	return out
 }

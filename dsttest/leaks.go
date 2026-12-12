@@ -51,7 +51,7 @@ type leakStats struct {
 	AtExit bool // ... including LeaksAtExit
 	Leaked int  // handles dropped while open
 	Exit   int  // handles left open at a clean exit (LeaksAtExit only)
-	Open   int  // handles tracked as open at the run's end (the leaked ones included)
+	Open   int  // handles tracked as open at the run's end (one leaked at the seed's end included; one leaked at an incarnation's end is no longer open)
 	Closed int  // handles closed over the run
 	Capped bool // the registry hit its cap: handles past it went unregistered, so findings past it may be missed
 	Cap    int  // the cap

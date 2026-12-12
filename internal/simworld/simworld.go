@@ -127,9 +127,10 @@ type Options struct {
 	// the run: internal/resourcetrack's registry is made, and each
 	// process's World wraps its FS and Net so every handle they make is
 	// registered, and each process incarnation's end is recorded. The
-	// detectors that would read the registry at the seed's end are not
-	// implemented yet, and nothing fails a run. The run itself is
-	// unchanged: same seed, same schedule, on or off.
+	// runner's detectors read the registry (dsttest's leaks and
+	// use-after-close). Tracking itself changes nothing the program or
+	// the scheduler sees; Leaks' judging adds garbage collections
+	// (dsttest's [leak-no-schedule-change]).
 	Leaks         bool
 	LeaksAtExit   bool
 	UseAfterClose bool
