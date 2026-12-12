@@ -144,7 +144,7 @@ func report(t *testing.T, results []*result) {
 	for _, g := range []struct {
 		name string
 		in   func(c corpusCase) bool
-	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}} {
+	}{{"the 164 (race POC AW3's)", func(c corpusCase) bool { return c.kind != "fake" && c.kind != "1e" }}, {"the fake twins", func(c corpusCase) bool { return c.kind == "fake" }}, {"the edges added in stage 8b (dst.Pool, the audit)", func(c corpusCase) bool { return c.kind == "1e" }}} {
 		n, r, k, f := 0, 0, 0, 0
 		for _, x := range results {
 			if !g.in(x.c) {
@@ -510,4 +510,27 @@ func reportKey(rep racereport.Report, v racereport.Verdict) string {
 		return out
 	}
 	return side(0) + "  vs  " + side(1)
+}
+
+// Verifies: [race-pool-edge]
+// Fails if: a dst.Pool Put isn't ordered before the Get that returns the
+// object on another goroutine under race detection (the safe case reports
+// a race: a false alarm), or a write after Put isn't reported (the racy
+// case missed); either case's plain -race reference (the real World's
+// sync.Pool) disagrees. (Hand-broken: the two annotations in dst/pool.go
+// off -> the safe case's false alarm, 3 of 3 seeds.)
+func TestRacePoolEdge(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range allCases() {
+		if !strings.Contains(c.name, "/pool-") {
+			continue
+		}
+		r := runCase(t, dir, c)
+		if c.racy && r.caught != r.seeds {
+			t.Errorf("%s: %s, want caught in every seed", c.name, r.verdict())
+		}
+		if len(r.falseAlarms) > 0 {
+			t.Errorf("%s: %s: %v", c.name, r.verdict(), r.falseAlarms)
+		}
+	}
 }

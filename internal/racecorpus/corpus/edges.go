@@ -351,3 +351,31 @@ var raceCases = []raceCase{
 		})
 	}},
 }
+
+// poolProg: A writes a few objects and puts each in a pool (racy: and
+// writes it again after the Put); B gets one on its own goroutine and
+// reads it. Nothing else orders them: only the pool's Put -> Get edge.
+// A puts up to four objects (sync.Pool under -race drops one Put in four);
+// B retries an empty Get (New is nil) a bounded number of times.
+func poolProg(w *dst.World, racy bool) {
+	var p dst.Pool
+	wait2(w, func() {
+		for range 4 {
+			b := &box{x: 1}
+			p.Put(b)
+			if racy {
+				b.y = 2 // use after Put
+			}
+			w.Sleep(time.Millisecond)
+		}
+	}, func() {
+		for range 200 {
+			if b, ok := p.Get().(*box); ok {
+				_ = b.x
+				_ = b.y
+				return
+			}
+			w.Sleep(100 * time.Microsecond)
+		}
+	})
+}

@@ -15,7 +15,20 @@ type expectation struct {
 }
 
 var expect = map[string]expectation{
-	"1/racy/plain-ww":                                    {caught: true, fa: false},
+	"1/racy/plain-ww":             {caught: true, fa: false},
+	"1/racy/pool-write-after-put": {caught: true, fa: false},  // added (stage 8b, [race-pool-edge])
+	"1/safe/pool-put-then-get":    {caught: false, fa: false}, // added (stage 8b, [race-pool-edge])
+	// stage 8b's audit of dst's other edges (audit.go):
+	"1/safe/timer-reset-then-recv":                       {caught: false, fa: true}, // GAP (stage 8b, open): a timer's channel value carries no edge from its Reset (the loop sends it)
+	"1/racy/timer-write-after-reset":                     {caught: true, fa: false},
+	"1/safe/ticker-reset-then-recv":                      {caught: false, fa: true}, // GAP (stage 8b, open): as the timer's
+	"1/safe/chan-trysend-tryrecv":                        {caught: false, fa: false},
+	"1/safe/afterdone-cancel":                            {caught: false, fa: false},
+	"1/racy/afterdone-write-after-cancel":                {caught: true, fa: false},
+	"1/safe/pipe-write-read":                             {caught: false, fa: false},
+	"1/safe/mutex-trylock":                               {caught: false, fa: false},
+	"1/safe/oncevalue":                                   {caught: false, fa: false},
+	"1/safe/cond-broadcast":                              {caught: false, fa: false},
 	"1/racy/plain-wr":                                    {caught: true, fa: false},
 	"1/racy/spawn-after":                                 {caught: true, fa: false},
 	"1/racy/chan-write-after-send":                       {caught: true, fa: false},

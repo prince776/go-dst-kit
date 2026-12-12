@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sync"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -33,6 +34,17 @@ import (
 //   - [pools-reuse] Inside a simulation, Get returns an object Put
 //     earlier in the same process on some seeds and New's on others, and
 //     which one is a function of the seed: a seed replays its choices.
+//   - [race-pool-edge] With race detection on (Options.Race in a -race
+//     build), a Put happens before the Get that returns the object, as
+//     sync.Pool's race annotations make it in Go (a release-merge on Put,
+//     an acquire on Get, on the same hashed address, sync/pool.go's
+//     poolRaceAddr): code that writes an object, puts it and gets it on
+//     another goroutine isn't reported, and a write after Put is.
+//
+// Under -race, sync.Pool also drops one Put in four; the simulation's
+// pool doesn't (it would draw from the run's randomness only with race
+// detection on, and move the seed): its Get already returns New's object
+// one time in four.
 type Pool struct {
 	// New, if set, makes a value when Get would return nil, as
 	// sync.Pool's New does.
@@ -94,6 +106,9 @@ func (p *Pool) Get() any {
 			sp.items[i] = sp.items[n-1]
 			sp.items[n-1] = nil
 			sp.items = sp.items[:n-1]
+			if sched.RaceSim() {
+				sched.RaceAcquire(poolRaceAddr(x)) // [race-pool-edge]: sync.Pool's Get
+			}
 			return x
 		}
 		if p.New == nil {
@@ -117,6 +132,9 @@ func (p *Pool) Put(x any) {
 	}
 	if s, m, ok := simPlace(); ok {
 		sp, r := p.local(s, m)
+		if sched.RaceSim() {
+			sched.RaceReleaseMerge(poolRaceAddr(x)) // [race-pool-edge]: sync.Pool's Put
+		}
 		sp.items = append(sp.items, x)
 		if n := len(sp.items); n > 32 {
 			i := r.IntN(n)
@@ -127,4 +145,16 @@ func (p *Pool) Put(x any) {
 		return
 	}
 	p.p.Put(x)
+}
+
+// poolRaceHash and poolRaceAddr are sync.Pool's (sync/pool.go): the
+// address a Put releases and a Get acquires under race detection, the
+// object's pointer hashed into 128 slots so the edges' granularity is
+// Go's ([race-pool-edge]).
+var poolRaceHash [128]uint64
+
+func poolRaceAddr(x any) unsafe.Pointer {
+	ptr := uintptr((*[2]unsafe.Pointer)(unsafe.Pointer(&x))[1])
+	h := uint32((uint64(uint32(ptr)) * 0x85ebca6b) >> 16)
+	return unsafe.Pointer(&poolRaceHash[h%uint32(len(poolRaceHash))])
 }
