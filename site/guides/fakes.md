@@ -158,6 +158,26 @@ The World's own handles (files, connections, listeners) are tracked for free by 
 
 <<< @/snippets/leaks/leaks.go#fake-resource
 
+## Under race detection
+
+[Race detection](/guides/race) treats a fake as a device. The operation
+`dst.Call` runs is device code, on the caller's goroutine or on a
+service host's, and so are the goroutines and timers it starts. A race
+inside the fake is its own business and dropped. A race between the fake
+and the program, such as the program reading the fake's state without
+its lock, is reported. The [device rules](/guides/devices#under-race-detection)
+apply.
+
+A function of the program's that the operation calls (a visitor, an
+`io.Writer`, a watch callback) must run through `dst.Callback`. Without
+it the function runs as the fake's code, and a race between two of its
+calls goes unreported:
+
+<<< @/snippets/race/race.go#callback
+
+In the real World, and without race detection, `dst.Callback` just calls
+the function: no allocation, no yield, no random draw.
+
 ## When a run ends
 
 Goroutines that are still blocked when a run ends stay parked for good,

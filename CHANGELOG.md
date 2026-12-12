@@ -4,6 +4,35 @@
 
 ### Features
 
+- Race detection, experimental and off by default (`Options.Race`,
+  `-dst.race`, under `go test -race`): a simulated run's data races are
+  reported as Go's race detector reports them on the real program, and
+  the simulation's own (scheduler, devices, harness) aren't. The
+  scheduler's hand-offs are hidden from the race detector and Go's own
+  happens-before edges are added back (channels, select, locks,
+  `WaitGroup`, `Once`, `Cond`, `Pool`, timers and their channels,
+  contexts, goroutine starts, I/O through the World). Each worker judges
+  its reports by whose code made each access: device code (the built-in
+  devices, user-written ones, named devices and fakes behind `dst.Call`,
+  all alike), the kit's, the test files', or the program's. A kept race
+  fails the seed with a `RaceError`, kind `race`, joined after the seed's
+  own failure and the other detectors' findings. Each seed runs twice in
+  its worker: a race pass without the checks between steps, whose races
+  fail the seed, and an invariant pass as without race detection. The
+  run is unchanged: same seed, same steps, on or off. A replay line asks
+  for `-race`; a sweep prints one summary line. Without `-race`, or with
+  seeds in the test's own process, it is off and the test logs why. The
+  device contract (guide: Bringing your own filesystem or network) lists
+  what a device or fake must do; `devicetest.FS` and `devicetest.Net`
+  check in a `-race` build that a device hides no race between two
+  callers (`fs/race-between-calls`, `net/race-between-calls`). Guides:
+  Race detection, How race detection works.
+- `dst.Callback(ctx, fn)`: a fake runs a function of the program's (a
+  visitor, a writer, a watch callback) inside its `dst.Call` operation
+  through it, so race detection judges it as the program's code. In the
+  real World, and without race detection, it calls `fn` and does nothing
+  else.
+
 - Leak tracking for fakes and user-written devices: `dst.Opened(w, kind,
   name, v)` registers a resource a fake hands out, and the `dst.Tracker`
   it returns takes `Use` and `Close`; the resource gets what a file gets

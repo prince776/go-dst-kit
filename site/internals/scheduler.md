@@ -24,8 +24,9 @@ Every World operation is a **scheduling point**. That includes `Lock`,
 `RLock` and dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so
 both races between critical sections and lock-free races are explored.
 Plain memory accesses and `sync/atomic` are not scheduling points. A
-loop that spins on them needs `w.Yield()`, and data races need ordinary
-tests under `-race` ([Limits](/limits#atomics-and-data-races)).
+loop that spins on them needs `w.Yield()`, and data races need [race
+detection](/guides/race) or ordinary tests under `-race`
+([Limits](/limits#atomics-and-data-races)).
 
 ## Atomics and spin-waits
 

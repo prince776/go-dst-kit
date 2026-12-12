@@ -64,6 +64,7 @@ const guide = [
         items: [
           { text: 'Leaks', link: '/guides/leaks' },
           { text: 'Lock order', link: '/guides/lockdep' },
+          { text: 'Races', link: '/guides/race' },
         ],
       },
       { text: 'Running in CI', link: '/guides/ci' },
@@ -147,6 +148,7 @@ export default defineConfig({
             { text: 'Shrinking (experimental)', link: '/internals/shrinking' },
             { text: 'Leak detection', link: '/internals/leaks' },
             { text: 'Lock-order detection', link: '/internals/lockdep' },
+            { text: 'Race detection', link: '/internals/race' },
           ],
         },
       ],

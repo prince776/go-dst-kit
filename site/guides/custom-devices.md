@@ -112,6 +112,23 @@ after a kill, the ID belongs to no one.
 
 The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](/guides/leaks), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](/guides/leaks#your-own-resources-fakes-and-devices)).
 
+## Under race detection
+
+[Race detection](/guides/race) judges a named device like the disk and
+the network: its code is device code, and races inside it are dropped.
+The program reaches a named device by calling its methods directly, with
+no World call in between, so the kit tells its code by its package: code
+in the package of a run's device is device code. Two consequences:
+
+- **Keep the device in a package of its own.** A device declared in the
+  package under test stays the program's code, and its internal races
+  are reported.
+- **Keep the program out of the device's package.** Program code there is
+  judged as the device's, and its races are dropped.
+
+The [device rules](/guides/devices#under-race-detection) apply, and a
+fake behind `dst.Call` follows them too.
+
 ## When a run ends
 
 At the end of a run, the runner calls `Release()` on each device that
