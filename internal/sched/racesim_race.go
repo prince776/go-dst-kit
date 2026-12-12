@@ -272,7 +272,16 @@ func (s *Scheduler) DevTimer(fn func()) {
 // (REVIEW-AW2 F2), and what the arming task did before arming is ordered
 // before the callback (a program's callback a device calls from its
 // timer).
-var raceAW3Timer = os.Getenv("DST_AW3_TIMERGO") == "1"
+var raceAW3Timer = os.Getenv("DST_AW3_TIMERGO") == "1" || raceAW3TimerTok
+
+// raceAW3TimerTok (race POC AW3-TT, DST_AW3_TIMERTOK=1, a cost
+// measurement on top of AW3-T): instead of a token per timer, every
+// task's device call release-merges into the run's timer token as it
+// ends (AW2-a's token), and a device timer's callback on the sink
+// acquires it (no allocation or release at arming). AW2-a leaked it through the
+// loop's clock to every woken task; on the sink, which never releases to
+// a task, it orders only device timers after earlier device calls.
+var raceAW3TimerTok = os.Getenv("DST_AW3_TIMERTOK") == "1"
 
 // DevArm is called by the goroutine arming a device timer, under the
 // switch: the timer's token, released now (AW3-T), or nil.
@@ -281,6 +290,11 @@ var raceAW3Timer = os.Getenv("DST_AW3_TIMERGO") == "1"
 func (s *Scheduler) DevArm() *byte {
 	if !raceSim || !raceAW3Timer {
 		return nil
+	}
+	if raceAW3TimerTok {
+		// AW3-TT: one run-wide token, which every task's device call
+		// release-merges into as it ends (DevLeave); no edge here.
+		return &s.r.timerTok
 	}
 	tok := new(byte)
 	RaceRelease(unsafe.Pointer(tok))
@@ -330,7 +344,7 @@ func (s *Scheduler) raceDevTokRelease() {
 var raceAWTimerTok = os.Getenv("DST_AW_TIMERTOK") == "1"
 
 func (s *Scheduler) raceTimerTokRelease() {
-	if raceSim && raceAWTimerTok {
+	if raceSim && (raceAWTimerTok || raceAW3TimerTok) {
 		RaceReleaseMerge(unsafe.Pointer(&s.r.timerTok))
 	}
 }
@@ -754,8 +768,17 @@ func (s *Scheduler) onSink(fn func()) {
 	raceLoopRelease(unsafe.Pointer(&s.r.sinkTok))
 	loop := s.loopGoid.Load()
 	s.loopGoid.Store(k.g)
+	if raceAW3Timer {
+		// AW3-T: the hand-off is the kit's own; sinkTok above is the
+		// edge. Under L the loop's sync is seen, and two seen channel
+		// operations per device timer cost ~4x at history 7 (measured).
+		runtime.RaceDisable()
+	}
 	k.job <- fn
 	ok := <-k.done
+	if raceAW3Timer {
+		runtime.RaceEnable()
+	}
 	s.loopGoid.Store(loop)
 	s.raceNoteOwner(nil)
 	if !ok {
