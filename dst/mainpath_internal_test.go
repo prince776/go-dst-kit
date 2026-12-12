@@ -15,7 +15,8 @@ import (
 // Verifies: [race-off-main-path]
 // Fails if: without -race, a type race detection touches is bigger than
 // on main (5091f3a), or a World operation it touches allocates more than
-// on main: the numbers below were measured on main with this test. Race
+// on main: the numbers below were measured on main with this test
+// (sched.Scheduler on d7b71c4, which added Resources and nMachines). Race
 // detection's state lives in build-tagged fields that are empty without
 // -race (sched's taskRace, schedRace, chanRace; dst's timerRace,
 // tickerRace), and its paths compile away. (Run on the tree before the
@@ -24,7 +25,7 @@ import (
 func TestRaceOffMainPath(t *testing.T) {
 	sizes := map[string][2]uintptr{
 		"sched.Task":      {unsafe.Sizeof(sched.Task{}), 232},
-		"sched.Scheduler": {unsafe.Sizeof(sched.Scheduler{}), 1024},
+		"sched.Scheduler": {unsafe.Sizeof(sched.Scheduler{}), 1048},
 		"sched.Machine":   {unsafe.Sizeof(sched.Machine{}), 272},
 		"sched.Chan":      {unsafe.Sizeof(sched.Chan[int]{}), 120},
 		"sched.Waiter":    {unsafe.Sizeof(sched.Waiter[int]{}), 40},

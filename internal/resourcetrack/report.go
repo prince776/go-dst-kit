@@ -58,7 +58,7 @@ func OpenAtExit(exited []*Entry) []Finding {
 func group(es []*Entry) []Finding {
 	var out []Finding
 	for _, e := range es {
-		f := Finding{Kind: e.Kind, Name: e.Name, Host: e.Host, Inc: e.Inc, Site: Site(e.PCs), Code: e.Code, Count: 1}
+		f := Finding{Kind: e.Kind, Name: e.Name, Host: e.Host, Inc: e.Inc, Site: e.Site(), Code: e.Code, Count: 1}
 		i := slices.IndexFunc(out, func(g Finding) bool { return g.key() == f.key() })
 		if i >= 0 {
 			out[i].Count++
@@ -111,12 +111,20 @@ func Report(unreachable, atExit []Finding, capNote string) string {
 	}
 	var b strings.Builder
 	first := unreachable
-	what := "leaked handles (unreachable while open, so nothing can ever close them)"
 	if len(unreachable) == 0 {
 		first = atExit
-		what = "handles open at a clean exit"
 	}
-	fmt.Fprintf(&b, "leak: %s: %d handles; first: %s opened in %s", what, total(unreachable)+total(atExit), first[0].Kind, siteFunc(first[0].Site))
+	// "leak: 1 handle dropped while open (nothing can close it); first: ...",
+	// "leak: 2 handles still open at a clean exit; first: ...", and both
+	// when a run has both.
+	var parts []string
+	if n := total(unreachable); n > 0 {
+		parts = append(parts, plural(n, "handle")+" dropped while open ("+map[bool]string{true: "nothing can close it", false: "nothing can close them"}[n == 1]+")")
+	}
+	if n := total(atExit); n > 0 {
+		parts = append(parts, plural(n, "handle")+" still open at a clean exit")
+	}
+	fmt.Fprintf(&b, "leak: %s; first: %s opened in %s", strings.Join(parts, ", "), first[0].Kind, siteFunc(first[0].Site))
 	if len(unreachable) > 0 {
 		b.WriteString("\nunreachable while open (nobody can close them):")
 		for _, f := range unreachable {
@@ -183,20 +191,73 @@ func isKitFrame(fn string) bool {
 // neither the kit's own tracking layer nor the runtime's. The names
 // carry no arguments and no addresses, so it reads the same in every
 // process that runs the seed. "" when the capture holds no such frame.
-func Site(pcs []uintptr) string {
+func Site(pcs []uintptr) string { return siteOf(pcs, false) }
+
+// Site is the entry's open site: Site(e.PCs) for a handle of the World's
+// FS or Net, SiteOwn's for one a fake registered.
+func (e *Entry) Site() string { return siteOf(e.PCs, e.SkipOwn) }
+
+// SiteOwn is the open site of a capture that starts inside a fake or a
+// user-written device (dst.Opened): the program's call site. The first
+// non-kit frame is the registering code's; the site is the first frame
+// after it that is not in that code's package and not in a _test.go file
+// (the wrapper a test puts between program and fake), else the first not
+// in that package, else the first not in a _test.go file (program and fake
+// in one package), else the first non-kit frame.
+func SiteOwn(pcs []uintptr) string { return siteOf(pcs, true) }
+
+func siteOf(pcs []uintptr, skipOwn bool) string {
 	frs := runtime.CallersFrames(pcs)
+	var all []runtime.Frame
 	for {
 		f, more := frs.Next()
-		if fn := f.Function; fn != "" && !isKitFrame(fn) {
-			if f.File == "" {
-				return fn
+		if f.Function != "" && !isKitFrame(f.Function) {
+			if !skipOwn {
+				return fmtFrame(f)
 			}
-			return fn + " (" + f.File + ":" + strconv.Itoa(f.Line) + ")"
+			all = append(all, f)
 		}
 		if !more {
-			return ""
+			break
 		}
 	}
+	if len(all) == 0 {
+		return ""
+	}
+	own := pkgOf(all[0].Function)
+	for _, f := range all {
+		if pkgOf(f.Function) != own && !strings.HasSuffix(f.File, "_test.go") {
+			return fmtFrame(f)
+		}
+	}
+	for _, f := range all {
+		if pkgOf(f.Function) != own {
+			return fmtFrame(f)
+		}
+	}
+	for _, f := range all { // program and fake in one package (an internal test)
+		if !strings.HasSuffix(f.File, "_test.go") {
+			return fmtFrame(f)
+		}
+	}
+	return fmtFrame(all[0])
+}
+
+func fmtFrame(f runtime.Frame) string {
+	if f.File == "" {
+		return f.Function
+	}
+	return f.Function + " (" + f.File + ":" + strconv.Itoa(f.Line) + ")"
+}
+
+// pkgOf is the import path of a function's package, from its symbol.
+func pkgOf(fn string) string {
+	i := strings.LastIndex(fn, "/")
+	j := strings.Index(fn[i+1:], ".")
+	if j < 0 {
+		return fn
+	}
+	return fn[:i+1+j]
 }
 
 // frames is every frame of a capture, symbolized: a sort key that tells
@@ -211,4 +272,12 @@ func frames(pcs []uintptr) string {
 			return b.String()
 		}
 	}
+}
+
+// plural is "1 handle", "2 handles".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
 }

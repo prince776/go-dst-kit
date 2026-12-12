@@ -200,49 +200,60 @@ sweep's silence or report doesn't mean what you'd hope:
   closes. Both fail their seed until you make the guarantee structural
   (one order everywhere, or the serialising lock) or excuse the cycle
   by its functions (`Options.LockdepExcuse`; [the
-  guide](/guides/lockdep#excusing-a-known-safe-cycle)).
+  guide](/guides/lockdep#excusing-a-cycle)).
 - **Lock-plus-wait deadlocks are out of scope.** Holding a lock while
   waiting on a channel, a `WaitGroup` or a `Cond` that needs the same
   lock is not a lock-order cycle, and isn't reported.
 - **Deadlocks across hosts are out of scope.** A cycle that runs
-  through RPCs between processes isn't a set of held locks here.
+  through RPCs between processes isn't a set of held locks here. Graphs
+  are per process, so a cycle that runs through another process (a
+  service that takes a program lock while it answers a `Call`) is not
+  predicted. With a service host, a fake's locks are the service's
+  process's.
 - **Read-read cycles on a lock that never sees a writer are reported.**
   A writer queueing between the two read locks would deadlock, so the
   report stands even when this run's lock has no writers. Rare, and
   usually still worth a look.
 - **A very long run records a bounded number of orders.** Past the
-  detector's cap (32768 orders a run, 11 to 17 MB of bookkeeping:
-  330 to 500 bytes an order; `Options.LockdepMaxOrders`,
-  `-dst.lockdepmax`), later orders go unrecorded and a cycle through
-  them would be missed; the sweep then says so (a note beside the other
-  warnings, however the seeds fared, naming the knob), and the
-  one-line summary shows how close the run's graphs got. The cap alone
-  never fails a seed.
+  detector's cap (32768 orders a run, `Options.LockdepMaxOrders`),
+  later orders go unrecorded and a cycle through them would be missed.
+  The sweep says so once, and its summary line shows how close the run's
+  graphs got. The cap alone never fails a seed. What it costs in memory
+  is in [the internals](/internals/lockdep#the-cap).
 - **You have to turn it on.** Detection is opt-in, so by default a
   sweep reports no lock findings at all.
 
 ## Leak detection and what its tracking costs
 
-With `-dst.leaks` (or `Options.Leaks`), every handle a simulated process
-opens through its World's filesystem or network is tracked, and a seed
-fails (kind `leak`) when a handle was dropped while still open, so that
-nobody can ever close it. With `-dst.leaksatexit` a seed also fails for
-handles still open when a process exited cleanly (`w.Exit(0)`, or a
-termination that drained; a start function returning is not an exit). An
-`Exit` runs no deferred functions, so a handle behind a pending
-`defer f.Close()` is reported: close before exiting. Goroutines still
-running at a clean exit are not reported yet. `-dst.useafterclose`
-records use after close and never fails a seed: a call that reaches the
-inner handle through `dst.As` or `Unwrap` skips its hook, and a `Close`
-through the unwrapped handle is invisible. A handle dropped while open is judged at the end of the seed and at
-the end of every process incarnation (two garbage collections each), so
-a leak in a process that later restarts, exits or crashes is reported;
-a handle that was still reachable when a crash or kill took its process
-is dropped by the crash, never a
-leak, and a handle a variable or goroutine still reaches is not one
-under `-dst.leaks`, closed or not. If the registry's cap (8192 handles
-open at once) was hit, the seed's record and the sweep's summary say so;
-the cap alone fails nothing.
+`-dst.leaks` ([the guide](/guides/leaks)) tracks every handle a simulated
+process opens through its World's filesystem or network, and fails a seed
+that dropped one while still open. These are the places where its report
+doesn't mean what you'd hope:
+
+- **A handle that something still reaches is not a leak,** closed or not,
+  and a handle still reachable when a crash or kill took its process is
+  dropped by the crash. Only `-dst.leaksatexit` also reports reachable
+  handles, and only at a clean exit.
+- **`Exit` runs no deferred functions,** so a handle behind a pending
+  `defer f.Close()` is reported at `w.Exit(0)`: close before exiting.
+  Goroutines still running at a clean exit are not reported yet. A start
+  function returning is not an exit.
+- **A fake's or a device's own resources are tracked only if it calls
+  `dst.Opened`.** Without the call a blob reader, a transaction or a
+  lease is invisible; the World's files and connections, which the fake
+  opens through its World, are tracked as always. A resource opened in a
+  call whose result never reached the caller is not registered, and one
+  returned with an error counts as delivered. `Opened` must run in the
+  operation or a goroutine it started with `w.Go`; a long-lived server
+  goroutine of the fake has no call to belong to, nor has a goroutine
+  that outlives the call that started it. A zero-size or tiny
+  pointer-free value is refused with a misuse error.
+- **A registry holds at most 8192 open handles.** Past that, handles work
+  but go untracked. The seed's record and the sweep's summary say so, and
+  the cap alone fails no seed.
+- **`-dst.useafterclose` reports and never fails a seed.** A call that
+  reaches the inner handle through `dst.As` or `Unwrap` skips its hook,
+  and a `Close` through the unwrapped handle is invisible.
 
 The wrappers cost a tracking-on run these things:
 

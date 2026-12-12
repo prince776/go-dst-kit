@@ -76,6 +76,11 @@
 //     straggler) stays open, never swept or dropped by a later
 //     incarnation's end. The first end-handling of an incarnation
 //     wins, and a second one for the same incarnation changes nothing.
+//   - [leak-report-plain] A leak report's first line is one plain
+//     sentence with its count's own grammar ("1 handle dropped while
+//     open (nothing can close it)", "2 handles ... (nothing can close
+//     them)", "N handles still open at a clean exit"), then the first
+//     finding's kind and open function.
 //   - [leak-user-device] Tracking sits at the World boundary every
 //     device goes through: a user-written device's handles, made through
 //     the World's FS and Net like the built-ins', register the same way,
@@ -138,6 +143,10 @@ type Entry struct {
 	// Code is the process's exit code, set on the entries a clean end
 	// snapshots ([leak-at-exit]); zero otherwise.
 	Code int
+	// SkipOwn: PCs start inside a fake or a user-written device that
+	// registered the resource (dst.Opened), whose frames the open site
+	// skips (SiteOwn); false for the World's own FS and Net handles.
+	SkipOwn bool
 	// Leaked is set on an entry judged unreachable while open at its
 	// incarnation's end ([leak-judged-at-end]): reported as a leak
 	// already, so the exit report doesn't list it again.

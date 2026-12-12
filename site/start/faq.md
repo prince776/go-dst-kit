@@ -74,7 +74,9 @@ the schedules that happened to run. go-dst-kit explores schedules,
 crashes and faults to find logic bugs. Under the simulation, `-race`
 can't see races between simulated goroutines, so keep running your
 ordinary tests under `-race` too. See
-[Limits](/limits#atomics-and-data-races).
+[Limits](/limits#atomics-and-data-races). The kit's own
+[detectors](/guides/detectors) find leaked handles and lock-order
+cycles.
 
 More in [Related work](/related-work).
 

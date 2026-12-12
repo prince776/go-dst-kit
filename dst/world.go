@@ -195,6 +195,16 @@ type World struct {
 	process string
 }
 
+// registry is the run's leak registry: nil when no detector is on and in
+// the real World. Every simulated World sees it, a device's included.
+func (w *World) registry() *resourcetrack.Registry {
+	if w.s == nil || w.s.Resources == nil {
+		return nil
+	}
+	r, _ := w.s.Resources.(*resourcetrack.Registry)
+	return r
+}
+
 func init() {
 	worldhook.RealDefault = func() any { return currentReal }
 	worldhook.OSFS = func(dir string) any { return newOSFS(dir) }
@@ -369,7 +379,10 @@ func (w *World) GoNamed(name string, fn func()) {
 	if sched.RaceSim() {
 		fn = devGoBody(w, fn)
 	}
-	w.s.Spawn(w.m, name, fn)
+	t := w.s.Spawn(w.m, name, fn)
+	if w.s.Resources != nil {
+		inheritCall(w, t) // a goroutine an op starts hands out what the op hands out
+	}
 	w.s.Yield()
 }
 

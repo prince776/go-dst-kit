@@ -8,6 +8,7 @@ import (
 var (
 	sigQuoted = regexp.MustCompile(`"[^"]*"`)
 	sigNumber = regexp.MustCompile(`[0-9]+(\.[0-9]+)?([µm]?s|ns|h)?`)
+	sigHandle = regexp.MustCompile(`\bN handles?\b`)
 	sigHex    = regexp.MustCompile(`\b[0-9a-f]{8,}\b`)
 )
 
@@ -35,5 +36,12 @@ func Signature(err error) string {
 		s = head + ": " + tail
 	}
 	s = sigHex.ReplaceAllString(s, "N")
-	return sigNumber.ReplaceAllString(s, "N")
+	s = sigNumber.ReplaceAllString(s, "N")
+	// A leak line's grammar follows its count ("1 handle ... close it",
+	// "2 handles ... close them"); one bug is one signature.
+	if strings.HasPrefix(s, "leak: ") {
+		s = sigHandle.ReplaceAllString(s, "N handles")
+		s = strings.Replace(s, "nothing can close it)", "nothing can close them)", 1)
+	}
+	return s
 }

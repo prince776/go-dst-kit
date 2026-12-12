@@ -4,6 +4,19 @@
 
 ### Features
 
+- Leak tracking for fakes and user-written devices: `dst.Opened(w, kind,
+  name, v)` registers a resource a fake hands out, and the `dst.Tracker`
+  it returns takes `Use` and `Close`; the resource gets what a file gets
+  (unreachable-while-open, `LeaksAtExit`, crash drop, use-after-close,
+  the same report). Inside a `dst.Call` it belongs to the caller, on
+  whichever host the fake's work runs, and is registered only when the
+  call hands its result over (an inner call's resources move up to the
+  outer one). A device registers through its own `sim.Env` World as well
+  as a process's. Off, or in the real World, it costs
+  nothing and allocates nothing; a `dst.Call` with no detector on is
+  unchanged. A leak report's first line now reads "leak: 1 handle
+  dropped while open (nothing can close it); first: ..." (singular and
+  plural agree, `Signature` folds them).
 - Lock-order-inversion detection, experimental and off by default
   (`Options.Lockdep`, `-dst.lockdep`): a seed whose goroutines took two
   locks in opposite orders fails at its end with a `LockOrderError`
@@ -57,6 +70,11 @@
 
 ### Fixes
 
+- A real data race in the scheduler's stall watcher: naming a task in a
+  stall warning read the machine count while the running task could be
+  making a process, so `go test -race` could report it after a slow step
+  followed by a new process. The count is now an atomic; warnings read
+  the same and name tasks the same way, and no seed moves.
 - The `dst` network helpers (CloseWrite, CloseRead, SetLinger,
   SetNoDelay, the SetKeepAlive family, SetReadBuffer, SetWriteBuffer,
   the UDP read/write helpers, SetAcceptDeadline) checked only for the

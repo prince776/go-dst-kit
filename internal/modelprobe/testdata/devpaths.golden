@@ -897,7 +897,7 @@ github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host.func1
   @host.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine.func1
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine.func2
   @host.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
@@ -1177,7 +1177,7 @@ github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe.func1.6
   @devpaths_test.go
 github.com/prince776/go-dst-kit/dsttest.(*Harness).Host.func1
   @host.go
-github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine.func1
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine.func2
   @host.go
 github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
   @host.go
