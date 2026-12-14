@@ -277,6 +277,10 @@ type Options struct {
 	// inProcess makes a runner run in this process (the kit's tests of
 	// other things that chain sweeps: see runner).
 	inProcess bool
+	// callLog keeps Result.CallLog in every run (dst why's): a sweep's
+	// results leave it out unless the run records its events, since a
+	// lossy link fires per-call faults thousands of times.
+	callLog bool
 	// heapLimit is how far a run's memory in use may grow while it runs
 	// ([heap-limit]); 0: no check. The runner sets it on the copy it runs.
 	heapLimit uint64

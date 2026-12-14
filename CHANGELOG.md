@@ -45,7 +45,8 @@
 - Call faults: every firing of a per-call fault (a device's
   `env.Happens` answering yes, built-in or your own) is numbered in its
   own sequence, logged as `inject: call fault N at T: NAME on COMPONENT`,
-  listed in `Result.CallLog`, named by the moment `fault cN`, and dropped
+  listed in `Result.CallLog` (in a run that records its events, and
+  `dst why`'s; a sweep's results keep none), named by the moment `fault cN`, and dropped
   by a path's `~cN` (`Path.DropCalls`): its draw is made and `Happens`
   answers no. Fault events keep their numbers, and no seed's run changes.
 - Race detection, experimental and off by default (`Options.Race`,

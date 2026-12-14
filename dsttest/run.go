@@ -172,6 +172,9 @@ type Result struct {
 	// test's own), numbered in a sequence of their own from 1, in firing
 	// order, as Path.DropCalls counts them (the event log shows "inject:
 	// call fault N at T: NAME on COMPONENT"); the dropped ones left out.
+	// It is kept in a run that records its events (a -dst.v replay, a
+	// bundle's rerun) and in dst why's runs; a sweep's results leave it
+	// empty, since a lossy link fires per-call faults thousands of times.
 	// Experimental: may change in a minor release.
 	CallLog []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed

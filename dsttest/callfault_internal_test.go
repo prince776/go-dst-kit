@@ -112,6 +112,24 @@ func TestCallFaultsNumbered(t *testing.T) {
 		if !slices.Equal(log, log2) || r.Fingerprint != r2.Fingerprint {
 			t.Fatalf("seed %d: a drop of a call fault that never fires changed the run", seed)
 		}
+		// A run that records no events (a sweep's): the same run, no list.
+		o := Options{Faults: alwaysOn("host.pause").With(flakyFault), FaultPhase: 5 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+		quiet := RunPath(Path{Seed: seed}, o, func(h *Harness) {
+			for _, n := range []string{"a", "b"} {
+				h.Host(n, func(w *dst.World) {
+					d := dst.Device[*flaky](w, "flaky")
+					for {
+						if d.env.Happens(flakyFault) {
+							h.Logf("flaky effect on %s", n)
+						}
+						w.Sleep(time.Millisecond)
+					}
+				}, Device("flaky", func(env sim.Env) *flaky { return &flaky{env: env} }))
+			}
+		}, nil)
+		if quiet.Fingerprint != r.Fingerprint || len(quiet.CallLog) != 0 {
+			t.Fatalf("seed %d: a run without events: fingerprint %x (recording run's %x), CallLog of %d", seed, quiet.Fingerprint, r.Fingerprint, len(quiet.CallLog))
+		}
 	}
 }
 

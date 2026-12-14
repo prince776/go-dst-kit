@@ -13441,7 +13441,8 @@ over workers.
 - Call faults: every firing of a per-call fault (a device's
   `env.Happens` answering yes, built-in or your own) is numbered in its
   own sequence, logged as `inject: call fault N at T: NAME on COMPONENT`,
-  listed in `Result.CallLog`, named by the moment `fault cN`, and dropped
+  listed in `Result.CallLog` (in a run that records its events, and
+  `dst why`'s; a sweep's results keep none), named by the moment `fault cN`, and dropped
   by a path's `~cN` (`Path.DropCalls`): its draw is made and `Happens`
   answers no. Fault events keep their numbers, and no seed's run changes.
 - Race detection, experimental and off by default (`Options.Race`,
@@ -18469,12 +18470,13 @@ Verified:
     numbers, classes and times the event log shows.
   - [call-faults-numbered] Every firing of a per-call fault (a component's
     Happens answering yes: a built-in device's, a user-written one's,
-    a test's own fault) is a call fault, numbered in a sequence of its own from
-    1 in firing order, with the log line "inject: call fault N at T: NAME on
-    COMPONENT" and an entry of Result.CallLog; the fault events keep their own
-    numbers (Path.Drop's are unchanged), and numbering draws and moves nothing:
-    a path dropping a call fault that never fires runs exactly as the plain
-    path.
+    a test's own fault) is a call fault, numbered in a sequence of its own
+    from 1 in firing order, with the log line "inject: call fault N at T:
+    NAME on COMPONENT" and, in a run that records its events (or dst why's),
+    an entry of Result.CallLog (a run that doesn't keeps none: the same run,
+    with an empty list); the fault events keep their own numbers (Path.Drop's
+    are unchanged), and numbering draws and moves nothing: a path dropping a
+    call fault that never fires runs exactly as the plain path.
   - [call-fault-drop] A path's DropCalls ("~cN") leaves call fault N's effect
     out: its firing's draw is made, it keeps its number (its line says ",
     dropped"), Happens answers no there, and nothing else of the runner's
@@ -20362,6 +20364,9 @@ type Result struct {
 	// test's own), numbered in a sequence of their own from 1, in firing
 	// order, as Path.DropCalls counts them (the event log shows "inject:
 	// call fault N at T: NAME on COMPONENT"); the dropped ones left out.
+	// It is kept in a run that records its events (a -dst.v replay, a
+	// bundle's rerun) and in dst why's runs; a sweep's results leave it
+	// empty, since a lossy link fires per-call faults thousands of times.
 	// Experimental: may change in a minor release.
 	CallLog []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed

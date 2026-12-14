@@ -69,7 +69,7 @@ var (
 // draw each millisecond for 100ms. rec, if set, gets the step of the
 // first poisoning.
 func poisonRun(plant string, rec *uint64) (Options, func(h *Harness)) {
-	o := Options{Faults: alwaysOn("host.pause"), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, inProcess: true}
+	o := Options{Faults: alwaysOn("host.pause"), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, inProcess: true, callLog: true}
 	switch plant {
 	case "call":
 		o.Faults = o.Faults.With(whyPoison)

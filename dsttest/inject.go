@@ -50,7 +50,7 @@ func (h *Harness) callFault(n int, c *injector.Call, on string, dropped bool) {
 			h.Logf("inject: call fault %d at %v: %s on %s", n, at, c.Name, on)
 		}
 	}
-	if !dropped {
+	if !dropped && (h.opts.callLog || h.sim.S.Verbose()) {
 		h.callsDone = append(h.callsDone, FaultEvent{N: n, Class: c.Name, At: at})
 	}
 }

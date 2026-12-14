@@ -602,11 +602,12 @@
 //     component's Happens answering yes: a built-in device's, a
 //     user-written one's, a test's own fault) is a call fault, numbered
 //     in a sequence of its own from 1 in firing order, with the log line
-//     "inject: call fault N at T: NAME on COMPONENT" and an entry of
-//     Result.CallLog; the fault events keep their own numbers (Path.Drop's
-//     are unchanged), and numbering draws and moves nothing: a path
-//     dropping a call fault that never fires runs exactly as the plain
-//     path.
+//     "inject: call fault N at T: NAME on COMPONENT" and, in a run that
+//     records its events (or dst why's), an entry of Result.CallLog (a
+//     run that doesn't keeps none: the same run, with an empty list); the
+//     fault events keep their own numbers (Path.Drop's are unchanged),
+//     and numbering draws and moves nothing: a path dropping a call fault
+//     that never fires runs exactly as the plain path.
 //   - [call-fault-drop] A path's DropCalls ("~cN") leaves call fault N's
 //     effect out: its firing's draw is made, it keeps its number (its line
 //     says ", dropped"), Happens answers no there, and nothing else of the

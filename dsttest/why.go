@@ -23,6 +23,7 @@ var flagWhy = flag.String("dst.why", "", "dst why: run the search the request in
 // a worker, the runner serves and exits.
 func whyRun(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
+	opts.callLog = true // what it needs drops the call faults: each run's list
 	run := newRunner(t, opts, setup)
 	if run.skip {
 		return run.replayed()
