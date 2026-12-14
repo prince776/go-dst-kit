@@ -1,8 +1,9 @@
 # 6. A failing seed
 
 This chapter tracks down a bug that leaves no clue in the logs. It uses
-the failure report, the failure bundle, the `dst explain` and `dst
-trace` commands, and a debugger stopped at the failing step. The code is in
+the failure report, the failure bundle, a watch, the `dst explain` and `dst
+trace` commands at moments of the run, and a debugger that goes back to
+them. The code is in
 [`examples/tutorial/ch6`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch6).
 
 ## The bug
@@ -61,6 +62,73 @@ The faults stopped at 10s and the run ended at 20s, so each of these
 clients spent the whole recovery phase in one read. It had sent its
 `PUT` and was waiting for the reply. So what happened at the other end?
 
+## A watch
+
+The test follows one number through the run. A **watch** is a function
+that returns a value, and the run logs each change of it:
+
+<<< @/../examples/tutorial/ch6/kv_test.go#watch
+
+Here it is the number of requests that have waited over a second. `dst
+trace` lists its changes, in simulated time:
+
+<!-- recorded: examples/tutorial/ch6 -->
+```text
+$ dst trace /var/folders/…/TestPlanted/6 -kind watch
+   15927   5.299459746s  kv         ch6.Serve.func1      watch  watch: requests waiting over 1s: 0 -> 3
+   15965   5.316367338s  test       workload2            watch  watch: requests waiting over 1s: 3 -> 2
+   15981   5.322078331s  test       workload3            watch  watch: requests waiting over 1s: 2 -> 1
+   16015   5.331410987s  test       workload1            watch  watch: requests waiting over 1s: 1 -> 0
+   18214   6.948508403s  test       workload2            watch  watch: requests waiting over 1s: 0 -> 3
+   18408    9.02343202s  test       workload2            watch  watch: requests waiting over 1s: 3 -> 2
+   23068   21.27432061s  test       workload3            watch  watch: requests waiting over 1s: 2 -> 1
+   23117  21.310847542s  test       workload1            watch  watch: requests waiting over 1s: 1 -> 0
+```
+
+Three requests had waited a second by 5.3s, and all three finished
+within 40 ms of each other. The count went up again at 6.9s, and two of
+those requests stayed stuck until 21s. What was different at 6.9s?
+
+## A moment: `dst explain`
+
+A **moment** names a point in the run by what happened: a watch's change,
+a fault, a log line, a time. `dst explain` takes one, and runs the seed
+again to show the cluster at that point. The fifth change of the watch is
+the one at step 18214:
+
+<!-- recorded: examples/tutorial/ch6 -->
+```text
+$ dst explain /var/folders/…/TestPlanted/6 'watch "requests waiting over 1s" #5'
+TestPlanted 6 at step 18215, 7.088372562s simulated
+  just after watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3   [moment: watch "requests waiting over 1s" #5]
+  step 18215, which starts here, is taken by test/inject/ioloss#1290
+  ...
+
+faults active:
+  down kv since 5.922345696s (disk.power-loss-in-io, event 0)
+
+test:
+  ...
+  test/workload1#4, workload3#6 [waiting] read from kv:7000
+      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (...) after step 18205
+      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (...) after step 18091
+      ch6.(*Client).try (kv.go:362)
+      ch6.(*Client).Put (kv.go:340)
+      ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)
+  test/workload2#5 [waiting] dial kv:7000 on dst.Cond#2471
+  ...
+
+watches:
+  requests waiting over 1s = 3
+```
+
+`kv` has been down since 5.9s: the disk lost power in the middle of an
+I/O call. Two clients are in a read from `kv:7000`, and the third has
+started to dial it. Each goroutine shows what woke it last. The two
+readers were last woken by network callbacks, before the power loss, so
+nothing wakes them until the host answers again. Their `PUT`s went to a
+host that is now gone.
+
 ## `dst trace`
 
 `dst trace` lists the bundle's events, filtered by host, goroutine,
@@ -96,20 +164,47 @@ lost power, the read waits for over 15 minutes. While data is
 unacknowledged, the kernel sends no keep-alive probes, and its
 retransmission timer gives up only after 949.7s (see [Limits](/limits)).
 
-## Replay and a debugger
+## A debugger at a moment
 
-When the bundle isn't enough, replay the seed with `-dst.v` to print
-every event, or stop a debugger at any step:
+When the bundle isn't enough, stop a debugger in the run. `dst debug`
+takes a moment too, and needs [Delve](https://github.com/go-delve/delve).
+The failure is the default. From there, `goto` replays to another
+moment, here the first keep-alive probe that drew a reset:
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst debug /var/folders/…/TestPlanted/6 -at 21503
-dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=21503
+$ dst debug /var/folders/…/TestPlanted/6
+...
+(dlv) goto mark "keep-alive probe drew a reset"
+step 23043, 21.24804248s simulated
+moment mark "keep-alive probe drew a reset": marker "keep-alive probe drew a reset" #1 reached in step 23042
+just before test/workload3#6 runs (on test)
+  last woken from its wait on dst.Cond#2456 by a callback of network (a timer or a device's delivery or completion) after step 23042
+recent events:
+  step 23042 21.24804248s   net: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+  step 23042 21.24804248s   mark: keep-alive probe drew a reset #1
+where the goroutine waits:
+  ch6.(*Client).try (kv.go:362)
+  ch6.(*Client).Put (kv.go:340)
+  ch6_test.setup.func1.4 (kv_test.go:66)
+Frame 13: ./kv.go:362
+   359:		if _, err := fmt.Fprintf(conn, "PUT %s %s %s\n", id, key, val); err != nil {
+   360:			return 0, err
+   361:		}
+=> 362:		reply, err := bufio.NewReader(conn).ReadString('\n') // workload1 waits here
+   363:		// #endregion deadline
 ```
 
-`-dst.breakat=N` stops at the start of step N, with a
-`runtime.Breakpoint`. The run is deterministic, so breakpoints and prints
-don't change it.
+The stop is in the client's code: the read with no deadline, at the
+moment the first reset arrives and wakes it. `where` prints this summary
+again, `watches` prints the watch's value and changes, and `goroutines -l`
+names each simulated goroutine (`test/workload3#6`). The run is
+deterministic, so breakpoints and prints don't change it, and a `goto`
+back to an earlier moment plays the same steps again. [Time-travel
+debugging](/guides/time-travel) has the rest, including VS Code.
+
+`dst debug DIR -print` still prints the plain `dlv test` command, and
+`-dst.v` replays a seed with every event printed.
 
 A failure can also be the test's own fault, for example a check that
 promises more than the system does, or a workload no real client would

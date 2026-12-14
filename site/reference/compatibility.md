@@ -44,6 +44,7 @@ From v1.0.0, each package promises this:
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `dsttest.Options`' detectors (`Leaks`, `LeaksAtExit`, `UseAfterClose`, `Lockdep`, `LockdepExcuse`, `LockdepMaxOrders`, `Race`) and their `-dst.` flags, and `dst.Callback` ([Detectors](/guides/detectors)) | experimental | may change in any release |
+| [Time-travel debugging](/guides/time-travel): `Harness.Watch`, moments, `dst explain DIR MOMENT`, `dst debug`'s session (`where`, `goto`, `into`, `watches`) and the test flags it uses (`-dst.breakat` with a moment, `-dst.momentsfrom`, `-dst.from`, `-dst.at`, `-dst.athash`) | experimental | may change in any release, whatever the stability of the flags above |
 | `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |

@@ -4,6 +4,24 @@
 
 ### Features
 
+- Time-travel debugging, experimental. A run is its own recording, so a
+  failing seed can be stopped at any moment. A moment names a point by
+  what happened (`fail`, a step, `t=12ms`, `fault 4`, `log "text"`,
+  `mark "name"`, `watch name`, `prev G`, `next G`, `waker`, `+3`).
+  `dst explain DIR MOMENT` prints the cluster there: each goroutine's
+  wait, its waker (the step and goroutine, the timer or the callback that
+  made it runnable), the faults, each component's `Describe()` and the
+  watches. `dst trace` takes `-at`, and moments in `-from` and `-to`.
+  `dst debug DIR [MOMENT]` starts Delve on a debug build of the test
+  at the moment, in your code, with `where`, `goto MOMENT`, `into` and
+  `watches`, goroutine labels (`goroutines -l`), and `-vscode`. A replay
+  that no longer plays the bundle's run (an edited program) is refused,
+  naming the first step that differs, in `dst explain` and at every stop
+  of a session. `Harness.Watch(name, fn)` follows a value, and logs each
+  change in a run that records events (never in a sweep). New test flags:
+  `-dst.at`, `-dst.athash`, `-dst.momentsfrom`, `-dst.from`, and
+  `-dst.breakat` takes a moment. Guide: Time-travel debugging; internals:
+  How time-travel debugging works.
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and

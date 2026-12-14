@@ -15,11 +15,11 @@ is for.
 $ go install github.com/prince776/go-dst-kit/cmd/dst@latest
 $ dst
 usage:
-  dst explain BUNDLE [-json] [-window D] [-last N]
-  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D] [-to D] [-around N] [-json]
+  dst explain BUNDLE [MOMENT] [-json] [-window D] [-last N] [-dir DIR]
+  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D|MOMENT] [-to D|MOMENT] [-at MOMENT] [-around N] [-json]
   dst diff A B [-around N]
   dst replay BUNDLE [-dir DIR] [-n]
-  dst debug BUNDLE [-at STEP]
+  dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
   dst timeline BUNDLE
   dst help [COMMAND]
 ```
@@ -36,12 +36,23 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-last N` | explain | events shown per goroutine involved (default 5) |
 | `-host H` | trace | only this host's (or process's) events |
 | `-goroutine G` | trace | only goroutines whose name contains G |
-| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
-| `-from D`, `-to D` | trace | only this window of simulated time |
-| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
-| `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
+| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `mark`, `watch`, `check`, `user` |
+| `-from D`, `-to D` | trace | only this window of simulated time, or from and until a [moment](/guides/time-travel#moments) |
+| `-at M` | trace | the events of the moment's step, with `-around N` before and after (default 10) |
+| `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
+| `MOMENT` | explain, debug | a [moment](/guides/time-travel#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
+| `-dir DIR` | replay, explain, debug | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
 | `-n` | replay | print the command instead of running it |
-| `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
+| `-at STEP` | debug | the moment, as the second argument gives it (the old form for a step) |
+| `-print` | debug | print the `dlv test` command that stops there, and start nothing |
+| `-script` | debug | print the path of the Delve init file that has the kit's commands, and start nothing |
+| `-vscode` | debug | print a VS Code `launch.json` configuration that stops at the moment |
+
+A moment makes `explain` and `debug` run the seed again, on a test
+binary they build once and keep in the bundle's `.dst-at` directory
+([time-travel debugging](/guides/time-travel)). `debug` needs
+[Delve](https://github.com/go-delve/delve) 1.27.2 or newer: `DST_DLV`
+names the one to use.
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran

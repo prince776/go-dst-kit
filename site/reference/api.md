@@ -134,6 +134,7 @@ callers pass none.
 | failure semantics | `OnLoss`, `OnCorrupt`, `OnPanic` |
 | workload variety | `Feature` |
 | guidance signals | `State`, `Progress` |
+| following a value ([time travel](/guides/time-travel#watches), experimental) | `Watch(name, fn)`: logs each change of `fn()`'s value in a run that records events (a bundle's rerun, `dst explain`, `dst debug`, `-dst.v`); a sweep never calls it |
 | logging and notes | `Logf`, `Note` (read back with `NotesOf`, `SumNotes`) |
 | the end of a run | `OnRelease` |
 

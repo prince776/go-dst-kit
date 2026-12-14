@@ -2,8 +2,8 @@
 
 A failing seed fails the same way every time you rerun it
 ([when that holds across machines](/reference/compatibility#determinism-and-replay)).
-To debug it, read the report, ask `dst explain`, and then replay the
-seed with the event log. [Chapter 6](/tutorial/6-a-failing-seed) walks
+To debug it, read the report, ask `dst explain`, look at the run's
+moments, and then replay the seed with the event log or in a debugger. [Chapter 6](/tutorial/6-a-failing-seed) walks
 through this on one failure.
 
 ## 1. Read the report
@@ -48,19 +48,29 @@ The `dst` command reads it. Install it with
 
 | Command | What it does |
 |---|---|
-| `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events, and where in your code to look first |
-| `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time |
+| `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events and wakers, and where in your code to look first |
+| `dst explain DIR MOMENT` | the same cluster at a [moment](/guides/time-travel#moments) of the run: `fault 4`, `t=12ms`, `log "applied"`, `watch total`, `prev kv/main#2` |
+| `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time (`-at MOMENT` for the events around a moment) |
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
-| `dst debug DIR -at STEP` | the `dlv` command that stops at that step (`-dst.breakat`) |
+| `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](/guides/time-travel)). `-print` prints the `dlv test` command that stops there and starts nothing |
 | `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
 
 The bundle format and the output of `dst` are experimental, and may
 change in any release.
 
-## 3. Replay with the event log
+## 3. Look around, then replay
 
-The replay command in the report logs every scheduling decision, crash,
+Start with the [time-travel tools](/guides/time-travel). The run is the
+recording, so you can ask what the cluster looked like at any moment, and
+stop a debugger there:
+
+```sh
+dst explain DIR 'fault 4'    # the cluster just after fault 4
+dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
+```
+
+If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
 partition, restart and lost write, in simulated time. To add your own
 state to the log, call `dst.Logf` in your code. It prints only in a
 verbose replay, and does nothing in production. Logging and a debugger

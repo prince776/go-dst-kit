@@ -412,6 +412,38 @@ places where its silence or its report doesn't mean what you'd hope:
 - **You have to turn it on,** and build with `-race`. By default a sweep
   reports no races between simulated goroutines.
 
+## Time-travel debugging
+
+[Time-travel debugging](/guides/time-travel) is experimental. A moment is
+a replay of the run, not a reverse execution, and these follow from it:
+
+- **A `goto` replays from the start.** A far moment of a long run takes
+  as long as the run, backwards or forwards. *Fix:* start the session
+  near the moment with `dst debug DIR MOMENT`, and use `goto` for the
+  nearby ones.
+- **VS Code's Debug Console can't run `where`, `goto` or `watches`.** Its
+  Go debugger talks to Delve through the Debug Adapter Protocol, whose
+  `evaluate` request runs only `dlv help`, `config`, `sources`, `types`,
+  `target` and `examinemem`. *Fix:* evaluate `dsttest.debugWhere`, or
+  change `-dst.breakat=` in `launch.json` and restart. Delve's own
+  terminal session has all the commands.
+- **A device's wake-up names only the machine.** A goroutine woken by a
+  network delivery or a disk completion is shown as "woken by a callback
+  of `kv`", because the World layer can't tell a timer from a delivery
+  and the scheduler knows only the machine whose callback it was.
+- **A watch change inside step 1 is not logged.** The first look at a
+  watch is its baseline. A watch registered late has its baseline at its
+  first look.
+- **A debug binary is built without optimisations** (`-gcflags=all=-N
+  -l`), so that variables show. The run's steps are the same, but the
+  first build recompiles the standard library, which takes seconds.
+- **An edited program is caught, not followed.** The drift check refuses
+  a replay whose decisions differ from the bundle's, and names the first
+  step that differs. You can't debug an old bundle on new code. *Fix:*
+  run the seed again to get a new bundle.
+- **It needs the bundle, Delve 1.27.2 or newer, and a module that builds
+  the test** (`-dir`).
+
 ## Overhead in production
 
 In production, each dst primitive is the standard one behind an inlined
