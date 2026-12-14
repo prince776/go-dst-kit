@@ -470,6 +470,19 @@ func TestLinksNeverGuess(t *testing.T) {
 // second's. (A rule that binds a new end to an old, unread direction
 // fails it: the mirrors mix.)
 func TestLinksPortReuse(t *testing.T) {
+	flips := 0
+	for seed := uint64(1); seed <= 40; seed++ {
+		flips += portReuseSeed(t, seed)
+	}
+	if flips < 3 {
+		t.Fatalf("only %d seeds delivered the second connection's bytes after the first's (vacuous: a mixed-up direction would pass)", flips)
+	}
+}
+
+// portReuseSeed runs the port-reuse scenario for one seed and returns 1
+// if the two connections' Writes were delivered in the other order than
+// they were made.
+func portReuseSeed(t *testing.T, seed uint64) int {
 	r := newOracleRec()
 	setup := func(h *Harness) {
 		h.Host("srv", func(w *dst.World) {
@@ -498,15 +511,17 @@ func TestLinksPortReuse(t *testing.T) {
 				return
 			}
 			w.Sleep(30 * time.Millisecond)
+			// Both connections' first Writes, made at once, long after the
+			// second connection was made: each reader's wake is a late
+			// drain of a connection whose address another one has.
 			write := func(c net.Conn, tag string) {
 				r.mu.Lock()
 				r.steps[tag+":1"] = stepsOf(w)
 				r.mu.Unlock()
 				c.Write([]byte(tag + ":00001;"))
 			}
-			write(c2, "c02") // the second connection's bytes first
-			w.Sleep(30 * time.Millisecond)
-			write(c1, "c01") // then the first's: a late drain, long after c2 was made
+			w.GoNamed("wr-c02", func() { write(c2, "c02") })
+			w.GoNamed("wr-c01", func() { write(c1, "c01") })
 			w.Sleep(30 * time.Millisecond)
 			c1.Close()
 			c2.Close()
@@ -515,21 +530,27 @@ func TestLinksPortReuse(t *testing.T) {
 	}
 	o := linkOptions()
 	o.Network = hostile("reuse")
-	res := linkRun(Path{Seed: 1}, o, setup)
+	res := linkRun(Path{Seed: seed}, o, setup)
 	got := map[string]bundle.Link{}
 	for _, l := range res.links {
 		if l.Kind == "bytes" {
 			_, name := bundle.SplitTask(l.Task)
-			got[name] = l
+			if _, ok := got[name]; !ok {
+				got[name] = l
+			}
 		}
 	}
 	for tag, from := range map[string]string{"s01": "c01", "s02": "c02"} {
 		l, ok := got["rd-"+tag]
 		if !ok {
-			t.Fatalf("no bytes link for rd-%s: %+v", tag, res.links)
+			t.Fatalf("seed %d: no bytes link for rd-%s: %+v", seed, tag, res.links)
 		}
-		if l.Sure != "certain" || l.Step != r.steps[from+":1"] || !strings.HasPrefix(l.By, "c1/") {
-			t.Errorf("rd-%s: link %+v, want certain, written by c1 at step %d", tag, l, r.steps[from+":1"])
+		if _, by := bundle.SplitTask(l.By); l.Sure != "certain" || l.Step != r.steps[from+":1"] || by != "wr-"+from {
+			t.Errorf("seed %d: rd-%s: link %+v, want certain, written by wr-%s at step %d", seed, tag, l, from, r.steps[from+":1"])
 		}
 	}
+	if got["rd-s01"].Ret != 0 && got["rd-s02"].Ret != 0 && r.steps["c02:1"] < r.steps["c01:1"] != (got["rd-s02"].Ret < got["rd-s01"].Ret) {
+		return 1
+	}
+	return 0
 }

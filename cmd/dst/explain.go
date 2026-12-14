@@ -34,6 +34,10 @@ type Explanation struct {
 	// MoreSources counts the waits of involved goroutines past the
 	// first maxSources places.
 	MoreSources int `json:"more_look_first,omitempty"`
+	// NoLinks is true when the bundle has no I/O links (links.tsv.gz: it
+	// was written before them, or its rerun with them didn't reproduce):
+	// a wake by the network or disk is then "a callback of X".
+	NoLinks bool `json:"no_links,omitempty"`
 	// With a moment (dst explain DIR MOMENT): the moment asked for, what
 	// it resolved to, the goroutine taking the step, and what the
 	// devices and components say. Step and Time are the moment's, Faults
@@ -197,6 +201,7 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	for _, g := range x.Workers {
 		involved = append(involved, g.Name)
 	}
+	x.NoLinks = b.Links == nil
 	x.Sources, x.MoreSources = sources(b.Stacks, f.Site, f.Resumed, f.ResumedAt, involved)
 	for i := range x.Workers {
 		g := &x.Workers[i]
@@ -527,6 +532,17 @@ func writeExplanation(out io.Writer, x Explanation) {
 	}
 }
 
+// wokenByCallback says a goroutine was last woken by a callback or a
+// timer (what the I/O links would have named).
+func wokenByCallback(gs []Goroutine) bool {
+	for _, g := range gs {
+		if g.Waker != nil && (g.Waker.How == "callback" || g.Waker.How == "timer") {
+			return true
+		}
+	}
+	return false
+}
+
 // wakerText says how a goroutine last became runnable.
 func wakerText(w bundle.AtWake) string { return w.Text() }
 
@@ -573,6 +589,7 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 		slices.Reverse(recent)
 		x.Workers = append(x.Workers, Goroutine{Name: name, Where: where, Why: g.State, Recent: recent, Task: g.Task, State: g.State, Waits: g.Waits, On: g.On, Waker: &w, Stack: shortSites(g.Stack), StackFull: g.Stack})
 	}
+	x.NoLinks = b.Links == nil
 	return x, nil
 }
 
@@ -710,6 +727,9 @@ func writeCluster(out io.Writer, x Explanation) {
 			}
 			fmt.Fprintf(out, "      %s\n", fr)
 		}
+	}
+	if x.NoLinks && wokenByCallback(x.Workers) {
+		fmt.Fprintf(out, "\n(this bundle has no I/O links, so a wake by the network or a disk is only \"a callback of X\": `dst replay` writes a new bundle that has them)\n")
 	}
 	if len(x.Components) > 0 {
 		fmt.Fprintf(out, "\ncomponents:\n")

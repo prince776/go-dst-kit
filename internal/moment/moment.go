@@ -44,6 +44,13 @@
 //     resolve (an event it doesn't hold), or one outside the run is an
 //     *Error that lists what was close, never a nearby step.
 //
+//   - [waker-crosses-hosts] "waker" at the step a goroutine's network call
+//     returned in, when the bundle's links name the other side's call
+//     (certain or probably), is the step that call began in: a step of
+//     another goroutine, usually on another host. "woken" is the
+//     scheduler's own answer, and a link the kit isn't sure of is never
+//     followed.
+//
 // Depends on: internal/bundle
 package moment
 

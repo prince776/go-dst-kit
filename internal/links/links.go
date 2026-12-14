@@ -25,6 +25,14 @@
 //   - [links-port-reuse] A connection that reuses an earlier one's
 //     addresses links to its own writes, and a late drain of the dead
 //     one still links to the dead one's.
+//   - [links-eof-reset] A read that ended in EOF is linked to the first
+//     Close or CloseWrite of the peer's end, a read that ended in a reset
+//     to the peer's call that failed first (with the call fault that fired
+//     in it, when one did), a deadline to the call that set it.
+//   - [links-own-io] A disk call whose task was woken during it is linked
+//     to its own end ("the end of its own Sync of data/wal, began at step
+//     S, took X"), on any disk, a user's included: nobody else wakes a
+//     file call.
 //   - [links-datagrams] A datagram receive is linked by its sender's
 //     address, its size and its payload's hash: certain when exactly one
 //     send matches (a second delivery of it is recognised), "probably"

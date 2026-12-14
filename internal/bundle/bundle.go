@@ -27,6 +27,9 @@
 //     (the scheduler's decisions, the code that ran, the random draws or
 //     the time at a step, or their lengths) are reported as differing
 //     at the first such step, never as the same.
+//   - [call-reply-named] A goroutine woken by the goroutine a dst.Call to
+//     a service host started ("serve NAME" on the service's host) says so:
+//     "the reply to its call NAME".
 //
 // Depends on: std only
 package bundle

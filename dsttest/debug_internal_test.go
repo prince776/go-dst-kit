@@ -254,6 +254,36 @@ func TestDebugWhereIsTheStep(t *testing.T) {
 	}
 }
 
+// Verifies: [waker-crosses-hosts]
+// Fails if, in a debug session stopped at a step a read returned in after
+// a wait, `where`'s waker line (debugWhere.Waker) doesn't name the other
+// side's Write, its step and its goroutine, from the bundle's links, or
+// the moment "waker" taken from there doesn't stop the session at that
+// Write's step, in the writer's goroutine on the other host; or (vacuous)
+// the bundle has no certain bytes link.
+func TestDebugWhereNamesTheCause(t *testing.T) {
+	dir, b := dbgBundle(t)
+	n := 0
+	for _, l := range b.Links {
+		if l.Kind != "bytes" || l.Sure != "certain" || n >= 3 || l.Ret < 100 {
+			continue
+		}
+		n++
+		got, step, _, _, hit := trapAt(t, dir, b, fmt.Sprint(l.Ret), 0)
+		want := fmt.Sprintf("written at step %d by %s", l.Step, l.By)
+		if hit != 1 || step != l.Ret || !strings.Contains(got.Waker, want) {
+			t.Errorf("stopped at step %d (%d traps, at %d): waker %q, want it to say %q", l.Ret, hit, step, got.Waker, want)
+		}
+		_, wstep, wtask, _, whit := trapAt(t, dir, b, "waker", l.Ret)
+		if whit != 1 || wstep != l.Step || wtask != l.By {
+			t.Errorf("waker from step %d: stopped %d times at step %d in %s, want step %d in %s", l.Ret, whit, wstep, wtask, l.Step, l.By)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no certain bytes link in the bundle (vacuous)")
+	}
+}
+
 // Verifies: [debug-labels-in-simulation]
 // Fails if, under -dst.breakat, a simulated goroutine's pprof labels lack
 // "dst" with its full name (host/name#id) beside the run's label the
