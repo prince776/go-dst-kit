@@ -1895,10 +1895,20 @@ func TestLockdepNoLockRetention(t *testing.T) {
 // unlocked once, leave the heap at the run's end holding them (hundreds
 // of MiB) instead of the run's own small footprint.
 func TestLockdepHeapNotPinnedByLocks(t *testing.T) {
+	// The budget is for what this run adds to the heap, measured from its
+	// start: the process's heap also holds what earlier tests of the
+	// package left (it grows with the package, not with this run).
 	const budget = 64 << 20 // the 200 objects alone are 200 MiB: pinning them is the failure
+	heapNow := func() uint64 {
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		return ms.HeapAlloc
+	}
 	for _, on := range []bool{false, true} {
-		var heap uint64
+		var start, heap uint64
 		res := RunSeed(1, lockdepOpts(on), func(h *Harness) {
+			start = heapNow()
 			h.Go(func(w *dst.World) {
 				for range 200 {
 					b := &retentionBig{} // a per-request object with its own lock, dropped after use
@@ -1907,20 +1917,18 @@ func TestLockdepHeapNotPinnedByLocks(t *testing.T) {
 				}
 			})
 			h.Final("heap", func(w *dst.World) error {
-				runtime.GC()
-				var ms runtime.MemStats
-				runtime.ReadMemStats(&ms)
-				heap = ms.HeapAlloc
+				heap = heapNow()
 				return nil
 			})
 		}, nil)
 		if res.Err != nil {
 			t.Fatalf("lockdep=%v: the run failed: %v", on, res.Err)
 		}
-		if heap > budget {
-			t.Fatalf("lockdep=%v: the heap at the run's end is %d MiB after 200 dropped 1 MiB objects (budget %d MiB): the run's locks pinned their objects", on, heap>>20, budget>>20)
+		grew := int64(heap) - int64(start)
+		if grew > budget {
+			t.Fatalf("lockdep=%v: the run grew the heap by %d MiB after 200 dropped 1 MiB objects (budget %d MiB): the run's locks pinned their objects", on, grew>>20, budget>>20)
 		}
-		t.Logf("lockdep=%v: heap at the run's end: %d MiB", on, heap>>20)
+		t.Logf("lockdep=%v: the run grew the heap by %d MiB (from %d MiB)", on, grew>>20, start>>20)
 	}
 }
 
