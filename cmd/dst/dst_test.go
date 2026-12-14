@@ -20,6 +20,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // ---- fixtures: small systems with planted bugs ----
@@ -109,6 +110,49 @@ func TestFixtureLedger(t *testing.T)  { fixture(t, ledger) }
 func TestFixtureCounter(t *testing.T) { fixture(t, counter) }
 func TestFixtureStuck(t *testing.T)   { fixture(t, stuck) }
 func TestFixturePlanted(t *testing.T) { fixture(t, planted) }
+func TestFixturePoison(t *testing.T) {
+	if os.Getenv("DST_FIXTURE") == "" {
+		t.Skip("a fixture for dst why (DST_FIXTURE=1)")
+	}
+	dsttest.Run(t, poisonOpts, poison)
+}
+
+// poisonFault is the poison fixture's per-call fault, on a device of its
+// own (a user-written one).
+var poisonFault = fault.PerCall("fixture.poison", fault.Chance(0.0003, 0.0003), fault.OffShare(0))
+
+var poisonOpts = dsttest.Options{Seeds: 30, Faults: fault.Enable("host.pause").Set("host.pause", fault.OffShare(0)).With(poisonFault),
+	FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+
+type poisonDev struct{ env sim.Env }
+
+// poison: host a asks its device every millisecond whether the poison
+// fault happens; once it has, a final check fails.
+func poison(h *dsttest.Harness) {
+	poisoned := false
+	h.Host("a", func(w *dst.World) {
+		d := dst.Device[*poisonDev](w, "poisoner")
+		for {
+			if d.env.Happens(poisonFault) {
+				poisoned = true // PLANT
+			}
+			w.Sleep(time.Millisecond)
+		}
+	}, dsttest.Device("poisoner", func(env sim.Env) *poisonDev { return &poisonDev{env: env} }))
+	h.Host("b", spinHost)
+	h.Final("never poisoned", func(*dst.World) error {
+		if poisoned {
+			return fmt.Errorf("poisoned")
+		}
+		return nil
+	})
+}
+
+func spinHost(w *dst.World) {
+	for {
+		w.Sleep(3 * time.Millisecond)
+	}
+}
 
 func fixture(t *testing.T, setup func(h *dsttest.Harness)) {
 	if os.Getenv("DST_FIXTURE") == "" {
@@ -136,6 +180,12 @@ func (n *namedTB) Helper()             {}
 // bundleFor sweeps setup as the test named name and returns its first
 // failing seed's bundle.
 func bundleFor(t *testing.T, name string, setup func(h *dsttest.Harness)) string {
+	t.Helper()
+	return bundleForOpts(t, name, fixtureOpts, setup)
+}
+
+// bundleForOpts is bundleFor with the fixture's own options.
+func bundleForOpts(t *testing.T, name string, fixtureOpts dsttest.Options, setup func(h *dsttest.Harness)) string {
 	t.Helper()
 	dir := t.TempDir()
 	prev := flag.Lookup("dst.bundle").Value.String()

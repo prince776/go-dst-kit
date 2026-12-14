@@ -304,7 +304,11 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	// A stop is in the step's code, on the topmost frame, and lists its
 	// source, not the kit's trap; `next` goes on from there.
 	// (the Sleep returns to the line after it: n++, which has not run).
-	if !strings.Contains(text, "Frame ") || !strings.Contains(text, "=>  59:") && !strings.Contains(text, "=> 59:") {
+	sleepAt := lineOf(t, "w.Sleep(pause) // the step")
+	var nInc int // counter's n++, the line after its Sleep
+	fmt.Sscan(sleepAt[strings.LastIndexByte(sleepAt, ':')+1:], &nInc)
+	nInc++
+	if !strings.Contains(text, "Frame ") || !strings.Contains(text, fmt.Sprintf("=>  %d:", nInc)) && !strings.Contains(text, fmt.Sprintf("=> %d:", nInc)) {
 		t.Errorf("a stop doesn't list the step's code:\n%s", tail(text))
 	}
 	// [debug-stop-is-in-the-program-frame]: no `into` before `next` (the

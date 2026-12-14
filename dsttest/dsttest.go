@@ -616,6 +616,26 @@
 //     marker isn't counted. Unlike a fault event's drop, the component's
 //     own draws for the effect aren't made (the component never sees the
 //     firing).
+//   - [why-same-way] dst why's "fails the same way" (-dst.why): the same
+//     failure kind and, when the seed's failure names a check (Always,
+//     Final), the same check; else, or with "-same sig", the same
+//     Signature. A pass never is.
+//   - [why-window-holds-the-plant] For a failure planted at a fault (a
+//     user-written device's per-call fault, or a scheduled fault event,
+//     that poisons the run when it fires), dst why's window holds the step
+//     the fault fired in, and "what it needs" names exactly that fault, by
+//     its number in its own sequence (event N, call fault cN).
+//   - [why-needs] "What it needs" drops the seed's numbered faults (its
+//     fault events and call faults, together, by class, then one at a
+//     time from the last to fire) keeping each drop under which the run
+//     still fails the same way; the faults left are each needed (dropping
+//     one more doesn't fail the same way), and each per-call class that
+//     fired is also switched off once, its outcome reported apart.
+//   - [why-certain-from-the-start] A failure every run under the setup
+//     has (a configuration bug) is "certain from the start", with no
+//     bisection.
+//   - [why-never-certain] A failure decided by a draw in the failing step
+//     itself (a rare-luck seed) is "never certain".
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one injection
 //     of a scheduled fault that is on (any of them, a test's own too),
 //     within strikePoll of the fork, during the fault phase; a strike

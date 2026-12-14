@@ -1,0 +1,281 @@
+// Package why is the search behind dst why: when a failing seed's failure
+// became certain. It is pure: it picks the steps to fork at and reads the
+// curve they give; dsttest runs the forks (-dst.why) and cmd/dst shows
+// the answer. Its request and answer are the JSON the two exchange.
+//
+// p(N) is the share of K futures forked at step N (the seed's run up to
+// N, then fresh randomness from N on: the path ROOT/@N:r) that fail the
+// same way as the seed. The search:
+//
+//  1. a grid: step 0 (only the root seed's configuration kept), j*F/G
+//     for j = 1..G-1, and F-1 (F the failing step);
+//  2. the rise: from the last point with p < 0.5 (or, if none is, below
+//     0.9) to the first point after it with p >= 0.9;
+//  3. inside the rise, the gap between measured neighbours with the
+//     largest jump (the later on a tie) is halved, until it spans at
+//     most Window steps or Budget batches are spent. That gap is the
+//     window.
+//
+// The verdict: "certain from the start" when p(0) >= 0.9 (almost every
+// run under this setup fails this way: no single moment decides it);
+// "never certain" when no point reaches 0.9 (the failing step's own
+// draws decide it); else "certain after the window".
+//
+// Verified:
+//   - [why-grid] Grid is step 0, G-1 evenly spaced steps and F-1,
+//     ascending, without repeats, all inside the run.
+//   - [why-finds-the-jump] On a curve with one jump from below 0.5 to 1
+//     between two steps, Search ends with the window around the jump,
+//     at most Window steps wide, within the budget; with two jumps, it
+//     takes the larger.
+//   - [why-verdicts] p(0) >= 0.9 is "certain from the start" (no
+//     bisection), a curve that never reaches 0.9 "never certain", and a
+//     rise from 0.5..0.9 with nothing below 0.5 starts at the last point
+//     below 0.9.
+//   - [why-dips] A fall between measured neighbours of at least
+//     DipDelta is reported as a dip, with its two steps.
+package why
+
+import (
+	"slices"
+)
+
+// Thresholds of the rise.
+const (
+	Low      = 0.5   // the rise starts below this
+	High     = 0.9   // and ends at or above this
+	JumpMin  = 0.25  // a gap in the rise with a jump this large is shown
+	DipDelta = 0.375 // a fall this large is a dip (6 of 16)
+)
+
+// Request is what dst why asks the test binary (-dst.why=FILE).
+type Request struct {
+	Path     string `json:"path"`      // the failing seed's path
+	K        int    `json:"k"`         // futures per point
+	Grid     int    `json:"grid"`      // grid points (G)
+	Window   uint64 `json:"window"`    // bisect down to this many steps
+	Budget   int    `json:"budget"`    // bisection batches at most
+	WhenOnly bool   `json:"when_only"` // no "what it needs"
+	Needs    int    `json:"needs"`     // runs "what it needs" may make
+	Same     string `json:"same"`      // "" (check, else Signature) or "sig"
+	Out      string `json:"out"`       // the answer's file
+}
+
+// Other is a failure of another kind, by its Signature, and how many
+// futures failed so.
+type Other struct {
+	Sig   string `json:"sig"`
+	Count int    `json:"count"`
+}
+
+// Point is p at one step: of K futures, Same failed the seed's way, Pass
+// passed, and the rest failed another way (Others, by Signature).
+type Point struct {
+	Step   uint64  `json:"step"`
+	K      int     `json:"k"`
+	Same   int     `json:"same"`
+	Pass   int     `json:"pass"`
+	Others []Other `json:"others,omitempty"`
+}
+
+// P is the share of futures that failed the same way.
+func (p Point) P() float64 {
+	if p.K == 0 {
+		return 0
+	}
+	return float64(p.Same) / float64(p.K)
+}
+
+// Gap is two measured neighbours.
+type Gap struct {
+	From  uint64  `json:"from"`
+	To    uint64  `json:"to"`
+	PFrom float64 `json:"p_from"`
+	PTo   float64 `json:"p_to"`
+}
+
+// Verdict names the answer.
+const (
+	CertainAfter     = "certain after the window"
+	CertainFromStart = "certain from the start"
+	NeverCertain     = "never certain"
+)
+
+// Curve is the search's state and answer.
+type Curve struct {
+	F      uint64  `json:"fail_step"`
+	Points []Point `json:"points"` // ascending by step
+	// Verdict and, for CertainAfter, the rise (from its last low point to
+	// its first certain one), the window (its largest jump), and the
+	// jumps of at least JumpMin inside it.
+	Verdict string `json:"verdict"`
+	Rise    *Gap   `json:"rise,omitempty"`
+	Window  *Gap   `json:"window,omitempty"`
+	Jumps   []Gap  `json:"jumps,omitempty"`
+	Dips    []Gap  `json:"dips,omitempty"`
+}
+
+// Grid is the first batch's steps for a run failing at step f: 0, then
+// g-1 evenly spaced, then f-1 ([why-grid]).
+func Grid(f uint64, g int) []uint64 {
+	out := []uint64{0}
+	for j := 1; j < g; j++ {
+		out = append(out, uint64(j)*f/uint64(g))
+	}
+	if f > 0 {
+		out = append(out, f-1)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Add records measured points, keeping Points ascending (a step measured
+// again replaces its point).
+func (c *Curve) Add(ps ...Point) {
+	for _, p := range ps {
+		i, found := slices.BinarySearchFunc(c.Points, p.Step, func(a Point, s uint64) int {
+			switch {
+			case a.Step < s:
+				return -1
+			case a.Step > s:
+				return 1
+			}
+			return 0
+		})
+		if found {
+			c.Points[i] = p
+		} else {
+			c.Points = slices.Insert(c.Points, i, p)
+		}
+	}
+}
+
+// rise is the indexes of the rise's ends, or ok false.
+func (c *Curve) rise() (lo, hi int, ok bool) {
+	lo = -1
+	for i := len(c.Points) - 1; i >= 0; i-- {
+		if c.Points[i].P() < Low {
+			lo = i
+			break
+		}
+	}
+	if lo < 0 { // nothing below 0.5: from the last point below 0.9
+		for i := len(c.Points) - 1; i >= 0; i-- {
+			if c.Points[i].P() < High {
+				lo = i
+				break
+			}
+		}
+	}
+	if lo < 0 {
+		return 0, 0, false
+	}
+	for i := lo + 1; i < len(c.Points); i++ {
+		if c.Points[i].P() >= High {
+			return lo, i, true
+		}
+	}
+	return 0, 0, false
+}
+
+func gap(a, b Point) Gap { return Gap{From: a.Step, To: b.Step, PFrom: a.P(), PTo: b.P()} }
+
+// Next is the step to measure next, or done: the verdict and the window
+// are then set ([why-finds-the-jump], [why-verdicts]). batches is how
+// many bisection batches were made.
+func (c *Curve) Next(window uint64, budget, batches int) (step uint64, done bool) {
+	c.Verdict, c.Rise, c.Window, c.Jumps, c.Dips = "", nil, nil, nil, nil
+	if len(c.Points) == 0 {
+		return 0, false
+	}
+	for i := 1; i < len(c.Points); i++ {
+		if c.Points[i-1].P()-c.Points[i].P() >= DipDelta {
+			c.Dips = append(c.Dips, gap(c.Points[i-1], c.Points[i]))
+		}
+	}
+	if c.Points[0].Step == 0 && c.Points[0].P() >= High {
+		c.Verdict = CertainFromStart
+		return 0, true
+	}
+	lo, hi, ok := c.rise()
+	if !ok {
+		c.Verdict = NeverCertain
+		return 0, true
+	}
+	g := lo
+	for i := lo; i < hi; i++ {
+		if c.Points[i+1].P()-c.Points[i].P() >= c.Points[g+1].P()-c.Points[g].P() {
+			g = i
+		}
+	}
+	a, b := c.Points[g], c.Points[g+1]
+	if b.Step-a.Step > window && batches < budget {
+		return (a.Step + b.Step) / 2, false
+	}
+	c.Verdict = CertainAfter
+	r := gap(c.Points[lo], c.Points[hi])
+	w := gap(a, b)
+	c.Rise, c.Window = &r, &w
+	for i := lo; i < hi; i++ {
+		if c.Points[i+1].P()-c.Points[i].P() >= JumpMin {
+			c.Jumps = append(c.Jumps, gap(c.Points[i], c.Points[i+1]))
+		}
+	}
+	return 0, true
+}
+
+// ForkSeed is the seed of the i-th future forked at step n: fixed, so a
+// why is repeatable, and spread (splitmix64).
+func ForkSeed(n uint64, i int) uint64 {
+	x := n*1_000_003 + uint64(i) + 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	x ^= x >> 31
+	return x%1_000_000_000 + 1
+}
+
+// Fault is a numbered fault of the run: a fault event ("event", Path.Drop's
+// numbers) or a call fault ("call", Path.DropCalls').
+type Fault struct {
+	Kind  string `json:"kind"` // "event" or "call"
+	N     int    `json:"n"`
+	Class string `json:"class"`
+	At    int64  `json:"at_ns"` // from the fault phase's start
+}
+
+// ClassOff is the weaker probe: the run with a per-call class switched
+// off (which moves every later draw), and how it ended.
+type ClassOff struct {
+	Class   string `json:"class"`
+	Outcome string `json:"outcome"` // "passes", "fails the same way", "fails another way"
+}
+
+// Needs is what the failure needs: the numbered faults no single drop
+// could take away (Needed), the path that drops every other one (it still
+// fails the same way), and the class probes.
+type Needs struct {
+	Runs    int        `json:"runs"`
+	Path    string     `json:"path"`
+	Needed  []Fault    `json:"needed"`
+	Dropped int        `json:"dropped"` // numbered faults the path drops
+	Of      int        `json:"of"`      // numbered faults of the seed's run
+	Budget  bool       `json:"budget_spent,omitempty"`
+	Classes []ClassOff `json:"classes,omitempty"`
+}
+
+// Answer is the test binary's answer to a Request.
+type Answer struct {
+	Path      string  `json:"path"`
+	Kind      string  `json:"kind"`
+	Check     string  `json:"check,omitempty"`
+	Signature string  `json:"signature"`
+	Message   string  `json:"message"`
+	Key       string  `json:"key"` // "check" or "signature": what "the same way" compared
+	Faults    []Fault `json:"faults"`
+	Curve     Curve   `json:"curve"`
+	Needs     *Needs  `json:"needs,omitempty"`
+	Runs      int     `json:"runs"`
+	WallNS    int64   `json:"wall_ns"`
+	Workers   int     `json:"workers,omitempty"`
+	Error     string  `json:"error,omitempty"` // the seed doesn't fail, or a run broke
+}

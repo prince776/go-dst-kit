@@ -808,6 +808,9 @@ func runCall(test testing.TB) int {
 // event log).
 func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	t.Helper()
+	if *flagWhy != "" { // dst why: the request names the path
+		return whyRun(t, opts, setup)
+	}
 	if *flagSeed != 0 || *flagPath != "" {
 		var logf func(string, ...any)
 		if *flagVerbose {

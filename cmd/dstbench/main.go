@@ -254,6 +254,7 @@ var dstWhyNot = map[string]string{
 	"dst.from":        "the debugger stop is for one seed or path: dst debug BUNDLE MOMENT runs it",
 	"dst.at":          "the state at a step is for one seed or path: dst explain BUNDLE MOMENT runs it",
 	"dst.athash":      "the state at a step is for one seed or path: dst explain BUNDLE MOMENT runs it",
+	"dst.why":         "the search for when a failure became certain is for one failing seed: dst why BUNDLE runs it",
 	"dst.inprocess":   "debugging a sweep in one process: run go test in the target",
 	"dst.shard":       "a cell measures every seed it asks for; slicing them across shards would leave cells short",
 }

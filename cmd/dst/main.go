@@ -7,6 +7,7 @@
 //	dst replay BUNDLE            rerun it (go test), and check it replays the same
 //	dst debug BUNDLE [MOMENT]    a Delve session stopped at the moment (default: the failure), with where, goto and watches
 //	dst timeline BUNDLE [-serve] writes the bundle's timeline page and prints its URL; -serve serves it with a step slider and explain at each step
+//	dst why BUNDLE               when the failure became certain (forks of the run), and the faults it needs
 //	dst help [COMMAND]           this, or a command's flags (also dst COMMAND -h)
 //
 // Exit codes: 0 done (diff: the bundles are the same run); 1 the command
@@ -96,6 +97,13 @@
 //     moment that names nothing, drift, a changed environment) answers
 //     its error, which the page shows in its panel. The page, opened from
 //     disk, needs no server.
+//   - [why-explains-the-seed] why BUNDLE runs the bundle's test binary
+//     (explain's cached one) with -dst.why, which forks the seed's run
+//     through the test's worker pool, and reports when the failure became
+//     certain (the curve, the verdict, the window with the bundle's events
+//     and steps in it) and what it needs (the numbered faults, each with
+//     the step it fired in and its moment); -when-only skips the second,
+//     -json gives it all.
 //   - [dst-reads-released-bundles] Every bundle an earlier release wrote
 //     (internal/compat/testdata/vX.Y.Z/bundle, one directory per release)
 //     opens: explain names its failure, trace lists its events, timeline
@@ -134,6 +142,7 @@ var commands = []struct {
 	{"replay", "dst replay BUNDLE [-dir DIR] [-n]", replayCmd},
 	{"debug", "dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]", debugCmd},
 	{"timeline", "dst timeline BUNDLE [-serve] [-dir DIR]", timelineCmd},
+	{"why", "dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-same sig] [-json] [-dir DIR]", whyCmd},
 }
 
 func usage() string {
