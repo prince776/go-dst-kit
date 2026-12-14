@@ -87,6 +87,7 @@ type faultState struct {
 	stepAsked       bool                       // a fault stepped a clock with none declaring StepsClocks
 	hit             map[string]map[string]bool // fault -> hosts it has hit (Host.Faulted)
 	faultsDone      []FaultEvent               // the fault events that injected a fault
+	callsDone       []FaultEvent               // the call faults that fired, not dropped
 }
 
 // timelineState are the timeline's records (timeline.go): what each

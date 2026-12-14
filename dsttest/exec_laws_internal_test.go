@@ -331,6 +331,9 @@ func TestPathRoundTrip(t *testing.T) {
 		for range r.IntN(3) {
 			p.Drop = append(p.Drop, 1+r.IntN(20))
 		}
+		for range r.IntN(3) {
+			p.DropCalls = append(p.DropCalls, 1+r.IntN(20))
+		}
 		q, err := ParsePath(p.String())
 		if err != nil || !reflect.DeepEqual(q, p) {
 			t.Fatalf("%#v: %q parsed as %#v (%v)", p, p.String(), q, err)

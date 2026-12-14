@@ -31,6 +31,9 @@ func run() *bundle.Bundle {
 			ev(4, "fault", "inject: fault event 1 at 3ms: link.cut"),
 			ev(6, "user", "applied 2"),
 			ev(7, "fault", "inject: fault event 2 at 6ms: link.cut"),
+			ev(2, "fault", "inject: call fault 1 at 1ms: disk.power-loss-in-io on h/root, dropped"),
+			ev(3, "fault", "inject: call fault 2 at 2ms: link.reset on fabric"),
+			ev(6, "fault", "inject: call fault 3 at 5ms: disk.power-loss-in-io on h/root"),
 			{Step: 2, Kind: "mark", Msg: `mark "elected" #1`, Attrs: map[string]string{"name": "elected", "count": "1"}},
 			{Step: 5, Kind: "mark", Msg: `mark "elected" #2`, Attrs: map[string]string{"name": "elected", "count": "2"}},
 			{Step: 5, Kind: "watch", Msg: "total: 0 -> 1", Attrs: map[string]string{"name": "total", "old": "0", "new": "1"}},
@@ -70,6 +73,7 @@ func TestMomentNamesItsStep(t *testing.T) {
 		{"t=3ms", 0, 4}, {"t=2.5ms", 0, 4}, {"t=0s", 0, 1},
 		// An event moment is just after the event: the step after its.
 		{"fault 1", 0, 5}, {"fault 2", 0, 8}, {"fault 2 +1", 0, 9}, {"fault 1 -1", 0, 4},
+		{"fault c2", 0, 4}, {"fault c3", 0, 7}, {"fault c3 +1", 0, 8},
 		{`log "applied"`, 0, 4}, {`log "applied" #2`, 0, 7}, {"log applied", 0, 4}, {`log "applied 2"`, 0, 7},
 		{`mark "elected"`, 0, 3}, {`mark "elected" #2`, 0, 6}, {`mark elected#2`, 0, 6},
 		{"watch total", 0, 6}, {`watch "total" #2`, 0, 9},
@@ -90,6 +94,9 @@ func TestMomentNamesItsStep(t *testing.T) {
 	r, err := Resolve(b, "fault 2", 0)
 	if err != nil || !r.After || r.Event != 7 || r.Step != 8 || !strings.Contains(r.How, "fault event 2 (disk.full h) fired in step 7") {
 		t.Errorf("fault 2: %+v, %v", r, err)
+	}
+	if r, err := Resolve(b, "fault c3", 0); err != nil || !r.After || r.Event != 6 || !strings.Contains(r.How, "call fault 3 (disk.power-loss-in-io on h/root) fired in step 6") {
+		t.Errorf("fault c3: %+v, %v", r, err)
 	}
 	if r, _ := Resolve(b, "fault 2 +1", 0); r.After || r.Event != 0 {
 		t.Errorf("fault 2 +1 is a step, not an event moment: %+v", r)
@@ -126,6 +133,9 @@ func TestMomentNeverGuesses(t *testing.T) {
 		{"nonsense", 0, "unknown moment", false},
 		{"fault 9", 0, "no fault event 9", true},
 		{"fault x", 0, "want a fault event number", false},
+		{"fault c1", 0, "no call fault 1", true}, // dropped: it fired nothing
+		{"fault c9", 0, "numbered 1 to 3", true},
+		{"fault cx", 0, "want a call fault's number", false},
 		{`log "nothing like it"`, 0, "no log line contains", true},
 		{`log "applied" #3`, 0, "only 2 log lines", false},
 		{"prev h/zzz", 0, "no goroutine of this run is named", true},

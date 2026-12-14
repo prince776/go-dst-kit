@@ -36,6 +36,25 @@ func (e injEnv) Injected(in injector.Injection) {
 	h.injections = append(h.injections, rec)
 }
 
+// callFault records a per-call fault's firing, numbered n in the call
+// faults' own sequence ([call-faults-numbered]): the log line ("inject:
+// call fault N at T: NAME on COMPONENT", ", dropped" for a Path.DropCalls
+// one) and, if not dropped, an entry of Result.CallLog. Nothing it does
+// draws or steps.
+func (h *Harness) callFault(n int, c *injector.Call, on string, dropped bool) {
+	at := h.inject.Elapsed()
+	if h.sim.S.Verbose() {
+		if dropped {
+			h.Logf("inject: call fault %d at %v: %s on %s, dropped", n, at, c.Name, on)
+		} else {
+			h.Logf("inject: call fault %d at %v: %s on %s", n, at, c.Name, on)
+		}
+	}
+	if !dropped {
+		h.callsDone = append(h.callsDone, FaultEvent{N: n, Class: c.Name, At: at})
+	}
+}
+
 // noteHit records that fault name hit target's host (Host.Faulted).
 func (h *Harness) noteHit(name string, t fault.Target) {
 	var m *Host

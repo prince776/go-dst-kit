@@ -70,7 +70,7 @@ func envVars(names []string) []bundle.EnvVar {
 // for the report, not a failure: the run has no names then.
 func captureEnv(test string, p Path, detection []string) ([]bundle.EnvVar, error) {
 	args := []string{"-dst.path=" + p.String()}
-	if len(p.Forks) == 0 && len(p.Drop) == 0 {
+	if len(p.Forks) == 0 && len(p.Drop) == 0 && len(p.DropCalls) == 0 {
 		args = []string{fmt.Sprintf("-dst.seed=%d", p.Seed)}
 	}
 	_, detection = raceBuildFlag(detection)

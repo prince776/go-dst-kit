@@ -167,6 +167,13 @@ type Result struct {
 	// (dsttest/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
+	// CallLog is the call faults that fired: a per-call fault a
+	// component's Happens answered yes to (a built-in device's or a
+	// test's own), numbered in a sequence of their own from 1, in firing
+	// order, as Path.DropCalls counts them (the event log shows "inject:
+	// call fault N at T: NAME on COMPONENT"); the dropped ones left out.
+	// Experimental: may change in a minor release.
+	CallLog []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed
 	// draws (sim.Describer), "db1 disk: ...", "network: ...".
 	Devices []string
@@ -496,6 +503,13 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		}
 	}
 	h.faults.Fire = func(c *injector.Call) { h.coverAdd(c.Marker) }
+	if len(h.path.DropCalls) > 0 {
+		h.faults.DropCalls = map[int]bool{}
+		for _, n := range h.path.DropCalls {
+			h.faults.DropCalls[n] = true
+		}
+	}
+	h.faults.Numbered = h.callFault
 	for _, p := range h.faults.Resolved.Problems {
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
@@ -602,7 +616,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, expect: h.expect, Features: h.features,
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
-		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, CallLog: h.callsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
 	// Lock-order detection (Options.Lockdep): the run's numbers go into
 	// the seed's record (the sweep's summary line and the edge cap's note
 	// are built from them), and the findings the run collected fail the

@@ -9,6 +9,7 @@
 //	4812                 step 4812
 //	t=12.4ms             the first step at or after that simulated time
 //	fault 4              just after fault event 4 fired
+//	fault c2             just after call fault 2 (a per-call fault's 2nd firing) fired
 //	log "applied"        just after the first log line containing it (#2: the second)
 //	mark "elected"       just after the first time the marker was reached (#2...)
 //	watch total          just after the first change of a watch (#2...)
@@ -179,15 +180,21 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 	case m == "waker":
 		return wakerMoment(b, here, fail)
 	}
-	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, and +N or -N")
+	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, and +N or -N")
 }
 
-var faultRe = regexp.MustCompile(`^inject: fault event (\d+) at `)
+var (
+	faultRe = regexp.MustCompile(`^inject: fault event (\d+) at `)
+	callRe  = regexp.MustCompile(`^inject: call fault (\d+) at [^:]*: (.*)$`)
+)
 
 func faultMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
+	if c, ok := strings.CutPrefix(arg, "c"); ok {
+		return callMoment(b, c, fail)
+	}
 	n, err := strconv.Atoi(arg)
 	if err != nil {
-		return fail("want a fault event number (fault 4)")
+		return fail("want a fault event number (fault 4) or a call fault's (fault c2)")
 	}
 	var have []string
 	for _, e := range b.Events {
@@ -204,6 +211,36 @@ func faultMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 		}
 	}
 	return fail(fmt.Sprintf("no fault event %d in this run (its fault events are numbered 1 to %d)", n, countFaults(b)), have...)
+}
+
+// callMoment is "fault cN": just after call fault N fired (its log line
+// "inject: call fault N at T: NAME on COMPONENT"; a dropped one fired
+// nothing and names no moment).
+func callMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
+	n, err := strconv.Atoi(arg)
+	if err != nil || n < 1 {
+		return fail("want a call fault's number (fault c2)")
+	}
+	var have []string
+	count := 0
+	for _, e := range b.Events {
+		if e.Kind != "fault" {
+			continue
+		}
+		g := callRe.FindStringSubmatch(e.Msg)
+		if g == nil || strings.HasSuffix(g[2], ", dropped") {
+			continue
+		}
+		k, _ := strconv.Atoi(g[1])
+		count = max(count, k)
+		if k == n {
+			return eventAt(e.Step, fmt.Sprintf("call fault %d (%s) fired in step %d", n, g[2], e.Step)), nil
+		}
+		if len(have) < 8 {
+			have = append(have, strings.TrimPrefix(e.Msg, "inject: "))
+		}
+	}
+	return fail(fmt.Sprintf("no call fault %d in this run (its call faults are numbered 1 to %d)", n, count), have...)
 }
 
 func countFaults(b *bundle.Bundle) int {

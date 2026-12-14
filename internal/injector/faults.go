@@ -23,12 +23,20 @@ type Faults struct {
 	Resolved mixhook.Resolved
 	// GroupOff is what each group turned off this run.
 	GroupOff []GroupOff
-	// Fire is told of each per-call firing (coverage, the log). nil:
-	// nothing is told.
+	// Fire is told of each per-call firing that isn't dropped (coverage).
+	// nil: nothing is told.
 	Fire func(c *Call)
+	// DropCalls are the call faults to leave out, by number (Path's
+	// "~cN"): Fired numbers every firing, dropped or not.
+	DropCalls map[int]bool
+	// Numbered is told of each firing with its number, the component it
+	// fired in and whether it is dropped (the log, the call fault log).
+	// nil: nothing is told.
+	Numbered func(n int, c *Call, on string, dropped bool)
 
 	calls map[string]*Call
 	props map[string]*Prop
+	fired int // the call faults fired so far, dropped included
 }
 
 // Entry is one enabled fault and its run.
@@ -146,11 +154,21 @@ func (r *Faults) StepsClocks() bool {
 	return false
 }
 
-// Fired tells Fire of a per-call firing.
-func (r *Faults) Fired(c *Call) {
-	if r.Fire != nil {
+// Fired numbers a per-call firing in component on (a call fault: its own
+// sequence, from 1, in firing order, apart from the scheduled fault
+// events), tells Numbered, and reports whether DropCalls drops it; one
+// not dropped Fire is told of. The firing's draw is the caller's, made
+// before: dropping changes nothing drawn up to it.
+func (r *Faults) Fired(c *Call, on string) (dropped bool) {
+	r.fired++
+	dropped = r.DropCalls[r.fired]
+	if r.Numbered != nil {
+		r.Numbered(r.fired, c, on, dropped)
+	}
+	if !dropped && r.Fire != nil {
 		r.Fire(c)
 	}
+	return dropped
 }
 
 // Exactly is m with the fault name enabled at exactly chance in every

@@ -598,6 +598,24 @@
 //     without Drop (or one dropping events that never fire) runs exactly
 //     as before. Result.FaultLog lists the events that injected a fault,
 //     with the numbers, classes and times the event log shows.
+//   - [call-faults-numbered] Every firing of a per-call fault (a
+//     component's Happens answering yes: a built-in device's, a
+//     user-written one's, a test's own fault) is a call fault, numbered
+//     in a sequence of its own from 1 in firing order, with the log line
+//     "inject: call fault N at T: NAME on COMPONENT" and an entry of
+//     Result.CallLog; the fault events keep their own numbers (Path.Drop's
+//     are unchanged), and numbering draws and moves nothing: a path
+//     dropping a call fault that never fires runs exactly as the plain
+//     path.
+//   - [call-fault-drop] A path's DropCalls ("~cN") leaves call fault N's
+//     effect out: its firing's draw is made, it keeps its number (its line
+//     says ", dropped"), Happens answers no there, and nothing else of the
+//     runner's changes (every other answer of every component's streams
+//     is the same; the run is the same up to it and differs after only
+//     through the system's response); it is no CallLog entry and its
+//     marker isn't counted. Unlike a fault event's drop, the component's
+//     own draws for the effect aren't made (the component never sees the
+//     firing).
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one injection
 //     of a scheduled fault that is on (any of them, a test's own too),
 //     within strikePoll of the fork, during the fault phase; a strike

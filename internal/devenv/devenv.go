@@ -162,7 +162,11 @@ func (e *Env) Happens(f *fault.CallFault) bool {
 	if c.r.Float64() >= c.c.Rate {
 		return false
 	}
-	e.h.Faults.Fired(c.c)
+	// A call fault: numbered in its own sequence; a dropped one (a path's
+	// "~cN") answers no, its draw made ([call-fault-drop]).
+	if e.h.Faults.Fired(c.c, e.name) {
+		return false
+	}
 	e.fired = c.c.Name
 	return true
 }
