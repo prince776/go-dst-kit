@@ -32,9 +32,24 @@ var debugScript string
 const minDelve = "1.27.2"
 
 // debugBuild is what the debug binary is built with besides the bundle's
-// flags: no inlining or optimisation, so a breakpoint in the program's
-// code is where it looks and its variables are there.
-const debugBuild = "-gcflags=all=-N -l"
+// flags: no optimisation, so a breakpoint in the program's code is where
+// it looks and its variables are there. Inlining stays on (no -l): a
+// goroutine is named after its function, and a closure declared in a
+// function that is inlined is named after the function it was inlined
+// into (TestPlanted.setup.func1 in the bundle's build, setup.func1 with
+// -l). Inlining is decided before the optimiser runs, so with -N alone
+// every function of the bundle's build keeps its name (measured on the
+// tutorial's ch6, dsttest, workerpool and hubnet test binaries: only four
+// runtime intrinsics differ), and the debug binary's goroutines are the
+// bundle's: a swap path replays, and `goroutines -l` reads like the
+// timeline. Delve steps through inlined calls and shows their variables.
+//
+// Verified:
+//   - [debug-binary-keeps-names] The debug binary names goroutines as the
+//     bundle's build does: a goroutine started in a closure of an inlined
+//     helper has the bundle's name there, and a path whose swap names it
+//     replays the bundle's failure on the debug binary.
+const debugBuild = "-gcflags=all=-N"
 
 // debugTimeout stops a Delve session that runs this long (tests only; 0:
 // none).
