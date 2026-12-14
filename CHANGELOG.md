@@ -31,6 +31,23 @@
   127.0.0.1 with a step slider and a panel that shows `dst explain` at each
   step (click an event, a fault or a waker to go there; "debug here" copies
   the `dst debug` command).
+- Wakers across hosts: a goroutine woken by the network or a disk now has
+  a causal waker, "woken by bytes 120–183 of kv:7000 -> test:40064,
+  written at step 18190 by kv/…#1126", also for an EOF (the peer's `Close`),
+  a reset (the peer's failing call, with the call fault that fired in it),
+  a datagram (its send), an `Accept` (the `Dial`), a `Dial` (the listener),
+  a deadline, and a file call ("the end of its own Sync of data/wal, began
+  at step S, took X", for the old "its own Sleep timer"). The kit compares
+  the bytes a `Read` got with what was written, in the bundle's rerun, and
+  says "probably" or "unknown", with the reason, wherever it can't be
+  sure: a device that changes a stream, addresses that don't pair,
+  identical datagrams. The bundle gets `links.tsv.gz`; `dst explain -json`
+  has `waker.cause`; `where` and the timeline's panel show it; the moment
+  `waker` goes to the other side's step, on another host, and `woken` is
+  the scheduler's old answer. `devicetest`'s Net suite has `net/addrs-pair`
+  and `net/addr-getters-quiet`. Sweeps record nothing, and no seed's run
+  changes (the link hooks are in the tracking layer's generated
+  variants and keep each wrapper's methods exactly the inner's).
 - `dst why DIR`, experimental: when a failing seed's failure became
   certain, and the faults it needs. It forks the run at steps (16 futures
   each, fresh randomness from the step on) through the test's worker

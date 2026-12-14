@@ -40,7 +40,8 @@ number. Every command that takes a moment takes the same forms:
 | `mark "leader elected"` | after the first time the marker was reached (`#2`, and so on) |
 | `watch total` | after the first change of the watch named `total` (`#2`, and so on) |
 | `prev G`, `next G` | before the step before (or after) the current one that goroutine G took |
-| `waker` | before the step that woke the goroutine that runs here |
+| `waker` | before what woke the goroutine that runs here: the other side's `Write`, `Close`, datagram send or `Dial`, on another host, when the bundle's I/O links name it ([wakers across hosts](#who-woke-it-wakers-across-hosts)); else the step that woke it |
+| `woken` | before the step that woke the goroutine that runs here (a goroutine, or a timer or callback right after it), whatever the links say |
 | `-1`, `+3` | steps before and after the current one |
 
 Any of them can be followed by an offset after a space, such as
@@ -62,7 +63,7 @@ error that lists what was close. It is never a guess:
 
 ```text
 $ dst explain DIR zzz
-dst explain: moment "zzz": unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log "TEXT", mark "NAME", watch "NAME", prev G, next G, waker, and +N or -N
+dst explain: moment "zzz": unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log "TEXT", mark "NAME", watch "NAME", prev G, next G, waker, woken, and +N or -N
 ```
 
 ## What did the cluster look like?
@@ -88,7 +89,7 @@ faults active:
 
 kv2:
   kv2/kv2.main#3 [waiting] accept on kv2:7000 on dst.Cond#2
-      last woken from its wait on dst.Cond#2 by a callback of network (a timer or a device's delivery or completion) after step 18185
+      last woken by a dial from kv:40090 (Dial at step 18180 by kv/ch6_test.TestPlanted.setup.func1.2.1#7)
       ch6.ServeReplica (kv.go:260)
       ch6_test.TestPlanted.setup.func1.3 (kv_test.go:51)
 
@@ -96,8 +97,7 @@ test:
   test/inject/ioloss#1290 runs this step
       last woken by its own Sleep timer, armed at step 18212, after step 18214
   test/workload1#4, workload3#6 [waiting] read from kv:7000
-      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (…) after step 18205
-      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (…) after step 18091
+      last woken by the listener on kv:7000 (opened at step 24 by kv/kv.main#2) answering
       ch6.(*Client).try (kv.go:362)
       ch6.(*Client).Put (kv.go:340)
       ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)
@@ -123,12 +123,110 @@ How to read it:
   frames, as short sites (`ch6.(*Client).try (kv.go:362)`).
 - **Wakers.** Under each goroutine is how it last became runnable: the
   step and goroutine that woke it, and the object it was waiting at (a
-  channel, a lock, a timer, a callback of a device's delivery). A device's
-  wake-up names only the machine, not the goroutine behind it
+  channel, a lock, a timer). When the wake came through the network or a
+  disk, the line names the call that caused it, on the other host or in
+  the goroutine's own disk call ([below](#who-woke-it-wakers-across-hosts)).
+  A wake the kit can't name still says only "a callback of" the machine
   ([limits](/limits#time-travel-debugging)).
 - **Components** print their `Describe()`. **Watches** print their values.
 
-`-json` gives the same as one object, for an agent or a script.
+`-json` gives the same as one object, for an agent or a script. A waker
+with a named cause has it as `waker.cause`.
+
+### Who woke it: wakers across hosts
+
+A goroutine that waits in a `Read`, an `Accept`, a `Dial` or a disk call is
+woken by a device's delivery, and the scheduler only knows that "a callback
+of the network" ran. The World layer knows more: it sees the bytes. In the
+bundle's rerun it keeps what each `Write` wrote and nobody has read yet, and
+when a `Read` returns after the goroutine waited, it compares the bytes the
+`Read` got with the head of what was written. The `Write` whose bytes they
+are is the waker, with its step and goroutine, on the other host.
+
+Chapter 6's seed 6, at step 61 (`dst explain DIR 61`): `workload3` is about
+to run, and the line under it says which write its read returned, on `kv`:
+
+<!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 61
+TestPlanted 6 at step 61, 7.399126ms simulated
+  just before test/workload3#6 runs (step 61)   [moment: 61]
+  ...
+
+kv:
+  kv/ch6.Serve.func1#8 [waiting] read from test:40000 on dst.Cond#6
+      last woken by bytes 0–5 of test:40000 -> kv:7000, written at step 32 by test/workload3#6
+  kv/kv.main#2 [waiting] accept on kv:7000 on dst.Cond#5
+      last woken by a dial from test:40002 (Dial at step 18 by test/workload1#4)
+  ...
+
+test:
+  test/workload3#6 runs this step
+      last woken by bytes 0–7 of kv:7000 -> test:40000, written at step 36 by kv/ch6.Serve.func1#8
+  ...
+```
+
+The same works for datagrams. The heartbeat example's monitor reads
+datagrams its workers send; with the planted bug `NoSeq`, its failure
+bundle says which send woke it. A datagram is matched by its sender's
+address, its size and its payload's hash:
+
+<!-- recorded: examples/mistakes/heartbeat | HEARTBEAT_PLANT=NoSeq go test -run '^TestPlantedDemo$' -dst.corpus=false -->
+```text
+$ HEARTBEAT_PLANT=NoSeq dst explain /var/folders/…/TestPlantedDemo/36
+TestPlantedDemo 36 failed: fail
+  zombie: the monitor saw w0 leave, then active again
+  ...
+
+goroutines involved:
+  monitor.main on monitor: took the failing step
+    last woken by a datagram from w0:40001 (23 bytes), sent at step 609 by w0/w0.main#5
+  ...
+```
+
+What the line can say:
+
+| It names | When |
+|---|---|
+| **bytes N–M of A -> B, written at step S by G** | a `Read` that waited returned bytes. G is the goroutine whose `Write` held the first byte; "(and k more writes)" if the read got several |
+| **the end of A -> B: G closed it at step S** | a `Read` ended in EOF after the peer's `Close` or `CloseWrite` |
+| **a reset of A -> B: its peer's call at step S failed with it** | a `Read` ended in a reset, and the peer's `Write` or `Read` failed first. The call fault that fired in it is named (`call fault c4`) |
+| **a datagram from A (N bytes), sent at step S by G** | a datagram receive |
+| **a dial from A (Dial at step S by G)**, and **the listener on A answering** | an `Accept` or a `Dial` that waited |
+| **the end of its own Sync of data/wal (began at step S, took X)** | a file call that waited out its latency. Nobody else wakes a file call: the old "its own Sleep timer" said less |
+| **its read deadline, set at step S** | a `Read` that ended in a timeout |
+
+How sure it is is part of the line. **Certain** means the connection paired
+by its two addresses and every byte compared equal. Anything less says why:
+
+- "(probably: one of 3 identical datagrams from w2:40000, sent at steps ...)"
+  when the sender sent identical payloads (a heartbeat with no counter): a
+  duplicate or a dropped one can't be told from the bytes.
+- "(probably: the bytes weren't compared ...)" when `io.Copy`'s `ReadFrom`
+  or `WriteTo` moved the bytes, which the World never sees, or when a
+  connection held more than 64 MiB unread.
+- "its call returned 14 bytes (the other side's call isn't known: the bytes
+  differ from what was written ...)" when a device changes a stream's bytes,
+  or "its network's addresses don't pair up" when an accepted connection
+  reports other addresses than its dialer's (`[::]:7000` for `kv:7000`).
+  A line like that never names a writer: a wrong cause would send you to
+  the wrong code, an unknown one only costs the same search as before.
+
+The moment `waker` goes there: in a debug session, `goto waker` at a
+goroutine that was woken by a write restarts the run to just before the
+writer's step, on the other host. Without a link it is where it was, before
+the step that woke the goroutine; `woken` is that always. In `where` and in
+the timeline's panel the cause is the same line, and the panel's "step N" is a
+link to the writer's step.
+
+The links are in the bundle (`links.tsv.gz`, one line per wake that has
+one), written by the rerun that makes the bundle. A live replay (`-dst.at`,
+`-dst.breakat`) has not seen the end of a call that hasn't returned yet, so
+the cause of a goroutine that is woken but hasn't run comes from the
+bundle. A bundle written before this has no links; `dst explain` says so,
+and `dst replay` writes a new one. If the rerun with links does not
+reproduce the sweep's run (a device's address getter that waits, say), the
+bundle is written without them, and its manifest says why under `extra`.
 
 ### The drift check
 

@@ -427,10 +427,26 @@ a replay of the run, not a reverse execution, and these follow from it:
   `target` and `examinemem`. *Fix:* evaluate `dsttest.debugWhere`, or
   change `-dst.breakat=` in `launch.json` and restart. Delve's own
   terminal session has all the commands.
-- **A device's wake-up names only the machine.** A goroutine woken by a
-  network delivery or a disk completion is shown as "woken by a callback
-  of `kv`", because the World layer can't tell a timer from a delivery
-  and the scheduler knows only the machine whose callback it was.
+- **What stays "a callback of `kv`".** A goroutine woken by a network
+  delivery or a disk call is named by the other side's call when the
+  bundle's I/O links have it ([wakers across hosts](/guides/time-travel#who-woke-it-wakers-across-hosts)).
+  The World layer can't name: a device reached with `dst.Device` (no
+  World wrapper between your code and it), a `Write` woken by a window
+  that a user-written device opens in a callback, a context deadline or
+  other timer, a file system call that isn't on a file (`Rename`,
+  `Remove`, `Mkdir`, `Stat` of a path), a `dst.Call`'s injected latency
+  and a `Select` that waits on a reply (it shows no object), and an EOF
+  after a peer's process died with no `Close` seen. Those keep the old
+  words, and a link the kit can't be sure of says "unknown" or "probably"
+  with the reason, never a guessed writer. A bundle written before links
+  has none: `dst replay` writes a new one.
+- **A network whose accepted connections report other addresses than
+  their dialers' isn't paired** (`[::]:7000` for `kv:7000`), so its reads
+  are "unknown" (the Net contract suite's `net/addrs-pair` says it), and
+  a device whose `LocalAddr` or `RemoteAddr` waits breaks the rerun with
+  links (`net/addr-getters-quiet`): the bundle is then written without
+  them, and says so. `goto waker` stops at the start of the writer's
+  step, not at its `Write` line: `next` there.
 - **A watch change inside step 1 is not logged.** The first look at a
   watch is its baseline. A watch registered late has its baseline at its
   first look.

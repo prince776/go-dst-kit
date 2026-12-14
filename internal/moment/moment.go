@@ -529,17 +529,16 @@ func causeVerb(c bundle.Cause) string {
 		return "failed with the reset that woke"
 	case "datagram":
 		return "sent the datagram that woke"
-	case "accept":
-		return "dialed the connection that woke"
 	}
-	return "answered the dial that woke"
+	return "dialed the connection that woke" // accept
 }
 
 // crossesHosts are the kinds of cause whose step is another goroutine's
-// call on the other side: `waker` goes there.
+// call on the other side: `waker` goes there. A dial's cause is the
+// listener answering, opened long before: no step to go to.
 func crossesHosts(c bundle.Cause) bool {
 	switch c.Kind {
-	case "bytes", "eof", "reset", "datagram", "accept", "dial":
+	case "bytes", "eof", "reset", "datagram", "accept":
 		return c.Step > 0 && c.By != "" && c.Sure != "unknown"
 	}
 	return false
