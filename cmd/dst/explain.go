@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -492,7 +491,7 @@ func writeExplanation(out io.Writer, x Explanation) {
 			fmt.Fprintf(out, "    %s\n", wakerText(*g.Waker))
 		}
 		for _, e := range g.Recent {
-			fmt.Fprintf(out, "    %s\n", line(e))
+			fmt.Fprintf(out, "    %s\n", recentLine(e))
 		}
 	}
 	fmt.Fprintf(out, "\nlook first:\n")
@@ -551,22 +550,9 @@ func explainAt(b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.
 	return x, nil
 }
 
-// shortSites is a stack's frames as sites a person reads: the package's
-// last path element, the function and the file's base name and line
-// ("ch2.(*Client).try (kv.go:130)").
-func shortSites(frames []string) []string {
-	var out []string
-	for _, f := range frames {
-		fn, loc, ok := strings.Cut(f, " (")
-		if !ok {
-			out = append(out, f)
-			continue
-		}
-		loc = strings.TrimSuffix(loc, ")")
-		out = append(out, shortFunc(fn)+" ("+filepath.Base(loc)+")")
-	}
-	return out
-}
+// shortSites is a stack's frames as sites a person reads (see
+// bundle.ShortSites).
+func shortSites(frames []string) []string { return bundle.ShortSites(frames) }
 
 // shortTask drops a task's host when it is the one the group's first has.
 func shortTask(task, first string) string {

@@ -845,6 +845,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			}
 			raceNote(t, opts, why)
 			r = RunPath(path, opts, setup, logf)
+			if opts.breakAt != 0 && opts.onBreak == nil && !debugTrapped {
+				fmt.Fprintf(os.Stderr, "dst: the run ended before step %d: this code no longer plays the bundle's run (or the step is past its end), so there is nothing to stop at\n", opts.breakAt)
+			}
 		}
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())

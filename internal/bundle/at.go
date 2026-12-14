@@ -1,6 +1,9 @@
 package bundle
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // At is the cluster at the start of one step of a run: what -dst.at
 // captures and `dst explain DIR MOMENT` prints. The test binary writes
@@ -96,4 +99,32 @@ func (w AtWake) Text() string {
 		from = " from its wait on " + w.Via
 	}
 	return fmt.Sprintf("last woken%s by %s (a timer or a device's delivery or completion) after step %d", from, by, w.Step)
+}
+
+// ShortSites is a stack's frames ("function (file:line)", as the kit's
+// stacks give them) as sites a person reads: the function's package by its
+// last path element, and the file by its base name
+// ("ch2.(*Client).try (kv.go:130)").
+func ShortSites(frames []string) []string {
+	out := make([]string, 0, len(frames))
+	for _, f := range frames {
+		out = append(out, ShortSite(f))
+	}
+	return out
+}
+
+// ShortSite is one frame of ShortSites.
+func ShortSite(f string) string {
+	fn, loc, ok := strings.Cut(f, " (")
+	if !ok {
+		return f
+	}
+	loc = strings.TrimSuffix(loc, ")")
+	if i := strings.LastIndex(fn, "/"); i >= 0 {
+		fn = fn[i+1:]
+	}
+	if i := strings.LastIndex(loc, "/"); i >= 0 {
+		loc = loc[i+1:]
+	}
+	return fn + " (" + loc + ")"
 }

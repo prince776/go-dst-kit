@@ -44,6 +44,9 @@
 //     waker under the group; stack sites are the package's last element,
 //     the function and the file's base name and line (-json: stack_full
 //     keeps the path); the next goroutine "runs this step".
+//   - [explain-events-say-their-kind-once] An event under a goroutine in
+//     explain's output is shown with its kind once: a net event's
+//     "network: " and a mark's "mark: " are not repeated after the kind.
 //   - [explain-moment-detects-drift] A replay whose decisions or random
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built

@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,8 +84,19 @@ type debugState struct {
 	Goroutine string
 	Waker     string
 	// Frames are the goroutine's program frames where it waits (the
-	// kit's and the runtime's cut away): the code the step resumes.
-	Frames  []string
+	// kit's and the runtime's cut away) as short sites: the code the
+	// step resumes. FramesFull has the full paths.
+	Frames     []string
+	FramesFull []string
+	// CodeFrame is the frame the session selects ("function (file:line)",
+	// full path): the innermost program frame, the same one Frames lists
+	// first, else the innermost one outside the kit's scheduler and World.
+	CodeFrame string
+	// Integrity is "same" (the run's decisions up to this step are the
+	// bundle's), "differs" (the code no longer plays the bundle's run:
+	// Drift says where) or "unchecked" (no bundle, or no step log in it).
+	Integrity string
+	Drift     string
 	Events  []string // the last few events before the step
 	Watches []string // each watch's value now: "name = value"
 	Changes []string // the watches' changes so far: "step N: name: old -> new"
@@ -102,7 +114,7 @@ func eventText(e bundle.Event) string {
 	if e.Process != "" && e.Process != e.Host {
 		where = e.Process
 	}
-	return fmt.Sprintf("step %d %v %s %s %s: %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Msg)
+	return fmt.Sprintf("step %d %v %s %s %s: %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Text())
 }
 
 // fillWhere fills debugWhere for the task that takes the step about to
@@ -115,7 +127,12 @@ func (h *Harness) fillWhere(t *sched.Task, a *debugAsk) {
 		w.Asked, w.Resolved, w.Error = a.asked, a.resolved, a.err
 	}
 	w.Host, w.Process = h.whereIs(t.Machine)
-	w.Frames = ownFrames()
+	w.FramesFull, w.CodeFrame = ownFrames()
+	w.Frames = bundle.ShortSites(w.FramesFull)
+	w.Integrity = "unchecked"
+	if a != nil && a.b != nil {
+		w.Integrity, w.Drift = h.integrity(a.b, w.Step)
+	}
 	if k := t.Woken(); k.How != "" {
 		w.Waker = bundle.AtWake{Step: k.Step, By: k.By, How: k.How, Via: k.Via, ArmedAt: k.ArmedAt, Owner: k.Owner}.Text()
 	} else {
@@ -133,7 +150,7 @@ func (h *Harness) fillWhere(t *sched.Task, a *debugAsk) {
 		}
 		for _, e := range evs {
 			if e.Kind == "watch" && e.Step < w.Step {
-				w.Changes = append(w.Changes, fmt.Sprintf("step %d: %s", e.Step, strings.TrimPrefix(e.Msg, "watch: ")))
+				w.Changes = append(w.Changes, fmt.Sprintf("step %d: %s", e.Step, e.Text()))
 			}
 		}
 	}
@@ -168,12 +185,47 @@ func (h *Harness) debugHook(a *debugAsk) func() {
 		if t := sched.CurrentTask(); t != nil {
 			h.fillWhere(t, a)
 		}
+		debugTrapped = true
 		trap()
 	}
 }
 
-// ownFrames is this goroutine's stack cut to the program's frames.
-func ownFrames() []string {
+// debugTrapped says the run reached its trap (else the run ended first).
+var debugTrapped bool
+
+// integrity compares the run's decisions up to this step with the bundle's
+// (the check -dst.at makes with -dst.athash): "same", or "differs" with the
+// first different step as dst explain words it.
+func (h *Harness) integrity(b *bundle.Bundle, step uint64) (string, string) {
+	if step == 0 || step > uint64(len(b.Steps)) {
+		return "unchecked", ""
+	}
+	log := h.sim.S.StepLog()
+	if uint64(len(log)) < step {
+		return "unchecked", ""
+	}
+	mine := bundleSteps(log[:step], nil)
+	want := b.Steps[step-1]
+	if got := mine[step-1]; got.Hash == want.Hash && got.Streams == want.Streams {
+		return "same", ""
+	}
+	// The debug binary is built without optimisation, so a function may
+	// have another name there (inlined or not) at steps whose decisions
+	// are the bundle's. Only a step whose hash or random draws differ is a
+	// difference: the steps before it are taken as equal.
+	a := slices.Clone(b.Steps[:step])
+	j := 0
+	for j < len(a) && a[j].Hash == mine[j].Hash && a[j].Streams == mine[j].Streams {
+		j++
+	}
+	copy(mine[:j], a[:j])
+	text, _ := bundle.FirstDifference(a, mine)
+	return "differs", strings.TrimSpace(text)
+}
+
+// ownFrames is this goroutine's stack cut to the program's frames, and the
+// frame a debugger shows there.
+func ownFrames() (frames []string, code string) {
 	buf := make([]byte, 64<<10)
 	for {
 		n := runtime.Stack(buf, false)
@@ -184,5 +236,5 @@ func ownFrames() []string {
 		buf = make([]byte, 2*len(buf))
 	}
 	_, body, _ := strings.Cut(string(buf), "\n")
-	return sched.ProgramFrames(body)
+	return sched.ProgramFrames(body), sched.CodeFrame(body, "github.com/prince776/go-dst-kit/dsttest.ownFrames", "github.com/prince776/go-dst-kit/dsttest.(*Harness).fillWhere", "github.com/prince776/go-dst-kit/dsttest.(*Harness).debugHook")
 }

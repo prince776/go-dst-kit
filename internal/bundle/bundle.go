@@ -377,6 +377,21 @@ func FirstDifference(a, b []Step) (text string, same bool) {
 	return fmt.Sprintf("  first difference at step %d, in %s (the code just before it decided something the seed didn't):\n%s\n%s", i+1, strings.Join(what, ", "), side("A", a), side("B", b)), false
 }
 
+// Text is the event's message as a line shows it beside its kind: the
+// prefix that only repeats the kind ("network: " under net, "mark: " under
+// mark, "watch: " under watch) is left off.
+func (e Event) Text() string {
+	switch e.Kind {
+	case "net":
+		return strings.TrimPrefix(e.Msg, "network: ")
+	case "mark":
+		return strings.TrimPrefix(e.Msg, "mark: ")
+	case "watch":
+		return strings.TrimPrefix(e.Msg, "watch: ")
+	}
+	return e.Msg
+}
+
 // Kind classifies a runner log line by its prefix (the message without
 // its time).
 func Kind(msg string) string {

@@ -430,6 +430,16 @@
 //     simulated time, the goroutine that takes it with its host and
 //     process, its waker, the bundle's last events before it and the
 //     watches' values and changes, as the scheduler has them.
+//   - [debug-detects-drift] At the trap, the run's decisions up to the
+//     step are compared with the bundle's: debugWhere.Integrity is "same"
+//     for the bundle's own code and for any step before an edit's first
+//     difference, "differs" at or after it, with the first different step
+//     in Drift (the text dst explain gives), and "unchecked" without a
+//     bundle.
+//   - [debug-stops-in-your-code] At the trap, debugWhere.CodeFrame (the
+//     frame the session selects) is the goroutine's innermost program
+//     frame, the first of FramesFull; Frames are short sites; an event's
+//     text does not repeat its kind.
 //   - [debug-labels-in-simulation] Under -dst.breakat only, each
 //     simulated goroutine carries the pprof label dst=host/name#id beside
 //     the run's label the stall watcher reads.

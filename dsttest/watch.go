@@ -60,8 +60,8 @@ const maxWatchText = 200
 // 200 characters is cut in the event's message, whole in its attributes.
 //
 // The name must be new: a second Watch of a name, or one that starts with
-// "progress " or "state #" (those are the runner's), panics. A nil fn is
-// none.
+// "progress " or "state #" (those are the runner's), fails the run with a
+// message naming it (the setup panics). A nil fn is none.
 //
 // Experimental: may change in a minor release.
 //
@@ -70,6 +70,9 @@ const maxWatchText = 200
 //     each step after which the value differs from the step before's, with
 //     that step, the old and new value, and the goroutine that ran it, as
 //     a log of every step's value shows, and no other.
+//   - [watch-first-look-is-baseline] A watch's first look, whenever it is
+//     registered, is its baseline: its events are its changes after it,
+//     never a change from nothing.
 //   - [watch-names-are-checked] A second Watch of a name, or a name
 //     starting "progress " or "state #", fails the run, naming it.
 //   - [watch-is-deterministic] A watch whose value differs when read
@@ -146,8 +149,11 @@ func (h *Harness) watched(name, old, new string) {
 func (h *Harness) pollWatches() {
 	first := !h.seeded
 	h.seeded = true
+	// A watch registered after the first look (the setup runs inside the
+	// simulation) has its own first look: the baseline, not a change.
+	known, knownProg, knownSt := len(h.last), len(h.lastProg), len(h.lastSt)
 	if len(h.last) != len(h.watches) {
-		h.last = make([]string, len(h.watches))
+		h.last = append(h.last, make([]string, len(h.watches)-len(h.last))...)
 	}
 	for i, w := range h.watches {
 		h.watchCalls++
@@ -159,27 +165,27 @@ func (h *Harness) pollWatches() {
 		if again := fmt.Sprint(w.fn()); again != v {
 			h.Fail(fmt.Errorf("dsttest: Watch(%q) returned %s, then %s, at one step: a value must be the same each time it is read (a slice built from a map's order? sort it)", w.name, cut(v), cut(again)))
 		}
-		if !first && v != h.last[i] {
+		if !first && i < known && v != h.last[i] {
 			h.watched(w.name, h.last[i], v)
 		}
 		h.last[i] = v
 	}
 	if len(h.lastProg) != len(h.progress) {
-		h.lastProg = make([]int64, len(h.progress))
+		h.lastProg = append(h.lastProg, make([]int64, len(h.progress)-len(h.lastProg))...)
 	}
 	for i, p := range h.progress {
 		v := p.fn()
-		if !first && v != h.lastProg[i] {
+		if !first && i < knownProg && v != h.lastProg[i] {
 			h.watched("progress "+p.name, strconv.FormatInt(h.lastProg[i], 10), strconv.FormatInt(v, 10))
 		}
 		h.lastProg[i] = v
 	}
 	if len(h.lastSt) != len(h.states) {
-		h.lastSt = make([]uint64, len(h.states))
+		h.lastSt = append(h.lastSt, make([]uint64, len(h.states)-len(h.lastSt))...)
 	}
 	for i, fn := range h.states {
 		v := (fn() ^ uint64(i)*0x9e3779b97f4a7c15) * 0xbf58476d1ce4e5b9
-		if !first && v != h.lastSt[i] {
+		if !first && i < knownSt && v != h.lastSt[i] {
 			h.watched("state #"+strconv.Itoa(i), fmt.Sprintf("%016x", h.lastSt[i]), fmt.Sprintf("%016x", v))
 		}
 		h.lastSt[i] = v

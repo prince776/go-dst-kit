@@ -256,7 +256,7 @@ func TestDebugSessionRealDelve(t *testing.T) {
 		"where",
 		"goto fail -3", "where",
 		"break " + lineOf(t, "n++"), // the counter's increment, in the fixture
-		"goto 7", "where",
+		"goto 7", "where", "into", "next", "where",
 		"goto t=100ms", "where",
 		`goto log "no such line"`, "where",
 		"watches",
@@ -294,7 +294,16 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	if !strings.Contains(text, "n = ") {
 		t.Errorf("watches doesn't show the watch's value:\n%s", tail(text))
 	}
-	if !strings.Contains(text, "stopped at a breakpoint of yours") {
+	if !strings.Contains(text, "stopped in your code") {
 		t.Errorf("the user's breakpoint was lost by the gotos, or hit before the moment:\n%s", tail(text))
+	}
+	// A stop selects the frame of the step's code and lists its source (the
+	// fixture's Sleep line), not the kit's trap; `into` and `next` go on
+	// from there.
+	if !strings.Contains(text, "Frame ") || !strings.Contains(text, "=>  58:") && !strings.Contains(text, "=> 58:") {
+		t.Errorf("a stop doesn't list the step's code:\n%s", tail(text))
+	}
+	if strings.Contains(text, "not on topmost frame") || strings.Contains(text, "Command failed") && !strings.Contains(text, "did not resolve") {
+		t.Errorf("a command failed:\n%s", tail(text))
 	}
 }

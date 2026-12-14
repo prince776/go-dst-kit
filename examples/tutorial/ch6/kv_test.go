@@ -51,12 +51,15 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 			kv.ServeReplica(w, ln, kv.NewReplica())
 		})
 		var acked []string // the values of acknowledged writes
+		// since[c] is when client c's request began (-1: it has none).
+		since := [clients]time.Duration{-1, -1, -1}
 		// #region history
 		hist := check.NewHistory[check.KVInput, check.KVOutput](h.World())
 		for c := range clients {
 			h.Go(func(w *dst.World) {
 				cl := kv.NewClient(w, "kv:7000", "kv2:7000", fmt.Sprint("c", c), bugs)
 				for i := 0; h.Phase() == dsttest.Faulty; i++ {
+					since[c] = h.Elapsed()
 					if w.Rand().IntN(2) == 0 {
 						val := fmt.Sprintf("c%d-w%d", c, i) // every write's value is unique
 						call := hist.Invoke(c, check.KVInput{Op: check.KVPut, Key: "x", Value: val})
@@ -71,10 +74,24 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 							call.Return(check.KVOutput{Value: val, Found: found})
 						}
 					}
+					since[c] = -1
 					w.Sleep(10 * time.Millisecond)
 				}
 			})
 		}
+		// #region watch
+		// A watch is logged where it changes: here, each time a request
+		// has been waiting for more than a second.
+		h.Watch("requests waiting over 1s", func() any {
+			n := 0
+			for _, t0 := range since {
+				if t0 >= 0 && h.Elapsed()-t0 > time.Second {
+					n++
+				}
+			}
+			return n
+		})
+		// #endregion watch
 		h.Final("every write applied once", func(*dst.World) error {
 			if _, v := store.Get("x"); v != len(acked) {
 				return fmt.Errorf("%d writes acknowledged, the store applied %d", len(acked), v)

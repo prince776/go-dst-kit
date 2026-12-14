@@ -277,3 +277,37 @@ func TestWatchIsDeterministic(t *testing.T) {
 		t.Errorf("a sweep's run read the watch: %v", r.Err)
 	}
 }
+
+// Verifies: [watch-first-look-is-baseline]
+// Fails if a watch registered after the run's first look (here, from a
+// goroutine that sleeps first; a setup that waits does the same) logs its
+// first value as a change from nothing, or misses its later changes.
+func TestWatchRegisteredLateStartsAtItsFirstLook(t *testing.T) {
+	var rec *recorder
+	var late int
+	program := func(h *Harness) {
+		h.Go(func(w *dst.World) {
+			w.Sleep(5 * time.Millisecond)
+			h.Watch("late", func() any { return late })
+			for i := 1; i <= 3; i++ {
+				w.Sleep(time.Millisecond)
+				late = i
+			}
+		})
+	}
+	rec = newRecorder()
+	o := watchOpts
+	o.recordSteps = true
+	if r := runPathRec(Path{Seed: 1}, o, program, nil, rec); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	evs := eventsOf(rec, "watch", "late")
+	if len(evs) != 3 {
+		t.Fatalf("the late watch has %d events, want its 3 changes (0 -> 1 -> 2 -> 3): %+v", len(evs), evs)
+	}
+	for i, e := range evs {
+		if e.Attrs["old"] != fmt.Sprint(i) || e.Attrs["new"] != fmt.Sprint(i+1) {
+			t.Errorf("change %d is %q -> %q, want %d -> %d", i+1, e.Attrs["old"], e.Attrs["new"], i, i+1)
+		}
+	}
+}

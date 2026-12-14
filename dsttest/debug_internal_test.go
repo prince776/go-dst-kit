@@ -14,6 +14,9 @@ import (
 	"github.com/prince776/go-dst-kit/internal/moment"
 )
 
+// dbgPause lengthens the clients' pause: the edit of the drift test.
+var dbgPause time.Duration
+
 // dbgProgram is a small cluster that fails at the end: a counting server
 // host, two client goroutines that log and mark, a watch on the count,
 // link faults, and an invariant that breaks at 400 requests.
@@ -55,7 +58,7 @@ func dbgProgram(h *Harness) {
 					h.Mark("request")
 					c.Write([]byte{byte(i)})
 					c.Read(make([]byte, 1))
-					w.Sleep(time.Duration(5+3*i) * time.Millisecond)
+					w.Sleep(time.Duration(5+3*i)*time.Millisecond + dbgPause)
 				}
 				c.Close()
 			}
@@ -294,4 +297,106 @@ func taskLabels(*Harness) string {
 	var buf strings.Builder
 	pprof.Lookup("goroutine").WriteTo(&buf, 1)
 	return buf.String()
+}
+
+// Verifies: [debug-detects-drift]
+// Fails if, at the trap of a run whose code is the bundle's (and at a step
+// before an edit's first difference), the integrity is not "same"; if, in a
+// run whose code was edited (the clients' pause), the trap at or after the
+// first different step doesn't say "differs" with the first difference
+// named, and the step the full-run comparison finds; or if a trap without a
+// bundle says anything but "unchecked".
+func TestDebugDetectsDrift(t *testing.T) {
+	dir, b := dbgBundle(t)
+	p, _ := ParsePath(b.Manifest.Path)
+	fail := b.Manifest.Failure.Step
+	if got, _, _, _, _ := trapAt(t, dir, b, "fail", 0); got.Integrity != "same" || got.Drift != "" {
+		t.Errorf("the bundle's own code: integrity %q (%s)", got.Integrity, got.Drift)
+	}
+	ref := dbgOpts
+	ref.recordSteps = true
+	base := bundleSteps(RunPath(p, ref, dbgProgram, nil).stepLog, nil)
+	dbgPause = 1 * time.Millisecond
+	defer func() { dbgPause = 0 }()
+	edited := bundleSteps(RunPath(p, ref, dbgProgram, nil).stepLog, nil)
+	first := 0
+	for first < len(base) && first < len(edited) && base[first] == edited[first] {
+		first++
+	}
+	first++ // 1-based
+	if first >= len(base) || first < 3 {
+		t.Fatalf("the edit's first difference is step %d of %d", first, len(base))
+	}
+	if got, _, _, _, _ := trapAt(t, dir, b, fmt.Sprint(first-1), 0); got.Integrity != "same" {
+		t.Errorf("step %d, before the edit's first difference (%d): integrity %q", first-1, first, got.Integrity)
+	}
+	for _, n := range []uint64{uint64(first) + 1, fail} {
+		got, _, _, _, hit := trapAt(t, dir, b, fmt.Sprint(n), 0)
+		if hit != 1 || got.Integrity != "differs" {
+			t.Errorf("step %d, after the edit's first difference (%d): %d traps, integrity %q", n, first, hit, got.Integrity)
+		}
+		if want := fmt.Sprintf("first difference at step %d,", first); !strings.Contains(got.Drift, want) {
+			t.Errorf("step %d: the drift text names another step than %d:\n%s", n, first, got.Drift)
+		}
+	}
+	// No bundle, nothing to compare with.
+	s, a, err := resolveBreakAt("30", "", 0)
+	if err != nil || s != 30 || a.b != nil {
+		t.Fatalf("a step number: %d, %v", s, err)
+	}
+	o := dbgOpts
+	o.breakAt, o.debug = s, a
+	var got debugState
+	prev := trap
+	defer func() { trap = prev }()
+	trap = func() { got = debugWhere }
+	dbgPause = 0
+	RunPath(p, o, dbgProgram, nil)
+	if got.Integrity != "unchecked" {
+		t.Errorf("without a bundle the integrity is %q", got.Integrity)
+	}
+}
+
+// Verifies: [debug-stops-in-your-code]
+// Fails if, at the trap, the frame the session selects (debugWhere.CodeFrame)
+// is not the goroutine's innermost program frame, the one Frames lists
+// first; if the frames carry directory paths (they are short sites, with the
+// full ones in FramesFull); or if an event's text repeats its kind ("net:
+// network: ...", "mark: mark: ...").
+func TestDebugStopsInYourCode(t *testing.T) {
+	dir, b := dbgBundle(t)
+	withFrames := 0
+	for _, n := range []uint64{60, uint64(len(b.Steps)) / 2, uint64(len(b.Steps)) - 1, uint64(len(b.Steps))} {
+		got, _, task, _, _ := trapAt(t, dir, b, fmt.Sprint(n), 0)
+		if len(got.FramesFull) > 0 {
+			withFrames++
+			if got.CodeFrame != got.FramesFull[0] {
+				t.Errorf("step %d (%s): the session selects %q, the goroutine's first program frame is %q", n, task, got.CodeFrame, got.FramesFull[0])
+			}
+			if !strings.HasPrefix(got.FramesFull[0], "github.com/prince776/go-dst-kit/dsttest.dbgProgram") {
+				t.Errorf("step %d (%s): the first program frame is %q, not the program's", n, task, got.FramesFull[0])
+			}
+		} else if got.CodeFrame == "" && !strings.Contains(task, "main") {
+			t.Errorf("step %d (%s): no frame to select", n, task)
+		}
+		for _, f := range got.Frames {
+			if strings.Contains(f, "/") {
+				t.Errorf("step %d: frame %q isn't a short site", n, f)
+			}
+		}
+		for _, e := range got.Events {
+			if strings.Contains(e, ": network: ") || strings.Contains(e, " mark: mark: ") || strings.Contains(e, " watch: watch: ") {
+				t.Errorf("step %d: event %q repeats its kind", n, e)
+			}
+		}
+	}
+	if withFrames == 0 {
+		t.Error("no stop had a program frame: the test checked nothing")
+	}
+	if got := (bundle.Event{Kind: "net", Msg: "network: x"}).Text(); got != "x" {
+		t.Errorf("a net event's text is %q", got)
+	}
+	if got := (bundle.Event{Kind: "user", Msg: "network: x"}).Text(); got != "network: x" {
+		t.Errorf("a user event's text is %q", got)
+	}
 }

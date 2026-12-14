@@ -768,3 +768,24 @@ func TestExplainGroupsAndShortens(t *testing.T) {
 		t.Errorf("stack_full lost the full path: %v", got)
 	}
 }
+
+// Verifies: [explain-events-say-their-kind-once]
+// Fails if a recent event under a goroutine repeats its kind in its text
+// ("net network: ...", "mark mark: ..."), or drops the start of a message
+// of another kind that begins with the same word.
+func TestExplainEventsSayTheirKindOnce(t *testing.T) {
+	for _, c := range []struct {
+		e    bundle.Event
+		want string
+	}{
+		{bundle.Event{Step: 4, Kind: "net", Msg: "network: link cut"}, " net    link cut"},
+		{bundle.Event{Step: 4, Kind: "mark", Msg: "mark: probe #2"}, " mark   probe #2"},
+		{bundle.Event{Step: 4, Kind: "watch", Msg: "watch: n: 1 -> 2"}, " watch  n: 1 -> 2"},
+		{bundle.Event{Step: 4, Kind: "user", Msg: "network: said by the program"}, " user   network: said by the program"},
+		{bundle.Event{Step: 4, Kind: "fault", Msg: "inject: link.cut"}, " fault  inject: link.cut"},
+	} {
+		if got := recentLine(c.e); !strings.HasSuffix(got, c.want) {
+			t.Errorf("%s event %q is shown as %q, want it to end with %q", c.e.Kind, c.e.Msg, got, c.want)
+		}
+	}
+}

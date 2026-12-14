@@ -177,7 +177,7 @@ func prepareDebug(b *bundle.Bundle, bundleDir, modDir, m string, note io.Writer)
 	if err := os.WriteFile(s.script, []byte(debugHeader(base)+debugScript), 0o644); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(s.init, []byte("source "+s.script+"\ncontinue\nwhere\n"), 0o644); err != nil {
+	if err := os.WriteFile(s.init, []byte("source "+s.script+"\nconfig source-list-line-count 0\ncontinue\nconfig source-list-line-count 5\nkitstop\n"), 0o644); err != nil {
 		return nil, err
 	}
 	return s, nil
