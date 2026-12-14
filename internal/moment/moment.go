@@ -34,11 +34,13 @@
 // which a goroutine named runs, so the debugger can watch it do it.
 //
 // Verified:
+//
 //   - [moment-names-its-step] Each kind of moment resolves to the step
 //     the bundle's own record of it gives: the step after the event's, for
 //     an event (just after it); the step list's time, goroutine, or
 //     wake-up, for the rest (just before it). Relative moments compose
 //     with the step they start from.
+//
 //   - [moment-never-guesses] An unknown moment, an ambiguous one (a
 //     goroutine name several goroutines have), one the bundle can't
 //     resolve (an event it doesn't hold), or one outside the run is an
