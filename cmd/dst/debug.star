@@ -27,7 +27,10 @@ def _where_lines():
     lines = []
     if not _at_trap():
         now = str(eval(None, "dsttest.debugSched.steps").Variable.Value)
-        lines.append("stopped in your code, in step " + now + " (the kit's last stop was at step " + _str("Step") + "; `goto` replays to a moment)")
+        if now == _str("Step"):
+            lines.append("stopped in your code, in step " + now + ", the step the kit stopped at (`goto` replays to a moment)")
+        else:
+            lines.append("stopped in your code, in step " + now + " (the kit's last stop was at step " + _str("Step") + "; `goto` replays to a moment)")
         return lines
     lines.append("step " + _str("Step") + ", " + _str("Time") + " simulated")
     if _str("Integrity") == "differs":

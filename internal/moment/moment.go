@@ -179,7 +179,7 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 	case m == "waker":
 		return wakerMoment(b, here, fail)
 	}
-	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, log \"TEXT\", prev G, next G, waker, and +N or -N")
+	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, and +N or -N")
 }
 
 var faultRe = regexp.MustCompile(`^inject: fault event (\d+) at `)
