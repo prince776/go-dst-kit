@@ -405,24 +405,6 @@ func splitCommand(s string) ([]string, error) {
 
 // ---- debug ----
 
-func debugCmd(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("debug", flag.ContinueOnError)
-	at := fs.Uint64("at", 0, "the step to stop at (dst trace shows each event's)")
-	pos, err := parse(fs, args, 1)
-	if err != nil {
-		return err
-	}
-	b, err := bundle.Read(pos[0])
-	if err != nil {
-		return err
-	}
-	if *at == 0 {
-		*at = b.Manifest.Failure.Step
-	}
-	fmt.Fprintln(out, debugCommand(b.Manifest, *at))
-	return nil
-}
-
 // debugCommand is the dlv command that replays m's run and stops at step
 // at ([breakat-stops-there]).
 func debugCommand(m bundle.Manifest, at uint64) string {

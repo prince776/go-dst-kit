@@ -260,6 +260,8 @@ type Options struct {
 	// (-dst.breakat).
 	breakAt uint64
 	onBreak func()
+	// debug is what -dst.breakat asked for (debugWhere's Asked, Resolved).
+	debug *debugAsk
 	// atStep stops the run at the start of that step and fills atOut with
 	// the cluster's state there ([at-is-the-step], -dst.at); atCheck holds
 	// the bundle's hashes there, for [at-detects-drift]. The run isn't

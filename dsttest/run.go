@@ -326,7 +326,7 @@ func lockdepMaxOrders(opts Options) int {
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
-	if opts.atStep != 0 {
+	if opts.atStep != 0 || opts.breakAt != 0 {
 		opts.recordSteps = true // the wakers are recorded with the steps
 	}
 	// A malformed LockdepExcuse entry or a negative cap is also caught
@@ -418,7 +418,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		BreakAt:          opts.breakAt,
 		AtStep:           opts.atStep,
 		OnAt:             func(t *sched.Task) { h.atCapture(t) },
-		OnBreak:          opts.breakHook(),
+		OnBreak:          opts.breakHook(h),
 		Watchdog:         opts.watchdogFor(),
 		AfterStep: betweenSteps(opts, func() error {
 			if hc != nil {
@@ -806,7 +806,10 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				t.Fatalf("%v", err)
 			}
 		}
-		opts.breakAt = *flagBreakAt
+		var err error
+		if opts.breakAt, opts.debug, err = resolveBreakAt(*flagBreakAt, *flagMomentsFrom, *flagFrom); err != nil {
+			t.Fatalf("%v", err)
+		}
 		opts.testName = t.Name()
 		if *flagAt != 0 {
 			chk, err := parseAtHash(*flagAtHash)
@@ -889,7 +892,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	if *flagAt != 0 {
 		t.Fatalf("dsttest: -dst.at needs -dst.seed or -dst.path: it stops one run")
 	}
-	if *flagBreakAt != 0 {
+	if *flagBreakAt != "" {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
 	opts.runFlags()
@@ -1003,14 +1006,14 @@ func IsDeadlock(err error) bool {
 // -dst.breakat: a debugger's pause stops the simulation, not the clock.
 const paused = 1000 * time.Hour
 
-func (o Options) breakHook() func() {
+func (o Options) breakHook(h *Harness) func() {
 	switch {
 	case o.breakAt == 0:
 		return nil
 	case o.onBreak != nil:
 		return o.onBreak
 	}
-	return runtime.Breakpoint
+	return h.debugHook(o.debug)
 }
 
 func (o Options) watchdogFor() time.Duration {

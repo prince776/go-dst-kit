@@ -421,6 +421,18 @@
 //     takes the baton, before running any of the step; the run is
 //     otherwise the same (its fingerprint), a pause there is no stall, and
 //     a sweep refuses the flag.
+//   - [breakat-takes-moments] -dst.breakat takes a moment as well as a
+//     step, with -dst.momentsfrom=BUNDLE (and -dst.from=STEP for the
+//     relative ones): the trap springs once, at the step the resolver dst
+//     explain uses gives for the moment; a moment that doesn't resolve
+//     traps at -dst.from with the resolver's error in debugWhere.
+//   - [debug-where-is-the-step] At the trap, debugWhere is the step, its
+//     simulated time, the goroutine that takes it with its host and
+//     process, its waker, the bundle's last events before it and the
+//     watches' values and changes, as the scheduler has them.
+//   - [debug-labels-in-simulation] Under -dst.breakat only, each
+//     simulated goroutine carries the pprof label dst=host/name#id beside
+//     the run's label the stall watcher reads.
 //   - [at-is-the-step] With -dst.at=N (one seed, and -dst.json), the run
 //     stops at the start of step N, between steps, without failing, and
 //     writes what the cluster looked like: the goroutines (each one's wait,
@@ -990,7 +1002,7 @@ var (
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
-	flagBreakAt       = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
+	flagBreakAt       = flag.String("dst.breakat", "", "with -dst.seed or -dst.path: stop at the start of this step, or this moment (with -dst.momentsfrom), in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagInProcess     = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
 	flagFreshPools    = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
 	flagBudget        = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)

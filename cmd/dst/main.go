@@ -5,7 +5,7 @@
 //	dst trace BUNDLE [filters]   the run's events, filtered
 //	dst diff A B [-around N]     two bundles: their differences, then the first diverging event
 //	dst replay BUNDLE            rerun it (go test), and check it replays the same
-//	dst debug BUNDLE [-at STEP]  the dlv command that stops at that step (default: the failing one)
+//	dst debug BUNDLE [MOMENT]    a Delve session stopped at the moment (default: the failure), with where, goto and watches
 //	dst timeline BUNDLE          writes the bundle's timeline page and prints its URL
 //	dst help [COMMAND]           this, or a command's flags (also dst COMMAND -h)
 //
@@ -48,6 +48,24 @@
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built
 //     differently since the bundle was written.
+//   - [debug-starts-delve] debug starts `dlv exec` on the bundle's test
+//     binary (built without optimisation, kept beside the bundle) with
+//     the kit's script as its init file, the replay's arguments,
+//     -dst.momentsfrom=BUNDLE and -dst.breakat=MOMENT, in the test's
+//     package directory; the script's goto restarts it with
+//     -dst.breakat=MOMENT and -dst.from=the current step, the user's
+//     breakpoints off on the way and on at the moment. -print is the old
+//     dlv test line, -script the init file's path, -vscode a launch.json
+//     entry; a moment that names nothing, a missing Delve and one older
+//     than the minimum start nothing, and say how to fix it.
+//   - [debug-delve-version] Only a Delve older than the minimum is
+//     refused.
+//   - [debug-session-real-delve] In a session with a real Delve, the
+//     stop at the start, each goto and each where are at the step
+//     explain resolves for the moment; the user's breakpoints survive a
+//     goto and don't stop the replay on its way; watches shows the
+//     values; a moment that doesn't resolve leaves the session where it
+//     was, with the resolver's error.
 //   - [trace-takes-moments] trace -at MOMENT shows the events around the
 //     moment's step, and -from and -to take a moment as well as a
 //     duration.
@@ -94,7 +112,7 @@ var commands = []struct {
 	{"trace", "dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D|MOMENT] [-to D|MOMENT] [-at MOMENT] [-around N] [-json]", traceCmd},
 	{"diff", "dst diff A B [-around N]", diffCmd},
 	{"replay", "dst replay BUNDLE [-dir DIR] [-n]", replayCmd},
-	{"debug", "dst debug BUNDLE [-at STEP]", debugCmd},
+	{"debug", "dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]", debugCmd},
 	{"timeline", "dst timeline BUNDLE", timelineCmd},
 }
 

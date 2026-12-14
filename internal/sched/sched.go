@@ -1431,7 +1431,12 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func(), acq unsaf
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
 	raceRebornSpawn(t)
-	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
+	labels := s.st.labels
+	if s.opts.BreakAt != 0 {
+		// Under -dst.breakat only: the debugger's "goroutines -l" reads like the timeline.
+		labels = pprof.WithLabels(labels, pprof.Labels("dst", t.String()))
+	}
+	go t.main(fn, labels) // the labels now: a task the run never starts may first run after Release
 	raceOn()
 	return t
 }

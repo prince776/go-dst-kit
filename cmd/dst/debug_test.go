@@ -1,0 +1,300 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/internal/moment"
+)
+
+// fakeDlv writes a dlv that records what it is started with (its
+// arguments one to a line, its directory, the init file and the script it
+// was given) in a transcript file and exits; it answers "version" as
+// version.
+func fakeDlv(t *testing.T, version string) (dlv, transcript string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script")
+	}
+	dir := t.TempDir()
+	transcript = filepath.Join(dir, "transcript")
+	dlv = filepath.Join(dir, "dlv")
+	script := `#!/bin/sh
+if [ "$1" = version ]; then
+  printf 'Delve Debugger\nVersion: ` + version + `\nBuild: $Id: fake $\n'
+  exit 0
+fi
+{
+  echo "cwd $PWD"
+  for a in "$@"; do echo "arg $a"; done
+  while [ $# -gt 0 ]; do
+    if [ "$1" = --init ]; then echo "--- init"; cat "$2"; echo "--- script"; sed -n "s/^source //p" "$2" | while read f; do cat "$f"; done; fi
+    shift
+  done
+} > '` + transcript + `'
+`
+	if err := os.WriteFile(dlv, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dlv, transcript
+}
+
+// Verifies: [debug-starts-delve]
+// Fails if: dst debug DIR [MOMENT], with a Delve that records its start,
+// doesn't start it as `dlv exec <debug binary> --init <init file> --
+// <replay arguments> -dst.momentsfrom=DIR -dst.breakat=MOMENT` in the
+// test's package directory, with the moment given as an argument or by
+// -at (a step number too: the old form), the binary built without
+// optimisation and kept; if the init file doesn't load the kit's script
+// and continue; if the script's `goto` doesn't restart with the base
+// arguments, -dst.breakat=<the moment> and -dst.from=<the current step>,
+// and re-enable the breakpoints of the user; if -print isn't the old dlv
+// test line; if -script doesn't print the init file's path, -vscode a
+// launch.json entry that has the arguments and the binary; if a moment
+// that names nothing starts Delve; or if a missing or an older Delve
+// isn't refused with how to install it. (The commands themselves run in
+// Delve: [debug-session-real-delve].)
+func TestDebugStartsDelve(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	abs, _ := filepath.Abs(dir)
+	dlv, transcript := fakeDlv(t, "1.27.2")
+	t.Setenv("DST_DLV", dlv)
+	debug := func(args ...string) (string, string, int) {
+		var out, errw bytes.Buffer
+		code := run(append([]string{"debug"}, append(args, "-dir", ".")...), &out, &errw)
+		return out.String(), errw.String(), code
+	}
+
+	for _, c := range []struct {
+		args   []string
+		breakA string
+	}{
+		{[]string{dir}, "-dst.breakat=fail"},
+		{[]string{dir, "fail -3"}, "-dst.breakat=fail -3"},
+		{[]string{dir, "-at", "12"}, "-dst.breakat=12"},
+		{[]string{dir, "t=100ms"}, "-dst.breakat=t=100ms"},
+	} {
+		os.Remove(transcript)
+		_, msg, code := debug(c.args...)
+		if code != 0 {
+			t.Fatalf("dst debug %q: exit %d: %s", c.args, code, msg)
+		}
+		data, err := os.ReadFile(transcript)
+		if err != nil {
+			t.Fatalf("dst debug %q: the Delve wasn't started: %v\n%s", c.args, err, msg)
+		}
+		tr := string(data)
+		for _, want := range []string{"arg exec\n", "arg --init\n", "arg --\n", "arg -test.run\n", "arg ^TestFixtureCounter$\n", "arg -dst.momentsfrom=" + abs + "\n", "arg " + c.breakA + "\n", ".debug.test\n"} {
+			if !strings.Contains(tr, want) {
+				t.Errorf("dst debug %q: the transcript lacks %q:\n%s", c.args, want, tr)
+			}
+		}
+		if m := regexp.MustCompile(`(?m)^cwd (.*)$`).FindStringSubmatch(tr); m == nil || !strings.HasSuffix(m[1], "cmd/dst") {
+			t.Errorf("dst debug %q: started in %v, want the test's package directory (cmd/dst)", c.args, m)
+		}
+		bin := regexp.MustCompile(`(?m)^arg (\S+\.debug\.test)$`).FindStringSubmatch(tr)
+		if bin == nil {
+			t.Fatalf("no debug binary in\n%s", tr)
+		}
+		if _, err := os.Stat(bin[1]); err != nil {
+			t.Errorf("the debug binary isn't kept: %v", err)
+		}
+	}
+
+	// What the init file and the script do.
+	data, _ := os.ReadFile(transcript)
+	tr := string(data)
+	init, script, _ := strings.Cut(tr[strings.Index(tr, "--- init"):], "--- script")
+	if !strings.Contains(init, "source ") || !strings.Contains(init, "\ncontinue\n") {
+		t.Errorf("the init file doesn't load the script and continue:\n%s", init)
+	}
+	for _, want := range []string{
+		`DST_BASE = ["-test.run", "^TestFixtureCounter$"`, `"-dst.momentsfrom=` + abs + `"`,
+		`def command_where(`, `def command_goto(`, `def command_watches(`,
+		`restart(ResetArgs = True, NewArgs = DST_BASE + ["-dst.breakat=" + m] + cur)`,
+		`cur = ["-dst.from=" + _str("Step")]`,
+		`toggle_breakpoint(Id = b.ID)`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the script lacks %q", want)
+		}
+	}
+	if strings.Count(script, "toggle_breakpoint(") != 2 {
+		t.Errorf("goto must turn the user's breakpoints off for the replay and on at the moment: %d toggles", strings.Count(script, "toggle_breakpoint("))
+	}
+
+	// The old form and -print are what they were.
+	out, _, code := debug(dir, "-at", "12", "-print")
+	if want := debugCommand(b.Manifest, 12) + "\n"; code != 0 || out != want {
+		t.Errorf("-print: %q (exit %d), want %q", out, code, want)
+	}
+	out, _, _ = debug(dir, "-print")
+	if want := debugCommand(b.Manifest, b.Manifest.Failure.Step) + "\n"; out != want {
+		t.Errorf("-print with no step: %q, want %q", out, want)
+	}
+	// -script, -vscode start nothing.
+	os.Remove(transcript)
+	out, _, code = debug(dir, "-script")
+	if p := strings.TrimSpace(out); code != 0 || !strings.HasSuffix(p, "debug.init") || !fileExists(p) {
+		t.Errorf("-script printed %q (exit %d)", out, code)
+	}
+	out, _, code = debug(dir, "fail -2", "-vscode")
+	var lj struct {
+		Configurations []struct {
+			Mode, Program, Request string
+			Args                   []string
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &lj); err != nil || code != 0 || len(lj.Configurations) != 1 {
+		t.Fatalf("-vscode: %v, exit %d\n%s", err, code, out)
+	}
+	if c := lj.Configurations[0]; c.Mode != "exec" || c.Request != "launch" || !strings.HasSuffix(c.Program, ".debug.test") || !fileExists(c.Program) ||
+		!strings.Contains(strings.Join(c.Args, " "), "-dst.breakat=fail -2") || !strings.Contains(strings.Join(c.Args, " "), "-dst.momentsfrom="+abs) {
+		t.Errorf("-vscode's configuration: %+v", c)
+	}
+	if fileExists(transcript) {
+		t.Errorf("-script or -vscode started Delve")
+	}
+	// A moment that names nothing starts nothing.
+	if _, msg, code := debug(dir, "fault 9"); code == 0 || !strings.Contains(msg, "no fault event 9") || fileExists(transcript) {
+		t.Errorf("an unresolvable moment: exit %d, %q, delve started: %v", code, msg, fileExists(transcript))
+	}
+	// Delve too old, or missing.
+	old, _ := fakeDlv(t, "1.20.1")
+	t.Setenv("DST_DLV", old)
+	if _, msg, code := debug(dir); code == 0 || !strings.Contains(msg, "older than "+minDelve) || !strings.Contains(msg, "go install github.com/go-delve/delve/cmd/dlv@latest") {
+		t.Errorf("an old Delve: exit %d: %s", code, msg)
+	}
+	t.Setenv("DST_DLV", "")
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go on the PATH")
+	}
+	t.Setenv("PATH", filepath.Dir(goBin))
+	t.Setenv("GOPATH", t.TempDir())
+	t.Setenv("GOBIN", "")
+	if _, msg, code := debug(dir); code == 0 || !strings.Contains(msg, "go install github.com/go-delve/delve/cmd/dlv@latest") {
+		t.Errorf("no Delve: exit %d: %s", code, msg)
+	}
+}
+
+// Verifies: [debug-delve-version]
+// Fails if a Delve older than the minimum passes the check, or one at or
+// above it (any patch, minor or major above), or output with no version, doesn't
+// behave: only an older one is refused, with how to update it.
+func TestCheckDelve(t *testing.T) {
+	for _, c := range []struct {
+		out string
+		ok  bool
+	}{
+		{"Delve Debugger\nVersion: " + minDelve + "\n", true},
+		{"Version: 1.27.3", true},
+		{"Version: 1.28.0", true},
+		{"Version: 2.0.0", true},
+		{"Version: 1.27.1", false},
+		{"Version: 1.26.9", false},
+		{"Version: 0.99.0", false},
+		{"nothing", false},
+	} {
+		if err := checkDelve(c.out); (err == nil) != c.ok {
+			t.Errorf("%q: %v, want ok=%v", c.out, err, c.ok)
+		}
+	}
+}
+
+// Verifies: [debug-session-real-delve]
+// Fails if, in a session with a real Delve (skipped without one), driven by
+// commands on its standard input with a timeout, the debugger isn't
+// stopped at the failing step when it starts; `goto` doesn't land on the
+// step dst explain resolves for the moment (fail -3, a step number, a
+// time, a goroutine's earlier step); `where` names another step than the
+// scheduler's; a breakpoint of the user's is lost by a goto or hit on the
+// replay's way to the moment; `watches` doesn't show the watch's value; or a
+// moment that doesn't resolve moves the session instead of leaving it where it was
+// with the resolver's error.
+func TestDebugSessionRealDelve(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs Delve on a test binary")
+	}
+	if _, err := findDelve(); err != nil {
+		t.Skipf("no usable Delve: %v", err)
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := b.Manifest.Failure.Step
+	step := func(m string) uint64 {
+		t.Helper()
+		r, err := moment.Resolve(b, m, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Step
+	}
+	cmds := strings.Join([]string{
+		"where",
+		"goto fail -3", "where",
+		"break " + lineOf(t, "n++"), // the counter's increment, in the fixture
+		"goto 7", "where",
+		"goto t=100ms", "where",
+		`goto log "no such line"`, "where",
+		"watches",
+		"continue", "where", // the user's breakpoint
+		"exit", "",
+	}, "\n")
+	r, w, _ := os.Pipe()
+	w.WriteString(cmds)
+	w.Close()
+	prevIn, prevTO := os.Stdin, debugTimeout
+	os.Stdin, debugTimeout = r, 3*time.Minute
+	defer func() { os.Stdin, debugTimeout = prevIn, prevTO }()
+	var out, errw bytes.Buffer
+	if code := run([]string{"debug", dir, "-dir", "."}, &out, &errw); code != 0 {
+		t.Fatalf("dst debug: exit %d\n%s\n%s", code, errw.String(), tail(out.String()))
+	}
+	text := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(out.String(), "")
+	var steps []uint64
+	for _, m := range regexp.MustCompile(`(?m)^(?:\(dlv\) )?step (\d+), `).FindAllStringSubmatch(text, -1) {
+		var n uint64
+		for _, c := range m[1] {
+			n = n*10 + uint64(c-'0')
+		}
+		steps = append(steps, n)
+	}
+	// The stop at the start (init's where), the typed where, then each goto's and where's.
+	t100 := step("t=100ms")
+	want := []uint64{fail, fail, fail - 3, fail - 3, 7, 7, t100, t100, t100, t100}
+	if len(steps) < len(want) || !slices.Equal(steps[:len(want)], want) {
+		t.Fatalf("steps the session reported: %v, want it to begin %v\n%s", steps, want, tail(text))
+	}
+	if !strings.Contains(text, "did not resolve") || !strings.Contains(text, "the run logged no lines") {
+		t.Errorf("an unresolved moment gave no error:\n%s", tail(text))
+	}
+	if !strings.Contains(text, "n = ") {
+		t.Errorf("watches doesn't show the watch's value:\n%s", tail(text))
+	}
+	if !strings.Contains(text, "stopped at a breakpoint of yours") {
+		t.Errorf("the user's breakpoint was lost by the gotos, or hit before the moment:\n%s", tail(text))
+	}
+}

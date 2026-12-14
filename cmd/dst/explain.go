@@ -512,40 +512,7 @@ func writeExplanation(out io.Writer, x Explanation) {
 }
 
 // wakerText says how a goroutine last became runnable.
-func wakerText(w bundle.AtWake) string {
-	via := ""
-	if w.Via != "" {
-		via = " on " + w.Via
-	}
-	switch w.How {
-	case "":
-		return "(its waker isn't recorded)"
-	case "step":
-		return fmt.Sprintf("last woken by the step %d of %s%s (or a timer or callback right after it)", w.Step, w.By, via)
-	case "task":
-		return fmt.Sprintf("last woken at step %d by %s%s", w.Step, w.By, via)
-	case "spawn":
-		if w.By == "" {
-			return fmt.Sprintf("started at step %d", w.Step)
-		}
-		return fmt.Sprintf("started at step %d by %s", w.Step, w.By)
-	case "timer":
-		return fmt.Sprintf("last woken by its own Sleep timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
-	case "spinner":
-		return fmt.Sprintf("last woken after step %d: it was spinning, waiting for another goroutine to make progress", w.Step)
-	}
-	// A callback: a timer or a device's delivery or completion (the
-	// World layer can't tell which), set by the owner's incarnation.
-	by := "a callback"
-	if w.Owner != "" {
-		by = "a callback of " + w.Owner
-	}
-	from := ""
-	if w.Via != "" {
-		from = " from its wait on " + w.Via
-	}
-	return fmt.Sprintf("last woken%s by %s (a timer or a device's delivery or completion) after step %d", from, by, w.Step)
-}
+func wakerText(w bundle.AtWake) string { return w.Text() }
 
 // explainAt is explain for the moment m: the cluster at the start of its
 // step, replayed on the test binary kept in the bundle's directory.

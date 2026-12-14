@@ -1,5 +1,7 @@
 package bundle
 
+import "fmt"
+
 // At is the cluster at the start of one step of a run: what -dst.at
 // captures and `dst explain DIR MOMENT` prints. The test binary writes
 // it as one JSON line to -dst.json; the format is as experimental as the
@@ -57,4 +59,41 @@ type AtWake struct {
 	// Owner is the machine ("host", "host/process") whose timer or
 	// callback it was: all the scheduler knows of a callback.
 	Owner string `json:"owner,omitempty"`
+}
+
+// Text says how the goroutine last became runnable (dst explain and the
+// debugger session word it alike).
+func (w AtWake) Text() string {
+	via := ""
+	if w.Via != "" {
+		via = " on " + w.Via
+	}
+	switch w.How {
+	case "":
+		return "(its waker isn't recorded)"
+	case "step":
+		return fmt.Sprintf("last woken by the step %d of %s%s (or a timer or callback right after it)", w.Step, w.By, via)
+	case "task":
+		return fmt.Sprintf("last woken at step %d by %s%s", w.Step, w.By, via)
+	case "spawn":
+		if w.By == "" {
+			return fmt.Sprintf("started at step %d", w.Step)
+		}
+		return fmt.Sprintf("started at step %d by %s", w.Step, w.By)
+	case "timer":
+		return fmt.Sprintf("last woken by its own Sleep timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
+	case "spinner":
+		return fmt.Sprintf("last woken after step %d: it was spinning, waiting for another goroutine to make progress", w.Step)
+	}
+	// A callback: a timer or a device's delivery or completion (the
+	// World layer can't tell which), set by the owner's incarnation.
+	by := "a callback"
+	if w.Owner != "" {
+		by = "a callback of " + w.Owner
+	}
+	from := ""
+	if w.Via != "" {
+		from = " from its wait on " + w.Via
+	}
+	return fmt.Sprintf("last woken%s by %s (a timer or a device's delivery or completion) after step %d", from, by, w.Step)
 }

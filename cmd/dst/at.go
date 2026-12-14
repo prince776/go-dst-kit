@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -156,7 +157,11 @@ func testBinary(ctx context.Context, bundleDir, modDir string, a replayArgs) (bi
 		return "", "", false, err
 	}
 	cache := filepath.Join(bundleDir, ".dst-at")
-	bin = filepath.Join(cache, key+".test")
+	suffix := ".test"
+	if slices.Contains(a.build, debugBuild) {
+		suffix = ".debug.test" // another binary of the same sources: explain's and debug's don't evict each other
+	}
+	bin = filepath.Join(cache, key+suffix)
 	if _, err := os.Stat(bin); err == nil {
 		return bin, pkgDir, false, nil
 	}
@@ -173,9 +178,9 @@ func testBinary(ctx context.Context, bundleDir, modDir string, a replayArgs) (bi
 		return "", "", false, err
 	}
 	// Only the newest binary is kept: they are tens of megabytes.
-	old, _ := filepath.Glob(filepath.Join(cache, "*.test"))
+	old, _ := filepath.Glob(filepath.Join(cache, "*"+suffix))
 	for _, o := range old {
-		if o != abs {
+		if o != abs && strings.HasSuffix(o, suffix) && (suffix == ".debug.test" || !strings.HasSuffix(o, ".debug.test")) {
 			os.Remove(o)
 		}
 	}
