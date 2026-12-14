@@ -126,6 +126,9 @@ type Options struct {
 	// PCTDepth and PCTHorizon select PCT scheduling (see sched.Options).
 	PCTDepth   int
 	PCTHorizon uint64
+	// Swaps and RunnableFrom..RunnableTo: see sched.Options.
+	Swaps                    []sched.Swap
+	RunnableFrom, RunnableTo uint64
 	// Procs and CPUs are what the machines' Worlds report as GOMAXPROCS
 	// and NumCPU (0: 1, and at least Procs).
 	Procs, CPUs int
@@ -186,7 +189,8 @@ func New(opts Options) *Sim {
 	s := &Sim{
 		S: sched.New(sched.Options{Seed: opts.Seed, Watchdog: opts.Watchdog, StallWarn: opts.StallWarn, BusyAfter: opts.BusyAfter, StrictEscapes: opts.StrictEscapes, Logf: opts.Logf,
 			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
-			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps, BreakAt: opts.BreakAt, OnBreak: opts.OnBreak}),
+			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps, BreakAt: opts.BreakAt, OnBreak: opts.OnBreak,
+			Swaps: opts.Swaps, RunnableFrom: opts.RunnableFrom, RunnableTo: opts.RunnableTo}),
 		machines: map[string]*Machine{},
 	}
 	if opts.AtStep != 0 {

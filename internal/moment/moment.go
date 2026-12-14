@@ -462,9 +462,10 @@ func firstN(s []string, n int) []string {
 }
 
 // WokenIn reports whether the Woke field of a step record lists task
-// (a started one is listed with a "+" before it).
+// (a started one is listed with a "+" before it; bundle.WokeNames reads
+// both the field's forms).
 func WokenIn(woke, task string) bool {
-	for _, w := range strings.Fields(woke) {
+	for _, w := range bundle.WokeNames(woke) {
 		if strings.TrimPrefix(w, "+") == task {
 			return true
 		}

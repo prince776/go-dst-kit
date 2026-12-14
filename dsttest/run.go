@@ -276,6 +276,10 @@ type FaultEvent struct {
 	N     int
 	Class string
 	At    time.Duration
+	// Step is the scheduler's step it fired in (or, from a timer, the
+	// step before it): where dst why looks for single changes.
+	// Experimental: may change in a minor release.
+	Step uint64 `json:",omitempty"`
 }
 
 // RunSeed runs one seed, in this process, and returns its result. logf,
@@ -423,6 +427,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Procs:            settings.GOMAXPROCS,
 		CPUs:             settings.NumCPU,
 		Forks:            path.schedForks(),
+		Swaps:            path.schedSwaps(),
+		RunnableFrom:     opts.runnableFrom,
+		RunnableTo:       opts.runnableTo,
 		Pairs:            opts.recordPairs,
 		RecordSteps:      opts.recordSteps,
 		BreakAt:          opts.breakAt,

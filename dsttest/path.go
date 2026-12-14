@@ -30,6 +30,11 @@ import (
 //	17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
 //	17~c2                       the seed without its 2nd call fault (DropCalls)
 //	17~3,c2                     both
+//	17/@4821="db/apply#12"      the seed, with goroutine db/apply#12 taking step 4821 (Swaps)
+//
+// A swap's goroutine is quoted as Go quotes a string (names hold "/",
+// "#" and spaces); a shell needs the whole path in single quotes, as
+// the replay lines the kit prints have it.
 type Path struct {
 	Seed  uint64
 	Forks []Fork
@@ -51,6 +56,33 @@ type Path struct {
 	// Happens answers no ([call-fault-drop]).
 	// Experimental: may change in a minor release.
 	DropCalls []int
+	// Swaps each run another goroutine at a step than the one the run
+	// picks there, changing nothing else (see Swap). dst why fills it in.
+	// Experimental: may change in a minor release.
+	Swaps []Swap
+}
+
+// Swap is a swap fork: at step Step, the goroutine Goroutine takes the
+// step instead of the one the run picks there, and nothing else changes:
+// the scheduler's draw for the step is made as it would have been
+// ([swap-changes-one-pick]; under PCT, its priorities stay as they
+// were). Goroutine is as the timeline and the step list name it
+// ("host/name#id", Task.String), which on the same path up to Step
+// names one goroutine. A goroutine that can't take the step (not
+// runnable there), or a run that ends before Step, fails the run as
+// misuse, never a silent no-op ([swap-is-checked]).
+// Experimental: may change in a minor release.
+type Swap struct {
+	Step      uint64 `json:"step"`
+	Goroutine string `json:"goroutine"`
+}
+
+func (p Path) schedSwaps() []sched.Swap {
+	var out []sched.Swap
+	for _, w := range p.Swaps {
+		out = append(out, sched.Swap{Step: w.Step, Task: w.Goroutine})
+	}
+	return out
 }
 
 // Fork continues a run with fresh randomness from Seed: just after the
@@ -71,7 +103,7 @@ type Fork struct {
 
 // Then returns p with one more fork.
 func (p Path) Then(f Fork) Path {
-	return Path{Seed: p.Seed, Forks: append(append([]Fork(nil), p.Forks...), f), Drop: p.Drop, DropCalls: p.DropCalls}
+	return Path{Seed: p.Seed, Forks: append(append([]Fork(nil), p.Forks...), f), Drop: p.Drop, DropCalls: p.DropCalls, Swaps: p.Swaps}
 }
 
 func (p Path) String() string {
@@ -86,6 +118,9 @@ func (p Path) String() string {
 		if f.Strike {
 			b.WriteByte('!')
 		}
+	}
+	for _, w := range p.Swaps {
+		fmt.Fprintf(&b, "/@%d=%s", w.Step, strconv.Quote(w.Goroutine))
 	}
 	sep := byte('~')
 	for _, n := range p.Drop {
@@ -140,6 +175,26 @@ func ParsePath(s string) (Path, error) {
 		rest = rest[1:]
 		var f Fork
 		switch {
+		case strings.HasPrefix(strings.TrimLeft(strings.TrimPrefix(rest, "@"), "0123456789"), "=") && strings.HasPrefix(rest, "@"):
+			j := strings.IndexByte(rest, '=')
+			step, err := strconv.ParseUint(rest[1:j], 10, 64)
+			if err != nil || step == 0 {
+				return bad("a swap's step is a number from 1")
+			}
+			q, err := strconv.QuotedPrefix(rest[j+1:])
+			if err != nil {
+				return bad(`a swap is @STEP="GOROUTINE", the goroutine quoted`)
+			}
+			name, _ := strconv.Unquote(q)
+			if name == "" {
+				return bad("a swap names a goroutine")
+			}
+			if k := len(p.Swaps); k > 0 && p.Swaps[k-1].Step >= step {
+				return bad("swaps go in ascending order of step, one per step")
+			}
+			p.Swaps = append(p.Swaps, Swap{Step: step, Goroutine: name})
+			rest = rest[j+1+len(q):]
+			continue
 		case strings.HasPrefix(rest, "@"):
 			j := strings.IndexByte(rest, ':')
 			if j < 0 {
@@ -189,11 +244,15 @@ func ParsePath(s string) (Path, error) {
 
 // flag is the command-line flag that replays p.
 func (p Path) flag() string {
-	if len(p.Forks) == 0 && len(p.Drop) == 0 && len(p.DropCalls) == 0 {
+	if len(p.Forks) == 0 && len(p.Drop) == 0 && len(p.DropCalls) == 0 && len(p.Swaps) == 0 {
 		return fmt.Sprintf("-dst.seed=%d", p.Seed)
 	}
-	return "-dst.path='" + p.String() + "'"
+	return "-dst.path=" + shellQuote(p.String())
 }
+
+// shellQuote is s as one shell word: in single quotes, each single quote
+// in it closed, escaped and reopened ([path-text-replays]).
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (p Path) schedForks() []sched.Fork {
 	var out []sched.Fork

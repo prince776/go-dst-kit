@@ -33,9 +33,13 @@ const (
 type variant struct {
 	Off        []string
 	FaultPhase time.Duration
+	// RunnableFrom..RunnableTo: the steps a recording run lists the
+	// goroutines that could take (dst why's swaps); 0: none.
+	RunnableFrom, RunnableTo uint64 `json:",omitempty"`
 }
 
 func (v variant) apply(o Options) Options {
+	o.runnableFrom, o.runnableTo = v.RunnableFrom, v.RunnableTo
 	if len(v.Off) > 0 {
 		o.Faults = o.Faults.Off(v.Off...)
 	}

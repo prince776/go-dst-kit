@@ -155,7 +155,7 @@ func TestStepProbe(t *testing.T) {
 				r := s.Run(stepsBusy)
 				h := fnv.New64a()
 				for _, st := range s.S.StepLog() {
-					fmt.Fprintf(h, "%x %v %s %s %s %x %s %s\n", st.Hash, st.Now, st.Task, stepSite(st.Resume), stepSite(st.Handoff), st.Streams, st.Woke, st.On)
+					fmt.Fprintf(h, "%x %v %s %s %s %x %s %s\n", st.Hash, st.Now, st.Task, stepSite(st.Resume), stepSite(st.Handoff), st.Streams, strings.Join(st.Woke, " "), st.On) // the step log's text as when Woke was this string
 				}
 				fmt.Fprintf(&out, "%s seed=%d err=%v steps=%d fp=%x steplog=%x pairs=%d\n", p.name, seed, r.Err != nil, r.Steps, r.Fingerprint, h.Sum64(), len(s.S.FirstPairs()))
 				s.Release()

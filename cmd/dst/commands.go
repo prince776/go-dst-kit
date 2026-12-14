@@ -378,13 +378,20 @@ func mismatches(m bundle.Manifest) []string {
 }
 
 // splitCommand splits a replay command into its words: spaces separate,
-// single quotes group.
+// single quotes group, and outside them a backslash takes the next
+// character as it is (how a replay line writes a single quote inside a
+// quoted path).
 func splitCommand(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
-	in, any := false, false
+	in, any, esc := false, false, false
 	for _, r := range s {
 		switch {
+		case esc:
+			cur.WriteRune(r)
+			esc, any = false, true
+		case r == '\\' && !in:
+			esc = true
 		case r == '\'':
 			in, any = !in, true
 		case r == ' ' && !in:

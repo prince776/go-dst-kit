@@ -415,7 +415,13 @@
 //     keeps both: the RaceError wraps the seed's own failure, so errors.As
 //     finds each and the message shows each; the race decides the Kind,
 //     its report poisoning the whole worker process.
-//   - [path-roundtrip] A path parses back from its string as itself.
+//   - [path-roundtrip] A path parses back from its string as itself
+//     (swaps included, whose goroutine names hold "/", "#", spaces and
+//     quotes).
+//   - [path-text-replays] A path's replay flag (in a failing seed's
+//     replay line), pasted into a POSIX shell, hands -dst.path the path's
+//     text exactly, and that path replays the run it names (the same
+//     fingerprint).
 //   - [bundle-names-env] A failing seed's bundle names the environment
 //     variables the seed's replay read (os.Getenv and os.LookupEnv, from
 //     Go's test log) and whether each was set, never a value; Go's and

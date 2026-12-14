@@ -281,6 +281,9 @@ type Options struct {
 	// results leave it out unless the run records its events, since a
 	// lossy link fires per-call faults thousands of times.
 	callLog bool
+	// runnableFrom..runnableTo: with recordSteps, the steps whose records
+	// list every goroutine that could take them (dst why's swaps).
+	runnableFrom, runnableTo uint64
 	// heapLimit is how far a run's memory in use may grow while it runs
 	// ([heap-limit]); 0: no check. The runner sets it on the copy it runs.
 	heapLimit uint64

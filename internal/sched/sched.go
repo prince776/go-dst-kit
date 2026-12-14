@@ -155,6 +155,23 @@
 //     operation that waits or yields fails the run as misuse; it doesn't
 //     unwind the crashing goroutine silently or skip the other hooks
 //     unreported.
+//   - [swap-changes-one-pick] A run with a Swap at step s takes steps
+//     1..s-1 exactly as the run without it (the same records: task,
+//     sites, fingerprint, streams); step s's record names the swap's
+//     goroutine, has the same Streams (the pick's draw, if any, was made)
+//     and another Hash (the fingerprint folds in the goroutine that ran).
+//     Under uniform scheduling and under PCT. A run without swaps takes
+//     exactly the steps it took before swaps existed.
+//   - [swap-is-checked] A swap whose goroutine can't take its step (not
+//     runnable there, or on a paused machine) fails the run with a
+//     MisuseError naming the goroutines that could, and no step is taken;
+//     a run that ends before a swap's step fails with a MisuseError
+//     saying so (and how it ended). Never a silent no-op.
+//   - [runnable-recorded] A run recording its steps with RunnableFrom..To
+//     lists, in each of those steps' records, every goroutine that could
+//     take the step (the one that did among them) and where each would
+//     resume; outside the range, or without RecordSteps, it lists none,
+//     and the lists change no decision.
 //
 // This package is single-threaded by construction: every exported method is
 // called either by the task holding the baton or by the scheduler itself
@@ -249,6 +266,13 @@ type Options struct {
 	// stops there with the task's stack. Zero is off.
 	BreakAt uint64
 	OnBreak func()
+	// Swaps run another goroutine than the pick at their steps (see Swap),
+	// in ascending order of step, at most one per step.
+	Swaps []Swap
+	// RunnableFrom..RunnableTo (with RecordSteps) are the steps whose
+	// records list every goroutine that could take them
+	// (StepRecord.Runnable): the swaps they allow. Zero RunnableTo: none.
+	RunnableFrom, RunnableTo uint64
 }
 
 // StopAt stops the run at the start of step step, on the scheduler
@@ -355,14 +379,24 @@ type StepRecord struct {
 	// where the fingerprint (which folds in decisions, not draws) agrees.
 	Streams uint64
 	// Woke are the goroutines made runnable since the step before, in
-	// order, space-separated ("+" before one started): two runs that
+	// order, each a Task.String ("+" before one started): two runs that
 	// woke the same goroutines in another order (a map's order) differ
-	// here, at the step after the one that woke them.
-	Woke string
+	// here, at the step after the one that woke them. A list, not a
+	// joined string: a name may hold spaces ("index/serve index.add#12").
+	Woke []string
 	// On is the object the handoff before the step was at (YieldOn's:
 	// "dst.Mutex#3", numbered as the run first met it), "" if none.
 	On string
+	// Runnable is, for a step inside Options.Runnable's range, every
+	// goroutine that could have taken it (the one that did among them),
+	// in the scheduler's order, each with the site it would resume at:
+	// the swaps the step allows (Options.Swaps).
+	Runnable []Runnable `json:",omitempty"`
 }
+
+// Runnable is a goroutine that could take a step (Task.String) and the
+// site it would resume at (SiteName's, "go f" for one not yet started).
+type Runnable struct{ Task, At string }
 
 // streamsHash hashes every stream's state, in creation order.
 func (s *Scheduler) streamsHash() uint64 {
@@ -398,6 +432,20 @@ type Fork struct {
 	N      int
 	Step   uint64
 	Seed   uint64
+}
+
+// Swap runs the goroutine named Task (its Task.String) at step Step
+// instead of the one the scheduler picks there, and changes nothing else
+// ([swap-changes-one-pick]): under uniform scheduling the pick's draw is
+// made as it would have been, its result replaced; under PCT the pick is
+// made in full (a priority drop, the starve limit, the last pick
+// remembered), as if the picked goroutine ran. If Task can't take the
+// step (it isn't runnable there, or its machine is paused) the run fails
+// with a MisuseError naming the goroutines that could; if the run ends
+// before Step, it fails too ([swap-is-checked]).
+type Swap struct {
+	Step uint64
+	Task string
 }
 
 // stream is a stream of choices: reseeded at a fork.
@@ -482,13 +530,17 @@ type Scheduler struct {
 	machines    []*Machine
 	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
 	// PCT state.
-	pctRng   *rand.Rand
-	drops    []uint64 // steps at which the running task's priority drops
-	dropped  int      // how many drops happened
-	lastPick *Task
-	streak   int // consecutive picks of lastPick while others could run
-	pausedN  int // machines paused now
-	eligible []int
+	pctRng      *rand.Rand
+	drops       []uint64 // steps at which the running task's priority drops
+	dropped     int      // how many drops happened
+	lastPick    *Task
+	streak      int // consecutive picks of lastPick while others could run
+	pausedN     int // machines paused now
+	eligible    []int
+	swapped     int        // Options.Swaps applied
+	nextSwap    uint64     // the step of the next swap, 0 if none
+	runnableNow []Runnable // with Options.RunnableTo: the step's goroutines that could take it
+	swapFailed  bool       // a swap's goroutine couldn't take its step
 	// loopGoid is the goroutine that runs Run's loop (0 once it has
 	// ended: its goid may be reused); looping is set
 	// while Run runs, for OnLoop, which any goroutine may ask.
@@ -993,6 +1045,9 @@ func New(opts Options) *Scheduler {
 		pairs:   map[uint64]uint64{},
 	}
 	s.initStalls()
+	if len(opts.Swaps) > 0 {
+		s.nextSwap = opts.Swaps[0].Step
+	}
 	s.rng = s.Rand("sched")
 	if opts.PCTDepth > 0 {
 		s.pctRng = s.Rand("pct")
@@ -1029,8 +1084,26 @@ func (s *Scheduler) pick() *Task {
 	if n == 0 {
 		return nil
 	}
+	if s.opts.RunnableTo != 0 && s.opts.RecordSteps && s.steps+1 >= s.opts.RunnableFrom && s.steps+1 <= s.opts.RunnableTo {
+		s.runnableNow = make([]Runnable, 0, n)
+		for _, i := range s.eligible {
+			t := s.runnable[i]
+			site := t.site
+			if site == 0 {
+				site = startSite(t.Name)
+			}
+			s.runnableNow = append(s.runnableNow, Runnable{Task: t.String(), At: SiteName(site)})
+		}
+	}
 	if s.pctRng == nil {
 		i := s.eligible[s.rng.IntN(n)]
+		if s.steps+1 == s.nextSwap { // the draw is made; its result replaced
+			j, ok := s.swapTo()
+			if !ok {
+				return nil
+			}
+			i = j
+		}
 		t := s.runnable[i]
 		s.runnable = slices.Delete(s.runnable, i, i+1)
 		return t
@@ -1070,8 +1143,52 @@ func (s *Scheduler) pick() *Task {
 		s.streak = 0
 	}
 	s.lastPick = t
+	if s.steps+1 == s.nextSwap { // PCT's state as if t ran; another runs
+		j, ok := s.swapTo()
+		if !ok {
+			return nil
+		}
+		i = j
+		t = s.runnable[i]
+	}
 	s.runnable = slices.Delete(s.runnable, i, i+1)
 	return t
+}
+
+// swapTo is the runnable index of the next swap's goroutine among the
+// eligible ones; if it isn't one, the run fails and ok is false.
+func (s *Scheduler) swapTo() (i int, ok bool) {
+	sw := s.opts.Swaps[s.swapped]
+	s.swapped++
+	s.nextSwap = 0
+	if s.swapped < len(s.opts.Swaps) {
+		s.nextSwap = s.opts.Swaps[s.swapped].Step
+	}
+	var names []string
+	for _, i := range s.eligible {
+		name := s.runnable[i].String()
+		if name == sw.Task {
+			s.Logf("swap %d: step %d runs %s", s.swapped, sw.Step, name)
+			return i, true
+		}
+		names = append(names, strconv.Quote(name))
+	}
+	s.swapFailed = true
+	s.Fail(&MisuseError{msg: fmt.Sprintf("the path's swap at step %d: %q can't take the step, it isn't runnable there (runnable: %s)", sw.Step, sw.Task, strings.Join(names, ", "))})
+	return 0, false
+}
+
+// swapsUnreached is the error of a run that ended before its next swap's
+// step, or nil.
+func (s *Scheduler) swapsUnreached(err error) error {
+	if s.swapped >= len(s.opts.Swaps) || s.swapFailed {
+		return err
+	}
+	how := "passed"
+	if err != nil {
+		how = "failed: " + strings.SplitN(err.Error(), "\n", 2)[0]
+	}
+	return &MisuseError{msg: fmt.Sprintf("the path's swap at step %d never came: the run ended at step %d (it %s)", s.opts.Swaps[s.swapped].Step, s.steps, how)}
 }
 
 // Rand returns a generator for one named consumer, derived from the seed
@@ -2897,7 +3014,8 @@ func (s *Scheduler) loop(done func() bool) error {
 				}
 			}
 			if s.opts.RecordSteps {
-				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: strings.Join(s.woke, " "), On: s.lastOn})
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: slices.Clone(s.woke), On: s.lastOn, Runnable: s.runnableNow})
+				s.runnableNow = nil
 				s.woke = s.woke[:0]
 				if rs := s.rec(); rs.atStep == s.steps { // [at-stops-between-steps]
 					if rs.onAt != nil {
@@ -2969,6 +3087,9 @@ func (s *Scheduler) loop(done func() bool) error {
 			s.afterStep()
 			continue
 		}
+		if s.swapFailed { // the swap's goroutine couldn't take the step: no step is taken
+			break
+		}
 		if s.events.Len() > 0 {
 			e := heap.Pop(&s.events).(*event)
 			if e.fn == nil && e.f == nil || !e.owner.Alive() {
@@ -3012,6 +3133,11 @@ func (s *Scheduler) loop(done func() bool) error {
 			continue
 		}
 		s.Fail(s.deadlock())
+	}
+	if err := s.Err(); s.swapped < len(s.opts.Swaps) && !s.swapFailed && !errors.Is(err, ErrAtStopped) {
+		s.failMu.Lock()
+		s.failure = s.swapsUnreached(err) // the run's own end is in its text
+		s.failMu.Unlock()
 	}
 	return s.Err()
 }

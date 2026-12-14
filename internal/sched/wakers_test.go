@@ -75,7 +75,7 @@ func TestWakersNameTheEdge(t *testing.T) {
 	full := runTo(t, 0)
 	find := func(task string, from int) int { // the step log's record listing task as woken, from record from
 		for i := from; i < len(full.steps); i++ {
-			for _, f := range strings.Fields(full.steps[i].Woke) {
+			for _, f := range full.steps[i].Woke {
 				if f == task || f == "+"+task {
 					return i
 				}

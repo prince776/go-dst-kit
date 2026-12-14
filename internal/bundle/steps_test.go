@@ -7,6 +7,45 @@ import (
 	"testing"
 )
 
+// Verifies: [woke-names-read-back]
+// Fails if: names holding spaces, quotes, "+" or "#" (a started one with
+// "+") don't read back from WokeText's field as themselves, directly and
+// through a bundle's write and read; a name with a space reads as two; or
+// the field of the v0.3.0 bundle (space-separated) doesn't read as its
+// names ("+test/main#0", "a/a.main#1").
+func TestWokeNamesReadBack(t *testing.T) {
+	names := []string{"+index/serve index.add#1233", "h/g#3", `x/it's "q" ~#4`, "+a b c#5", "++#6"}
+	text := WokeText(names)
+	if got := WokeNames(text); !reflect.DeepEqual(got, names) {
+		t.Fatalf("%q read back as %q", text, got)
+	}
+	if got := WokeNames(WokeText([]string{"a b#1"})); len(got) != 1 {
+		t.Fatalf("a name with a space read as %q", got)
+	}
+	dir := filepath.Join(t.TempDir(), "b")
+	if err := Write(dir, &Bundle{Steps: []Step{{Goroutine: "g#1", Woke: text}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(dir)
+	if err != nil || !reflect.DeepEqual(WokeNames(b.Steps[0].Woke), names) {
+		t.Fatalf("through a bundle: %v %+v", err, b)
+	}
+	old, err := Read(filepath.Join("..", "compat", "testdata", "v0.3.0", "bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range old.Steps {
+		got = append(got, WokeNames(s.Woke)...)
+	}
+	if len(got) < 2 || got[0] != "+test/main#0" || got[1] != "+a/a.main#1" {
+		t.Fatalf("the v0.3.0 bundle's woken: %q", got)
+	}
+	if !reflect.DeepEqual(WokeNames("+a#1 b#2"), []string{"+a#1", "b#2"}) || WokeNames("") != nil {
+		t.Fatal("the space-separated form")
+	}
+}
+
 // Verifies: [steps-locate-difference]
 // Fails if: a step log differing from another in any one field of one
 // step (the decisions' hash, the goroutine, either site, the draws, the

@@ -313,10 +313,12 @@ func TestNotesCrossProcesses(t *testing.T) {
 
 // Verifies: [path-roundtrip]
 // Fails if a random path (forks by marker or step, strikes, dropped fault
-// events) doesn't parse back from its string as itself.
+// events, swaps of goroutines whose names hold "/", "#", spaces, quotes
+// and "~") doesn't parse back from its string as itself.
 func TestPathRoundTrip(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	markers := []string{"m", "a b", `q"uote`, "x/y", "t~1", "#:"}
+	goroutines := []string{"main#0", "kv/kv.main#2", "index/serve index.add#1233", `h/it's "q"#4`, "a~1#2", "x/@3=y#1"}
 	for range 2000 {
 		p := Path{Seed: 1 + r.Uint64()>>1}
 		for range r.IntN(4) {
@@ -333,6 +335,11 @@ func TestPathRoundTrip(t *testing.T) {
 		}
 		for range r.IntN(3) {
 			p.DropCalls = append(p.DropCalls, 1+r.IntN(20))
+		}
+		step := uint64(0)
+		for range r.IntN(3) {
+			step += 1 + r.Uint64N(1000)
+			p.Swaps = append(p.Swaps, Swap{Step: step, Goroutine: goroutines[r.IntN(len(goroutines))]})
 		}
 		q, err := ParsePath(p.String())
 		if err != nil || !reflect.DeepEqual(q, p) {

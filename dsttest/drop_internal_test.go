@@ -32,6 +32,8 @@ func TestPathText(t *testing.T) {
 		{`17/"leader elected"#2:99`, Path{Seed: 17, Forks: []Fork{{Marker: "leader elected", N: 2, Seed: 99}}}},
 		{"17/@4821:99", Path{Seed: 17, Forks: []Fork{{Step: 4821, Seed: 99}}}},
 		{`5/"a \"quoted\" / one"#1:2/@10:3`, Path{Seed: 5, Forks: []Fork{{Marker: `a "quoted" / one`, N: 1, Seed: 2}, {Step: 10, Seed: 3}}}},
+		{`2/@653="test/workerpool.Map.func1#39"`, Path{Seed: 2, Swaps: []Swap{{Step: 653, Goroutine: "test/workerpool.Map.func1#39"}}}},
+		{`6/@17:3/@18202="index/serve index.add#1233"/@18300="a~1#2"~c4`, Path{Seed: 6, Forks: []Fork{{Step: 17, Seed: 3}}, Swaps: []Swap{{Step: 18202, Goroutine: "index/serve index.add#1233"}, {Step: 18300, Goroutine: "a~1#2"}}, DropCalls: []int{4}}},
 	} {
 		p, err := ParsePath(tc.in)
 		if err != nil {
@@ -45,7 +47,8 @@ func TestPathText(t *testing.T) {
 			t.Errorf("%s prints as %s", tc.in, p.String())
 		}
 	}
-	for _, bad := range []string{"17~0", "17~", "17~3,,4", "17~c0", "17~c", "17~cc2", "17~2c", "17~c-1", `17/""#1:3`, "", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5"} {
+	for _, bad := range []string{"17~0", "17~", "17~3,,4", "17~c0", "17~c", "17~cc2", "17~2c", "17~c-1", `17/""#1:3`, "", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5",
+		`17/@5=g#1`, `17/@5=""`, `17/@0="g#1"`, `17/@5="g#1`, `17/@9="g#1"/@5="h#2"`, `17/@5="g#1"/@5="h#2"`} {
 		if _, err := ParsePath(bad); err == nil {
 			t.Errorf("%s parsed", bad)
 		}

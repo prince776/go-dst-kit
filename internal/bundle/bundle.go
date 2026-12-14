@@ -23,6 +23,10 @@
 //     (the scheduler's decisions, the code that ran, the random draws or
 //     the time at a step, or their lengths) are reported as differing
 //     at the first such step, never as the same.
+//   - [woke-names-read-back] WokeNames reads WokeText's field back as
+//     the names written, whatever they hold (spaces, quotes, "+", "#"),
+//     through a bundle's write and read; and reads an earlier release's
+//     space-separated field as its names.
 //
 // Depends on: std only
 package bundle
@@ -188,8 +192,9 @@ type Bundle struct {
 // goroutine before it handed off at and the object it was at there (a
 // lock or channel, "dst.Mutex#3", numbered as the run first met it; ""
 // if none), the goroutines made runnable since
-// the step before (in order, space-separated, "+" before one started),
-// and hashes of the scheduler's decisions (the fingerprint so far) and
+// the step before (in order, "+" before one started: WokeText's form,
+// read with WokeNames; a bundle an earlier release wrote has them
+// space-separated), and hashes of the scheduler's decisions (the fingerprint so far) and
 // of every random stream's state.
 type Step struct {
 	Time      int64 // sim_ns
@@ -295,6 +300,50 @@ func Read(dir string) (*Bundle, error) {
 	return b, nil
 }
 
+// WokeText is a step's Woke field for names, the goroutines woken in
+// order, each a Task.String with "+" before one started: each name
+// quoted as Go quotes a string, "+" outside the quotes, space-separated
+// (`"h/g#3" +"h/serve a.b#4"`), since a name may hold spaces.
+func WokeText(names []string) string {
+	var b strings.Builder
+	for i, n := range names {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		if rest, ok := strings.CutPrefix(n, "+"); ok {
+			b.WriteByte('+')
+			n = rest
+		}
+		b.WriteString(strconv.Quote(n))
+	}
+	return b.String()
+}
+
+// WokeNames is the names a Woke field lists, "+" kept before a started
+// one: WokeText's form, or the space-separated form of a bundle an
+// earlier release wrote (where a name holding a space reads as two).
+func WokeNames(woke string) []string {
+	if woke == "" {
+		return nil
+	}
+	var out []string
+	rest := woke
+	for rest != "" {
+		plus := ""
+		if r, ok := strings.CutPrefix(rest, "+"); ok {
+			plus, rest = "+", r
+		}
+		q, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return strings.Fields(woke) // an earlier release's form
+		}
+		n, _ := strconv.Unquote(q)
+		out = append(out, plus+n)
+		rest = strings.TrimPrefix(rest[len(q):], " ")
+	}
+	return out
+}
+
 // writeSteps writes steps to file, gzipped, a tab-separated line each:
 // sim_ns, goroutine, resume site, handoff site, hash, streams (hex),
 // the goroutines woken, the handoff's object.
@@ -374,7 +423,7 @@ func FirstDifference(a, b []Step) (text string, same bool) {
 			}
 		}
 		if r.Woke != "" {
-			prev += ", waking " + r.Woke
+			prev += ", waking " + strings.Join(WokeNames(r.Woke), ", ")
 		}
 		return fmt.Sprintf("    run %s at %v: ran %s (resuming at %s); before it: %s", name, time.Duration(r.Time), r.Goroutine, r.Resume, prev)
 	}
