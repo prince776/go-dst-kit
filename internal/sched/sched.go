@@ -131,6 +131,11 @@
 //     armed at), and the object it waited on. A run that doesn't record
 //     keeps nothing: no field of Task or Scheduler, no branch in the step
 //     loop.
+//   - [waits-name-their-object] In a run that records its steps, a task
+//     parked on a Cond, a WaitGroup, a Once's lock or a channel reports
+//     that object's kind and its number among that kind's
+//     (Task.WaitingOn: "dst.Cond#3"); a run that doesn't record reports
+//     none, and the names change no decision.
 //   - [run-owns-its-goroutines] Once Run returns, no goroutine of the run
 //     executes another statement of the program. A run that fails stops
 //     at the next step and Shutdown parks the rest ([nothing-leaks]); a
@@ -271,6 +276,11 @@ type recState struct {
 	onAt   func(t *Task)
 	waking string // how the loop's wake-ups come now ("spinner"), "" if a timer's
 	tasks  map[*Task]*taskRec
+	// named are the objects ParkOn waits named, by key, with a number per
+	// kind; alias is the kind a key's waits are named by instead (NameObj).
+	named map[any]string
+	count map[string]int
+	alias map[any]string
 }
 
 // taskRec is a task's waker record: how it last became runnable, the
@@ -281,6 +291,7 @@ type taskRec struct {
 	obj     string
 	objStep uint64
 	waitOn  string
+	parkKey string // the object a ParkOn is about to wait on
 	armed   uint64
 }
 
@@ -306,8 +317,8 @@ func (s *Scheduler) recOf(t *Task) *taskRec {
 	return r
 }
 
-// ErrAtStopped is the run's error when it ended at Options.AtStep.
-var ErrAtStopped = errors.New("sched: the run stopped at Options.AtStep")
+// ErrAtStopped is the run's error when it ended at the step StopAt named.
+var ErrAtStopped = errors.New("sched: the run stopped at the step StopAt named")
 
 // Wake is how a task last became runnable (recorded with
 // Options.RecordSteps, else the zero value): the step that was running
@@ -322,6 +333,10 @@ type Wake struct {
 	// ArmedAt is, for a woken Sleep, the step at which the timer was
 	// armed.
 	ArmedAt uint64
+	// Owner is, for a callback, the machine ("host" or "host/process")
+	// whose incarnation set it, which is all the scheduler knows of it:
+	// what armed it (a device's delivery, a deadline) is its owner's.
+	Owner string
 }
 
 // StepRecord is one step of a run (Options.RecordSteps): the fingerprint
@@ -2033,7 +2048,10 @@ func (s *Scheduler) Park(why string) {
 	if s.opts.RecordSteps {
 		r := s.recOf(t)
 		r.waitOn = ""
-		if r.objStep == s.steps { // the YieldOn of this step named it
+		switch {
+		case r.parkKey != "": // ParkOn's key
+			r.waitOn, r.parkKey = r.parkKey, ""
+		case r.objStep == s.steps: // the YieldOn of this step named it
 			r.waitOn = r.obj
 		}
 	}
@@ -2331,6 +2349,9 @@ func (s *Scheduler) noteWoke(how string, t *Task) {
 		case s.rec().waking != "":
 			w.How = s.rec().waking
 		}
+		if w.How == "callback" && s.cbOwner.m != nil {
+			w.Owner = s.cbOwner.m.Name
+		}
 		r.woken = w
 	}
 }
@@ -2368,7 +2389,51 @@ func (s *Scheduler) ParkOn(key any, why string) {
 		return
 	}
 	s.setQueue(key, append(s.queueOf(key), t))
+	if s.opts.RecordSteps {
+		s.recOf(t).parkKey = s.nameKey(key)
+	}
 	s.Park(why)
+	raceOn()
+}
+
+// nameKey is the name a wait on key shows in a run that records its steps:
+// the key's type and its number among that type's keys the run has
+// waited on ("dst.Cond#3"), or its alias (NameObj).
+//
+//go:norace
+func (s *Scheduler) nameKey(key any) string {
+	rs := s.rec()
+	if n, ok := rs.named[key]; ok {
+		return n
+	}
+	kind := strings.TrimPrefix(fmt.Sprintf("%T", key), "*")
+	if k, ok := rs.alias[key]; ok {
+		kind = k
+	}
+	if rs.named == nil {
+		rs.named, rs.count = map[any]string{}, map[string]int{}
+	}
+	rs.count[kind]++
+	n := kind + "#" + strconv.Itoa(rs.count[kind])
+	rs.named[key] = n
+	return n
+}
+
+// NameObj makes the waits on key (a lock, a Cond) show as kind in a run
+// that records its steps ("dst.Once#2" for the mutex inside a Once). It
+// does nothing in any other run.
+//
+//go:norace
+func (s *Scheduler) NameObj(key any, kind string) {
+	if !s.opts.RecordSteps {
+		return
+	}
+	raceOff()
+	rs := s.rec()
+	if rs.alias == nil {
+		rs.alias = map[any]string{}
+	}
+	rs.alias[key] = kind
 	raceOn()
 }
 
@@ -2389,6 +2454,14 @@ func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Sche
 	}
 	t.heldBy, t.parkKey = heldBy, key
 	s.setQueue(key, append(s.queueOf(key), t))
+	if s.opts.RecordSteps {
+		if r := s.recOf(t); r.objStep == s.steps { // the YieldOn's number, under the key's alias
+			if k, ok := s.rec().alias[key]; ok {
+				_, num, _ := strings.Cut(r.obj, "#")
+				r.parkKey = k + "#" + num
+			}
+		}
+	}
 	s.Park(why)
 	t.heldBy, t.parkKey = nil, nil
 	raceOn()

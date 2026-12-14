@@ -132,8 +132,10 @@ type Event struct {
 	Host      string `json:"host,omitempty"`
 	Process   string `json:"process,omitempty"`
 	Goroutine string `json:"goroutine,omitempty"`
-	// Kind is "sched", "fault", "disk", "net", "point", "check" (the
-	// failure), or "user" (w.Logf, h.Logf, and the runner's other notes).
+	// Kind is "sched", "fault", "disk", "net", "point", "mark" (a marker
+	// reached: Attrs name, count), "watch" (a watch's change: Attrs
+	// name, old, new, whole), "check" (the failure), or "user" (w.Logf,
+	// h.Logf, and the runner's other notes).
 	Kind  string            `json:"kind"`
 	Msg   string            `json:"msg"`
 	Attrs map[string]string `json:"attrs,omitempty"`
@@ -387,6 +389,10 @@ func Kind(msg string) string {
 		return "disk"
 	case strings.HasPrefix(msg, "fault point "):
 		return "point"
+	case strings.HasPrefix(msg, "mark: "):
+		return "mark"
+	case strings.HasPrefix(msg, "watch: "):
+		return "watch"
 	case strings.HasPrefix(msg, "spawn "), strings.HasPrefix(msg, "kill "), strings.HasPrefix(msg, "restart "),
 		strings.HasPrefix(msg, "pause "), strings.HasPrefix(msg, "resume "), strings.HasPrefix(msg, "goroutine "),
 		strings.HasPrefix(msg, "host "), strings.HasPrefix(msg, "fork "):

@@ -57,8 +57,10 @@ func counter(h *dsttest.Harness) {
 		for {
 			w.Sleep(pause) // the step
 			n++
+			h.Mark("ticked")
 		}
 	})
+	h.Watch("n", func() any { return n })
 	h.Always("count under 30", func() error { // the check
 		if n >= 30 {
 			return fmt.Errorf("count is %d", n)
@@ -647,5 +649,122 @@ func TestTraceTakesMoments(t *testing.T) {
 	evs = trace("-from", time.Duration(logs[1].Time).String(), "-to", time.Duration(logs[4].Time).String())
 	if len(evs) == 0 || time.Duration(evs[0].Time) < time.Duration(logs[1].Time) {
 		t.Errorf("-from/-to durations: %d events", len(evs))
+	}
+}
+
+// Verifies: [explain-says-just-after]
+// Fails if: explain with an event moment (a log line, a marker, a watch's
+// change) doesn't show the state at the start of the step after the
+// event's (its Step is the event's plus one, MomentAfter is set, the text
+// says "just after" and names the event), or with a step moment doesn't
+// say "just before" and the goroutine that runs; a marker or a watch's
+// moment doesn't land on its own event (the second tick's, the second
+// change of n); or the watch's value in the listing isn't the value at
+// that moment (n is 1 after its first change, 2 after its second).
+func TestExplainSaysJustAfter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	b, _ := bundle.Read(dir)
+	var ticks, changes []bundle.Event
+	kinds := map[string]int{}
+	for _, e := range b.Events {
+		kinds[e.Kind]++
+		switch {
+		case e.Kind == "mark" && e.Attrs["name"] == "ticked":
+			ticks = append(ticks, e)
+		case e.Kind == "watch" && e.Attrs["name"] == "n":
+			changes = append(changes, e)
+		}
+	}
+	if len(ticks) < 3 || len(changes) < 3 || ticks[1].Attrs["count"] != "2" || changes[1].Attrs["new"] != "2" {
+		t.Fatalf("the bundle's mark and watch events: %d ticks, %d changes: %+v %+v", len(ticks), len(changes), ticks[:1], changes[:1])
+	}
+	for _, c := range []struct {
+		m    string
+		ev   bundle.Event
+		want string
+	}{
+		{`mark "ticked" #2`, ticks[1], ""},
+		{`watch n #2`, changes[1], "2"},
+		{`watch n`, changes[0], "1"},
+	} {
+		x, msg, code := explainJSON(t, dir, c.m)
+		if code != 0 {
+			t.Fatalf("explain %q: exit %d\n%s", c.m, code, msg)
+		}
+		if x.Step != c.ev.Step+1 || !x.MomentAfter || x.MomentEvent != c.ev.Step {
+			t.Errorf("%q: step %d after=%v event step %d, want just after the event in step %d", c.m, x.Step, x.MomentAfter, x.MomentEvent, c.ev.Step)
+		}
+		if c.want != "" && x.Watches["n"] != c.want {
+			t.Errorf("%q: n = %q at the moment, want %q", c.m, x.Watches["n"], c.want)
+		}
+		var out bytes.Buffer
+		writeCluster(&out, x)
+		if !strings.Contains(out.String(), "just after ") {
+			t.Errorf("%q: the text doesn't say just after:\n%s", c.m, out.String())
+		}
+	}
+	x, _, _ := explainJSON(t, dir, "fail -3")
+	var out bytes.Buffer
+	writeCluster(&out, x)
+	if x.MomentAfter || !strings.Contains(out.String(), "just before "+x.Next+" runs") {
+		t.Errorf("a step moment: after=%v:\n%s", x.MomentAfter, out.String())
+	}
+	// trace: -kind mark and -kind watch list the events.
+	for kind, n := range map[string]int{"mark": kinds["mark"], "watch": kinds["watch"]} {
+		var o bytes.Buffer
+		if code := run([]string{"trace", dir, "-json", "-kind", kind}, &o, &o); code != 0 || strings.Count(o.String(), "\n") != n {
+			t.Errorf("trace -kind %s: exit %d, %d lines, want %d", kind, code, strings.Count(o.String(), "\n"), n)
+		}
+	}
+}
+
+// Verifies: [explain-groups-and-shortens]
+// Fails if: goroutines of one host in the same state with the same wait
+// and stack aren't printed once (as "host/a#2, b#3, c#4 [waiting] wait"),
+// with each one's own waker under the group; one with another wait or
+// stack is folded in; a stack site shows more than the package's last
+// element, the function, and the file's base name and line (-json keeps
+// the full path in stack_full); the next goroutine isn't "runs this
+// step"; or a waker doesn't say what woke it (a timer's, a callback's
+// owner, a Cond's object).
+func TestExplainGroupsAndShortens(t *testing.T) {
+	full := []string{"example.com/mod/ch2.(*Client).try (/home/u/mod/ch2/kv.go:130)", "example.com/mod/ch2.(*Client).Put (/home/u/mod/ch2/kv.go:120)"}
+	g := func(task, state, waits, on string, stack []string, w bundle.AtWake) Goroutine {
+		return Goroutine{Task: task, Where: "test", State: state, Waits: waits, On: on, Stack: shortSites(stack), StackFull: stack, Waker: &w}
+	}
+	x := Explanation{Test: "T", Path: "1", Time: "1s", Moment: "fault 1", MomentIs: "fault event 1 (link.reset kv>test) fired in step 4", MomentAfter: true, Step: 5, Next: "test/main#0", Workers: []Goroutine{
+		g("test/main#0", "next", "", "", nil, bundle.AtWake{How: "timer", Step: 4, ArmedAt: 2}),
+		g("test/w1#2", "waiting", "dial kv:7000", "dst.Cond#7", full, bundle.AtWake{How: "timer", Step: 3, ArmedAt: 1}),
+		g("test/w2#3", "waiting", "dial kv:7000", "dst.Cond#9", full, bundle.AtWake{How: "callback", Step: 2, Owner: "net", Via: "dst.Cond#9"}),
+		g("test/w3#4", "waiting", "dial kv:7000", "dst.Cond#8", full, bundle.AtWake{How: "timer", Step: 3, ArmedAt: 2}),
+		g("test/w5#6", "waiting", "dial kv:7000", "dst.Cond#2", full[:1], bundle.AtWake{How: "spawn", Step: 1}),
+		g("test/w4#5", "waiting", "read from kv:7000", "dst.Cond#1", full, bundle.AtWake{How: "task", Step: 1, By: "test/w1#2"}),
+	}}
+	var out bytes.Buffer
+	writeCluster(&out, x)
+	text := out.String()
+	for _, want := range []string{
+		"just after fault event 1 (link.reset kv>test) fired in step 4",
+		"test/main#0 [next] runs this step",
+		"test/w1#2, w2#3, w3#4 [waiting] dial kv:7000\n",
+		"w2#3 (waits on dst.Cond#9): last woken from its wait on dst.Cond#9 by a callback of net",
+		"w1#2 (waits on dst.Cond#7): last woken by its own Sleep timer, armed at step 1",
+		"ch2.(*Client).try (kv.go:130)",
+		"test/w4#5 [waiting] read from kv:7000 on dst.Cond#1",
+		"test/w5#6 [waiting] dial kv:7000 on dst.Cond#2", // the same wait, another stack: not in the group
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "ch2.(*Client).try") != 3 || strings.Contains(text, "/home/u") || strings.Contains(text, "example.com") {
+		t.Errorf("stacks: want the group's once and each other's once, as short sites:\n%s", text)
+	}
+	if got := x.Workers[1].StackFull; got[0] != full[0] {
+		t.Errorf("stack_full lost the full path: %v", got)
 	}
 }

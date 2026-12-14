@@ -108,7 +108,7 @@ func (h *Harness) capture(next *sched.Task) *bundle.At {
 		host, proc := h.whereIs(t.Machine)
 		g := bundle.AtGoroutine{Task: t.String(), Host: host, Process: proc, Waits: t.Blocked(), On: t.WaitingOn(), Stack: stacks[t]}
 		w := t.Woken()
-		g.Waker = bundle.AtWake{Step: w.Step, By: w.By, How: w.How, Via: w.Via, ArmedAt: w.ArmedAt}
+		g.Waker = bundle.AtWake{Step: w.Step, By: w.By, How: w.How, Via: w.Via, ArmedAt: w.ArmedAt, Owner: w.Owner}
 		switch {
 		case t == next:
 			g.State = "next"
@@ -123,6 +123,7 @@ func (h *Harness) capture(next *sched.Task) *bundle.At {
 		return strings.Compare(a.Task, b.Task)
 	})
 	at.Components = h.describe()
+	at.Watches = h.watchValues()
 	return at
 }
 

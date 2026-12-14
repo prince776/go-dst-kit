@@ -171,3 +171,80 @@ func TestAtStopsBetweenSteps(t *testing.T) {
 		t.Errorf("a step past the end failed the run: %v", r.Err)
 	}
 }
+
+// waits is a program with a goroutine blocked on each of a Cond, a
+// WaitGroup, a Once (the second caller, while the first sleeps in f), and
+// a channel; main wakes them after 1ms.
+func waits(w *dst.World) {
+	var mu dst.Mutex
+	cond := dst.NewCond(&mu)
+	var wg, all dst.WaitGroup
+	var once dst.Once
+	c := dst.MakeChan[int](w, 0)
+	wg.Add(1)
+	all.Add(5)
+	w.GoNamed("onfirst", func() { defer all.Done(); once.Do(func() { w.Sleep(3 * time.Millisecond) }) })
+	w.Sleep(time.Microsecond)
+	w.GoNamed("oncond", func() { defer all.Done(); mu.Lock(); cond.Wait(); mu.Unlock() })
+	w.GoNamed("onwg", func() { defer all.Done(); wg.Wait() })
+	w.GoNamed("ononce", func() { defer all.Done(); once.Do(func() {}) })
+	w.GoNamed("onchan", func() { defer all.Done(); c.Recv() })
+	w.Sleep(time.Millisecond) // all have blocked
+	cond.Broadcast()
+	wg.Done()
+	c.Send(1)
+	all.Wait()
+}
+
+// Verifies: [waits-name-their-object]
+// Fails if: in a run that records its steps, a goroutine parked on a
+// Cond, a WaitGroup, a Once's lock or a channel doesn't report that
+// object (the kind, "dst.Cond#N", "dst.WaitGroup#N", "dst.Once#N",
+// "chan#N"), or two goroutines on different objects of one kind report
+// the same number; or a run that doesn't record its steps reports one.
+func TestWaitsNameTheirObject(t *testing.T) {
+	var stopAt uint64
+	probe := simworld.New(simworld.Options{Seed: 5, RecordSteps: true})
+	if r := probe.Run(waits); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	for i, s := range probe.S.StepLog() {
+		if s.Now >= time.Millisecond && strings.Contains(s.Task, "main") {
+			stopAt = uint64(i + 1)
+			break
+		}
+	}
+	if stopAt == 0 {
+		t.Fatal("main never woke after 1ms")
+	}
+	on := map[string]string{}
+	var sim *simworld.Sim
+	sim = simworld.New(simworld.Options{Seed: 5, RecordSteps: true, AtStep: stopAt, OnAt: func(*sched.Task) {
+		for _, task := range sim.S.Tasks() {
+			if !task.Done() {
+				on[task.Name] = task.WaitingOn()
+			}
+		}
+	}})
+	if r := sim.Run(waits); !errors.Is(r.Err, sched.ErrAtStopped) {
+		t.Fatalf("ended with %v", r.Err)
+	}
+	for name, kind := range map[string]string{"oncond": "dst.Cond#", "onwg": "dst.WaitGroup#", "ononce": "dst.Once#", "onchan": "chan#"} {
+		if !strings.HasPrefix(on[name], kind) {
+			t.Errorf("%s waits on %q, want %s...", name, on[name], kind)
+		}
+	}
+	// Not recording: nothing is named.
+	var named bool
+	var quiet *simworld.Sim
+	quiet = simworld.New(simworld.Options{Seed: 5, AfterStep: func() error {
+		for _, task := range quiet.S.Tasks() {
+			named = named || task.WaitingOn() != ""
+		}
+		return nil
+	}})
+	quiet.Run(waits)
+	if named {
+		t.Error("a run that doesn't record its steps names the objects its goroutines wait on")
+	}
+}

@@ -345,6 +345,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if rec != nil {
 		rec.h, logf = h, rec.logf
 	}
+	h.watching = logf != nil // a run that records events logs its watches' changes and its markers (Watch)
 	if n, ok := opts.Faults.MaxDown(); ok {
 		h.maxDown = max(n, 0)
 	}
@@ -432,6 +433,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 					}
 					return &InvariantError{Name: a.name, Err: err}
 				}
+			}
+			if h.watching {
+				h.pollWatches()
 			}
 			if len(h.progressTop) != len(h.progress) {
 				h.progressTop = make([]int, len(h.progress))

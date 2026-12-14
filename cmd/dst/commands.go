@@ -80,7 +80,7 @@ func traceCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	host := fs.String("host", "", "only this host's (or process's) events")
 	g := fs.String("goroutine", "", "only this goroutine's events (a substring)")
-	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,check,user)")
+	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user)")
 	from := fs.String("from", "", "from this simulated time (a duration) or moment (fault 4, log \"applied\", a step)")
 	to := fs.String("to", "", "until this simulated time (a duration) or moment (default: the end)")
 	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step, with -around N before and after (default 10)")
@@ -107,7 +107,7 @@ func traceCmd(args []string, out io.Writer) error {
 		if err != nil {
 			return 0, 0, fmt.Errorf("-%s: %w", flagName, err)
 		}
-		return 0, r.Step, nil
+		return 0, eventOrStep(r), nil
 	}
 	fromD, fromStep, err := bound("from", *from)
 	if err != nil {
@@ -128,7 +128,7 @@ func traceCmd(args []string, out io.Writer) error {
 			n = 10
 		}
 		i := 0
-		for i < len(evs) && evs[i].Step < r.Step {
+		for i < len(evs) && evs[i].Step < eventOrStep(r) {
 			i++
 		}
 		evs = evs[max(0, i-n):min(len(evs), i+n+1)]
@@ -159,6 +159,16 @@ func traceCmd(args []string, out io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// eventOrStep is the step to look for a moment's events at: the step of
+// the event an event moment is just after (so -from 'fault 4' starts at
+// the fault event itself), else the moment's step.
+func eventOrStep(r moment.Resolved) uint64 {
+	if r.Event != 0 || r.After {
+		return r.Event
+	}
+	return r.Step
 }
 
 // ---- diff ----

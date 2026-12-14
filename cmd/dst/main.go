@@ -34,6 +34,16 @@
 //     wakers, the faults active, the components); without a moment (or at
 //     "fail") it is the offline explanation, its goroutines with their
 //     wakers read from the step list.
+//   - [explain-says-just-after] An event moment (fault, log, mark, watch)
+//     shows the cluster at the start of the step after the event's, and
+//     says "just after" it, naming the event (a fault by its class and
+//     target); any other moment says "just before" the goroutine that
+//     runs.
+//   - [explain-groups-and-shortens] Goroutines of one host in the same
+//     state with the same wait and stack are printed once, each one's
+//     waker under the group; stack sites are the package's last element,
+//     the function and the file's base name and line (-json: stack_full
+//     keeps the path); the next goroutine "runs this step".
 //   - [explain-moment-detects-drift] A replay whose decisions or random
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built

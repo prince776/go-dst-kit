@@ -91,7 +91,7 @@ type Options struct {
 	// BreakAt and OnBreak stop at a step (sched.Options').
 	BreakAt uint64
 	OnBreak func()
-	// AtStep and OnAt stop at a step between steps (sched.Options').
+	// AtStep and OnAt stop at a step between steps (the scheduler's StopAt).
 	AtStep uint64
 	OnAt   func(t *sched.Task)
 	// Start is what clocks read at the start of the run (zero: Epoch).

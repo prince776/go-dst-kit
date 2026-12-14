@@ -54,6 +54,7 @@ type Harness struct {
 	timelineState
 	checkState
 	exploreState
+	watchState
 }
 
 // hooks are the test's callbacks.
@@ -188,7 +189,7 @@ func (h *Harness) OnRelease(fn func()) {
 func (h *Harness) release() {
 	h.hooks = hooks{}
 	h.always, h.final, h.workload = nil, nil, nil
-	h.states, h.progress = nil, nil
+	h.states, h.progress, h.watches = nil, nil, nil
 }
 
 // OnPanic says which panics are a process dying on purpose (fail-stop): a

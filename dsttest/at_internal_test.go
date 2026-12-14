@@ -137,7 +137,7 @@ func TestAtIsTheStep(t *testing.T) {
 			o := atOpts
 			o.recordSteps = true
 			runSeed(seed, o, func(h *Harness) {
-				atProgram(2*time.Millisecond)(h)
+				atProgram(2 * time.Millisecond)(h)
 				h.Always("capture", func() error {
 					if h.sim.S.Steps() == uint64(n)-1 {
 						inRun = h.capture(nil)

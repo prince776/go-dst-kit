@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -37,11 +38,16 @@ type Explanation struct {
 	// devices and components say. Step and Time are the moment's, Faults
 	// and Workers (every live goroutine) the cluster's at the start of
 	// it; Kind, Check and Message stay the bundle's failure.
-	Moment     string            `json:"moment,omitempty"`
-	MomentIs   string            `json:"moment_is,omitempty"`
-	Next       string            `json:"next,omitempty"`
-	Components []string          `json:"components,omitempty"`
-	Watches    map[string]string `json:"watches,omitempty"`
+	Moment   string `json:"moment,omitempty"`
+	MomentIs string `json:"moment_is,omitempty"`
+	// MomentAfter is true for an event moment (a fault, a log line, a
+	// marker, a watch): the state is just after the event, at the start
+	// of the step after its (MomentEvent). False: just before Step runs.
+	MomentAfter bool              `json:"moment_after,omitempty"`
+	MomentEvent uint64            `json:"moment_event_step,omitempty"`
+	Next        string            `json:"next,omitempty"`
+	Components  []string          `json:"components,omitempty"`
+	Watches     map[string]string `json:"watches,omitempty"`
 }
 
 // ActiveFault is a fault active in the window before the failure.
@@ -70,7 +76,10 @@ type Goroutine struct {
 	Waits string         `json:"waits,omitempty"`
 	On    string         `json:"on,omitempty"`
 	Waker *bundle.AtWake `json:"waker,omitempty"`
-	Stack []string       `json:"stack,omitempty"`
+	// Stack is the short sites ("ch2.(*Client).try (kv.go:130)"),
+	// StackFull the same with the full function and file path.
+	Stack     []string `json:"stack,omitempty"`
+	StackFull []string `json:"stack_full,omitempty"`
 }
 
 // Source is a place in the user's code to look at, nearest the failure
@@ -521,11 +530,21 @@ func wakerText(w bundle.AtWake) string {
 		}
 		return fmt.Sprintf("started at step %d by %s", w.Step, w.By)
 	case "timer":
-		return fmt.Sprintf("last woken by its timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
+		return fmt.Sprintf("last woken by its own Sleep timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
 	case "spinner":
 		return fmt.Sprintf("last woken after step %d: it was spinning, waiting for another goroutine to make progress", w.Step)
 	}
-	return fmt.Sprintf("last woken by a timer or a device's callback after step %d%s", w.Step, via)
+	// A callback: a timer or a device's delivery or completion (the
+	// World layer can't tell which), set by the owner's incarnation.
+	by := "a callback"
+	if w.Owner != "" {
+		by = "a callback of " + w.Owner
+	}
+	from := ""
+	if w.Via != "" {
+		from = " from its wait on " + w.Via
+	}
+	return fmt.Sprintf("last woken%s by %s (a timer or a device's delivery or completion) after step %d", from, by, w.Step)
 }
 
 // explainAt is explain for the moment m: the cluster at the start of its
@@ -542,7 +561,7 @@ func explainAt(b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.
 	f := b.Manifest.Failure
 	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
-		Moment: m, MomentIs: r.How, Next: at.Next, Components: at.Components, Watches: at.Watches}
+		Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches}
 	for _, e := range at.Faults {
 		x.Faults = append(x.Faults, ActiveFault{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: time.Duration(e.From).String(), To: "still"})
 	}
@@ -560,15 +579,91 @@ func explainAt(b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.
 			}
 		}
 		slices.Reverse(recent)
-		x.Workers = append(x.Workers, Goroutine{Name: name, Where: where, Why: g.State, Recent: recent, Task: g.Task, State: g.State, Waits: g.Waits, On: g.On, Waker: &w, Stack: g.Stack})
+		x.Workers = append(x.Workers, Goroutine{Name: name, Where: where, Why: g.State, Recent: recent, Task: g.Task, State: g.State, Waits: g.Waits, On: g.On, Waker: &w, Stack: shortSites(g.Stack), StackFull: g.Stack})
 	}
 	return x, nil
 }
 
+// shortSites is a stack's frames as sites a person reads: the package's
+// last path element, the function and the file's base name and line
+// ("ch2.(*Client).try (kv.go:130)").
+func shortSites(frames []string) []string {
+	var out []string
+	for _, f := range frames {
+		fn, loc, ok := strings.Cut(f, " (")
+		if !ok {
+			out = append(out, f)
+			continue
+		}
+		loc = strings.TrimSuffix(loc, ")")
+		out = append(out, shortFunc(fn)+" ("+filepath.Base(loc)+")")
+	}
+	return out
+}
+
+// shortTask drops a task's host when it is the one the group's first has.
+func shortTask(task, first string) string {
+	h, _, _ := strings.Cut(task, "/")
+	h0, _, _ := strings.Cut(first, "/")
+	if strings.Contains(task, "/") && h == h0 {
+		return task[len(h)+1:]
+	}
+	return task
+}
+
+// stateText is what a goroutine in the cluster is doing, as one phrase
+// (with the object it waits on, if withOn).
+func stateText(g Goroutine, withOn bool) string {
+	switch {
+	case g.State == "next":
+		return "runs this step"
+	case g.State == "runnable":
+		return "woken, waits for its turn"
+	}
+	wait := g.Waits
+	if wait == "" {
+		wait = g.State
+	}
+	if g.On != "" && withOn {
+		wait += " on " + g.On
+	}
+	return wait
+}
+
+// group is goroutines of one host or process in the same state with the
+// same wait and stack, printed once, as Go's panic dump does.
+type group struct{ members []Goroutine }
+
+func groupGoroutines(gs []Goroutine) []group {
+	var out []group
+	idx := map[string]int{}
+	for _, g := range gs {
+		k := g.Where + "\x00" + g.State + "\x00" + stateText(g, false) + "\x00" + strings.Join(g.StackFull, "\x01") + "\x00"
+		if i, ok := idx[k]; ok {
+			out[i].members = append(out[i].members, g)
+			continue
+		}
+		idx[k] = len(out)
+		out = append(out, group{[]Goroutine{g}})
+	}
+	return out
+}
+
+// moment's header: what the state shown is relative to.
+func momentHeader(x Explanation) string {
+	if x.MomentAfter {
+		return fmt.Sprintf("just after %s", x.MomentIs)
+	}
+	return fmt.Sprintf("just before %s runs (%s)", x.Next, x.MomentIs)
+}
+
 // writeCluster prints the cluster at a moment.
 func writeCluster(out io.Writer, x Explanation) {
-	fmt.Fprintf(out, "%s %s at step %d, %s simulated (%s: %s)\n", x.Test, x.Path, x.Step, x.Time, x.Moment, x.MomentIs)
-	fmt.Fprintf(out, "  the state at the start of the step, before it runs; it is taken by %s\n", x.Next)
+	fmt.Fprintf(out, "%s %s at step %d, %s simulated\n", x.Test, x.Path, x.Step, x.Time)
+	fmt.Fprintf(out, "  %s   [moment: %s]\n", momentHeader(x), x.Moment)
+	if x.MomentAfter {
+		fmt.Fprintf(out, "  step %d, which starts here, is taken by %s\n", x.Step, x.Next)
+	}
 	fmt.Fprintf(out, "  the run's failure: %s\n", x.Message)
 	fmt.Fprintf(out, "\nfaults active:\n")
 	if len(x.Faults) == 0 {
@@ -582,18 +677,48 @@ func writeCluster(out io.Writer, x Explanation) {
 		fmt.Fprintf(out, "  %s %s since %s%s\n", f.What, f.Target, f.From, by)
 	}
 	cur := ""
-	for _, g := range x.Workers {
+	for _, grp := range groupGoroutines(x.Workers) {
+		g := grp.members[0]
 		if g.Where != cur {
 			cur = g.Where
 			fmt.Fprintf(out, "\n%s:\n", cur)
 		}
-		wait := g.Waits
-		if wait == "" {
-			wait = g.State
+		names := []string{g.Task}
+		for _, m := range grp.members[1:] {
+			names = append(names, shortTask(m.Task, g.Task))
 		}
-		fmt.Fprintf(out, "  %s [%s] %s\n", g.Task, g.State, wait)
-		if g.Waker != nil {
-			fmt.Fprintf(out, "      %s\n", wakerText(*g.Waker))
+		// The object they wait on is one phrase if it is the same one;
+		// else it goes with each one's own lines below.
+		sameOn := true
+		for _, m := range grp.members {
+			sameOn = sameOn && m.On == g.On
+		}
+		fmt.Fprintf(out, "  %s [%s] %s\n", strings.Join(names, ", "), g.State, stateText(g, sameOn))
+		// Wakers are each goroutine's: one line if they read alike.
+		var wakes []string
+		for _, m := range grp.members {
+			if m.Waker != nil {
+				wakes = append(wakes, wakerText(*m.Waker))
+			}
+		}
+		switch {
+		case len(wakes) > 0 && len(wakes) == len(grp.members) && allSame(wakes):
+			fmt.Fprintf(out, "      %s\n", wakes[0])
+		default:
+			for _, m := range grp.members {
+				if m.Waker == nil {
+					continue
+				}
+				if len(grp.members) > 1 {
+					on := ""
+					if !sameOn && m.On != "" {
+						on = " (waits on " + m.On + ")"
+					}
+					fmt.Fprintf(out, "      %s%s: %s\n", shortTask(m.Task, g.Task), on, wakerText(*m.Waker))
+				} else {
+					fmt.Fprintf(out, "      %s\n", wakerText(*m.Waker))
+				}
+			}
 		}
 		for i, fr := range g.Stack {
 			if i >= 3 {
@@ -620,4 +745,13 @@ func writeCluster(out io.Writer, x Explanation) {
 			fmt.Fprintf(out, "  %s = %s\n", k, x.Watches[k])
 		}
 	}
+}
+
+func allSame(s []string) bool {
+	for _, v := range s {
+		if v != s[0] {
+			return false
+		}
+	}
+	return true
 }

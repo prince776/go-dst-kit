@@ -66,6 +66,12 @@ func (r *recorder) logf(format string, args ...any) {
 	if h != nil && h.sim != nil {
 		s := h.sim.S
 		e.Step, e.Time = s.Steps(), int64(s.Now())
+		if x := h.extra; x != nil { // a mark or watch event: its attributes, and the task that ran its step
+			e.Attrs = x.attrs
+			if x.task != "" {
+				e.Host, e.Goroutine = bundle.SplitTask(x.task)
+			}
+		}
 		// The task logging, if any (none in a timer callback). Running is
 		// passive: Current would count a World operation and check the
 		// caller, which a log line isn't.

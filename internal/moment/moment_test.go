@@ -19,7 +19,9 @@ func run() *bundle.Bundle {
 	for i := range g {
 		steps = append(steps, bundle.Step{Time: int64(i) * int64(time.Millisecond), Goroutine: g[i], Woke: woke[i]})
 	}
-	ev := func(step uint64, kind, msg string) bundle.Event { return bundle.Event{Step: step, Kind: kind, Msg: msg} }
+	ev := func(step uint64, kind, msg string) bundle.Event {
+		return bundle.Event{Step: step, Kind: kind, Msg: msg}
+	}
 	return &bundle.Bundle{
 		Manifest: bundle.Manifest{Steps: 10, Failure: bundle.Failure{Step: 9}},
 		Steps:    steps,
@@ -29,6 +31,14 @@ func run() *bundle.Bundle {
 			ev(4, "fault", "inject: fault event 1 at 3ms: link.cut"),
 			ev(6, "user", "applied 2"),
 			ev(7, "fault", "inject: fault event 2 at 6ms: link.cut"),
+			{Step: 2, Kind: "mark", Msg: `mark "elected" #1`, Attrs: map[string]string{"name": "elected", "count": "1"}},
+			{Step: 5, Kind: "mark", Msg: `mark "elected" #2`, Attrs: map[string]string{"name": "elected", "count": "2"}},
+			{Step: 5, Kind: "watch", Msg: "total: 0 -> 1", Attrs: map[string]string{"name": "total", "old": "0", "new": "1"}},
+			{Step: 8, Kind: "watch", Msg: "total: 1 -> 2", Attrs: map[string]string{"name": "total", "old": "1", "new": "2"}},
+		},
+		Timeline: []bundle.Entry{
+			{N: 1, Fault: "link.reset", What: "link", Target: "h–g"},
+			{N: 2, Fault: "disk.full", What: "disk", Target: "h"},
 		},
 	}
 }
@@ -45,8 +55,8 @@ func step(t *testing.T, b *bundle.Bundle, m string, here uint64) uint64 {
 // Verifies: [moment-names-its-step]
 // Fails if: a kind of moment resolves to another step than the bundle's
 // own record gives: fail, a step number, t= (the first step at or after
-// the time), a fault event (the step its event was logged in), a log
-// line and its #2, prev and next of a goroutine, a waker (the step before
+// the time), a fault event, a log line, a marker or a watch's change and
+// its #2 (the step after the one its event was logged in), prev and next of a goroutine, a waker (the step before
 // the record that lists the goroutine as woken), an offset, or one moment
 // followed by an offset; or a relative moment isn't relative to here.
 func TestMomentNamesItsStep(t *testing.T) {
@@ -58,8 +68,11 @@ func TestMomentNamesItsStep(t *testing.T) {
 	}{
 		{"", 0, 9}, {"fail", 0, 9}, {"7", 0, 7}, {"fail -2", 0, 7}, {"fail-1", 0, 8},
 		{"t=3ms", 0, 4}, {"t=2.5ms", 0, 4}, {"t=0s", 0, 1},
-		{"fault 1", 0, 4}, {"fault 2", 0, 7}, {"fault 2 +1", 0, 8},
-		{`log "applied"`, 0, 3}, {`log "applied" #2`, 0, 6}, {"log applied", 0, 3}, {`log "applied 2"`, 0, 6},
+		// An event moment is just after the event: the step after its.
+		{"fault 1", 0, 5}, {"fault 2", 0, 8}, {"fault 2 +1", 0, 9}, {"fault 1 -1", 0, 4},
+		{`log "applied"`, 0, 4}, {`log "applied" #2`, 0, 7}, {"log applied", 0, 4}, {`log "applied 2"`, 0, 7},
+		{`mark "elected"`, 0, 3}, {`mark "elected" #2`, 0, 6}, {`mark elected#2`, 0, 6},
+		{"watch total", 0, 6}, {`watch "total" #2`, 0, 9},
 		{"prev h/b#2", 0, 5}, {"prev h/b#2", 5, 2}, {"next h/c#3", 4, 7}, {"next h/b#2", 6, 9},
 		{"waker", 4, 3}, // step 4 is c's, listed as woken in record 4 (made by step 3)
 		{"-1", 5, 4}, {"+3", 5, 8}, {"-1", 0, 8},
@@ -71,6 +84,21 @@ func TestMomentNamesItsStep(t *testing.T) {
 	// Relative moments compose: each starts from the step the one before
 	// gave: the waker of step 4 is step 3, and the step b took before that
 	// is 2.
+	// An event moment says it is just after the event, names the fault's
+	// class and target, and keeps the event's step; the others are just
+	// before a step.
+	r, err := Resolve(b, "fault 2", 0)
+	if err != nil || !r.After || r.Event != 7 || r.Step != 8 || !strings.Contains(r.How, "fault event 2 (disk.full h) fired in step 7") {
+		t.Errorf("fault 2: %+v, %v", r, err)
+	}
+	if r, _ := Resolve(b, "fault 2 +1", 0); r.After || r.Event != 0 {
+		t.Errorf("fault 2 +1 is a step, not an event moment: %+v", r)
+	}
+	for _, m := range []string{"fail", "5", "t=3ms", "prev h/b#2", "waker"} {
+		if r, err := Resolve(b, m, 4); err != nil || r.After {
+			t.Errorf("%q is just before a step: %+v, %v", m, r, err)
+		}
+	}
 	w := step(t, b, "waker", 4)
 	if got := step(t, b, "prev h/b#2", w); w != 3 || got != 2 {
 		t.Errorf("waker then prev: %d then %d, want 3 then 2", w, got)
@@ -80,13 +108,15 @@ func TestMomentNamesItsStep(t *testing.T) {
 // Verifies: [moment-never-guesses]
 // Fails if: an unknown kind, a missing fault, an absent log text, a
 // goroutine no step took, a name that several goroutines have, a marker
-// (bundles hold none), a watch, a step outside the run, or the waker of a
+// or a watch that doesn't exist or happened fewer times, an event in the
+// run's last step (nothing follows it), a step outside the run, or the waker of a
 // goroutine that yielded isn't an *Error; or the error for a fault, a log
 // line or an ambiguous name lists nothing close.
 func TestMomentNeverGuesses(t *testing.T) {
 	b := run()
 	b.Steps = append(b.Steps, bundle.Step{Goroutine: "h/c#4"}) // makes "h/c" ambiguous at 11
 	b.Manifest.Steps = 11
+	b.Events = append(b.Events, bundle.Event{Step: 11, Kind: "user", Msg: "late line"})
 	for _, c := range []struct {
 		m      string
 		here   uint64
@@ -100,8 +130,12 @@ func TestMomentNeverGuesses(t *testing.T) {
 		{`log "applied" #3`, 0, "only 2 log lines", false},
 		{"prev h/zzz", 0, "no goroutine of this run is named", true},
 		{"prev h/c", 5, "names 2 goroutines", true},
-		{`mark "elected"`, 0, "don't record marker", false},
-		{"watch total", 0, "don't record watch", false},
+		{`mark "nothing"`, 0, `no marker is named "nothing"`, true},
+		{`mark "elected" #3`, 0, "happened only 2 times", false},
+		{"watch other", 0, "no watch is named", true},
+		{`watch "total" #3`, 0, "happened only 2 times", false},
+		{"fault 3 +0", 0, "no fault event 3", true},
+		{`log "late line"`, 0, "no step follows it", false},
 		{"99", 0, "outside the run", false},
 		{"fail +5", 0, "outside the run", false},
 		{"t=1h", 0, "last step is at", false},

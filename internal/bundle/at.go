@@ -54,4 +54,7 @@ type AtWake struct {
 	How     string `json:"how,omitempty"` // task, spawn, timer, spinner, callback
 	Via     string `json:"via,omitempty"`
 	ArmedAt uint64 `json:"armed_at,omitempty"` // a Sleep's timer was armed at this step
+	// Owner is the machine ("host", "host/process") whose timer or
+	// callback it was: all the scheduler knows of a callback.
+	Owner string `json:"owner,omitempty"`
 }

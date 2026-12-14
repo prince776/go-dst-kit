@@ -782,6 +782,9 @@ func (o *Once) Do(f func()) {
 }
 
 func (o *Once) doSlow(f func()) {
+	if t := sched.CurrentTask(); t != nil {
+		t.Sched().NameObj(&o.m, "dst.Once") // the waits on it show as the Once's (steps recorded)
+	}
 	o.m.Lock()
 	defer o.m.Unlock()
 	if !o.done.Load() {

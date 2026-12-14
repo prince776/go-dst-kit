@@ -8,29 +8,35 @@
 //	fail                 the failing step (the default)
 //	4812                 step 4812
 //	t=12.4ms             the first step at or after that simulated time
-//	fault 4              the step fault event 4 fired in
-//	log "applied"        the first log line containing it (#2: the second)
-//	mark "elected"       the first time the marker was reached (not resolvable yet)
-//	watch total          the first change of a watch (not resolvable yet)
-//	prev G, next G       the step before (after) the current one that G took
-//	waker                the step before the current one's goroutine was made runnable
+//	fault 4              just after fault event 4 fired
+//	log "applied"        just after the first log line containing it (#2: the second)
+//	mark "elected"       just after the first time the marker was reached (#2...)
+//	watch total          just after the first change of a watch (#2...)
+//	prev G, next G       just before the step before (after) the current one that G took
+//	waker                just before the step that woke the current one's goroutine
 //	-1, +3               steps before and after the current one
 //
 // and any of them may be followed by an offset after a space ("fault 4
-// +1", "fail -2"). "Current" is the step passed as here: the failing step
-// when a moment stands alone. Steps are the scheduler's, counted from 1,
-// as the events' and the step list's are; a moment that names an event
-// names the step the event was logged in, and `dst explain` shows the
-// cluster at the start of it, before that step ran.
+// +1", "fail -2"). "Current" is the step passed as here: the failing
+// step when a moment stands alone. Steps are the scheduler's, counted
+// from 1, as the events' and the step list's are.
+//
+// A moment is either just after an event (a fault, a log line, a marker,
+// a watch's change) or just before a step runs. An event moment resolves
+// to the start of the step after the one the event happened in
+// (Resolved.After): the cluster with the fault in effect, the line
+// written, the value changed. The others resolve to the start of a step,
+// which a goroutine named runs, so the debugger can watch it do it.
 //
 // Verified:
 //   - [moment-names-its-step] Each kind of moment resolves to the step
-//     the bundle's own record of it gives (the event's step, the step
-//     list's time, goroutine, or wake-up), and relative moments compose
+//     the bundle's own record of it gives: the step after the event's, for
+//     an event (just after it); the step list's time, goroutine, or
+//     wake-up, for the rest (just before it). Relative moments compose
 //     with the step they start from.
 //   - [moment-never-guesses] An unknown moment, an ambiguous one (a
 //     goroutine name several goroutines have), one the bundle can't
-//     resolve (a marker: bundles hold none), or one outside the run is an
+//     resolve (an event it doesn't hold), or one outside the run is an
 //     *Error that lists what was close, never a nearby step.
 //
 // Depends on: internal/bundle
@@ -63,8 +69,18 @@ func (e *Error) Error() string {
 
 // Resolved is a moment's step, and how it was found.
 type Resolved struct {
+	// Step is the step whose start the moment is.
 	Step uint64
-	How  string
+	// How says what the moment named and how it was found. For an
+	// event, it reads after "just after": "fault event 4 (link.reset
+	// kv-test) fired in step 8940".
+	How string
+	// After is true for an event moment: Step is the one after the step
+	// the event happened in (Event), so the state shown has the event in
+	// effect. False: the state is just before Step runs.
+	After bool
+	// Event is the step the event happened in (0: not an event moment).
+	Event uint64
 }
 
 var offsetRe = regexp.MustCompile(`^(.*\S)\s+([+-]\d+)$|^(fail)([+-]\d+)$`)
@@ -96,7 +112,11 @@ func Resolve(b *bundle.Bundle, m string, here uint64) (Resolved, error) {
 	}
 	if off != 0 {
 		r.Step = uint64(int64(r.Step) + off)
-		r.How += fmt.Sprintf(" %+d", off)
+		r.How += fmt.Sprintf(", %+d steps", off)
+		r.After, r.Event = false, 0 // moved off the event: just before a step
+	}
+	if r.Event != 0 && r.Step > total {
+		return fail(fmt.Sprintf("%s: in the run's last step (%d), so no step follows it (step %d is the state just before it)", r.How, total, total))
 	}
 	if r.Step < 1 || r.Step > total {
 		return fail(fmt.Sprintf("step %d is outside the run (steps 1 to %d)", int64(r.Step), total))
@@ -118,19 +138,19 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 	arg = strings.TrimSpace(arg)
 	switch {
 	case m == "" || m == "fail":
-		return Resolved{b.Manifest.Failure.Step, "the failing step"}, nil
+		return before(b.Manifest.Failure.Step, "the failing step"), nil
 	case m[0] == '+' || m[0] == '-':
 		n, err := strconv.ParseInt(m, 10, 64)
 		if err != nil {
 			return fail("not a step offset")
 		}
-		return Resolved{uint64(int64(here) + n), fmt.Sprintf("%d steps from step %d", n, here)}, nil
+		return before(uint64(int64(here)+n), fmt.Sprintf("%d steps from step %d", n, here)), nil
 	case m[0] >= '0' && m[0] <= '9':
 		n, err := strconv.ParseUint(m, 10, 64)
 		if err != nil {
 			return fail("not a step number")
 		}
-		return Resolved{n, "step " + m}, nil
+		return before(n, "step "+m), nil
 	case strings.HasPrefix(m, "t="):
 		d, err := time.ParseDuration(m[2:])
 		if err != nil {
@@ -141,7 +161,7 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		}
 		for i, s := range b.Steps {
 			if time.Duration(s.Time) >= d {
-				return Resolved{uint64(i + 1), fmt.Sprintf("the first step at or after %v (its time is %v)", d, time.Duration(s.Time))}, nil
+				return before(uint64(i+1), fmt.Sprintf("the first step at or after %v (its time is %v)", d, time.Duration(s.Time))), nil
 			}
 		}
 		last := b.Steps[len(b.Steps)-1]
@@ -151,9 +171,9 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 	case verb == "log":
 		return logMoment(b, arg, fail)
 	case verb == "mark":
-		return fail("bundles don't record marker events yet (a marker only counts in the manifest's coverage), so a marker's step can't be found offline")
+		return namedMoment(b, "mark", "marker", arg, fail)
 	case verb == "watch":
-		return fail("bundles don't record watch events yet, so a watch's change can't be found offline")
+		return namedMoment(b, "watch", "watch", arg, fail)
 	case verb == "prev" || verb == "next":
 		return goroutineMoment(b, verb, arg, here, fail)
 	case m == "waker":
@@ -176,7 +196,7 @@ func faultMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 		}
 		if g := faultRe.FindStringSubmatch(e.Msg); g != nil {
 			if k, _ := strconv.Atoi(g[1]); k == n {
-				return Resolved{atLeast1(e.Step), fmt.Sprintf("fault event %d fired in step %d", n, e.Step)}, nil
+				return eventAt(e.Step, fmt.Sprintf("fault event %d%s fired in step %d", n, faultName(b, n), e.Step)), nil
 			}
 			if len(have) < 8 {
 				have = append(have, strings.TrimPrefix(e.Msg, "inject: "))
@@ -198,9 +218,39 @@ func countFaults(b *bundle.Bundle) int {
 	return n
 }
 
-// atLeast1: an event logged before the first step (the main goroutine's
-// spawn) belongs to the start of step 1.
-func atLeast1(s uint64) uint64 { return max(s, 1) }
+// before is the moment just before step runs.
+func before(step uint64, how string) Resolved { return Resolved{Step: step, How: how} }
+
+// eventAt is the moment just after an event that happened in step step:
+// the start of the next one (an event logged before the first step, the
+// main goroutine's spawn, is in step 0).
+func eventAt(step uint64, how string) Resolved {
+	return Resolved{Step: step + 1, How: how, After: true, Event: step}
+}
+
+// faultName is " (link.reset kv-test)": the class and target of fault
+// event n, from the bundle's timeline ("" if it holds none).
+func faultName(b *bundle.Bundle, n int) string {
+	for _, e := range b.Timeline {
+		if e.N == n {
+			return " (" + FaultLabel(e) + ")"
+		}
+	}
+	return ""
+}
+
+// FaultLabel names a fault timeline entry as a person does: its class and
+// its target ("link.reset kv-test").
+func FaultLabel(e bundle.Entry) string {
+	name := e.Fault
+	if name == "" {
+		name = e.What
+	}
+	if e.Target == "" {
+		return name
+	}
+	return name + " " + e.Target
+}
 
 var nthRe = regexp.MustCompile(`^(.*\S)\s*#(\d+)$`)
 
@@ -231,7 +281,7 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 		}
 		if strings.Contains(e.Msg, text) {
 			if k++; k == nth {
-				return Resolved{atLeast1(e.Step), fmt.Sprintf("log line %d containing %q, in step %d", nth, text, e.Step)}, nil
+				return eventAt(e.Step, fmt.Sprintf("log line %d containing %q written in step %d", nth, text, e.Step)), nil
 			}
 		}
 		if len(user) < 5 {
@@ -245,6 +295,46 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 		return fail("the run logged no lines (dst.Logf, h.Logf)")
 	}
 	return fail(fmt.Sprintf("no log line contains %q; the first ones are", text), user...)
+}
+
+// namedMoment is the moment just after the nth event of kind kind (the
+// runner's "mark" and "watch" events) whose Attrs["name"] is the one
+// given.
+func namedMoment(b *bundle.Bundle, kind, what, arg string, fail failFn) (Resolved, error) {
+	name, nth := textArg(arg)
+	if name == "" || nth < 1 {
+		return fail(fmt.Sprintf("want a %s's name (%s \"name\", %s \"name\" #2)", what, kind, kind))
+	}
+	k := 0
+	var names []string
+	seen := map[string]bool{}
+	for _, e := range b.Events {
+		if e.Kind != kind {
+			continue
+		}
+		n := e.Attrs["name"]
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+		if n != name {
+			continue
+		}
+		if k++; k == nth {
+			how := fmt.Sprintf("%s %q #%d reached in step %d", what, name, nth, e.Step)
+			if kind == "watch" {
+				how = fmt.Sprintf("watch %q changed (#%d) in step %d: %s", name, nth, e.Step, strings.TrimPrefix(e.Msg, "watch: "+name+": "))
+			}
+			return eventAt(e.Step, how), nil
+		}
+	}
+	if k > 0 {
+		return fail(fmt.Sprintf("%s %q happened only %d times in this run", what, name, k))
+	}
+	if len(names) == 0 {
+		return fail(fmt.Sprintf("the bundle holds no %s events (a bundle written before this kit recorded them: rewrite it)", what))
+	}
+	return fail(fmt.Sprintf("no %s is named %q; this run's are", what, name), firstN(names, 8)...)
 }
 
 // matches reports whether a task ("host/name#id") is what g names: all of
@@ -300,14 +390,14 @@ func goroutineMoment(b *bundle.Bundle, verb, g string, here uint64, fail failFn)
 	if verb == "prev" {
 		for k := min(here, n+1) - 1; k >= 1; k-- {
 			if set[b.Steps[k-1].Goroutine] {
-				return Resolved{k, fmt.Sprintf("the step before %d that %s took", here, b.Steps[k-1].Goroutine)}, nil
+				return before(k, fmt.Sprintf("the step before %d that %s took", here, b.Steps[k-1].Goroutine)), nil
 			}
 		}
 		return fail(fmt.Sprintf("%s took no step before step %d", cands[0], here))
 	}
 	for k := here + 1; k <= n; k++ {
 		if set[b.Steps[k-1].Goroutine] {
-			return Resolved{k, fmt.Sprintf("the step after %d that %s took", here, b.Steps[k-1].Goroutine)}, nil
+			return before(k, fmt.Sprintf("the step after %d that %s took", here, b.Steps[k-1].Goroutine)), nil
 		}
 	}
 	return fail(fmt.Sprintf("%s took no step after step %d", cands[0], here))
@@ -390,5 +480,5 @@ func wakerMoment(b *bundle.Bundle, here uint64, fail failFn) (Resolved, error) {
 	if !ok {
 		return fail(fmt.Sprintf("%s, which takes step %d: %s", task, here, why))
 	}
-	return Resolved{step, fmt.Sprintf("the step before %s took step %d: its goroutine woke it (or a timer or callback right after it)", task, here)}, nil
+	return before(step, fmt.Sprintf("the step before %s took step %d: its goroutine woke it (or a timer or callback right after it)", task, here)), nil
 }

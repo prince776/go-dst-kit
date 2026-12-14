@@ -31,7 +31,8 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 			kv.Serve(w, ln, store)
 		})
 		acked := 0
-		returned := map[int]int{} // version -> how many Puts returned it
+		watchTwice(h, func() *kv.Store { return store }) // for dst explain: a value to follow (watch_test.go)
+		returned := map[int]int{}                        // version -> how many Puts returned it
 		for c := range clients {
 			h.Go(func(w *dst.World) {
 				cl := kv.NewClient(w, "kv:7000", fmt.Sprint("c", c), bugs)
