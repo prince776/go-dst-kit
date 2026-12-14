@@ -20,7 +20,7 @@ usage:
   dst diff A B [-around N]
   dst replay BUNDLE [-dir DIR] [-n]
   dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
-  dst timeline BUNDLE
+  dst timeline BUNDLE [-serve] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -41,7 +41,8 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-at M` | trace | the events of the moment's step, with `-around N` before and after (default 10) |
 | `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
 | `MOMENT` | explain, debug | a [moment](/guides/time-travel#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
-| `-dir DIR` | replay, explain, debug | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-dir DIR` | replay, explain, debug, timeline -serve | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-serve` | timeline | serve the page on 127.0.0.1 (a free port, printed) with a step slider and `dst explain` at each step, until interrupted |
 | `-n` | replay | print the command instead of running it |
 | `-at STEP` | debug | the moment, as the second argument gives it (the old form for a step) |
 | `-print` | debug | print the `dlv test` command that stops there, and start nothing |

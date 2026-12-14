@@ -54,7 +54,7 @@ The `dst` command reads it. Install it with
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
 | `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](/guides/time-travel)). `-print` prints the `dlv test` command that stops there and starts nothing |
-| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
+| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around in a page](/guides/time-travel#look-around-in-a-page)) |
 
 The bundle format and the output of `dst` are experimental, and may
 change in any release.
@@ -68,6 +68,7 @@ stop a debugger there:
 ```sh
 dst explain DIR 'fault 4'    # the cluster just after fault 4
 dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
+dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
 ```
 
 If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,

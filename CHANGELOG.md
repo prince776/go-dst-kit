@@ -27,7 +27,10 @@
   explain` and `dst debug` stop with a plain message when one differs
   from the environment at the failure. A debug stop is in your code, on
   its topmost frame (`next` needs no `into`), and `dst trace` prints each
-  event's kind once.
+  event's kind once. `dst timeline DIR -serve` serves the timeline page on
+  127.0.0.1 with a step slider and a panel that shows `dst explain` at each
+  step (click an event, a fault or a waker to go there; "debug here" copies
+  the `dst debug` command).
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and

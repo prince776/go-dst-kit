@@ -85,7 +85,7 @@ func debugCmd(args []string, out io.Writer) error {
 		return err // a moment that names nothing starts nothing
 	}
 	if !*script && !*vscode { // those start nothing
-		if err := checkEnv(b.Manifest, "dst debug "+pos[0]+" "+quoteIf(m)); err != nil {
+		if err := checkEnv(b.Manifest, "dst debug "+filepath.Clean(pos[0])+" "+quoteIf(m)); err != nil {
 			return err
 		}
 	}

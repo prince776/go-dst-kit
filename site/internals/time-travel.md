@@ -235,6 +235,28 @@ one to three seconds after.
 Each query runs the binary with the seed's replay arguments in the
 package's directory, so relative paths in the test mean what they did.
 
+## The served timeline
+
+`dst timeline DIR -serve` is a small `net/http` server in `cmd/dst`. It
+serves the same page that the command writes without `-serve`, and one
+endpoint, `/api/explain?moment=M`, which runs what `dst explain DIR M -json`
+runs (the same cached binary, the same drift and environment checks) and
+returns the same JSON. `/api/info` names the bundle's directory and step
+count. The page opened from disk never calls either: it asks only when its
+address isn't `file:`, and shows the slider and panel only if `/api/info`
+answers.
+
+- **Loopback only.** It listens on `127.0.0.1` and a free port. A request
+  must come from a loopback address, name `127.0.0.1` or `localhost` with
+  the server's port as its Host, and carry no Origin of another site: a web
+  page you have open can't use it, even by pointing a DNS name here.
+- **One replay at a time, the newest wins.** A request first cancels the
+  one before it (its test binary is killed), then waits for the single
+  replay slot. The cancelled request answers `409` with `superseded`, which
+  the page ignores. A closed tab cancels its request the same way.
+- **Errors are answers.** A moment that names nothing, a drift, a changed
+  environment answer `422` with `{"error": text}`, which the panel prints.
+
 ## What it costs
 
 - **In a sweep: nothing.** The scheduler's wake-up bookkeeping, the

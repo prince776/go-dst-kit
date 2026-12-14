@@ -6,7 +6,7 @@
 //	dst diff A B [-around N]     two bundles: their differences, then the first diverging event
 //	dst replay BUNDLE            rerun it (go test), and check it replays the same
 //	dst debug BUNDLE [MOMENT]    a Delve session stopped at the moment (default: the failure), with where, goto and watches
-//	dst timeline BUNDLE          writes the bundle's timeline page and prints its URL
+//	dst timeline BUNDLE [-serve] writes the bundle's timeline page and prints its URL; -serve serves it with a step slider and explain at each step
 //	dst help [COMMAND]           this, or a command's flags (also dst COMMAND -h)
 //
 // Exit codes: 0 done (diff: the bundles are the same run); 1 the command
@@ -88,6 +88,14 @@
 //     goroutine and code there, and the steps before it), even when every
 //     logged event is the same; it never calls them the same. A bundle
 //     with no step log (before dst-bundle/2.1) is said to have none.
+//   - [timeline-serves-explain] timeline -serve serves the bundle's page
+//     on 127.0.0.1 only (a request from elsewhere, or naming another
+//     host or origin, is refused); its /api/explain?moment=M answers what
+//     explain -json gives for M; replays run one at a time and a newer
+//     request cancels an older one; a moment whose replay fails (a
+//     moment that names nothing, drift, a changed environment) answers
+//     its error, which the page shows in its panel. The page, opened from
+//     disk, needs no server.
 //   - [dst-reads-released-bundles] Every bundle an earlier release wrote
 //     (internal/compat/testdata/vX.Y.Z/bundle, one directory per release)
 //     opens: explain names its failure, trace lists its events, timeline
@@ -125,7 +133,7 @@ var commands = []struct {
 	{"diff", "dst diff A B [-around N]", diffCmd},
 	{"replay", "dst replay BUNDLE [-dir DIR] [-n]", replayCmd},
 	{"debug", "dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]", debugCmd},
-	{"timeline", "dst timeline BUNDLE", timelineCmd},
+	{"timeline", "dst timeline BUNDLE [-serve] [-dir DIR]", timelineCmd},
 }
 
 func usage() string {

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -516,14 +518,19 @@ func wakerText(w bundle.AtWake) string { return w.Text() }
 // explainAt is explain for the moment m: the cluster at the start of its
 // step, replayed on the test binary kept in the bundle's directory.
 func explainAt(b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.Writer) (Explanation, error) {
+	return explainAtCtx(context.Background(), b, bundleDir, modDir, m, last, note)
+}
+
+// explainAtCtx is explainAt that stops when ctx is done.
+func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.Writer) (Explanation, error) {
 	r, err := moment.Resolve(b, m, 0)
 	if err != nil {
 		return Explanation{}, err
 	}
-	if err := checkEnv(b.Manifest, "dst explain "+bundleDir+" "+quoteIf(m)); err != nil {
+	if err := checkEnv(b.Manifest, "dst explain "+filepath.Clean(bundleDir)+" "+quoteIf(m)); err != nil {
 		return Explanation{}, err
 	}
-	at, err := capture(b, bundleDir, modDir, r.Step, note)
+	at, err := capture(ctx, b, bundleDir, modDir, r.Step, note)
 	if err != nil {
 		return Explanation{}, err
 	}

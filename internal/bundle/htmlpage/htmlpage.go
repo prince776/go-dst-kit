@@ -110,12 +110,26 @@ svg{display:block}
 .lane text{font-size:11px;fill:var(--fg)}
 #detail{padding:8px 16px;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;border-top:1px solid var(--line)}
 label{user-select:none}
+#main{display:flex;align-items:flex-start}
+#left{flex:1;min-width:0}
+#panel{display:none;width:420px;flex:none;border-left:1px solid var(--line);padding:8px 12px;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word}
+#panel h2{font:600 12px system-ui,sans-serif;margin:10px 0 2px}
+#panel .bad{color:var(--fail)}
+#panel a{color:#2e7fd9;cursor:pointer;text-decoration:underline}
+#live{display:none;align-items:center;gap:8px}
+#slider{width:320px}
+.row{display:flex;gap:8px;align-items:flex-start}
+.row button{flex:none;font-size:11px}
+.row .dbg{color:var(--mut);font-size:11px}
 </style></head><body>
 <header><h1 id="title"></h1><div id="sub" class="mut"></div><div id="err" class="err"></div></header>
 <div id="controls"><span>kinds:</span><span id="kinds"></span>
-<label>zoom <input id="zoom" type="range" min="1" max="200" value="1"></label><span id="note" class="mut"></span></div>
+<label>zoom <input id="zoom" type="range" min="1" max="200" value="1"></label><span id="note" class="mut"></span>
+<span id="live"><label>step <input id="slider" type="range" min="1" max="1" value="1"></label><span id="stepno"></span></span></div>
+<div id="main"><div id="left">
 <div id="wrap"><svg id="svg"></svg></div>
-<div id="detail" class="mut">click an event</div>
+<div id="detail" class="mut">click an event</div></div>
+<div id="panel"></div></div>
 <script>
 const D={{.Data}};
 const M=D.manifest, ns=1e9;
@@ -139,12 +153,79 @@ function draw(){
  svg.setAttribute('width',W+LW);svg.setAttribute('height',H);svg.textContent='';
  const x=t=>LW+(t/end)*W;
  lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)'}));const t=el('text',{x:4,y:i*LH+15});t.textContent=l.name;g.append(t);svg.append(g)});
- for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+' #'+e.n+')':'');r.append(tt);svg.append(r)}
- D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>show(j);svg.append(c)});
+ for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+' #'+e.n+')':'');r.append(tt);if(e.n)r.onclick=()=>go('fault '+e.n);svg.append(r)}
+ D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>{show(j);go(momentFor(D.events[j]))};svg.append(c)});
  if(M.failure.message){const fx=x(M.failure.sim_ns);svg.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2}))}
  for(let k=0;k<=10;k++){const t=el('text',{x:x(end*k/10)+2,y:H-4,'font-size':10,fill:'var(--mut)'});t.textContent=(end*k/10/ns).toFixed(3)+'s';svg.append(t)}
 }
-function show(j){const lo=Math.max(0,j-5),hi=Math.min(D.events.length,j+6);let s='';for(let k=lo;k<hi;k++){s+=(k===j?'> ':'  ')+JSON.stringify(D.events[k])+'\n'}const d=document.getElementById('detail');d.textContent=s;d.classList.remove('mut')}
+// The moment just after an event: the start of the step after its.
+function momentFor(e){return String(Math.max(1,Math.min(e.step+1,M.steps||1)))}
+// The bundle's directory, for the "debug here" command: the server says
+// it; opened from disk, the page sits in it.
+let live=null;
+function bundleDir(){if(live)return live.dir;if(location.protocol==='file:'){try{return decodeURIComponent(location.pathname.replace(/\/[^\/]*$/,''))}catch(x){}}return 'DIR'}
+function sh(s){return /^[A-Za-z0-9_\/.:=+@%-]+$/.test(s)?s:"'"+s.replace(/'/g,"'\\''")+"'"}
+function debugCmd(m){return 'dst debug '+sh(bundleDir())+' '+sh(m)}
+function show(j){
+ const lo=Math.max(0,j-5),hi=Math.min(D.events.length,j+6), d=document.getElementById('detail');
+ d.textContent='';d.classList.remove('mut');
+ for(let k=lo;k<hi;k++){
+  const e=D.events[k], row=document.createElement('div'), t=document.createElement('span'), b=document.createElement('button'), c=document.createElement('span');
+  row.className='row';t.textContent=(k===j?'> ':'  ')+JSON.stringify(e);t.style.flex='1';
+  b.textContent='debug here';b.title='copy: '+debugCmd(momentFor(e));c.className='dbg';
+  b.onclick=()=>{const cmd=debugCmd(momentFor(e));c.textContent=cmd;
+   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(cmd).then(()=>{c.textContent='copied: '+cmd},()=>{});
+   const r=document.createRange();r.selectNodeContents(c);const s=getSelection();s.removeAllRanges();s.addRange(r)};
+  row.append(t,b,c);d.append(row)}
+}
+// Live mode: only when the page is served by dst timeline -serve. Opened
+// from disk, fetch finds no server and none of this shows.
+const panel=document.getElementById('panel'), slider=document.getElementById('slider'), stepno=document.getElementById('stepno');
+let seq=0, ctl=null, timer=null;
+function go(m){
+ if(!live)return;
+ if(ctl)ctl.abort();
+ ctl=new AbortController();const my=++seq;
+ panel.className='';panel.textContent='replaying to '+m+' ...';
+ fetch('api/explain?moment='+encodeURIComponent(m),{signal:ctl.signal})
+  .then(r=>r.json().then(j=>({ok:r.ok,j})))
+  .then(({ok,j})=>{if(my!==seq)return;if(!ok){if(!j.superseded)showErr(m,j.error);return}showX(j)})
+  .catch(e=>{if(e.name!=='AbortError'&&my===seq)showErr(m,String(e))});
+}
+function put(tag,text){const n=document.createElement(tag);n.textContent=text;panel.append(n);return n}
+function showErr(m,msg){panel.textContent='';put('h2','moment '+m);put('div',msg).className='bad'}
+function showX(x){
+ panel.textContent='';
+ if(x.step){slider.value=x.step;stepno.textContent=x.step}
+ put('h2',(x.moment?'moment '+x.moment+': ':'the failure: ')+'step '+x.step+', '+x.time+' simulated');
+ if(x.moment){put('div',x.moment_after?'just after '+x.moment_is:'just before '+x.next+' runs ('+x.moment_is+')')}
+ put('div',x.message||'').className='mut';
+ const b=document.createElement('button');b.textContent='debug here';
+ b.onclick=()=>{const c=debugCmd(x.moment||'fail');navigator.clipboard&&navigator.clipboard.writeText(c).catch(()=>{});b.textContent=c};panel.append(b);
+ put('h2','faults active');
+ if(!(x.faults_active||[]).length)put('div','none');
+ for(const f of x.faults_active||[])put('div',f.what+' '+f.target+(f.fault?' ('+f.fault+', event '+f.n+')':'')+' from '+f.from+(f.to&&f.to!=='still'?' to '+f.to:''));
+ put('h2','goroutines');
+ let cur=null;
+ for(const g of x.goroutines||[]){
+  if(g.where!==cur){cur=g.where;put('div',cur+':').className='mut'}
+  const d=put('div','  '+(g.task||g.name)+(g.state&&g.state!=='next'?' ['+g.state+']':'')+' '+(g.state==='next'?'runs this step':(g.waits||g.why||'')+(g.on?' on '+g.on:'')));
+  const w=g.waker;
+  if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>go(String(w.step));d.append('\n    ',a)}
+  for(const s of (g.stack||[]).slice(0,3))d.append('\n    '+s);
+ }
+ for(const k of ['components'])if((x[k]||[]).length){put('h2',k);for(const c of x[k])put('div',c)}
+ if(x.watches){put('h2','watches');for(const k of Object.keys(x.watches).sort())put('div',k+' = '+x.watches[k])}
+ const raw=document.createElement('details');raw.append(document.createElement('summary'));raw.firstChild.textContent='dst explain -json';
+ const pre=document.createElement('pre');pre.textContent=JSON.stringify(x,null,2);raw.append(pre);panel.append(raw);
+}
+function startLive(){
+ document.getElementById('live').style.display='flex';panel.style.display='block';
+ slider.max=Math.max(1,M.steps||live.steps||1);slider.value=M.failure.step||slider.max;stepno.textContent=slider.value;
+ slider.oninput=()=>{stepno.textContent=slider.value;clearTimeout(timer);timer=setTimeout(()=>go(slider.value),150)};
+ go('fail');
+}
+if(location.protocol!=='file:')fetch('api/info').then(r=>r.ok?r.json():Promise.reject()).then(i=>{live=i;startLive()}).catch(()=>{});
 document.getElementById('zoom').oninput=draw;addEventListener('resize',draw);draw();
 </script></body></html>
 `))

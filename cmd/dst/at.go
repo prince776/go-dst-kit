@@ -232,7 +232,10 @@ func (e *DriftError) Error() string {
 // the cluster there ([at-is-the-step]); the run's hashes there are
 // checked against the bundle's, and a difference is a *DriftError naming
 // the first step that differs ([at-detects-drift]).
-func capture(b *bundle.Bundle, bundleDir, modDir string, n uint64, note io.Writer) (*bundle.At, error) {
+//
+// The replay stops when ctx is done (a server's request gone or
+// superseded): the test binary is killed.
+func capture(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, n uint64, note io.Writer) (*bundle.At, error) {
 	a, err := parseReplay(b.Manifest)
 	if err != nil {
 		return nil, err
@@ -240,7 +243,7 @@ func capture(b *bundle.Bundle, bundleDir, modDir string, n uint64, note io.Write
 	if note == nil {
 		note = io.Discard
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
 	t0 := time.Now()
 	bin, pkgDir, built, err := testBinary(ctx, bundleDir, modDir, a)

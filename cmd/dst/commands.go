@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,12 +10,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
@@ -440,14 +443,38 @@ func quoteIf(s string) string {
 
 // timelineCmd writes the bundle's timeline page (index.html) from its
 // manifest and events, and prints its file:// URL; it opens nothing.
+//
+// With -serve it serves the page instead, on 127.0.0.1 and a free port,
+// until interrupted: the page then has a step slider and a panel that
+// shows dst explain at a step ([timeline-serves-explain]).
 func timelineCmd(args []string, out io.Writer) error {
-	pos, err := parse(flag.NewFlagSet("timeline", flag.ContinueOnError), args, 1)
+	fs := flag.NewFlagSet("timeline", flag.ContinueOnError)
+	serve := fs.Bool("serve", false, "serve the page on 127.0.0.1, with a step slider and dst explain at each step")
+	dir := fs.String("dir", ".", "with -serve: build and run the test from here (in the module that has the test)")
+	pos, err := parse(fs, args, 1)
 	if err != nil {
 		return err
 	}
 	b, err := bundle.Read(pos[0])
 	if err != nil {
 		return err
+	}
+	if *serve {
+		abs, err := filepath.Abs(pos[0])
+		if err != nil {
+			return err
+		}
+		ln, err := listenLoopback()
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		fmt.Fprintf(out, "http://%s/\n", ln.Addr())
+		if f, ok := out.(interface{ Sync() error }); ok {
+			f.Sync()
+		}
+		return serveTimeline(ctx, ln, newTimelineServer(b, abs, *dir, os.Stderr))
 	}
 	p, err := filepath.Abs(filepath.Join(pos[0], "index.html"))
 	if err != nil {

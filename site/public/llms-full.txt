@@ -5088,7 +5088,7 @@ The `dst` command reads it. Install it with
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
 | `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md)). `-print` prints the `dlv test` command that stops there and starts nothing |
-| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
+| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around in a page](https://go-dst-kit.prince776.dev/guides/time-travel.md#look-around-in-a-page)) |
 
 The bundle format and the output of `dst` are experimental, and may
 change in any release.
@@ -5102,6 +5102,7 @@ stop a debugger there:
 ```sh
 dst explain DIR 'fault 4'    # the cluster just after fault 4
 dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
+dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
 ```
 
 If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
@@ -5320,7 +5321,7 @@ kv2:
       ch6_test.TestPlanted.setup.func1.3 (kv_test.go:51)
 
 test:
-  test/inject/ioloss#1290 [next] runs this step
+  test/inject/ioloss#1290 runs this step
       last woken by its own Sleep timer, armed at step 18212, after step 18214
   test/workload1#4, workload3#6 [waiting] read from kv:7000
       workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (…) after step 18205
@@ -5374,6 +5375,42 @@ dst explain: this code no longer plays the bundle's run (an edited program, or a
 
 Here a `Sleep` before the failure was lengthened by 1 ms. Fix the edit, or
 run the seed again to get a new bundle.
+
+## Look around in a page
+
+`dst timeline DIR` writes the bundle's timeline page (lanes, faults,
+events) as a file that opens from disk. With `-serve` the same page is
+served from your machine, and it can ask `dst explain` for any step:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst timeline DIR -serve -dir .
+http://127.0.0.1:52341/
+```
+
+Open the URL. The page now has a **step slider** and a side panel. Move the
+slider and the panel shows what `dst explain -json` gives for that step:
+the goroutines with their waits and wakers, the faults, the components and
+the watches. These also set the panel:
+
+- click an event's tick: the cluster just after it;
+- click a fault's band: the cluster at `fault N`;
+- click "woken by ... at step N" under a goroutine: the cluster at that step.
+
+Every event row under the timeline has **debug here**: it copies
+`dst debug DIR MOMENT`, to paste in a terminal and step through the same
+moment in Delve.
+
+Things to know:
+- The server listens on 127.0.0.1 only, and answers only requests that
+  name it. Stop it with Ctrl-C.
+- A replay takes what `dst explain DIR MOMENT` takes (about two seconds
+  for the tutorial's seed). Moving the slider again cancels the replay in
+  progress; replays never run side by side.
+- It replays with this shell's environment and the module in `-dir`. A
+  variable the test read that you didn't set, or a program edited since the
+  seed failed, shows the same message `dst explain` prints, in the panel.
+- Without `-serve`, nothing changes: the page opens from disk and shows
+  no slider.
 
 ## Step through it
 
@@ -11281,6 +11318,28 @@ one to three seconds after.
 Each query runs the binary with the seed's replay arguments in the
 package's directory, so relative paths in the test mean what they did.
 
+## The served timeline
+
+`dst timeline DIR -serve` is a small `net/http` server in `cmd/dst`. It
+serves the same page that the command writes without `-serve`, and one
+endpoint, `/api/explain?moment=M`, which runs what `dst explain DIR M -json`
+runs (the same cached binary, the same drift and environment checks) and
+returns the same JSON. `/api/info` names the bundle's directory and step
+count. The page opened from disk never calls either: it asks only when its
+address isn't `file:`, and shows the slider and panel only if `/api/info`
+answers.
+
+- **Loopback only.** It listens on `127.0.0.1` and a free port. A request
+  must come from a loopback address, name `127.0.0.1` or `localhost` with
+  the server's port as its Host, and carry no Origin of another site: a web
+  page you have open can't use it, even by pointing a DNS name here.
+- **One replay at a time, the newest wins.** A request first cancels the
+  one before it (its test binary is killed), then waits for the single
+  replay slot. The cancelled request answers `409` with `superseded`, which
+  the page ignores. A closed tab cancels its request the same way.
+- **Errors are answers.** A moment that names nothing, a drift, a changed
+  environment answer `422` with `{"error": text}`, which the panel prints.
+
 ## What it costs
 
 - **In a sweep: nothing.** The scheduler's wake-up bookkeeping, the
@@ -11781,7 +11840,7 @@ usage:
   dst diff A B [-around N]
   dst replay BUNDLE [-dir DIR] [-n]
   dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
-  dst timeline BUNDLE
+  dst timeline BUNDLE [-serve] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -11802,7 +11861,8 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-at M` | trace | the events of the moment's step, with `-around N` before and after (default 10) |
 | `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
 | `MOMENT` | explain, debug | a [moment](https://go-dst-kit.prince776.dev/guides/time-travel.md#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
-| `-dir DIR` | replay, explain, debug | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-dir DIR` | replay, explain, debug, timeline -serve | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-serve` | timeline | serve the page on 127.0.0.1 (a free port, printed) with a step slider and `dst explain` at each step, until interrupted |
 | `-n` | replay | print the command instead of running it |
 | `-at STEP` | debug | the moment, as the second argument gives it (the old form for a step) |
 | `-print` | debug | print the `dlv test` command that stops there, and start nothing |
@@ -13075,7 +13135,10 @@ over workers.
   explain` and `dst debug` stop with a plain message when one differs
   from the environment at the failure. A debug stop is in your code, on
   its topmost frame (`next` needs no `into`), and `dst trace` prints each
-  event's kind once.
+  event's kind once. `dst timeline DIR -serve` serves the timeline page on
+  127.0.0.1 with a step slider and a panel that shows `dst explain` at each
+  step (click an event, a fault or a waker to go there; "debug here" copies
+  the `dst debug` command).
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and

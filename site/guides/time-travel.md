@@ -90,7 +90,7 @@ kv2:
       ch6_test.TestPlanted.setup.func1.3 (kv_test.go:51)
 
 test:
-  test/inject/ioloss#1290 [next] runs this step
+  test/inject/ioloss#1290 runs this step
       last woken by its own Sleep timer, armed at step 18212, after step 18214
   test/workload1#4, workload3#6 [waiting] read from kv:7000
       workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (…) after step 18205
@@ -144,6 +144,42 @@ dst explain: this code no longer plays the bundle's run (an edited program, or a
 
 Here a `Sleep` before the failure was lengthened by 1 ms. Fix the edit, or
 run the seed again to get a new bundle.
+
+## Look around in a page
+
+`dst timeline DIR` writes the bundle's timeline page (lanes, faults,
+events) as a file that opens from disk. With `-serve` the same page is
+served from your machine, and it can ask `dst explain` for any step:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst timeline DIR -serve -dir .
+http://127.0.0.1:52341/
+```
+
+Open the URL. The page now has a **step slider** and a side panel. Move the
+slider and the panel shows what `dst explain -json` gives for that step:
+the goroutines with their waits and wakers, the faults, the components and
+the watches. These also set the panel:
+
+- click an event's tick: the cluster just after it;
+- click a fault's band: the cluster at `fault N`;
+- click "woken by ... at step N" under a goroutine: the cluster at that step.
+
+Every event row under the timeline has **debug here**: it copies
+`dst debug DIR MOMENT`, to paste in a terminal and step through the same
+moment in Delve.
+
+Things to know:
+- The server listens on 127.0.0.1 only, and answers only requests that
+  name it. Stop it with Ctrl-C.
+- A replay takes what `dst explain DIR MOMENT` takes (about two seconds
+  for the tutorial's seed). Moving the slider again cancels the replay in
+  progress; replays never run side by side.
+- It replays with this shell's environment and the module in `-dir`. A
+  variable the test read that you didn't set, or a program edited since the
+  seed failed, shows the same message `dst explain` prints, in the panel.
+- Without `-serve`, nothing changes: the page opens from disk and shows
+  no slider.
 
 ## Step through it
 
