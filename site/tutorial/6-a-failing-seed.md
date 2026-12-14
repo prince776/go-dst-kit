@@ -94,11 +94,12 @@ those requests stayed stuck until 21s. What was different at 6.9s?
 A **moment** names a point in the run by what happened: a watch's change,
 a fault, a log line, a time. `dst explain` takes one, and runs the seed
 again to show the cluster at that point. The fifth change of the watch is
-the one at step 18214:
+the one at step 18214. It runs the test again, so set `KV_PLANT` as for
+the replay:
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst explain /var/folders/…/TestPlanted/6 'watch "requests waiting over 1s" #5'
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 'watch "requests waiting over 1s" #5'
 TestPlanted 6 at step 18215, 7.088372562s simulated
   just after watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3   [moment: watch "requests waiting over 1s" #5]
   step 18215, which starts here, is taken by test/inject/ioloss#1290
@@ -110,8 +111,8 @@ faults active:
 test:
   ...
   test/workload1#4, workload3#6 [waiting] read from kv:7000
-      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (...) after step 18205
-      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (...) after step 18091
+      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (…) after step 18205
+      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (…) after step 18091
       ch6.(*Client).try (kv.go:362)
       ch6.(*Client).Put (kv.go:340)
       ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)
@@ -171,9 +172,8 @@ takes a moment too, and needs [Delve](https://github.com/go-delve/delve).
 The failure is the default. From there, `goto` replays to another
 moment, here the first keep-alive probe that drew a reset:
 
-<!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst debug /var/folders/…/TestPlanted/6
+$ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6
 ...
 (dlv) goto mark "keep-alive probe drew a reset"
 step 23043, 21.24804248s simulated

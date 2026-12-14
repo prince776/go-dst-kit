@@ -67,11 +67,13 @@ dst explain: moment "zzz": unknown moment; the kinds are fail, a step number, t=
 `dst explain DIR MOMENT` runs the seed to the moment and prints the cluster
 there. Here is chapter 6's failure at the first change of its watch
 `requests waiting over 1s` from 0 to 3 after the power loss, the fifth
-change (`#5`):
+change (`#5`). `dst explain` runs the test again, so it needs what the
+test reads, as the seed's replay line does. Chapter 6 plants its bug from
+the variable `KV_PLANT`:
 
-<!-- recorded: examples/tutorial/ch6 -->
+<!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
 ```text
-$ dst explain DIR 'watch "requests waiting over 1s" #5'
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 'watch "requests waiting over 1s" #5'
 TestPlanted 6 at step 18215, 7.088372562s simulated
   just after watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3   [moment: watch "requests waiting over 1s" #5]
   step 18215, which starts here, is taken by test/inject/ioloss#1290
@@ -91,8 +93,8 @@ test:
   test/inject/ioloss#1290 [next] runs this step
       last woken by its own Sleep timer, armed at step 18212, after step 18214
   test/workload1#4, workload3#6 [waiting] read from kv:7000
-      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (...) after step 18205
-      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (...) after step 18091
+      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (…) after step 18205
+      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (…) after step 18091
       ch6.(*Client).try (kv.go:362)
       ch6.(*Client).Put (kv.go:340)
       ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)
@@ -132,9 +134,8 @@ prints, it compares the scheduler's decisions up to the moment's step with
 the bundle's. If you edited the program since the seed failed, or the
 binary is from another Go or kit, it stops and says where the runs part:
 
-<!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst explain DIR 'fault 1'
+$ KV_PLANT=NoWriteDeadline dst explain DIR 'fault 1'
 dst explain: this code no longer plays the bundle's run (an edited program, or a binary or toolchain that isn't the one that wrote it):
   first difference at step 75, in the scheduling decisions, the time (the code just before it decided something the seed didn't):
     run A at 17.263347ms: ran test/workload2#5 (resuming at ...setup.func1.4:78); before it: kv/ch6.Serve.func1#10, ...
@@ -158,9 +159,8 @@ in `$GOBIN`, and says so when it can't.
 At every stop, `dst debug` prints where you are and the source of the line
 where the step resumes in your code:
 
-<!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst debug DIR
+$ KV_PLANT=NoWriteDeadline dst debug DIR
 > [hardcoded-breakpoint] dsttest.stopAtStep() .../dsttest/debug.go:180
 step 23122, 21.33s simulated
 moment fail: the failing step
@@ -200,7 +200,6 @@ label is set only while you debug.
 
 Going back to the moment a watch changed, and then into the code:
 
-<!-- recorded: examples/tutorial/ch6 -->
 ```text
 (dlv) goto watch "requests waiting over 1s" #5
 step 18215, 7.088372562s simulated
@@ -349,7 +348,7 @@ watch that changes in the run's first step isn't logged ([limits](/limits#time-t
 
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
-$ dst trace DIR -at 'fault 1' -around 3
+$ dst trace /var/folders/…/TestPlanted/6 -at 'fault 1' -around 3
    15878   4.268721363s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1126
    15892   4.273297599s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1127
    15904   4.275550095s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1128

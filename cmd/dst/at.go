@@ -239,7 +239,10 @@ func capture(b *bundle.Bundle, bundleDir, modDir string, n uint64, note io.Write
 	}
 	data, err := os.ReadFile(jsonFile)
 	if err != nil {
-		return nil, fmt.Errorf("the test binary wrote no state (did the test run?):\n%s", lastBytes(buf.String(), 2000))
+		return nil, fmt.Errorf("the test's run never reached the step: the test skipped, passed, or ended before it.\n"+
+			"A test that reads the environment (a variable that plants a bug or picks a configuration) needs it set for dst as for the seed's replay line,\n"+
+			"for example: SOME_VAR=value dst explain DIR MOMENT. An edited program can also end sooner.\n"+
+			"The test binary printed:\n%s", lastBytes(buf.String(), 2000))
 	}
 	var at bundle.At
 	if err := json.Unmarshal(bytes.TrimSpace(data), &at); err != nil {

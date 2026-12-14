@@ -17,7 +17,8 @@
 // A recorded block is a ```text block after a marker line,
 // <!-- recorded: DIR -->, DIR relative to the repository, or
 // <!-- recorded: DIR | COMMAND --> for a block that shows output only.
-// Each "$ " line in it is a command, run in DIR (a leading "dst" is the
+// Each "$ " line in it is a command, run in DIR (a leading "dst", after
+// any VAR=value words, is the
 // repository's cmd/dst; "go install" lines are skipped); the lines after
 // it are an excerpt of its output: each must match a line of the output,
 // in order ("..." lines and lines left out are elisions; a line ending in
@@ -82,7 +83,11 @@ var (
 	reRecorded = regexp.MustCompile(`^<!-- recorded: (\S+)(?: \| (.+?))? -->$`)
 	reFailing  = regexp.MustCompile(`\bseed [0-9]+ failed`)
 	reBundle   = regexp.MustCompile(`bundle: (\S+)`)
-	reElided   = regexp.MustCompile(`/\S*…(/\S+)`)
+	// reDstCmd is a command that runs dst, after any VAR=value words
+	// ("KV_PLANT=X dst explain ..."): group 1 is the assignments, and
+	// group 1's end is where "dst" starts.
+	reDstCmd = regexp.MustCompile(`^((?:[A-Za-z_][A-Za-z0-9_]*=\S* )*)dst `)
+	reElided = regexp.MustCompile(`/\S*…(/\S+)`)
 )
 
 func run(root string, mode recordMode, stdout io.Writer) int {
@@ -246,8 +251,8 @@ func runBlock(root string, cmds []command, cwd string, env []string, dstbin stri
 			continue
 		}
 		real := c.cmd
-		if strings.HasPrefix(real, "dst ") {
-			real = dstbin + real[3:]
+		if m := reDstCmd.FindStringSubmatchIndex(real); m != nil {
+			real = real[:m[3]] + dstbin + real[m[3]+3:]
 		}
 		for _, m := range reElided.FindAllStringSubmatch(c.cmd, -1) {
 			var dirs []string
