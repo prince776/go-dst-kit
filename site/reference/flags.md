@@ -13,7 +13,7 @@ registered flags disagree.
 | `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
-| `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
+| `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
@@ -62,7 +62,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.from=STEP` | | with `-dst.breakat=MOMENT`: the step that `prev G`, `waker` and `+3` count from (default: the failing step) |
 | `-dst.at=N` | | with `-dst.seed` or `-dst.path` and `-dst.json=FILE` (experimental): stop at the start of step N, on the scheduler between steps, and write the cluster there (each goroutine's wait, waker and stack, the faults active, the components' descriptions) as one JSON line to the file. The run isn't failed. `dst explain BUNDLE MOMENT` runs it on a cached test binary |
 | `-dst.athash=H:S` | | with `-dst.at`: the bundle's decision and stream hashes at that step, in hex; when the run's differ, the capture carries its step log, so `dst explain` can name the first step that differs |
-| `-dst.why=FILE` | | (experimental, internal-facing) the request `dst why BUNDLE` writes: fork the failing path's run at chosen steps through the test's worker processes, find when the failure became certain and what it needs, and write the answer to the file the request names |
+| `-dst.why=FILE` | | (experimental, internal-facing) the request `dst why BUNDLE` writes: fork the failing path's run at chosen steps through the test's worker processes, find when the failure became certain, what it needs and what single change avoids it, and write the answer to the file the request names |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
 ### JSON records

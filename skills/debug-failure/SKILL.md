@@ -61,6 +61,15 @@ noticed later. Pages named below are under `$KIT/site/`, where
      needs (`"kind"` `event` or `call`, `"n"`: the moments `fault N`,
      `fault cN`). Then `dst explain -json BUNDLE STEP` at the window's
      end. "certain from the start" means no single moment decides it.
+     `"changes"` is what single change avoids it: `"verdict"`
+     (`avoids it`, `passes on this path only`, `needs more than one
+     change`), and each change tried in `"changes"` (`"kind"` `swap` or
+     `drop`, `"step"`, a swap's `"goroutine"` that ran instead of
+     `"instead"` with each one's `"goroutine_at"`/`"instead_at"` site, a
+     drop's `"fault"`, `"outcome"`, `"label"`, `"after"` and
+     `"without"` of `"k"` futures, and `"path"`, which replays it with
+     `-dst.path`). A change labelled `avoids it` names the cause; one
+     `passes on this path only` may be luck.
 
 4. **If it's stuck, ask what it's waiting for.** The report and
    `dst explain` name what each stuck goroutine waits on; a host's

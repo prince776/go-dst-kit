@@ -2495,8 +2495,12 @@ and finds the steps after which every future fails the same way. For this
 seed it is steps 18199-18220, and in them step 18211: `kv` loses power
 inside a disk call while the clients wait on it with no deadline. It also
 drops the run's numbered faults to find the ones the failure needs: here
-only that power loss (`call fault 4`), not the link cuts. [Why did it
-fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail) shows the whole output.
+only that power loss (`call fault 4`), not the link cuts. Then it tries
+single changes, one at a time, with everything else kept: leaving that
+power loss out avoids the failure (the seed passes, and 29 of 32 futures
+forked after the change pass), while no other goroutine taking a step
+instead does. [Why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)
+shows the whole output.
 
 A failure can also be the test's own fault, for example a check that
 promises more than the system does, or a workload no real client would
@@ -5098,7 +5102,7 @@ The `dst` command reads it. Install it with
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
 | `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md)). `-print` prints the `dlv test` command that stops there and starts nothing |
-| `dst why DIR` | when the failure became certain (the run forked at steps, 16 futures each), the events in that window, and the numbered faults it needs ([why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)) |
+| `dst why DIR` | when the failure became certain (the run forked at steps, 16 futures each), the events in that window, the numbered faults it needs, and what single change (a swap of goroutines at a step, a fault left out) avoids it ([why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)) |
 | `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around in a page](https://go-dst-kit.prince776.dev/guides/time-travel.md#look-around-in-a-page)) |
 
 The bundle format and the output of `dst` are experimental, and may
@@ -5259,8 +5263,9 @@ These tools use it:
   there, and lets you `goto` another moment.
 - `h.Watch` follows a value through the run, so a moment can be "when it
   changed".
-- `dst why DIR` forks the run to find when the failure became certain, and
-  which faults it needs ([below](#why-did-it-fail)).
+- `dst why DIR` forks the run to find when the failure became certain,
+  which faults it needs, and what single change avoids it
+  ([below](#why-did-it-fail)).
 
 It is experimental, and works on any platform Delve runs on, with no
 recorder. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) uses it on one failure.
@@ -5692,6 +5697,13 @@ Time travel here is a replay, not a reverse execution:
   it. `dst why` prints the first fault after the window for that reason.
 - Fault points (`dst.Inject`, `dst.Buggify`) aren't numbered, so "what it
   needs" can't name one; the per-call faults of devices are.
+- A swap changes which goroutine takes a step, not which case a `select`
+  with several ready cases takes. Goroutines woken by timers at one
+  instant don't race: each runs before the next timer fires, so there is
+  no swap between them.
+- Under PCT scheduling (half the seeds) a fork keeps every goroutine's
+  priority, so the curve rises where the goroutines were started, and a
+  future after a swap keeps the order the priorities give.
 
 The [limits](https://go-dst-kit.prince776.dev/limits.md#time-travel-debugging) list them with their
 reasons.
@@ -5707,7 +5719,7 @@ reasons.
 | `dst debug -vscode` | print a `launch.json` configuration |
 | `-dir DIR` | build the test binary from this directory, in the module that has the test |
 | `dst trace -at M`, `-from M`, `-to M` | events around, from and until a moment |
-| `dst why DIR` | when the failure became certain, and the faults it needs ([flags](#cost)) |
+| `dst why DIR` | when the failure became certain, the faults it needs, and what single change avoids it ([flags](#cost)) |
 | `DST_DLV` | the `dlv` to use |
 | `-dst.at=N`, `-dst.athash` | the test flags `dst explain` uses (internal) |
 | `-dst.breakat=M`, `-dst.momentsfrom=DIR`, `-dst.from=STEP` | the test flags `dst debug` uses |
@@ -5717,7 +5729,7 @@ The [flags](https://go-dst-kit.prince776.dev/reference/flags.md) have the rest.
 
 ## Why did it fail?
 
-`dst why DIR` asks two questions of a failing seed:
+`dst why DIR` asks three questions of a failing seed:
 
 - **When did the failure become certain?** At a step N, it forks the run 16
   times: each future is the seed's run up to N, then fresh randomness from
@@ -5728,6 +5740,11 @@ The [flags](https://go-dst-kit.prince776.dev/reference/flags.md) have the rest.
   events, and its call faults: every time a per-call fault fired, such as a
   power loss inside an I/O call) and keeps each drop under which the seed
   still fails the same way. What is left is what the failure needs.
+- **What single change avoids it?** Where the failure became certain, it
+  tries each single change with every other random draw kept: another
+  goroutine taking a step (a **swap**), or one fault left out. It reports
+  the changes after which the seed passes, and checks each against luck
+  ([below](#what-single-change-avoids-it)).
 
 It runs the test binary that `dst explain` uses, and the runs go through
 the test's worker processes. Chapter 6's seed 6:
@@ -5772,7 +5789,15 @@ per-call faults switched off by class (weaker: it moves every later draw):
 without link.reset: fails the same way
 without disk.power-loss-in-io: passes
 
-375 runs in …
+What single change avoids it (steps 18199-23122, rise, then on to the failure (PCT): 645 single changes in them, tried the first 64: drops, then swaps where the curve rose most; -trials 645 for all; 129 runs):
+avoids it: without call fault 4 (disk.power-loss-in-io, step 18211)
+futures: 3 of 32 fail this way after the change, 32 of 32 without it
+replay: -dst.path=6~c4
+fails the same way without fault event 2 (link.cut, step 18376)
+fails the same way without fault event 3 (link.cut, step 18381)
+61 swaps fail the same way
+
+504 runs in …
 ```
 
 How to read it:
@@ -5793,6 +5818,12 @@ How to read it:
 - **The class probes** switch a per-call fault off for the whole run.
   That changes every later draw, so it says that the class matters, not
   which call. Trust the numbered drops first.
+- **What single change avoids it.** Leaving out call fault 4 alone, with
+  everything else as it was, passes, and 29 of 32 futures forked just
+  after that change pass too: the change avoids the failure, not this
+  path's luck. No swap of goroutines does: the bug is a fault's, not an
+  order's. This seed is scheduled by PCT, so the search goes on past the
+  window ([below](#what-single-change-avoids-it)).
 
 The search takes 16 evenly spaced steps (plus step 0 and the step before
 the failure), then halves the gap with the biggest jump inside the last
@@ -5845,6 +5876,85 @@ after which the failure was less likely for a while.
 way. The failing step's own draws decided it: a rare, lucky seed. The
 "from the start" line says how rare.
 
+### What single change avoids it
+
+Where the failure became certain, `dst why` tries **single changes**, each
+on its own, with every other random draw kept:
+
+- **A swap.** At a step where more than one goroutine could run, another
+  of them takes it. The scheduler still makes its draw for the step, so
+  only that step's choice differs, and the goroutines that run after it
+  are those the run's draws then pick. A path writes it `@STEP="GOROUTINE"`,
+  the goroutine named as the timeline names it.
+- **A drop.** One numbered fault that fired there is left out (`~N` or
+  `~cN`).
+
+A change after which the seed passes may still be luck: part 1 shows that
+what happens after a step is largely decided by the draws after it, and a
+change reshuffles them. So `dst why` checks each pass: 16 futures forked
+just after the change, against 16 forked just before the choice it
+changes, without it. The change **avoids it** when at most 4 of the 16
+futures fail the same way after it, and at least 6 fewer than without it.
+A second 16 confirms each such change. Any other pass is **on this path
+only**.
+
+The example `examples/mistakes/workerpool` plants an ordering bug
+(`AddInWorker`): each worker calls `wg.Add(1)` itself, so the
+goroutine that waits on the group and closes the results can run before
+a worker has started, and that worker's results are lost.
+
+<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/2
+TestPlanted 2 failed at step 659: result 0 is 0, want 200
+...
+never certain: no step had 90% of its futures fail this way, so the failing step's own draws decide it (a rare, lucky seed)
+...
+What single change avoids it (steps 628-659, last steps: 34 single changes, all tried; 307 runs):
+avoids it: at step 653 test/workerpool.Map.func1#39 runs instead of test/workerpool.Map.func3#41
+test/workerpool.Map.func1#39 was at go workerpool.Map.func1
+test/workerpool.Map.func3#41 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
+futures: 1 of 32 fail this way after the change, 22 of 32 without it
+replay: -dst.path='2/@653="test/workerpool.Map.func1#39"'
+passes on this path only (8: futures fail about as often with the change as without it):
+at step 653 test/workerpool.Map.func2#40 runs instead of test/workerpool.Map.func3#41 (futures: 8 of 16 with it, 10 of 16 without; -dst.path='2/@653="test/workerpool.Map.func2#40"')
+...
+25 swaps fail the same way
+```
+
+At step 653 the closer (`Map.func3`) took the step and ran from its start
+through `wg.Wait()`, which returned at once, to `results.Close()` at line
+96. The worker (`Map.func1`) hadn't started: its first statement is the
+`wg.Add(1)`. Running the worker there instead avoids the failure, and 31
+of 32 futures after that pass. That pair is the bug. The replay line runs
+that path; `dst debug` and `dst explain` take it too.
+
+The other passes are on this path only: running the producer
+(`Map.func2`) there instead passes on this path, but half the futures
+after it still fail, about as many as without it.
+
+The search looks:
+
+- **Where:** the rise of part 1's curve, from its last point below 0.5
+  to its first at 0.9 or above (not just its largest jump: a fault can
+  decide the failure in a smaller jump of the rise). For a failure that
+  was never certain, the last 32 steps. For one certain from the start,
+  nowhere: no single moment decides it.
+- **In what order:** the drops first, then the swaps where the curve rose
+  most, each stretch from its end back. `-trials` (64) caps the number;
+  the output says how many were in the range and how many it tried.
+- **Under PCT** (half the seeds): a fork keeps every goroutine's priority,
+  which was drawn when the goroutine started, so the curve rises there
+  and the order those priorities give plays out later. The search goes on
+  from the rise to the failure.
+
+When no change passes, it says the failure **needs more than one
+change**. When some pass but none on more than this path, it says that no
+single change avoids it in random futures. A change after which the seed
+fails another way is listed apart: it avoids this failure, not every
+failure. The [internals](https://go-dst-kit.prince776.dev/internals/time-travel.md#swap-forks) say why it
+works this way.
+
 ### Call faults
 
 Per-call faults (a power loss inside an I/O call, a reset connection, a
@@ -5857,11 +5967,15 @@ their numbers (`~3` still drops fault event 3).
 
 ### Cost
 
-Chapter 6's seed takes 375 runs, about 3.5 seconds on 8 cores. The runs
-are as long as the seed's: a run of 10 million steps makes a default
-`dst why` take minutes. Fewer futures (`-k 8`), a coarser grid (`-grid 8`)
-or `-when-only` (no "what it needs") trade precision for time. The output
-says how many runs it made and how long they took.
+Chapter 6's seed takes 504 runs, about 8 seconds on 8 cores: 375 to find
+when the failure became certain and what it needs, and 129 for the single
+changes. The workerpool seed takes 580 runs in a fraction of a second.
+The runs are as long as the seed's: a run of 10 million steps makes a
+default `dst why` take minutes. Fewer futures (`-k 8`), a coarser grid
+(`-grid 8`), fewer single changes (`-trials 16`, or `-trials 0` for none)
+or `-when-only` (neither "what it needs" nor single changes) trade
+precision for time. The output says how many runs it made and how long
+they took.
 
 | Flag | Meaning |
 |---|---|
@@ -5871,6 +5985,7 @@ says how many runs it made and how long they took.
 | `-budget N` | halvings at most (12) |
 | `-when-only` | only when it became certain |
 | `-needs N` | runs "what it needs" may make (100) |
+| `-trials N` | single changes to try at most (64; 0: none) |
 | `-same sig` | compare by Signature, even a check's failures |
 | `-json` | the answer as one object, for an agent |
 | `-dir DIR` | build and run the test from this directory |
@@ -7843,8 +7958,30 @@ a replay of the run, not a reverse execution, and these follow from it:
   about ±0.12 near one half, so a slow rise wobbles. *Fix:* `-k 32`, at
   twice the runs.
 - **`dst why` costs runs as long as the seed's.** Chapter 6's seed takes
-  375 runs in about 3.5 s on 8 cores; a seed of 10 million steps takes
-  minutes. *Fix:* `-k 8 -grid 8`, or `-when-only`.
+  504 runs in about 8 s on 8 cores; a seed of 10 million steps takes
+  minutes. *Fix:* `-k 8 -grid 8`, `-trials 16`, or `-when-only`.
+- **A single change is tried, never two.** A failure that needs two
+  changes at once (two orders, or a fault and an order) reads "needs more
+  than one change". *Fix:* replay a path that passes on this path only,
+  or one of the changes, and ask `dst why` about the run that still
+  fails.
+- **A swap doesn't pick a `select`'s case.** A select with several ready
+  cases draws its case from the same stream as the scheduler, so a case
+  override would be the same kind of change; none of the windows
+  measured had a select with two ready cases, so it isn't built yet.
+- **Goroutines woken by timers at one instant don't race.** Each runs
+  before the next timer fires, so there is no swap between them, nor a
+  fork that orders them differently.
+- **Under PCT, futures keep the priorities.** Half the seeds are
+  scheduled by PCT, whose priorities are drawn when each goroutine starts
+  and kept by a fork. The curve then rises where the goroutines start,
+  and a future after a swap keeps the order the priorities give, so "avoids
+  it" means "avoids it under these priorities". `dst why` searches from
+  the rise on to the failure for those seeds.
+- **The search is capped.** At most 64 single changes (`-trials`), drops
+  first, then swaps where the curve rose most. A long rise (PCT, or a slow
+  rise in a long run) has more; the output says how many it tried of how
+  many.
 - **The window is where the failure became certain, not always its
   cause's step.** A fork keeps what was armed at its step (the next
   fault's timer, a message in flight), so the event that carries the
@@ -8483,7 +8620,8 @@ overrides).
 **Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
 numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
 `Drop` and `DropCalls`, the fault events and call faults it leaves out:
-`17~3,c2`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+`17~3,c2`, and `Swaps`, the [swap forks](https://go-dst-kit.prince776.dev/guides/time-travel.md#what-single-change-avoids-it):
+`17/@4821="db/apply#12"`), `Fork`, `Swap`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
@@ -11612,6 +11750,96 @@ are as long as the seed's, and the grid's 272 run in parallel; the
 halvings run one batch of 16 at a time, and "what it needs" one run at a
 time.
 
+## Swap forks
+
+A fork redraws everything after a step. A **swap** changes one choice
+and keeps every draw: at step s, goroutine G takes the step instead of
+the one the scheduler picked, and nothing else changes
+([swap-changes-one-pick]). A path writes it `SEED/@s="G"`, G as the
+timeline names it (`host/name#id`), quoted because names hold `/`, `#`
+and spaces.
+
+**Where it goes.** In the scheduler's pick. Under uniform scheduling the
+pick draws `IntN(n)` over the n goroutines that can run; the swap lets
+the draw be made and replaces its result, so the "sched" stream has made
+the same draws when step s's code starts. The step record shows it: its
+`Streams` hash (every stream's state) equals the original's at step s,
+and its `Hash` (the decisions so far) differs. Under PCT the pick draws
+nothing: it takes the highest priority, with its drops and starve limit.
+The swap lets all of that happen as if the picked goroutine ran (its
+priority, the streak, the last pick) and runs G. In both modes it is the
+smallest change: one step's choice.
+
+**Names.** A goroutine's name is its machine, its function or label, and
+its number in the order goroutines were started. On the same path up to s
+that order is the same, so the name names the same goroutine. After a
+code change the numbers shift; a swap whose goroutine can't take its step
+fails the run as misuse, listing the ones that could, and a swap whose
+step never comes fails it too. Neither is ever a silent no-op
+([swap-is-checked]). Measured on 166 swaps over 11 seeds (examples,
+hashicorp/raft, rosedb), every swapped run matched the original up to s.
+
+**Which goroutines could run.** A run recording its steps can list, for a
+range of steps, every goroutine that could take each step and where it
+would resume ([runnable-recorded]). `dst why` asks for its range only;
+outside it, and in every other run, nothing is listed. Programs that wait
+on time and the network have few choices: in chapter 6, 750 of 879 steps
+before the failure had one goroutine able to run. Goroutines that timers
+wake at the same instant never race: each runs before the next timer
+fires. Code that yields and uses channels is dense: the workerpool
+example has three or four choices a step.
+
+**Not a select's case.** A `select` with several ready cases draws its
+case from the same stream, so overriding that choice would be the same
+kind of single change. In the windows measured (135 selects, in the
+examples, hashicorp/raft and rosedb), no select ever had two ready
+cases, so swaps don't override them. It is a later possibility.
+
+## What single change avoids it
+
+**The range.** Part 1's rise, not only its largest jump: on the lease
+example's ClockFromReply seed the pause that decides the failure is two
+jumps before the largest one, and on two-phase commit's NoPrepareLog the
+power loss is after it. For a failure never certain, the last 32 steps.
+Under PCT, from the rise on to the failure: a fork keeps the priorities
+drawn when each goroutine started, so the curve rises at the start, and
+the order they decide plays out later.
+
+**The trials.** Each numbered fault that fired in the range, dropped
+alone, and each swap in it: up to 64, drops first, then swaps where the
+curve rose most, each stretch from its end back. They run as one batch,
+and each is a whole run of the seed.
+
+**The luck check.** A trial that passes may be luck. Part 1 shows it:
+from a step where 6 in 16 futures fail, a random change of the draws
+after it passes 10 times in 16. On the workerpool seed, 108 swaps early
+in the run passed, and the futures after them failed 6.0 in 16 on
+average, against 5.9 without. They were reshuffles, not causes. So each
+pass gets 16 futures forked at its step with the change, and is compared
+with 16 forked where the change's own choice is redrawn: for a swap at
+step s, at s-1 (how likely the failure was before the choice the swap
+changes); for a dropped fault, at the step it fired in. The change
+**avoids it** when at most a quarter of the futures with it fail the
+same way, and at least 6 in 16 fewer than without it, the same margin
+part 1 calls a dip. With 64 trials, a lucky 16 is likely somewhere, so 16
+more of each confirm it, judged on all 32 ([why-luck-check]). Anything
+else that passes is "on this path only": a real path that passes, worth
+looking at, but not shown to be the cause.
+
+The baseline matters. Futures forked at the swap's own step keep the
+pick the swap changes, so at the failing step they all fail, and any
+change there looked like it avoided the failure. A failure decided by one
+rare draw in its last step then read as caused by that step.
+
+**Measured.** On the examples' planted bugs, a change that avoids it names
+the cause in five of nine seeds: the power loss in chapter 6 and in
+two-phase commit's "send before log", the link cut and the pause in two
+lease bugs, and the workerpool's pair, the closer's `wg.Wait` before
+the worker's `wg.Add`. One more names it on this path only: two-phase
+commit's "no prepare log" passes without its power loss, but a later
+crash fails it again in most futures. The rest need more than one change.
+On hashicorp/raft's seed, three changes pass on this path only.
+
 ## What it costs
 
 - **In a sweep: nothing.** The scheduler's wake-up bookkeeping, the
@@ -11801,7 +12029,8 @@ overrides).
 **Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
 numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
 `Drop` and `DropCalls`, the fault events and call faults it leaves out:
-`17~3,c2`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+`17~3,c2`, and `Swaps`, the [swap forks](https://go-dst-kit.prince776.dev/guides/time-travel.md#what-single-change-avoids-it):
+`17/@4821="db/apply#12"`), `Fork`, `Swap`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
@@ -11969,7 +12198,7 @@ registered flags disagree.
 | `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
-| `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
+| `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
@@ -12018,7 +12247,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.from=STEP` | | with `-dst.breakat=MOMENT`: the step that `prev G`, `waker` and `+3` count from (default: the failing step) |
 | `-dst.at=N` | | with `-dst.seed` or `-dst.path` and `-dst.json=FILE` (experimental): stop at the start of step N, on the scheduler between steps, and write the cluster there (each goroutine's wait, waker and stack, the faults active, the components' descriptions) as one JSON line to the file. The run isn't failed. `dst explain BUNDLE MOMENT` runs it on a cached test binary |
 | `-dst.athash=H:S` | | with `-dst.at`: the bundle's decision and stream hashes at that step, in hex; when the run's differ, the capture carries its step log, so `dst explain` can name the first step that differs |
-| `-dst.why=FILE` | | (experimental, internal-facing) the request `dst why BUNDLE` writes: fork the failing path's run at chosen steps through the test's worker processes, find when the failure became certain and what it needs, and write the answer to the file the request names |
+| `-dst.why=FILE` | | (experimental, internal-facing) the request `dst why BUNDLE` writes: fork the failing path's run at chosen steps through the test's worker processes, find when the failure became certain, what it needs and what single change avoids it, and write the answer to the file the request names |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
 ### JSON records
@@ -12116,7 +12345,7 @@ usage:
   dst replay BUNDLE [-dir DIR] [-n]
   dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
   dst timeline BUNDLE [-serve] [-dir DIR]
-  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-same sig] [-json] [-dir DIR]
+  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-trials N] [-same sig] [-json] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -12148,8 +12377,9 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-grid N` | why | evenly spaced steps measured first (default 16), plus step 0 and the step before the failure |
 | `-window N` | why | halve the rise's biggest jump down to this many steps (default 32) |
 | `-budget N` | why | halvings at most (default 12) |
-| `-when-only` | why | only when the failure became certain, not what it needs |
+| `-when-only` | why | only when the failure became certain: not what it needs, nor what single change avoids it |
 | `-needs N` | why | runs "what it needs" may make (default 100) |
+| `-trials N` | why | single changes (swaps and fault drops) to try at most (default 64; 0: none) |
 | `-same sig` | why | "the same way" compares Signatures, even of a check's failures |
 
 `dst why` ([why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)) runs
@@ -13086,7 +13316,7 @@ From v1.0.0, each package promises this:
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `dsttest.Options`' detectors (`Leaks`, `LeaksAtExit`, `UseAfterClose`, `Lockdep`, `LockdepExcuse`, `LockdepMaxOrders`, `Race`) and their `-dst.` flags, and `dst.Callback` ([Detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)) | experimental | may change in any release |
-| [Time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md): `Harness.Watch`, moments, `dst explain DIR MOMENT`, `dst debug`'s session (`where`, `goto`, `into`, `watches`), `dst why`, call faults (`Result.CallLog`, `Path.DropCalls`, `~cN`, the moment `fault cN`), and the test flags they use (`-dst.breakat` with a moment, `-dst.momentsfrom`, `-dst.from`, `-dst.at`, `-dst.athash`, `-dst.why`) | experimental | may change in any release, whatever the stability of the flags above |
+| [Time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md): `Harness.Watch`, moments, `dst explain DIR MOMENT`, `dst debug`'s session (`where`, `goto`, `into`, `watches`), `dst why`, call faults (`Result.CallLog`, `Path.DropCalls`, `~cN`, the moment `fault cN`), swap forks (`Path.Swaps`, `Swap`, `@S="G"`), `FaultEvent.Step`, and the test flags they use (`-dst.breakat` with a moment, `-dst.momentsfrom`, `-dst.from`, `-dst.at`, `-dst.athash`, `-dst.why`) | experimental | may change in any release, whatever the stability of the flags above |
 | `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
@@ -13438,6 +13668,27 @@ over workers.
   same way" is the same kind and check, or the same Signature for a
   failure that names no check. Flags `-k`, `-grid`, `-window`, `-budget`,
   `-when-only`, `-needs`, `-same sig`, `-json`; test flag `-dst.why`.
+  Then what single change avoids it: in the rise of the curve (on to the
+  failure under PCT; the last 32 steps when never certain) each drop of a
+  numbered fault and each swap of a goroutine that could take a step is
+  tried with every other draw kept, drops first then swaps where the curve
+  rose most, up to `-trials` (64). A change after which the seed passes is
+  checked against luck (16 futures forked with it against 16 without it,
+  confirmed on 32): "avoids it", or "passes on this path only". "Needs
+  more than one change" when none passes; changes after which it fails
+  another way are listed apart. Each change prints the path that replays
+  it.
+- Swap forks, experimental: a path's `@S="G"` (`Path.Swaps`, `Swap`)
+  runs goroutine G (named as the timeline names it) at step S instead of
+  the one the run picks, and changes nothing else: the scheduler's draw
+  is made as it would have been (under PCT, the priorities stay). A
+  goroutine that can't take the step, or a step that never comes, fails
+  the run as misuse. Replay lines quote such paths for a shell, a quote
+  in a name included. `FaultEvent.Step` is the step a fault event fired
+  in. A bundle's step list writes the woken goroutines' names quoted
+  (names may hold spaces); `dst` reads both forms, an earlier release's
+  bundles included. The workerpool example has `TestPlanted`
+  (`WP_PLANT=AddInWorker`).
 - Call faults: every firing of a per-call fault (a device's
   `env.Happens` answering yes, built-in or your own) is numbered in its
   own sequence, logged as `inject: call fault N at T: NAME on COMPONENT`,
@@ -18301,7 +18552,11 @@ Verified:
     report. A seed that also failed on its own keeps both: the RaceError wraps
     the seed's own failure, so errors.As finds each and the message shows each;
     the race decides the Kind, its report poisoning the whole worker process.
-  - [path-roundtrip] A path parses back from its string as itself.
+  - [path-roundtrip] A path parses back from its string as itself (swaps
+    included, whose goroutine names hold "/", "#", spaces and quotes).
+  - [path-text-replays] A path's replay flag (in a failing seed's replay line),
+    pasted into a POSIX shell, hands -dst.path the path's text exactly, and that
+    path replays the run it names (the same fingerprint).
   - [bundle-names-env] A failing seed's bundle names the environment variables
     the seed's replay read (os.Getenv and os.LookupEnv, from Go's test log) and
     whether each was set, never a value; Go's and the kit's own (GOMAXPROCS,
@@ -18499,6 +18754,18 @@ Verified:
     faults left are each needed (dropping one more doesn't fail the same way),
     and each per-call class that fired is also switched off once, its outcome
     reported apart.
+  - [why-changes-avoid] dst why's part 2 tries single changes in the range part
+    1 gives (internal/why's [why-changes-range]): each drop of a numbered fault
+    fired there and each swap of a goroutine that could have taken a step there
+    (its path's @S="G"), every other draw kept; and labels each that passes
+    by the luck check ([why-luck-check]). For a failure planted at a fault
+    (as in [why-window-holds-the-plant]), dropping that fault avoids it; when
+    later firings of the fault would poison the run too, no single drop does,
+    and it says it needs more than one change.
+  - [why-change-names-the-pair] For a planted ordering bug (a worker that calls
+    wg.Add itself, and a closer that may Wait first), part 2 names the swap
+    that runs the worker, about to start, instead of the closer as avoiding it,
+    under uniform scheduling and under PCT, and its path replays as a pass.
   - [why-certain-from-the-start] A failure every run under the setup has (a
     configuration bug) is "certain from the start", with no bisection.
   - [why-never-certain] A failure decided by a draw in the failing step itself
@@ -19117,6 +19384,10 @@ type FaultEvent struct {
 	N     int
 	Class string
 	At    time.Duration
+	// Step is the scheduler's step it fired in (or, from a timer, the
+	// step before it): where dst why looks for single changes.
+	// Experimental: may change in a minor release.
+	Step uint64 `json:",omitempty"`
 }
     FaultEvent is one fault the injector injected: its number N (as Path.Drop
     counts), its class (the fault's name, or "strike"), and when, from the fault
@@ -20066,6 +20337,10 @@ type Path struct {
 	// Happens answers no ([call-fault-drop]).
 	// Experimental: may change in a minor release.
 	DropCalls []int
+	// Swaps each run another goroutine at a step than the one the run
+	// picks there, changing nothing else (see Swap). dst why fills it in.
+	// Experimental: may change in a minor release.
+	Swaps []Swap
 }
     Path names a run: a root seed and, optionally, forks. The root seed decides
     the run's configuration (fault mix, features, fault-point settings,
@@ -20086,6 +20361,11 @@ type Path struct {
         17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
         17~c2                       the seed without its 2nd call fault (DropCalls)
         17~3,c2                     both
+        17/@4821="db/apply#12"      the seed, with goroutine db/apply#12 taking step 4821 (Swaps)
+
+    A swap's goroutine is quoted as Go quotes a string (names hold "/", "#" and
+    spaces); a shell needs the whole path in single quotes, as the replay lines
+    the kit prints have it.
 
 func ParsePath(s string) (Path, error)
     ParsePath parses a path's text form.
@@ -20528,6 +20808,20 @@ type SummaryRecord struct {
     SummaryRecord is the last line a Run, Sweep, Explore or Plants call writes
     to -dst.json. Failures counts the "fail" seed records; OK is true when the
     call found nothing wrong (Report.OK).
+
+type Swap struct {
+	Step      uint64 `json:"step"`
+	Goroutine string `json:"goroutine"`
+}
+    Swap is a swap fork: at step Step, the goroutine Goroutine takes the
+    step instead of the one the run picks there, and nothing else changes:
+    the scheduler's draw for the step is made as it would have been
+    ([swap-changes-one-pick]; under PCT, its priorities stay as they were).
+    Goroutine is as the timeline and the step list name it ("host/name#id",
+    Task.String), which on the same path up to Step names one goroutine.
+    A goroutine that can't take the step (not runnable there), or a run
+    that ends before Step, fails the run as misuse, never a silent no-op
+    ([swap-is-checked]). Experimental: may change in a minor release.
 
 type T struct {
 	// Has unexported fields.

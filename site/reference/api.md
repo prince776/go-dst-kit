@@ -168,7 +168,8 @@ overrides).
 **Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
 numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
 `Drop` and `DropCalls`, the fault events and call faults it leaves out:
-`17~3,c2`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+`17~3,c2`, and `Swaps`, the [swap forks](/guides/time-travel#what-single-change-avoids-it):
+`17/@4821="db/apply#12"`), `Fork`, `Swap`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`

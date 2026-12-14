@@ -447,8 +447,30 @@ a replay of the run, not a reverse execution, and these follow from it:
   about ±0.12 near one half, so a slow rise wobbles. *Fix:* `-k 32`, at
   twice the runs.
 - **`dst why` costs runs as long as the seed's.** Chapter 6's seed takes
-  375 runs in about 3.5 s on 8 cores; a seed of 10 million steps takes
-  minutes. *Fix:* `-k 8 -grid 8`, or `-when-only`.
+  504 runs in about 8 s on 8 cores; a seed of 10 million steps takes
+  minutes. *Fix:* `-k 8 -grid 8`, `-trials 16`, or `-when-only`.
+- **A single change is tried, never two.** A failure that needs two
+  changes at once (two orders, or a fault and an order) reads "needs more
+  than one change". *Fix:* replay a path that passes on this path only,
+  or one of the changes, and ask `dst why` about the run that still
+  fails.
+- **A swap doesn't pick a `select`'s case.** A select with several ready
+  cases draws its case from the same stream as the scheduler, so a case
+  override would be the same kind of change; none of the windows
+  measured had a select with two ready cases, so it isn't built yet.
+- **Goroutines woken by timers at one instant don't race.** Each runs
+  before the next timer fires, so there is no swap between them, nor a
+  fork that orders them differently.
+- **Under PCT, futures keep the priorities.** Half the seeds are
+  scheduled by PCT, whose priorities are drawn when each goroutine starts
+  and kept by a fork. The curve then rises where the goroutines start,
+  and a future after a swap keeps the order the priorities give, so "avoids
+  it" means "avoids it under these priorities". `dst why` searches from
+  the rise on to the failure for those seeds.
+- **The search is capped.** At most 64 single changes (`-trials`), drops
+  first, then swaps where the curve rose most. A long rise (PCT, or a slow
+  rise in a long run) has more; the output says how many it tried of how
+  many.
 - **The window is where the failure became certain, not always its
   cause's step.** A fork keeps what was armed at its step (the next
   fault's timer, a message in flight), so the event that carries the

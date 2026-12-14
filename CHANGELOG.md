@@ -42,6 +42,27 @@
   same way" is the same kind and check, or the same Signature for a
   failure that names no check. Flags `-k`, `-grid`, `-window`, `-budget`,
   `-when-only`, `-needs`, `-same sig`, `-json`; test flag `-dst.why`.
+  Then what single change avoids it: in the rise of the curve (on to the
+  failure under PCT; the last 32 steps when never certain) each drop of a
+  numbered fault and each swap of a goroutine that could take a step is
+  tried with every other draw kept, drops first then swaps where the curve
+  rose most, up to `-trials` (64). A change after which the seed passes is
+  checked against luck (16 futures forked with it against 16 without it,
+  confirmed on 32): "avoids it", or "passes on this path only". "Needs
+  more than one change" when none passes; changes after which it fails
+  another way are listed apart. Each change prints the path that replays
+  it.
+- Swap forks, experimental: a path's `@S="G"` (`Path.Swaps`, `Swap`)
+  runs goroutine G (named as the timeline names it) at step S instead of
+  the one the run picks, and changes nothing else: the scheduler's draw
+  is made as it would have been (under PCT, the priorities stay). A
+  goroutine that can't take the step, or a step that never comes, fails
+  the run as misuse. Replay lines quote such paths for a shell, a quote
+  in a name included. `FaultEvent.Step` is the step a fault event fired
+  in. A bundle's step list writes the woken goroutines' names quoted
+  (names may hold spaces); `dst` reads both forms, an earlier release's
+  bundles included. The workerpool example has `TestPlanted`
+  (`WP_PLANT=AddInWorker`).
 - Call faults: every firing of a per-call fault (a device's
   `env.Happens` answering yes, built-in or your own) is numbered in its
   own sequence, logged as `inject: call fault N at T: NAME on COMPONENT`,

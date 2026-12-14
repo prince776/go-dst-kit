@@ -327,6 +327,96 @@ are as long as the seed's, and the grid's 272 run in parallel; the
 halvings run one batch of 16 at a time, and "what it needs" one run at a
 time.
 
+## Swap forks
+
+A fork redraws everything after a step. A **swap** changes one choice
+and keeps every draw: at step s, goroutine G takes the step instead of
+the one the scheduler picked, and nothing else changes
+([swap-changes-one-pick]). A path writes it `SEED/@s="G"`, G as the
+timeline names it (`host/name#id`), quoted because names hold `/`, `#`
+and spaces.
+
+**Where it goes.** In the scheduler's pick. Under uniform scheduling the
+pick draws `IntN(n)` over the n goroutines that can run; the swap lets
+the draw be made and replaces its result, so the "sched" stream has made
+the same draws when step s's code starts. The step record shows it: its
+`Streams` hash (every stream's state) equals the original's at step s,
+and its `Hash` (the decisions so far) differs. Under PCT the pick draws
+nothing: it takes the highest priority, with its drops and starve limit.
+The swap lets all of that happen as if the picked goroutine ran (its
+priority, the streak, the last pick) and runs G. In both modes it is the
+smallest change: one step's choice.
+
+**Names.** A goroutine's name is its machine, its function or label, and
+its number in the order goroutines were started. On the same path up to s
+that order is the same, so the name names the same goroutine. After a
+code change the numbers shift; a swap whose goroutine can't take its step
+fails the run as misuse, listing the ones that could, and a swap whose
+step never comes fails it too. Neither is ever a silent no-op
+([swap-is-checked]). Measured on 166 swaps over 11 seeds (examples,
+hashicorp/raft, rosedb), every swapped run matched the original up to s.
+
+**Which goroutines could run.** A run recording its steps can list, for a
+range of steps, every goroutine that could take each step and where it
+would resume ([runnable-recorded]). `dst why` asks for its range only;
+outside it, and in every other run, nothing is listed. Programs that wait
+on time and the network have few choices: in chapter 6, 750 of 879 steps
+before the failure had one goroutine able to run. Goroutines that timers
+wake at the same instant never race: each runs before the next timer
+fires. Code that yields and uses channels is dense: the workerpool
+example has three or four choices a step.
+
+**Not a select's case.** A `select` with several ready cases draws its
+case from the same stream, so overriding that choice would be the same
+kind of single change. In the windows measured (135 selects, in the
+examples, hashicorp/raft and rosedb), no select ever had two ready
+cases, so swaps don't override them. It is a later possibility.
+
+## What single change avoids it
+
+**The range.** Part 1's rise, not only its largest jump: on the lease
+example's ClockFromReply seed the pause that decides the failure is two
+jumps before the largest one, and on two-phase commit's NoPrepareLog the
+power loss is after it. For a failure never certain, the last 32 steps.
+Under PCT, from the rise on to the failure: a fork keeps the priorities
+drawn when each goroutine started, so the curve rises at the start, and
+the order they decide plays out later.
+
+**The trials.** Each numbered fault that fired in the range, dropped
+alone, and each swap in it: up to 64, drops first, then swaps where the
+curve rose most, each stretch from its end back. They run as one batch,
+and each is a whole run of the seed.
+
+**The luck check.** A trial that passes may be luck. Part 1 shows it:
+from a step where 6 in 16 futures fail, a random change of the draws
+after it passes 10 times in 16. On the workerpool seed, 108 swaps early
+in the run passed, and the futures after them failed 6.0 in 16 on
+average, against 5.9 without. They were reshuffles, not causes. So each
+pass gets 16 futures forked at its step with the change, and is compared
+with 16 forked where the change's own choice is redrawn: for a swap at
+step s, at s-1 (how likely the failure was before the choice the swap
+changes); for a dropped fault, at the step it fired in. The change
+**avoids it** when at most a quarter of the futures with it fail the
+same way, and at least 6 in 16 fewer than without it, the same margin
+part 1 calls a dip. With 64 trials, a lucky 16 is likely somewhere, so 16
+more of each confirm it, judged on all 32 ([why-luck-check]). Anything
+else that passes is "on this path only": a real path that passes, worth
+looking at, but not shown to be the cause.
+
+The baseline matters. Futures forked at the swap's own step keep the
+pick the swap changes, so at the failing step they all fail, and any
+change there looked like it avoided the failure. A failure decided by one
+rare draw in its last step then read as caused by that step.
+
+**Measured.** On the examples' planted bugs, a change that avoids it names
+the cause in five of nine seeds: the power loss in chapter 6 and in
+two-phase commit's "send before log", the link cut and the pause in two
+lease bugs, and the workerpool's pair, the closer's `wg.Wait` before
+the worker's `wg.Add`. One more names it on this path only: two-phase
+commit's "no prepare log" passes without its power loss, but a later
+crash fails it again in most futures. The rest need more than one change.
+On hashicorp/raft's seed, three changes pass on this path only.
+
 ## What it costs
 
 - **In a sweep: nothing.** The scheduler's wake-up bookkeeping, the

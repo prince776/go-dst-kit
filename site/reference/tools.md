@@ -21,7 +21,7 @@ usage:
   dst replay BUNDLE [-dir DIR] [-n]
   dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
   dst timeline BUNDLE [-serve] [-dir DIR]
-  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-same sig] [-json] [-dir DIR]
+  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-trials N] [-same sig] [-json] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -53,8 +53,9 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-grid N` | why | evenly spaced steps measured first (default 16), plus step 0 and the step before the failure |
 | `-window N` | why | halve the rise's biggest jump down to this many steps (default 32) |
 | `-budget N` | why | halvings at most (default 12) |
-| `-when-only` | why | only when the failure became certain, not what it needs |
+| `-when-only` | why | only when the failure became certain: not what it needs, nor what single change avoids it |
 | `-needs N` | why | runs "what it needs" may make (default 100) |
+| `-trials N` | why | single changes (swaps and fault drops) to try at most (default 64; 0: none) |
 | `-same sig` | why | "the same way" compares Signatures, even of a check's failures |
 
 `dst why` ([why did it fail?](/guides/time-travel#why-did-it-fail)) runs
