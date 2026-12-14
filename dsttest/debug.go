@@ -134,7 +134,15 @@ func (h *Harness) fillWhere(t *sched.Task, a *debugAsk) {
 		w.Integrity, w.Drift = h.integrity(a.b, w.Step)
 	}
 	if k := t.Woken(); k.How != "" {
-		w.Waker = bundle.AtWake{Step: k.Step, By: k.By, How: k.How, Via: k.Via, ArmedAt: k.ArmedAt, Owner: k.Owner}.Text()
+		aw := bundle.AtWake{Step: k.Step, By: k.By, How: k.How, Via: k.Via, ArmedAt: k.ArmedAt, Owner: k.Owner}
+		if a != nil && a.b != nil {
+			// The bundle's links: the call this goroutine's step returns from.
+			if l := bundle.LinkReturning(a.b.Links, t.String(), w.Step); l != nil {
+				c := l.Cause
+				aw.Cause = &c
+			}
+		}
+		w.Waker = aw.Text()
 	} else {
 		w.Waker = "(its waker isn't recorded)"
 	}

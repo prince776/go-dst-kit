@@ -69,6 +69,7 @@ import (
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
+	"github.com/prince776/go-dst-kit/internal/links"
 	"github.com/prince776/go-dst-kit/internal/lockdep"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -159,6 +160,11 @@ type Options struct {
 	// takes the default. The runner rejects a negative one before any
 	// seed runs, so it can't reach here.
 	LockdepMaxOrders int
+	// Links records what woke each goroutine whose network or disk call
+	// returned after it waited (internal/links), for the bundle's
+	// links.tsv.gz. Only in a run that records its steps: the wrappers it
+	// puts on every process's FS and Net change no decision.
+	Links bool
 }
 
 // Sim is one simulated run.
@@ -175,6 +181,7 @@ type Sim struct {
 	// it survives Release: the entries stay readable after it (the
 	// leaks scan itself runs before Release, which drops pending timers).
 	resources *resourcetrack.Registry
+	links     *links.Log        // the run's I/O links (Options.Links); nil when off
 	lockdep   *lockdep.Detector // the run's lock-order detection (Options.Lockdep); nil when off
 	hooks     *devenv.Hooks
 	machines  map[string]*Machine
@@ -215,6 +222,9 @@ func New(opts Options) *Sim {
 		}
 		s.resources.UAC = opts.UseAfterClose // [uac-recorded]
 		s.S.Resources = s.resources          // every World of the run, a device's too, finds it
+	}
+	if opts.Links && opts.RecordSteps {
+		s.links = links.New(s.S.Steps, func() int64 { return int64(s.S.Now()) })
 	}
 	if opts.Lockdep {
 		// Before any machine is made: each one's crash hook goes on as
@@ -261,6 +271,17 @@ func (s *Sim) Machines() []*Machine { return s.order }
 // lockdep's detector, whose report is read before): the entries stay
 // readable after it.
 func (s *Sim) Resources() *resourcetrack.Registry { return s.resources }
+
+// linksOf is the log as the Spec holds it: a nil any, never a typed nil.
+func linksOf(s *Sim) any {
+	if s.links == nil {
+		return nil
+	}
+	return s.links
+}
+
+// Links is the run's I/O link log (nil when Options.Links was off).
+func (s *Sim) Links() *links.Log { return s.links }
 
 // LockdepReport is the run's lock-order findings, rendered for the
 // end-of-seed failure, and "" when the run had none (or detection was

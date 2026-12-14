@@ -9,6 +9,10 @@
 //   - steps.tsv.gz: one Step per line, every step of the run (2.1 on;
 //     absent in an older bundle): what the fingerprint hashes, so two
 //     bundles whose fingerprints differ differ at a step.
+//   - links.tsv.gz: one Link per line (a run with wakers across hosts;
+//     absent in an older bundle): what woke each goroutine whose network
+//     or disk call returned after it waited, keyed by the goroutine and
+//     the step its call returned in.
 //   - index.html: the timeline as a page (internal/bundle's HTML).
 //
 // The format is experimental. A reader accepts any "dst-bundle/2.x"
@@ -27,6 +31,9 @@
 //     the names written, whatever they hold (spaces, quotes, "+", "#"),
 //     through a bundle's write and read; and reads an earlier release's
 //     space-separated field as its names.
+//   - [call-reply-named] A goroutine woken by the goroutine a dst.Call to
+//     a service host started ("serve NAME" on the service's host) says so:
+//     "the reply to its call NAME".
 //
 // Depends on: std only
 package bundle
@@ -185,6 +192,11 @@ type Bundle struct {
 	Timeline []Entry
 	Stacks   string
 	Steps    []Step // nil in a bundle written before 2.1
+	// Links are the causes of the goroutines' network and disk wakes, from
+	// links.tsv.gz: nil in a bundle written before wakers across hosts (or
+	// whose rerun with links didn't reproduce: Manifest.Extra["links"]
+	// says so), empty when the run had none.
+	Links []Link
 }
 
 // Step is one step of a run, the Nth in its log: when it ran, the
@@ -245,6 +257,11 @@ func Write(dir string, b *Bundle, html []byte) error {
 			return err
 		}
 	}
+	if b.Links != nil {
+		if err := writeLinks(filepath.Join(dir, "links.tsv.gz"), b.Links); err != nil {
+			return err
+		}
+	}
 	if html != nil {
 		return os.WriteFile(filepath.Join(dir, "index.html"), html, 0o644)
 	}
@@ -295,6 +312,11 @@ func Read(dir string) (*Bundle, error) {
 	if z, err := os.ReadFile(filepath.Join(dir, "steps.tsv.gz")); err == nil {
 		if b.Steps, err = readSteps(z); err != nil {
 			return nil, fmt.Errorf("bundle: %s: steps.tsv.gz: %v", dir, err)
+		}
+	}
+	if z, err := os.ReadFile(filepath.Join(dir, "links.tsv.gz")); err == nil {
+		if b.Links, err = readLinks(z); err != nil {
+			return nil, fmt.Errorf("bundle: %s: links.tsv.gz: %v", dir, err)
 		}
 	}
 	return b, nil

@@ -111,8 +111,7 @@ faults active:
 test:
   ...
   test/workload1#4, workload3#6 [waiting] read from kv:7000
-      workload1#4 (waits on dst.Cond#2470): last woken from its wait on dst.Cond#2468 by a callback of network (…) after step 18205
-      workload3#6 (waits on dst.Cond#2456): last woken from its wait on dst.Cond#2454 by a callback of network (…) after step 18091
+      last woken by the listener on kv:7000 (opened at step 24 by kv/kv.main#2) answering
       ch6.(*Client).try (kv.go:362)
       ch6.(*Client).Put (kv.go:340)
       ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)

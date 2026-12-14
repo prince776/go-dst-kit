@@ -2,6 +2,8 @@ package heartbeat_test
 
 import (
 	"fmt"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -165,6 +167,23 @@ func opts() dsttest.Options {
 // planted bugs below show each invariant can fail).
 func TestHeartbeat(t *testing.T) {
 	dsttest.Run(t, opts(), harness(heartbeat.Bugs{}))
+}
+
+// TestPlantedDemo runs the test with the bug HEARTBEAT_PLANT names planted,
+// to watch it fail and keep its bundle (the guide's datagram wakers are
+// recorded from it): HEARTBEAT_PLANT=NoSeq go test -run TestPlantedDemo
+func TestPlantedDemo(t *testing.T) {
+	name := os.Getenv("HEARTBEAT_PLANT")
+	if name == "" {
+		t.Skip("HEARTBEAT_PLANT names a bug to plant (a field of heartbeat.Bugs)")
+	}
+	var bugs heartbeat.Bugs
+	f := reflect.ValueOf(&bugs).Elem().FieldByName(name)
+	if !f.IsValid() || f.Kind() != reflect.Bool {
+		t.Fatalf("heartbeat.Bugs has no bug %q", name)
+	}
+	f.SetBool(true)
+	dsttest.Run(t, opts(), harness(bugs))
 }
 
 // Each planted bug must be caught, by the invariant it breaks.

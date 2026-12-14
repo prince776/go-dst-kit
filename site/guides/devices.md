@@ -262,7 +262,13 @@ built-in devices pass. Run it in your device's tests:
 
 The other suites:
 
-- `devicetest.Net` does the same for a network.
+- `devicetest.Net` does the same for a network. Two of its checks matter to
+  [time-travel debugging](/guides/time-travel#who-woke-it-wakers-across-hosts):
+  `net/addrs-pair` (an accepted connection's `RemoteAddr` is its dialer's
+  `LocalAddr` and the reverse, as on the real network) is what lets the kit
+  name the write that woke a read, and `net/addr-getters-quiet` (the address
+  getters take no scheduling step) is what lets it ask each connection for
+  its addresses once, in the run that writes a bundle.
 - `devicetest.NetLifecycle` checks that a network handles what the
   runner tells it: partitions, power losses and kills.
 - `devicetest.RealFS` and `devicetest.RealNet` check production

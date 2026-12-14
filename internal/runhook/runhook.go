@@ -30,6 +30,12 @@ var New func(t testing.TB, opts, setup any) Runner
 // keep their runs in worker processes.
 var InProcess func(opts any) any
 
+// StepsOf is how many steps the run of w (a *dst.World) has taken, and
+// whether w is simulated at all (false for the real World). Set by dst's
+// init; for device/devicetest's check that a connection's address getters
+// take no step.
+var StepsOf func(w any) (uint64, bool)
+
 // RaceOffWhy says why a sweep of test t would run its seeds in the test's
 // own process, where race detection (which runs in worker processes) is
 // off: "-dst.inprocess", no worker processes on this platform, a TB with

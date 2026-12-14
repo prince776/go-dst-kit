@@ -32,7 +32,7 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 
 | Flag | Of | Does |
 |---|---|---|
-| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl` |
+| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl`. A goroutine woken through the network or a disk has `waker.cause` (`kind`, `step`, `by`, `what`, `bytes`, `sure`, `why`, `text`; see [wakers across hosts](/guides/time-travel#who-woke-it-wakers-across-hosts)), and `no_links` is true for a bundle written before them |
 | `-window D` | explain | how long before the failure a fault counts as active around it (default 1s) |
 | `-last N` | explain | events shown per goroutine involved (default 5) |
 | `-host H` | trace | only this host's (or process's) events |

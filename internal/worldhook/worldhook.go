@@ -22,6 +22,11 @@ type Spec struct {
 	// its FS and Net so every handle they make is tracked
 	// (internal/resourcetrack). nil: no tracking.
 	Resources any
+	// Links is the run's I/O link log (an *internal/links.Log), made only
+	// in a run that records its steps: a simulated World with one wraps
+	// its FS and Net so the calls that returned after a wake name what
+	// woke them. nil: no links.
+	Links any
 	// Devices are the World's named devices (dst.Device), by name.
 	Devices map[string]any
 	// Process is a real World's process name (dst.ProcessName); a

@@ -166,12 +166,96 @@ keeps, for each goroutine, how it last became runnable
   kind in the order the run first used them ([waits-name-their-object]);
 - for a callback, the machine whose timer or device callback it was.
 
-A device's delivery or completion arrives as a callback. The World layer
-can't tell a timer from a delivery, and all the scheduler knows is the
-machine, so the explanation names only that.
+A device's delivery or completion arrives as a callback. All the
+scheduler knows is the machine whose callback it was: the delivery is the
+device's own code, and the bytes never pass through the kit. The next
+section is how the World layer names more.
 
 **Groups.** `dst explain` groups goroutines that wait at the same code on
 the same kind of object, and prints the stack once.
+
+## Wakers across hosts
+
+A goroutine woken by a device's delivery gets a causal waker: "woken by
+bytes 120–183 written at step 18190 by kv/…#1126" ([links-name-the-write]).
+The kit gets it at the one boundary every device goes through, the World's
+`Net` and `FS`, so a network or a disk of a test's own is named the same as
+the built-in ones ([links-eof-reset], [links-own-io], [links-datagrams]).
+
+**What is recorded, and when.** Only in the bundle's rerun (a run that
+records its steps and keeps its links); a sweep makes no log and wraps
+nothing ([links-zero-cost]). The rerun's World wraps each process's
+`Net` and `FS` in the tracking layer (the one leak detection and race
+detection use), with link hooks in its generated variants
+(`dst/internal/genvariants`). A hooked method forwards to the inner as
+before, and the wrapper has exactly the optional methods of the inner
+(`ReadFrom`, `WriteTo`, `CloseWrite`, ...), so `io.Copy` takes the same
+path with links on and off. A hook never waits or yields
+([links-no-schedule-change]). The unhooked path is the method's own body,
+so a device sees the frames it always saw.
+
+**The match.** Each end of a connection keeps two addresses, asked once,
+and the two ends of one connection are paired by them: an end writes into
+`L>R` and reads from `R>L`. Each `Write` is recorded at its entry (its byte
+offset, its goroutine and step) with a copy of its bytes, the *mirror*: what
+was written and not yet read, which a device holds in flight anyway (the
+most seen is a few dozen bytes; capped at 64 MiB). A `Read` that returned
+after the goroutine was woken *during the call* (the step its call began in
+is compared with the scheduler's last wake of it) is compared byte for byte
+with the head of the mirror. The `Write` that held its first byte is the
+waker. A connection that reuses an earlier one's addresses gets its own
+direction when it is made, so a late read of the dead one still links to the
+dead one's writes ([links-port-reuse]).
+
+**Why not "who armed the callback".** The scheduler could remember which
+goroutine armed each timer and name that goroutine in the wake. It is
+device-independent, and wrong for a device that batches: simnet's pipe
+has one delivery timer at a time, re-armed inside the delivery callback, so
+the second `Write`'s bytes would be blamed on the first `Write`'s goroutine.
+A fact about bytes has to come from the bytes.
+
+**Why the bundle holds the links.** A goroutine that is woken but hasn't
+run yet (the common case in a debug session: the goroutine about to take the
+step) hasn't returned from its call in a live replay stopped there, so
+nothing has been compared. The bundle's rerun ran past the step, so it
+has. `links.tsv.gz` has one line per wake that has a link, keyed by the
+goroutine and the step its call returned in (and the step of the wake the
+scheduler recorded); `dst explain` and `where` look the cause up by the
+wake, the moment `waker` by the step. Linking is recorded in the rerun,
+not worked out live, and the rerun must reproduce the sweep's fingerprint
+(its wrappers ask each connection for its addresses once, a call the
+program didn't make: a device's getter that waits would move it, which
+`devicetest`'s `net/addr-getters-quiet` checks). If it doesn't, the bundle
+is written from a rerun without links, and says so.
+
+**What it says when it isn't sure** ([links-never-guess]):
+
+| The case | It says |
+|---|---|
+| A device that changes a stream's bytes (against the `net.Conn` contract) | unknown from that byte on, never a wrong writer |
+| Addresses that don't pair (`[::]:7000` for `kv:7000`) | unknown: "its network's addresses don't pair up" (`devicetest`'s `net/addrs-pair` checks it) |
+| Two `Write`s under way on one connection at once | probably |
+| `ReadFrom`/`WriteTo` fast paths (the World never sees their bytes), or more than 64 MiB unread | probably: offsets match, bytes weren't compared |
+| Identical datagrams from one sender | probably: "one of 3 identical" |
+| A reset with no failing call on the peer (a heal, a reboot) | probably, with the network's own log line |
+
+**Datagrams** are matched by the sender's address (the receiver's `from` is
+the sender's `LocalAddr`), size and an FNV hash of the payload; there is no
+sequence in UDP, and simnet reorders on purpose. A second delivery of a send
+(`link.udp-dup`) is recognised.
+
+**Disk.** A file call can't be woken by another goroutine: a disk parks its
+caller only in its own latency or a stall. So the honest waker is the call's
+own end: "the end of its own Sync of data/wal (began at step S, took X)",
+with the call fault that fired in it, if one did.
+
+**`dst.Call`.** The service's work runs as a goroutine "serve NAME" on the
+service host, and the caller's wake is already a goroutine's: the waker
+names it and the call ("the reply to its call NAME"), on the service's host.
+
+**The cost.** About 64 bytes a link in memory and 20 bytes in the bundle
+(ch6's 5,600 links are 77 KB), in the bundle's rerun only. The record mode's
+step cost is the same.
 
 ## Watches
 
