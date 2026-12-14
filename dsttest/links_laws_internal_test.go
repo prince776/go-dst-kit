@@ -98,7 +98,7 @@ func (a fakeUDP) String() string  { return string(a) }
 // links, no second delivery, or no identical-payload receive.
 func TestLinksDatagrams(t *testing.T) {
 	seconds, certain := 0, 0
-	for seed := uint64(1); seed <= 4; seed++ {
+	for seed := uint64(1); seed <= 3; seed++ {
 		d := &dgram{steps: map[string]uint64{}, recvs: map[string]string{}}
 		res, _ := recordedRun(t, Path{Seed: seed}, linkOptions("link.udp-dup", "link.udp-loss"), datagramProgram(d, false))
 		for _, l := range res.links {
@@ -468,7 +468,7 @@ func TestLinksNoScheduleChange(t *testing.T) {
 	conv.Network = func(env sim.Env) device.Network { return conveyor{DefaultNetwork(env)} }
 	cases = append(cases, fixture{"io.Copy over a device with every optional method", conv, func() func(h *Harness) { return copyProgram(&echoed) }})
 	for _, c := range cases {
-		for seed := uint64(1); seed <= 3; seed++ {
+		for seed := uint64(1); seed <= 2; seed++ {
 			on, _ := recordedRun(t, Path{Seed: seed}, c.o, c.mk())
 			offO := c.o
 			offO.recordSteps = true

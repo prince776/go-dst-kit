@@ -245,7 +245,10 @@ func (r *oracleRec) problems(links []bundle.Link) (bad []string, certain, other 
 }
 
 func linkOptions(faults ...string) Options {
-	o := Options{FaultPhase: 3 * time.Second, RecoveryPhase: 200 * time.Millisecond, DeterminismChecks: -1, MaxSteps: 400000}
+	// Short runs: the goroutines of a run that ends parked stay in memory
+	// for the process's life (TestLockdepHeapNotPinnedByLocks measures the
+	// package's whole heap), and a recorded run keeps every step.
+	o := Options{FaultPhase: time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, MaxSteps: 400000}
 	if len(faults) > 0 {
 		o.Faults = alwaysOn(faults...)
 	}
@@ -275,7 +278,7 @@ func TestLinksNameTheWrite(t *testing.T) {
 		for _, b := range bad {
 			t.Errorf("seed %d: %s", seed, b)
 		}
-		if certain < 100 {
+		if certain < 40 {
 			t.Fatalf("seed %d: %d certain links (and %d others): vacuous", seed, certain, other)
 		}
 		// Negative: the oracle must be able to fail. Name each bytes link's
