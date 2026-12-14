@@ -52,7 +52,10 @@ A moment makes `explain` and `debug` run the seed again, on a test
 binary they build once and keep in the bundle's `.dst-at` directory
 ([time-travel debugging](/guides/time-travel)). `debug` needs
 [Delve](https://github.com/go-delve/delve) 1.27.2 or newer: `DST_DLV`
-names the one to use.
+names the one to use. The bundle names the environment variables the test
+read (never their values), and both commands stop when one that was set is
+unset now, or the reverse: set it as it was, as the seed's `replay:` line
+shows (`KV_PLANT=… go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran

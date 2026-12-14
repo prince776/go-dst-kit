@@ -60,15 +60,12 @@ func line(e bundle.Event) string {
 	if e.Process != "" && e.Process != e.Host {
 		where = e.Process
 	}
-	return fmt.Sprintf("%8d %14v  %-10s %-20s %-6s %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Msg)
+	return fmt.Sprintf("%8d %14v  %-10s %-20s %-6s %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Text())
 }
 
-// recentLine is line for a goroutine's recent events: the message without
-// the prefix that repeats the kind.
-func recentLine(e bundle.Event) string {
-	e.Msg = e.Text()
-	return line(e)
-}
+// recentLine is line for a goroutine's recent events (the same: each kind
+// is printed once, with the message without the prefix that repeats it).
+func recentLine(e bundle.Event) string { return line(e) }
 
 // failureIndex is the failure event's index (the last "check" event), or
 // len(events).

@@ -69,6 +69,30 @@ func counter(h *dsttest.Harness) {
 	})
 }
 
+// planted is counter with its bug planted from the environment, as the
+// tutorial's chapter 6 plants its own from KV_PLANT: without
+// FIXTURE_PLANT the run is another one, and passes.
+func planted(h *dsttest.Harness) {
+	limit := 1 << 30
+	if os.Getenv("FIXTURE_PLANT") != "" {
+		limit = 30
+	}
+	_, _ = os.LookupEnv("FIXTURE_ABSENT") // read, and not set when the seed failed
+	n := 0
+	h.Host("a", func(w *dst.World) {
+		for {
+			w.Sleep(10 * time.Millisecond)
+			n++
+		}
+	})
+	h.Always("count under the limit", func() error {
+		if n >= limit {
+			return fmt.Errorf("count is %d", n)
+		}
+		return nil
+	})
+}
+
 // stuck leaves a workload goroutine waiting for good.
 func stuck(h *dsttest.Harness) {
 	h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
@@ -84,6 +108,7 @@ func stuck(h *dsttest.Harness) {
 func TestFixtureLedger(t *testing.T)  { fixture(t, ledger) }
 func TestFixtureCounter(t *testing.T) { fixture(t, counter) }
 func TestFixtureStuck(t *testing.T)   { fixture(t, stuck) }
+func TestFixturePlanted(t *testing.T) { fixture(t, planted) }
 
 func fixture(t *testing.T, setup func(h *dsttest.Harness)) {
 	if os.Getenv("DST_FIXTURE") == "" {
@@ -749,7 +774,7 @@ func TestExplainGroupsAndShortens(t *testing.T) {
 	text := out.String()
 	for _, want := range []string{
 		"just after fault event 1 (link.reset kv>test) fired in step 4",
-		"test/main#0 [next] runs this step",
+		"test/main#0 runs this step\n", // no bracketed state word before it
 		"test/w1#2, w2#3, w3#4 [waiting] dial kv:7000\n",
 		"w2#3 (waits on dst.Cond#9): last woken from its wait on dst.Cond#9 by a callback of net",
 		"w1#2 (waits on dst.Cond#7): last woken by its own Sleep timer, armed at step 1",
@@ -784,8 +809,87 @@ func TestExplainEventsSayTheirKindOnce(t *testing.T) {
 		{bundle.Event{Step: 4, Kind: "user", Msg: "network: said by the program"}, " user   network: said by the program"},
 		{bundle.Event{Step: 4, Kind: "fault", Msg: "inject: link.cut"}, " fault  inject: link.cut"},
 	} {
-		if got := recentLine(c.e); !strings.HasSuffix(got, c.want) {
-			t.Errorf("%s event %q is shown as %q, want it to end with %q", c.e.Kind, c.e.Msg, got, c.want)
+		// explain's recent events and trace's lines print each kind once.
+		for name, got := range map[string]string{"explain": recentLine(c.e), "trace": line(c.e)} {
+			if !strings.HasSuffix(got, c.want) {
+				t.Errorf("%s: %s event %q is shown as %q, want it to end with %q", name, c.e.Kind, c.e.Msg, got, c.want)
+			}
 		}
+	}
+}
+
+// Verifies: [bundle-names-env]
+// Fails if a failing seed's bundle, whose run read a variable that was set
+// (FIXTURE_PLANT: the planted bug) and one that was not (FIXTURE_ABSENT),
+// doesn't name each with whether it was set; names a variable the kit or Go
+// reads itself (DST_FIXTURE, GOMAXPROCS); holds the value of any of them
+// anywhere in its files; or leaves the variable out of the replay line.
+func TestBundleNamesEnv(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	const secret = "s3cr3t-value-xyz"
+	t.Setenv("FIXTURE_PLANT", secret)
+	t.Setenv("GOMAXPROCS", "2")
+	dir := bundleFor(t, "TestFixturePlanted", planted)
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []bundle.EnvVar{{Name: "FIXTURE_ABSENT", Set: false}, {Name: "FIXTURE_PLANT", Set: true}}
+	if !reflect.DeepEqual(b.Manifest.Env, want) {
+		t.Errorf("the bundle's environment = %+v, want %+v", b.Manifest.Env, want)
+	}
+	if got := bundle.EnvPrefix(b.Manifest.Env); got != "FIXTURE_PLANT=… " {
+		t.Errorf("the replay prefix = %q, want the set variable alone, with … for its value", got)
+	}
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !strings.Contains(p, ".dst-at") {
+			if data, _ := os.ReadFile(p); bytes.Contains(data, []byte(secret)) {
+				t.Errorf("%s holds the variable's value", p)
+			}
+		}
+		return nil
+	})
+	var out, errw bytes.Buffer
+	if code := run([]string{"explain", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), "replay: FIXTURE_PLANT=… go test ") {
+		t.Errorf("explain's replay line: exit %d\n%s%s", code, out.String(), errw.String())
+	}
+}
+
+// Verifies: [env-checked-before-replay]
+// Fails if dst explain or dst debug DIR MOMENT, on a bundle whose run read
+// FIXTURE_PLANT (set then), replays when it is unset now instead of
+// stopping with the plain message that names it; if a variable that was
+// unset then and is set now passes; if the same command with the variable
+// set doesn't replay; or if a bundle that records no environment (counter's)
+// is refused for anything in the environment.
+func TestEnvCheckedBeforeReplay(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	t.Setenv("FIXTURE_PLANT", "1")
+	dir := bundleFor(t, "TestFixturePlanted", planted)
+	abs, _ := filepath.Abs(dir)
+
+	os.Unsetenv("FIXTURE_PLANT")
+	_, msg, code := explainJSON(t, dir, "7")
+	wantMsg := "dst explain: the run read FIXTURE_PLANT, which was set when the seed failed and is unset now: set it as it was, e.g. FIXTURE_PLANT=... dst explain " + abs + " 7"
+	if code == 0 || strings.TrimSpace(msg) != wantMsg {
+		t.Errorf("explain without the variable: exit %d\n%s\nwant\n%s", code, msg, wantMsg)
+	}
+	var out, errw bytes.Buffer
+	if code := run([]string{"debug", dir, "7", "-dir", "."}, &out, &errw); code == 0 || !strings.Contains(errw.String(), "the run read FIXTURE_PLANT, which was set when the seed failed and is unset now") {
+		t.Errorf("debug without the variable: exit %d\n%s", code, errw.String())
+	}
+
+	t.Setenv("FIXTURE_PLANT", "1")
+	t.Setenv("FIXTURE_ABSENT", "now set")
+	if _, msg, code := explainJSON(t, dir, "7"); code == 0 || !strings.Contains(msg, "FIXTURE_ABSENT, which was unset when the seed failed and is set now") {
+		t.Errorf("explain with a variable set that wasn't: exit %d\n%s", code, msg)
+	}
+	os.Unsetenv("FIXTURE_ABSENT")
+	if x, msg, code := explainJSON(t, dir, "7"); code != 0 || x.Step != 7 {
+		t.Errorf("explain with the environment as it was: exit %d step %d\n%s", code, x.Step, msg)
 	}
 }

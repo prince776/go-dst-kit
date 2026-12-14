@@ -21,7 +21,13 @@
   change in a run that records events (never in a sweep). New test flags:
   `-dst.at`, `-dst.athash`, `-dst.momentsfrom`, `-dst.from`, and
   `-dst.breakat` takes a moment. Guide: Time-travel debugging; internals:
-  How time-travel debugging works.
+  How time-travel debugging works. A failing seed's bundle also names the
+  environment variables its test read (never their values), the seed's
+  `replay:` line starts with `NAME=…` for each that was set, and `dst
+  explain` and `dst debug` stop with a plain message when one differs
+  from the environment at the failure. A debug stop is in your code, on
+  its topmost frame (`next` needs no `into`), and `dst trace` prints each
+  event's kind once.
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and

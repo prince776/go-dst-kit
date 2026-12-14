@@ -19,6 +19,40 @@ import (
 	"github.com/prince776/go-dst-kit/internal/bundle"
 )
 
+// checkEnv compares the environment variables the failing seed's run read
+// (the bundle's Env: names, and whether each was set) with this process's,
+// before a command replays the run: a variable that was set and isn't now
+// (or the reverse) plays another run ([env-checked-before-replay]).
+// command is the replaying command's text, e.g. "dst explain DIR MOMENT".
+func checkEnv(m bundle.Manifest, command string) error {
+	var gone, came []string // set then and unset now; unset then and set now
+	for _, e := range m.Env {
+		_, now := os.LookupEnv(e.Name)
+		switch {
+		case e.Set && !now:
+			gone = append(gone, e.Name)
+		case !e.Set && now:
+			came = append(came, e.Name)
+		}
+	}
+	if len(gone)+len(came) == 0 {
+		return nil
+	}
+	var why, fix []string
+	for _, n := range gone {
+		why = append(why, n+", which was set when the seed failed and is unset now")
+		fix = append(fix, "set it as it was, e.g. "+n+"=... "+command)
+	}
+	for _, n := range came {
+		why = append(why, n+", which was unset when the seed failed and is set now")
+		fix = append(fix, "unset it: env -u "+n+" "+command)
+	}
+	if len(why) > 1 {
+		fix = []string{"set and unset them as they were, then run " + command + " again"}
+	}
+	return fmt.Errorf("the run read %s: %s", strings.Join(why, "; "), fix[0])
+}
+
 // replayArgs is a bundle's replay command, taken apart: the build flags a
 // test binary needs, its package, and the test flags that reproduce the
 // run (the bundle's -dst.* flags, minus the ones that print or write).

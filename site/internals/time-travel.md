@@ -83,17 +83,24 @@ goroutine is the one that is about to run. The hook does two things:
 2. It calls `stopAtStep`, a `//go:noinline` function whose body is
    `runtime.Breakpoint()`.
 
-Delve stops in `stopAtStep` (it skips the `runtime.Breakpoint` itself),
-and the session script finds that frame by name. It reads `debugWhere`
-with `eval`, so there is no global state to match, and the stop prints
-`where`. Then it selects the frame where the goroutine resumes in your
-code. That is its innermost program frame, the same one `where` lists
-first. If the goroutine has none (the runner's own check phase), it
-selects the innermost frame outside the scheduler and the World layer.
+Delve stops in `stopAtStep` (it skips the `runtime.Breakpoint` itself).
+The session script runs to that trap with `raw_command`, which prints no
+stop report of its own, and finds the frame by name. It reads `debugWhere`
+with `eval`, so there is no global state to match, and prints `where`.
+Then it finds the frame where the goroutine resumes in your code. That is
+its innermost program frame, the same one `where` lists first. If the
+goroutine has none (the runner's own check phase), it is the innermost
+frame outside the scheduler and the World layer.
 
 Delve can't run `next` or `step` from a frame other than the topmost, so
-`into` sets a breakpoint at that frame's address, continues to it and
-clears it. The watchdog and the stall warnings are off while the trap is
+the script sets a breakpoint at that frame's return address, continues to
+it, clears it, and lists the source there. Only the kit's code between the
+trap and your frame runs (the goroutine returning through the baton
+handoff), so the step has not begun and the program's state is the trap's:
+the test compares your variable and the scheduler's step in that frame
+with what the trap recorded. A breakpoint of your own at the same address
+is left alone. `into` is kept as a command that does nothing, for old
+habits. The watchdog and the stall warnings are off while the trap is
 armed, because a debugger's pause stops the simulation, not the clock.
 
 ## Moments
@@ -184,6 +191,31 @@ quantities and state hashes go through the same loop.
 - **The bundle.** A failing seed's bundle is a rerun with events, so it
   holds the changes. A change inside step 1, before the first look, is
   not logged.
+
+## The environment a test reads
+
+A replay that doesn't get the variables the test read plays another run
+(chapter 6 plants its bug from `KV_PLANT`). Go's testing package already
+keeps a log of them: with `-test.testlogfile=FILE` it writes `getenv NAME`
+for each `os.Getenv` and `os.LookupEnv` (`os` calls `internal/testlog`, and
+`testing/internal/testdeps` writes the line), which is how `go test`
+decides what a cached result depends on. The log holds names only, and is
+written as the process's tests end.
+
+So when a sweep has a failing seed, the coordinator runs the test binary
+once more on that one path, in a process of its own (a worker never ends
+its tests), with the log on, and reads the names. For each name it records
+whether the variable is set in its own environment. The names go into the
+bundle's manifest, never values: a value can be a secret, and bundles are
+shared. Go's and the kit's own variables (`GOMAXPROCS`, `GODEBUG`,
+`GORACE`, the other `GO*` settings, `DST_*`, the test runner's `TEST_*`,
+`PATH`, `HOME`, `TMPDIR` and a few more) are left out: the runtime and the
+kit read them on every run.
+
+`dst explain` and `dst debug` compare the names with their environment
+before they build or replay, and stop at a difference. The seed's
+`replay:` line starts with `NAME=…` for each that was set, the `…`
+standing for the value it had.
 
 ## The cached binaries
 

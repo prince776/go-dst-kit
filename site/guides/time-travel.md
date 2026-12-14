@@ -156,12 +156,19 @@ Install Delve first (`go install github.com/go-delve/delve/cmd/dlv@latest`,
 version 1.27.2 or newer). `dst` finds it in `DST_DLV`, on your `PATH`, or
 in `$GOBIN`, and says so when it can't.
 
-At every stop, `dst debug` prints where you are and the source of the line
-where the step resumes in your code:
+At every stop, `dst debug` prints where you are, and then stops in your
+code: on the line where the step resumes, in the goroutine's own frame, so
+`next` and `step` work at once. Only the kit's code between its trap and
+that line runs to get there, so the program's state is what it was at the
+step's start.
+
+If the replay reads environment variables (the tutorial's chapter 6 plants
+its bug from `KV_PLANT`), set them as they were. The bundle records their
+names, never their values, and `dst explain` and `dst debug` stop with a
+message when one that was set is unset now.
 
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug DIR
-> [hardcoded-breakpoint] dsttest.stopAtStep() .../dsttest/debug.go:180
 step 23122, 21.33s simulated
 moment fail: the failing step
 just before test/main#0 runs (on test)
@@ -170,22 +177,27 @@ recent events:
   step 23068 21.27432061s test workload3 watch: requests waiting over 1s: 2 -> 1
   step 23071 21.282345696s   net: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
   ...
-Frame 7: .../dsttest/checks.go:253
+> dsttest.(*Harness).unfinished() .../dsttest/checks.go:253 (PC: 0x104fe0a34)
+Frame 0: .../dsttest/checks.go:253 (PC: 104fe0a34)
    250:			if left == 0 {
    251:				break
    252:			}
 => 253:			w.Sleep(10 * time.Millisecond)
    254:		}
-(the source above is where this step resumes in your code. `into` runs to it, and then `next` and `step` go on from there)
 (dlv)
 ```
 
-The three commands the kit adds:
+(The line a stop shows is where the call the goroutine waited in returns
+to, so it can be the line after the `Sleep` or the receive. Nothing on it
+has run.)
+
+The commands the kit adds:
 
 - **`where`** prints the stop again: the step, the simulated time, the
   goroutine that takes it, its waker, the last events, and where the
   goroutine waits. The stop prints it once. `where` is for when you want it
-  back. If you have moved on, it says "stopped in your code, in step N".
+  back. If you have moved on to a later step with your own breakpoint, it
+  says "stopped in your code, in step N".
 - **`goto MOMENT`** replays the seed to another moment, earlier or later,
   and stops there. It takes the forms above.
 - **`watches`** prints each watch's value at this step, and its changes
@@ -210,14 +222,16 @@ recent events:
   step 18211 5.922345696s kv ch6.Serve.func1 disk: disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=0
   ...
   step 18214 6.948508403s test workload2 watch: requests waiting over 1s: 0 -> 3
-Frame 7: .../dsttest/host.go:298
-=> 298:			w.Sleep(down)
-(the source above is where this step resumes in your code. ...)
-(dlv) into
+> dsttest.(*Harness).restartAfterPowerLoss.func1() .../dsttest/host.go:299 (PC: 0x100c8cfc0)
+Frame 0: .../dsttest/host.go:299 (PC: 100c8cfc0)
+   298:			w.Sleep(down)
+=> 299:			if h.Phase() == Faulty && m.Dead() && m.m.M.Incarnation == inc {
+   300:				h.Logf("inject: restart %s", m.Name())
 (dlv) next
 > dsttest.(*Harness).restartAfterPowerLoss.func1() .../dsttest/host.go:300
 (dlv) where
-stopped in your code, in step 18215, the step the kit stopped at (`goto` replays to a moment)
+step 18215, 7.088372562s simulated
+...
 (dlv) watches
 step 18215:
   requests waiting over 1s = 3
@@ -228,12 +242,14 @@ changes so far:
   step 18214: requests waiting over 1s: 0 -> 3
 ```
 
-Delve stops inside a function the kit calls, not in your frame. So the kit
-selects your frame and lists it, but `next` and `step` don't work from there
-(Delve says "not on topmost frame"). **`into`** runs to the first line in
-your code and stops there. From then on, `next` and `step` work. A step
-that has no frame of yours, because the goroutine is the kit's own (the
-runner's check phase, as at `fail` above), says so.
+The goroutine waits inside a function the kit calls, so Delve first stops
+there. The kit runs on from that trap to the line in your code the step
+resumes at (a breakpoint at your frame's return address, taken down again)
+and reports the stop there, so `next` and `step` work at once. **`into`**
+did this by hand in earlier versions; it stays as a command that does
+nothing. A step that has no frame of yours, because the goroutine is the
+kit's own (the runner's check phase, as at `fail` above), stops in the
+innermost frame outside the scheduler and the World layer.
 
 ### Breakpoints across `goto`
 
@@ -353,9 +369,9 @@ $ dst trace /var/folders/…/TestPlanted/6 -at 'fault 1' -around 3
    15892   4.273297599s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1127
    15904   4.275550095s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1128
    15917   4.280847298s  test       main                 fault  inject: fault event 1 at 4.280847298s: link.cut
-   15917   4.280847298s  test       main                 net    network: block test -> kv
-   15917   4.280847298s  test       main                 net    network: block index -> kv
-   15917   4.280847298s  test       main                 net    network: block kv -> test
+   15917   4.280847298s  test       main                 net    block test -> kv
+   15917   4.280847298s  test       main                 net    block index -> kv
+   15917   4.280847298s  test       main                 net    block kv -> test
 ```
 
 `-at` shows the events of the moment's step, with `-around N` before and

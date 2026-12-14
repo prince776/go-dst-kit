@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,8 +124,8 @@ func TestDebugStartsDelve(t *testing.T) {
 	data, _ := os.ReadFile(transcript)
 	tr := string(data)
 	init, script, _ := strings.Cut(tr[strings.Index(tr, "--- init"):], "--- script")
-	if !strings.Contains(init, "source ") || !strings.Contains(init, "\ncontinue\n") {
-		t.Errorf("the init file doesn't load the script and continue:\n%s", init)
+	if !strings.Contains(init, "source ") || !strings.Contains(init, "\nkitstart\n") {
+		t.Errorf("the init file doesn't load the script and run to the moment (kitstart):\n%s", init)
 	}
 	for _, want := range []string{
 		`DST_BASE = ["-test.run", "^TestFixtureCounter$"`, `"-dst.momentsfrom=` + abs + `"`,
@@ -229,7 +230,9 @@ func TestCheckDelve(t *testing.T) {
 // scheduler's; a breakpoint of the user's is lost by a goto or hit on the
 // replay's way to the moment; `watches` doesn't show the watch's value; or a
 // moment that doesn't resolve moves the session instead of leaving it where it was
-// with the resolver's error.
+// with the resolver's error; a stop isn't in the program's frame (next needs
+// no into, into stays a no-op), or the program's n there isn't the watch's
+// value at the trap, or the scheduler isn't at the trap's step.
 func TestDebugSessionRealDelve(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs Delve on a test binary")
@@ -256,9 +259,10 @@ func TestDebugSessionRealDelve(t *testing.T) {
 		"where",
 		"goto fail -3", "where",
 		"break " + lineOf(t, "n++"), // the counter's increment, in the fixture
-		"goto 7", "where", "into", "next", "where",
+		"goto 7", "where", "next", "where", "into",
 		"goto t=100ms", "where",
 		`goto log "no such line"`, "where",
+		"print n", "print dsttest.debugSched.steps", // the program's own state, live, in its frame
 		"watches",
 		"continue", "where", // the user's breakpoint
 		"exit", "",
@@ -284,7 +288,7 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	}
 	// The stop at the start (init's where), the typed where, then each goto's and where's.
 	t100 := step("t=100ms")
-	want := []uint64{fail, fail, fail - 3, fail - 3, 7, 7, t100, t100, t100, t100}
+	want := []uint64{fail, fail, fail - 3, fail - 3, 7, 7, 7, t100, t100, t100, t100}
 	if len(steps) < len(want) || !slices.Equal(steps[:len(want)], want) {
 		t.Fatalf("steps the session reported: %v, want it to begin %v\n%s", steps, want, tail(text))
 	}
@@ -297,11 +301,26 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	if !strings.Contains(text, "stopped in your code") {
 		t.Errorf("the user's breakpoint was lost by the gotos, or hit before the moment:\n%s", tail(text))
 	}
-	// A stop selects the frame of the step's code and lists its source (the
-	// fixture's Sleep line), not the kit's trap; `into` and `next` go on
-	// from there.
-	if !strings.Contains(text, "Frame ") || !strings.Contains(text, "=>  58:") && !strings.Contains(text, "=> 58:") {
+	// A stop is in the step's code, on the topmost frame, and lists its
+	// source, not the kit's trap; `next` goes on from there.
+	// (the Sleep returns to the line after it: n++, which has not run).
+	if !strings.Contains(text, "Frame ") || !strings.Contains(text, "=>  59:") && !strings.Contains(text, "=> 59:") {
 		t.Errorf("a stop doesn't list the step's code:\n%s", tail(text))
+	}
+	// [debug-stop-is-in-the-program-frame]: no `into` before `next` (the
+	// session above goes to `next` right after a stop, and it moved), `into`
+	// is a no-op, and the program's state at the stop is the trap's: its n
+	// now is the watch's value the trap recorded, and the scheduler is at
+	// the trap's step.
+	if !strings.Contains(text, "you are in your code already") {
+		t.Errorf("`into` after a stop in your code isn't a no-op alias:\n%s", tail(text))
+	}
+	live := regexp.MustCompile(`(?m)^\(dlv\) (\d+)\r?$`).FindAllStringSubmatch(text, -1)
+	trapN := regexp.MustCompile(`(?m)^\s+n = (\d+)`).FindStringSubmatch(text)
+	if len(live) < 2 || trapN == nil || live[len(live)-2][1] != trapN[1] || trapN[1] == "0" {
+		t.Errorf("the program's n in its frame (%v) isn't the watch's value at the trap (%v), or is 0 (a check that can't tell):\n%s", live, trapN, tail(text))
+	} else if live[len(live)-1][1] != fmt.Sprint(t100) {
+		t.Errorf("the scheduler's step in the program's frame is %s, want the trap's, %d", live[len(live)-1][1], t100)
 	}
 	if strings.Contains(text, "not on topmost frame") || strings.Contains(text, "Command failed") && !strings.Contains(text, "did not resolve") {
 		t.Errorf("a command failed:\n%s", tail(text))

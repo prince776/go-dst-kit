@@ -26,7 +26,7 @@ $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
           workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
           workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
@@ -75,14 +75,14 @@ trace` lists its changes, in simulated time:
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ dst trace /var/folders/…/TestPlanted/6 -kind watch
-   15927   5.299459746s  kv         ch6.Serve.func1      watch  watch: requests waiting over 1s: 0 -> 3
-   15965   5.316367338s  test       workload2            watch  watch: requests waiting over 1s: 3 -> 2
-   15981   5.322078331s  test       workload3            watch  watch: requests waiting over 1s: 2 -> 1
-   16015   5.331410987s  test       workload1            watch  watch: requests waiting over 1s: 1 -> 0
-   18214   6.948508403s  test       workload2            watch  watch: requests waiting over 1s: 0 -> 3
-   18408    9.02343202s  test       workload2            watch  watch: requests waiting over 1s: 3 -> 2
-   23068   21.27432061s  test       workload3            watch  watch: requests waiting over 1s: 2 -> 1
-   23117  21.310847542s  test       workload1            watch  watch: requests waiting over 1s: 1 -> 0
+   15927   5.299459746s  kv         ch6.Serve.func1      watch  requests waiting over 1s: 0 -> 3
+   15965   5.316367338s  test       workload2            watch  requests waiting over 1s: 3 -> 2
+   15981   5.322078331s  test       workload3            watch  requests waiting over 1s: 2 -> 1
+   16015   5.331410987s  test       workload1            watch  requests waiting over 1s: 1 -> 0
+   18214   6.948508403s  test       workload2            watch  requests waiting over 1s: 0 -> 3
+   18408    9.02343202s  test       workload2            watch  requests waiting over 1s: 3 -> 2
+   23068   21.27432061s  test       workload3            watch  requests waiting over 1s: 2 -> 1
+   23117  21.310847542s  test       workload1            watch  requests waiting over 1s: 1 -> 0
 ```
 
 Three requests had waited a second by 5.3s, and all three finished
@@ -141,8 +141,8 @@ $ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restar
    18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
    18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 $ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
-   23042   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
-   23071  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+   23042   21.24804248s                                  net    keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+   23071  21.282345696s                                  net    keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
 `kv` lost power at 5.9s while it had requests in hand. Like a real power
@@ -187,7 +187,8 @@ where the goroutine waits:
   ch6.(*Client).try (kv.go:362)
   ch6.(*Client).Put (kv.go:340)
   ch6_test.setup.func1.4 (kv_test.go:66)
-Frame 13: ./kv.go:362
+> ch6.(*Client).try() ./kv.go:362 (PC: 0x1044b0af8)
+Frame 0: ./kv.go:362 (PC: 1044b0af8)
    359:		if _, err := fmt.Fprintf(conn, "PUT %s %s %s\n", id, key, val); err != nil {
    360:			return 0, err
    361:		}

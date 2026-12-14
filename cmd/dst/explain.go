@@ -122,7 +122,7 @@ func explainCmd(args []string, out io.Writer) error {
 func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	m := b.Manifest
 	f := m.Failure
-	x := Explanation{Test: m.Test, Path: m.Path, Replay: m.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
+	x := Explanation{Test: m.Test, Path: m.Path, Replay: bundle.EnvPrefix(m.Env) + m.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: f.Step, Time: time.Duration(f.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{}}
 	ft := f.Time
 	for _, e := range b.Timeline {
@@ -520,12 +520,15 @@ func explainAt(b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.
 	if err != nil {
 		return Explanation{}, err
 	}
+	if err := checkEnv(b.Manifest, "dst explain "+bundleDir+" "+quoteIf(m)); err != nil {
+		return Explanation{}, err
+	}
 	at, err := capture(b, bundleDir, modDir, r.Step, note)
 	if err != nil {
 		return Explanation{}, err
 	}
 	f := b.Manifest.Failure
-	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
+	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: bundle.EnvPrefix(b.Manifest.Env) + b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
 		Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches}
 	for _, e := range at.Faults {
@@ -646,7 +649,11 @@ func writeCluster(out io.Writer, x Explanation) {
 		for _, m := range grp.members {
 			sameOn = sameOn && m.On == g.On
 		}
-		fmt.Fprintf(out, "  %s [%s] %s\n", strings.Join(names, ", "), g.State, stateText(g, sameOn))
+		state := " [" + g.State + "]"
+		if g.State == "next" {
+			state = "" // "runs this step" says it
+		}
+		fmt.Fprintf(out, "  %s%s %s\n", strings.Join(names, ", "), state, stateText(g, sameOn))
 		// Wakers are each goroutine's: one line if they read alike.
 		var wakes []string
 		for _, m := range grp.members {

@@ -963,15 +963,20 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		where := ""
 		if i == 0 { // the first failing seed's bundle ([bundle-replays])
+			env, note := recordEnv(t.Name(), r) // the replay line names them ([bundle-names-env])
+			where = note
 			switch dir, err := run.bundle(r); {
 			case err != nil:
-				where = "\nbundle: none: " + err.Error()
+				where += "\nbundle: none: " + err.Error()
 			case dir != "":
-				where = "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir)
+				if err := addEnvToBundle(dir, env); err != nil {
+					where += "\nenvironment: not in the bundle: " + err.Error()
+				}
+				where += "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir)
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, envPrefix()+replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

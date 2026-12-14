@@ -47,6 +47,12 @@
 //   - [explain-events-say-their-kind-once] An event under a goroutine in
 //     explain's output is shown with its kind once: a net event's
 //     "network: " and a mark's "mark: " are not repeated after the kind.
+//   - [env-checked-before-replay] dst explain and dst debug compare the
+//     environment variables the bundle says the run read (names, and
+//     whether each was set when the seed failed) with the current
+//     environment before they replay: one set then and unset now, or the
+//     reverse, stops the command with a message that names it and says how
+//     to run it again. Without recorded names nothing is checked.
 //   - [explain-moment-detects-drift] A replay whose decisions or random
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built
@@ -68,7 +74,10 @@
 //     explain resolves for the moment; the user's breakpoints survive a
 //     goto and don't stop the replay on its way; watches shows the
 //     values; a moment that doesn't resolve leaves the session where it
-//     was, with the resolver's error.
+//     was, with the resolver's error. Each stop is in the program's code,
+//     on the topmost frame (next works at once, and into is a no-op):
+//     the kit runs from the trap only to the program's frame, so the
+//     program's state and the step are the trap's.
 //   - [trace-takes-moments] trace -at MOMENT shows the events around the
 //     moment's step, and -from and -to take a moment as well as a
 //     duration.

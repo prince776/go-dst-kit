@@ -416,6 +416,12 @@
 //     finds each and the message shows each; the race decides the Kind,
 //     its report poisoning the whole worker process.
 //   - [path-roundtrip] A path parses back from its string as itself.
+//   - [bundle-names-env] A failing seed's bundle names the environment
+//     variables the seed's replay read (os.Getenv and os.LookupEnv, from
+//     Go's test log) and whether each was set, never a value; Go's and
+//     the kit's own (GOMAXPROCS, GODEBUG, GORACE and the like, DST_*, the
+//     test runner's TEST_*) are left out, and the seed's replay line
+//     starts with NAME=… for each one that was set.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it
 //     takes the baton, before running any of the step; the run is

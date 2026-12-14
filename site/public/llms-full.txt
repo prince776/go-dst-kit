@@ -1380,7 +1380,7 @@ $ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times
     faults: none
     ...
-    replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
+    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
 ```
 
 All three clients read version 0, then slept while the others ran. With
@@ -2300,7 +2300,7 @@ $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
           workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
           workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
@@ -2358,14 +2358,14 @@ trace` lists its changes, in simulated time:
 
 ```text
 $ dst trace /var/folders/…/TestPlanted/6 -kind watch
-   15927   5.299459746s  kv         ch6.Serve.func1      watch  watch: requests waiting over 1s: 0 -> 3
-   15965   5.316367338s  test       workload2            watch  watch: requests waiting over 1s: 3 -> 2
-   15981   5.322078331s  test       workload3            watch  watch: requests waiting over 1s: 2 -> 1
-   16015   5.331410987s  test       workload1            watch  watch: requests waiting over 1s: 1 -> 0
-   18214   6.948508403s  test       workload2            watch  watch: requests waiting over 1s: 0 -> 3
-   18408    9.02343202s  test       workload2            watch  watch: requests waiting over 1s: 3 -> 2
-   23068   21.27432061s  test       workload3            watch  watch: requests waiting over 1s: 2 -> 1
-   23117  21.310847542s  test       workload1            watch  watch: requests waiting over 1s: 1 -> 0
+   15927   5.299459746s  kv         ch6.Serve.func1      watch  requests waiting over 1s: 0 -> 3
+   15965   5.316367338s  test       workload2            watch  requests waiting over 1s: 3 -> 2
+   15981   5.322078331s  test       workload3            watch  requests waiting over 1s: 2 -> 1
+   16015   5.331410987s  test       workload1            watch  requests waiting over 1s: 1 -> 0
+   18214   6.948508403s  test       workload2            watch  requests waiting over 1s: 0 -> 3
+   18408    9.02343202s  test       workload2            watch  requests waiting over 1s: 3 -> 2
+   23068   21.27432061s  test       workload3            watch  requests waiting over 1s: 2 -> 1
+   23117  21.310847542s  test       workload1            watch  requests waiting over 1s: 1 -> 0
 ```
 
 Three requests had waited a second by 5.3s, and all three finished
@@ -2422,8 +2422,8 @@ $ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restar
    18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
    18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 $ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
-   23042   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
-   23071  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+   23042   21.24804248s                                  net    keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+   23071  21.282345696s                                  net    keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
 `kv` lost power at 5.9s while it had requests in hand. Like a real power
@@ -2468,7 +2468,8 @@ where the goroutine waits:
   ch6.(*Client).try (kv.go:362)
   ch6.(*Client).Put (kv.go:340)
   ch6_test.setup.func1.4 (kv_test.go:66)
-Frame 13: ./kv.go:362
+> ch6.(*Client).try() ./kv.go:362 (PC: 0x1044b0af8)
+Frame 0: ./kv.go:362 (PC: 1044b0af8)
    359:		if _, err := fmt.Fprintf(conn, "PUT %s %s %s\n", id, key, val); err != nil {
    360:			return 0, err
    361:		}
@@ -5049,7 +5050,7 @@ seed 2 failed: final check "every write applied once" failed: 599 writes acknowl
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 6f8f21f814d3dcee
-    replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
+    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
 
@@ -5385,12 +5386,19 @@ Install Delve first (`go install github.com/go-delve/delve/cmd/dlv@latest`,
 version 1.27.2 or newer). `dst` finds it in `DST_DLV`, on your `PATH`, or
 in `$GOBIN`, and says so when it can't.
 
-At every stop, `dst debug` prints where you are and the source of the line
-where the step resumes in your code:
+At every stop, `dst debug` prints where you are, and then stops in your
+code: on the line where the step resumes, in the goroutine's own frame, so
+`next` and `step` work at once. Only the kit's code between its trap and
+that line runs to get there, so the program's state is what it was at the
+step's start.
+
+If the replay reads environment variables (the tutorial's chapter 6 plants
+its bug from `KV_PLANT`), set them as they were. The bundle records their
+names, never their values, and `dst explain` and `dst debug` stop with a
+message when one that was set is unset now.
 
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug DIR
-> [hardcoded-breakpoint] dsttest.stopAtStep() .../dsttest/debug.go:180
 step 23122, 21.33s simulated
 moment fail: the failing step
 just before test/main#0 runs (on test)
@@ -5399,22 +5407,27 @@ recent events:
   step 23068 21.27432061s test workload3 watch: requests waiting over 1s: 2 -> 1
   step 23071 21.282345696s   net: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
   ...
-Frame 7: .../dsttest/checks.go:253
+> dsttest.(*Harness).unfinished() .../dsttest/checks.go:253 (PC: 0x104fe0a34)
+Frame 0: .../dsttest/checks.go:253 (PC: 104fe0a34)
    250:			if left == 0 {
    251:				break
    252:			}
 => 253:			w.Sleep(10 * time.Millisecond)
    254:		}
-(the source above is where this step resumes in your code. `into` runs to it, and then `next` and `step` go on from there)
 (dlv)
 ```
 
-The three commands the kit adds:
+(The line a stop shows is where the call the goroutine waited in returns
+to, so it can be the line after the `Sleep` or the receive. Nothing on it
+has run.)
+
+The commands the kit adds:
 
 - **`where`** prints the stop again: the step, the simulated time, the
   goroutine that takes it, its waker, the last events, and where the
   goroutine waits. The stop prints it once. `where` is for when you want it
-  back. If you have moved on, it says "stopped in your code, in step N".
+  back. If you have moved on to a later step with your own breakpoint, it
+  says "stopped in your code, in step N".
 - **`goto MOMENT`** replays the seed to another moment, earlier or later,
   and stops there. It takes the forms above.
 - **`watches`** prints each watch's value at this step, and its changes
@@ -5439,14 +5452,16 @@ recent events:
   step 18211 5.922345696s kv ch6.Serve.func1 disk: disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=0
   ...
   step 18214 6.948508403s test workload2 watch: requests waiting over 1s: 0 -> 3
-Frame 7: .../dsttest/host.go:298
-=> 298:			w.Sleep(down)
-(the source above is where this step resumes in your code. ...)
-(dlv) into
+> dsttest.(*Harness).restartAfterPowerLoss.func1() .../dsttest/host.go:299 (PC: 0x100c8cfc0)
+Frame 0: .../dsttest/host.go:299 (PC: 100c8cfc0)
+   298:			w.Sleep(down)
+=> 299:			if h.Phase() == Faulty && m.Dead() && m.m.M.Incarnation == inc {
+   300:				h.Logf("inject: restart %s", m.Name())
 (dlv) next
 > dsttest.(*Harness).restartAfterPowerLoss.func1() .../dsttest/host.go:300
 (dlv) where
-stopped in your code, in step 18215, the step the kit stopped at (`goto` replays to a moment)
+step 18215, 7.088372562s simulated
+...
 (dlv) watches
 step 18215:
   requests waiting over 1s = 3
@@ -5457,12 +5472,14 @@ changes so far:
   step 18214: requests waiting over 1s: 0 -> 3
 ```
 
-Delve stops inside a function the kit calls, not in your frame. So the kit
-selects your frame and lists it, but `next` and `step` don't work from there
-(Delve says "not on topmost frame"). **`into`** runs to the first line in
-your code and stops there. From then on, `next` and `step` work. A step
-that has no frame of yours, because the goroutine is the kit's own (the
-runner's check phase, as at `fail` above), says so.
+The goroutine waits inside a function the kit calls, so Delve first stops
+there. The kit runs on from that trap to the line in your code the step
+resumes at (a breakpoint at your frame's return address, taken down again)
+and reports the stop there, so `next` and `step` work at once. **`into`**
+did this by hand in earlier versions; it stays as a command that does
+nothing. A step that has no frame of yours, because the goroutine is the
+kit's own (the runner's check phase, as at `fail` above), stops in the
+innermost frame outside the scheduler and the World layer.
 
 ### Breakpoints across `goto`
 
@@ -5592,9 +5609,9 @@ $ dst trace /var/folders/…/TestPlanted/6 -at 'fault 1' -around 3
    15892   4.273297599s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1127
    15904   4.275550095s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1128
    15917   4.280847298s  test       main                 fault  inject: fault event 1 at 4.280847298s: link.cut
-   15917   4.280847298s  test       main                 net    network: block test -> kv
-   15917   4.280847298s  test       main                 net    network: block index -> kv
-   15917   4.280847298s  test       main                 net    network: block kv -> test
+   15917   4.280847298s  test       main                 net    block test -> kv
+   15917   4.280847298s  test       main                 net    block index -> kv
+   15917   4.280847298s  test       main                 net    block kv -> test
 ```
 
 `-at` shows the events of the moment's step, with `-around N` before and
@@ -11112,17 +11129,24 @@ goroutine is the one that is about to run. The hook does two things:
 2. It calls `stopAtStep`, a `//go:noinline` function whose body is
    `runtime.Breakpoint()`.
 
-Delve stops in `stopAtStep` (it skips the `runtime.Breakpoint` itself),
-and the session script finds that frame by name. It reads `debugWhere`
-with `eval`, so there is no global state to match, and the stop prints
-`where`. Then it selects the frame where the goroutine resumes in your
-code. That is its innermost program frame, the same one `where` lists
-first. If the goroutine has none (the runner's own check phase), it
-selects the innermost frame outside the scheduler and the World layer.
+Delve stops in `stopAtStep` (it skips the `runtime.Breakpoint` itself).
+The session script runs to that trap with `raw_command`, which prints no
+stop report of its own, and finds the frame by name. It reads `debugWhere`
+with `eval`, so there is no global state to match, and prints `where`.
+Then it finds the frame where the goroutine resumes in your code. That is
+its innermost program frame, the same one `where` lists first. If the
+goroutine has none (the runner's own check phase), it is the innermost
+frame outside the scheduler and the World layer.
 
 Delve can't run `next` or `step` from a frame other than the topmost, so
-`into` sets a breakpoint at that frame's address, continues to it and
-clears it. The watchdog and the stall warnings are off while the trap is
+the script sets a breakpoint at that frame's return address, continues to
+it, clears it, and lists the source there. Only the kit's code between the
+trap and your frame runs (the goroutine returning through the baton
+handoff), so the step has not begun and the program's state is the trap's:
+the test compares your variable and the scheduler's step in that frame
+with what the trap recorded. A breakpoint of your own at the same address
+is left alone. `into` is kept as a command that does nothing, for old
+habits. The watchdog and the stall warnings are off while the trap is
 armed, because a debugger's pause stops the simulation, not the clock.
 
 ## Moments
@@ -11213,6 +11237,31 @@ quantities and state hashes go through the same loop.
 - **The bundle.** A failing seed's bundle is a rerun with events, so it
   holds the changes. A change inside step 1, before the first look, is
   not logged.
+
+## The environment a test reads
+
+A replay that doesn't get the variables the test read plays another run
+(chapter 6 plants its bug from `KV_PLANT`). Go's testing package already
+keeps a log of them: with `-test.testlogfile=FILE` it writes `getenv NAME`
+for each `os.Getenv` and `os.LookupEnv` (`os` calls `internal/testlog`, and
+`testing/internal/testdeps` writes the line), which is how `go test`
+decides what a cached result depends on. The log holds names only, and is
+written as the process's tests end.
+
+So when a sweep has a failing seed, the coordinator runs the test binary
+once more on that one path, in a process of its own (a worker never ends
+its tests), with the log on, and reads the names. For each name it records
+whether the variable is set in its own environment. The names go into the
+bundle's manifest, never values: a value can be a secret, and bundles are
+shared. Go's and the kit's own variables (`GOMAXPROCS`, `GODEBUG`,
+`GORACE`, the other `GO*` settings, `DST_*`, the test runner's `TEST_*`,
+`PATH`, `HOME`, `TMPDIR` and a few more) are left out: the runtime and the
+kit read them on every run.
+
+`dst explain` and `dst debug` compare the names with their environment
+before they build or replay, and stop at a difference. The seed's
+`replay:` line starts with `NAME=…` for each that was set, the `…`
+standing for the value it had.
 
 ## The cached binaries
 
@@ -11764,7 +11813,10 @@ A moment makes `explain` and `debug` run the seed again, on a test
 binary they build once and keep in the bundle's `.dst-at` directory
 ([time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md)). `debug` needs
 [Delve](https://github.com/go-delve/delve) 1.27.2 or newer: `DST_DLV`
-names the one to use.
+names the one to use. The bundle names the environment variables the test
+read (never their values), and both commands stop when one that was set is
+unset now, or the reverse: set it as it was, as the seed's `replay:` line
+shows (`KV_PLANT=… go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran
@@ -13017,7 +13069,13 @@ over workers.
   change in a run that records events (never in a sweep). New test flags:
   `-dst.at`, `-dst.athash`, `-dst.momentsfrom`, `-dst.from`, and
   `-dst.breakat` takes a moment. Guide: Time-travel debugging; internals:
-  How time-travel debugging works.
+  How time-travel debugging works. A failing seed's bundle also names the
+  environment variables its test read (never their values), the seed's
+  `replay:` line starts with `NAME=…` for each that was set, and `dst
+  explain` and `dst debug` stop with a plain message when one differs
+  from the environment at the failure. A debug stop is in your code, on
+  its topmost frame (`next` needs no `into`), and `dst trace` prints each
+  event's kind once.
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and
@@ -17875,6 +17933,11 @@ Verified:
     the seed's own failure, so errors.As finds each and the message shows each;
     the race decides the Kind, its report poisoning the whole worker process.
   - [path-roundtrip] A path parses back from its string as itself.
+  - [bundle-names-env] A failing seed's bundle names the environment variables
+    the seed's replay read (os.Getenv and os.LookupEnv, from Go's test log) and
+    whether each was set, never a value; Go's and the kit's own (GOMAXPROCS,
+    GODEBUG, GORACE and the like, DST_*, the test runner's TEST_*) are left out,
+    and the seed's replay line starts with NAME=… for each one that was set.
   - [breakat-stops-there] With -dst.breakat=N (one seed), the task taking step N
     calls runtime.Breakpoint on its own goroutine as it takes the baton, before
     running any of the step; the run is otherwise the same (its fingerprint),

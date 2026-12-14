@@ -84,6 +84,11 @@ func debugCmd(args []string, out io.Writer) error {
 	if _, err := moment.Resolve(b, m, 0); err != nil {
 		return err // a moment that names nothing starts nothing
 	}
+	if !*script && !*vscode { // those start nothing
+		if err := checkEnv(b.Manifest, "dst debug "+pos[0]+" "+quoteIf(m)); err != nil {
+			return err
+		}
+	}
 	s, err := prepareDebug(b, bundleDir, *dir, m, os.Stderr)
 	if err != nil {
 		return err
@@ -177,7 +182,7 @@ func prepareDebug(b *bundle.Bundle, bundleDir, modDir, m string, note io.Writer)
 	if err := os.WriteFile(s.script, []byte(debugHeader(base)+debugScript), 0o644); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(s.init, []byte("source "+s.script+"\nconfig source-list-line-count 0\ncontinue\nconfig source-list-line-count 5\nkitstop\n"), 0o644); err != nil {
+	if err := os.WriteFile(s.init, []byte("source "+s.script+"\nkitstart\n"), 0o644); err != nil {
 		return nil, err
 	}
 	return s, nil

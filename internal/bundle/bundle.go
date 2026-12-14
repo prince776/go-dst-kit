@@ -63,6 +63,11 @@ type Manifest struct {
 	Seed        uint64 `json:"seed"`
 	Fingerprint string `json:"fingerprint"` // the trace's, %016x
 	Replay      string `json:"replay"`      // the command that replays it
+	// Env are the environment variables the test read in the failing
+	// seed's replay, by name, and whether each was set when the seed
+	// failed. Never a value: a value can be a secret, and bundles are
+	// shared. A replay needs them as they were.
+	Env []EnvVar `json:"env,omitempty"`
 
 	Failure Failure `json:"failure"`
 
@@ -75,6 +80,24 @@ type Manifest struct {
 	Coverage map[string]int    `json:"coverage,omitempty"`
 	Hosts    []string          `json:"hosts"` // in creation order, the test's own node "test" first
 	Extra    map[string]string `json:"extra,omitempty"`
+}
+
+// EnvVar is an environment variable's name and whether it was set.
+type EnvVar struct {
+	Name string `json:"name"`
+	Set  bool   `json:"set"`
+}
+
+// EnvPrefix is the replay command's start for the variables that were set:
+// "NAME=… " each, the … standing for the value it had (never recorded).
+func EnvPrefix(env []EnvVar) string {
+	var b strings.Builder
+	for _, e := range env {
+		if e.Set {
+			b.WriteString(e.Name + "=… ")
+		}
+	}
+	return b.String()
 }
 
 // Failure is what failed.
