@@ -480,10 +480,12 @@ func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 	if broken > 0 {
 		fmt.Fprintf(w, "  %d couldn't run (a kit bug: report it)\n", broken)
 	}
-	switch cs.Verdict {
-	case why.NeedsMore:
+	switch {
+	case cs.InRange == 0:
+		fmt.Fprintf(w, "  nothing to change in steps %d-%d: one goroutine could run at each step, and no numbered fault fired there\n", cs.From+1, cs.To)
+	case cs.Verdict == why.NeedsMore:
 		fmt.Fprintf(w, "  needs more than one change: no single change in steps %d-%d avoids it\n", cs.From+1, cs.To)
-	case why.ThisPathOnly:
+	case cs.Verdict == why.ThisPathOnly:
 		fmt.Fprintf(w, "  no single change avoids it in random futures: each pass is on this path only\n")
 	}
 }
