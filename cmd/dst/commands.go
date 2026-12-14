@@ -36,17 +36,32 @@ func parseN(fs *flag.FlagSet, args []string, lo, hi int) ([]string, error) {
 	fs.SetOutput(io.Discard)
 	var pos []string
 	for {
-		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
-			return nil, helpError{fs}
-		} else if err != nil {
-			return nil, usageError{fs, err}
+		// A relative moment (-1, +3) is a positional argument, not a flag:
+		// parse up to the first one, unless it is a flag's value.
+		chunk, rel, rest := args, "", []string(nil)
+		if i := relMomentAt(fs, args); i >= 0 {
+			chunk, rel, rest = args[:i], args[i], args[i+1:]
 		}
-		args = fs.Args()
-		if len(args) == 0 {
+		for {
+			if err := fs.Parse(chunk); errors.Is(err, flag.ErrHelp) {
+				return nil, helpError{fs}
+			} else if err != nil {
+				return nil, usageError{fs, err}
+			}
+			chunk = fs.Args()
+			if len(chunk) == 0 {
+				break
+			}
+			pos = append(pos, chunk[0])
+			chunk = chunk[1:]
+		}
+		if rel != "" {
+			pos = append(pos, rel)
+		}
+		args = rest
+		if rel == "" {
 			break
 		}
-		pos = append(pos, args[0])
-		args = args[1:]
 	}
 	if len(pos) < lo || len(pos) > hi {
 		want := fmt.Sprintf("%d bundle(s)", lo)
@@ -56,6 +71,31 @@ func parseN(fs *flag.FlagSet, args []string, lo, hi int) ([]string, error) {
 		return nil, usageError{fs, fmt.Errorf("want %s, got %d arguments: %q", want, len(pos), pos)}
 	}
 	return pos, nil
+}
+
+var relMomentRe = regexp.MustCompile(`^[-+][0-9]+$`)
+
+// relMomentAt is the index of the first argument that is a relative moment
+// (-1, +3) and not the value of a flag before it, or -1.
+func relMomentAt(fs *flag.FlagSet, args []string) int {
+	for i, a := range args {
+		if a == "--" {
+			return -1
+		}
+		if !relMomentRe.MatchString(a) {
+			continue
+		}
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") {
+			name := strings.TrimLeft(args[i-1], "-")
+			if f := fs.Lookup(name); f != nil {
+				if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+					continue // the flag's value
+				}
+			}
+		}
+		return i
+	}
+	return -1
 }
 
 func line(e bundle.Event) string {
@@ -90,8 +130,8 @@ func traceCmd(args []string, out io.Writer) error {
 	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user)")
 	from := fs.String("from", "", "from this simulated time (a duration) or moment (fault 4, log \"applied\", a step)")
 	to := fs.String("to", "", "until this simulated time (a duration) or moment (default: the end)")
-	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step, with -around N before and after (default 10)")
-	around := fs.Int("around", 0, "only the N events before and after the failure (or the -at moment)")
+	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step (all of them), with -around N more before and after (default 10); the filters pick the events first; not with -from/-to")
+	around := fs.Int("around", -1, "only the N events before and after the failure (or the -at moment; 0 is just its step)")
 	asJSON := fs.Bool("json", false, "JSONL, as events.jsonl")
 	pos, err := parse(fs, args, 1)
 	if err != nil {
@@ -124,33 +164,14 @@ func traceCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case *at != "":
-		r, err := moment.Resolve(b, *at, 0)
-		if err != nil {
-			return fmt.Errorf("-at: %w", err)
-		}
-		n := *around
-		if n == 0 {
-			n = 10
-		}
-		i := 0
-		for i < len(evs) && evs[i].Step < eventOrStep(r) {
-			i++
-		}
-		evs = evs[max(0, i-n):min(len(evs), i+n+1)]
-	case *around > 0:
-		i := failureIndex(evs)
-		evs = evs[max(0, i-*around):min(len(evs), i+*around+1)]
-	}
 	kinds := map[string]bool{}
 	for _, k := range strings.Split(*kind, ",") {
 		if k != "" {
 			kinds[k] = true
 		}
 	}
-	enc := json.NewEncoder(out)
-	for _, e := range evs {
+	// wanted is the event filters (not the window).
+	wanted := func(e bundle.Event) bool {
 		switch {
 		case *host != "" && e.Host != *host && e.Process != *host:
 		case *g != "" && !strings.Contains(e.Goroutine, *g):
@@ -158,11 +179,65 @@ func traceCmd(args []string, out io.Writer) error {
 		case time.Duration(e.Time) < fromD, toD > 0 && time.Duration(e.Time) > toD:
 		case e.Step < fromStep, toStep > 0 && e.Step > toStep:
 		default:
-			if *asJSON {
-				enc.Encode(e)
-			} else {
-				fmt.Fprintln(out, line(e))
+			return true
+		}
+		return false
+	}
+	note := ""
+	switch {
+	case *at != "":
+		if *from != "" || *to != "" {
+			return fmt.Errorf("-at centres the trace on a moment: it can't be combined with -from or -to")
+		}
+		if _, err := time.ParseDuration(*at); err == nil {
+			return fmt.Errorf("-at takes a moment, not a time: write t=%s for a simulated time (-from and -to take durations)", *at)
+		}
+		r, err := moment.Resolve(b, *at, 0)
+		if err != nil {
+			return fmt.Errorf("-at: %w", err)
+		}
+		n := *around
+		if n < 0 {
+			n = 10
+		}
+		// The filters pick the events first, so -at X -kind fault -around 3
+		// is the three fault events each side of X.
+		var kept []bundle.Event
+		for _, e := range evs {
+			if wanted(e) {
+				kept = append(kept, e)
 			}
+		}
+		evs = kept
+		step := eventOrStep(r)
+		i := 0
+		for i < len(evs) && evs[i].Step < step {
+			i++
+		}
+		j := i // one past the moment's own step's events
+		for j < len(evs) && evs[j].Step == step {
+			j++
+		}
+		if i == j {
+			note = fmt.Sprintf("step %d has no events of its own (the ones shown are the nearest)", step)
+		}
+		evs = evs[max(0, i-n):min(len(evs), j+n)]
+	case *around >= 0:
+		i := failureIndex(evs)
+		evs = evs[max(0, i-*around):min(len(evs), i+*around+1)]
+	}
+	enc := json.NewEncoder(out)
+	if note != "" && !*asJSON {
+		fmt.Fprintf(out, "(%s)\n", note)
+	}
+	for _, e := range evs {
+		if !wanted(e) {
+			continue
+		}
+		if *asJSON {
+			enc.Encode(e)
+		} else {
+			fmt.Fprintln(out, line(e))
 		}
 	}
 	return nil

@@ -244,6 +244,15 @@ func annotate(b *bundle.Bundle, dir string, a why.Answer) WhyOutput {
 // of16 is "4 of 16".
 func ofK(n, k int) string { return fmt.Sprintf("%d of %d", n, k) }
 
+// asItWas says what the "as it was" futures are: the run with the change
+// undone, forked where the change would be made.
+func asItWas(ch why.Change) string {
+	if ch.Kind == why.Drop {
+		return "with the fault firing"
+	}
+	return "the original pick"
+}
+
 // writeWhy prints o for a person.
 func writeWhy(w io.Writer, o WhyOutput) {
 	a, c := o.Answer, o.Answer.Curve
@@ -425,7 +434,7 @@ func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 			}
 			fmt.Fprintf(w, "      %s was at %s%s\n", ch.Instead, shortFunc(ch.InsteadAt), ran)
 		}
-		fmt.Fprintf(w, "      futures: %s fail this way after the change, %s without it\n", ofK(ch.After, ch.K), ofK(ch.Without, ch.K))
+		fmt.Fprintf(w, "      futures that fail this way: %s with the change, %s as it was (%s)\n", ofK(ch.After, ch.K), ofK(ch.Without, ch.K), asItWas(ch))
 		fmt.Fprintf(w, "      replay: -dst.path=%s\n", quoteIf(ch.Path))
 	}
 	var avoids, path, other []why.Change
@@ -458,7 +467,7 @@ func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 				fmt.Fprintf(w, "    ... and %d more (-json)\n", len(path)-i)
 				break
 			}
-			fmt.Fprintf(w, "    %s (futures: %s with it, %s without; -dst.path=%s)\n", name(ch), ofK(ch.After, ch.K), ofK(ch.Without, ch.K), quoteIf(ch.Path))
+			fmt.Fprintf(w, "    %s (futures that fail: %s with the change, %s as it was; -dst.path=%s)\n", name(ch), ofK(ch.After, ch.K), ofK(ch.Without, ch.K), quoteIf(ch.Path))
 		}
 	}
 	if len(other) > 0 {
@@ -484,7 +493,11 @@ func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 	case cs.InRange == 0:
 		fmt.Fprintf(w, "  nothing to change in steps %d-%d: one goroutine could run at each step, and no numbered fault fired there\n", cs.From+1, cs.To)
 	case cs.Verdict == why.NeedsMore:
-		fmt.Fprintf(w, "  needs more than one change: no single change in steps %d-%d avoids it\n", cs.From+1, cs.To)
+		if cs.Tried < cs.InRange {
+			fmt.Fprintf(w, "  no single change among the %d tried avoids it (%d in range; -trials %d tries them all)\n", cs.Tried, cs.InRange, cs.InRange)
+		} else {
+			fmt.Fprintf(w, "  needs more than one change: none of the %d single changes in steps %d-%d avoids it\n", cs.InRange, cs.From+1, cs.To)
+		}
 	case cs.Verdict == why.ThisPathOnly:
 		fmt.Fprintf(w, "  no single change avoids it in random futures: each pass is on this path only\n")
 	}
