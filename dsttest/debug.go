@@ -97,9 +97,9 @@ type debugState struct {
 	// Drift says where) or "unchecked" (no bundle, or no step log in it).
 	Integrity string
 	Drift     string
-	Events  []string // the last few events before the step
-	Watches []string // each watch's value now: "name = value"
-	Changes []string // the watches' changes so far: "step N: name: old -> new"
+	Events    []string // the last few events before the step
+	Watches   []string // each watch's value now: "name = value"
+	Changes   []string // the watches' changes so far: "step N: name: old -> new"
 }
 
 // debugWhere is filled by stopAtStep just before it traps.
