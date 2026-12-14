@@ -9,7 +9,6 @@ import (
 	"bufio"
 	"fmt"
 	"net"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,21 +53,6 @@ func (s *Store) Get(key string) (string, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.vals[key], s.vers[key]
-}
-
-// AppliedIDs are the request ids the store has applied, sorted. It takes
-// no lock and is nil-safe, so a Watch can read it between steps, before
-// the host that makes the store has started.
-func (s *Store) AppliedIDs() []string {
-	if s == nil {
-		return nil
-	}
-	ids := make([]string, 0, len(s.done))
-	for id := range s.done {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	return ids
 }
 
 // #region serve
