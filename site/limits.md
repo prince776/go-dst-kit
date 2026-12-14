@@ -443,6 +443,24 @@ a replay of the run, not a reverse execution, and these follow from it:
   run the seed again to get a new bundle.
 - **It needs the bundle, Delve 1.27.2 or newer, and a module that builds
   the test** (`-dir`).
+- **`dst why`'s curve is rough.** Each point is a share of 16 futures,
+  about ±0.12 near one half, so a slow rise wobbles. *Fix:* `-k 32`, at
+  twice the runs.
+- **`dst why` costs runs as long as the seed's.** Chapter 6's seed takes
+  375 runs in about 3.5 s on 8 cores; a seed of 10 million steps takes
+  minutes. *Fix:* `-k 8 -grid 8`, or `-when-only`.
+- **The window is where the failure became certain, not always its
+  cause's step.** A fork keeps what was armed at its step (the next
+  fault's timer, a message in flight), so the event that carries the
+  failure out can come just after the window. `dst why` prints the first
+  fault after it.
+- **Dropping a call fault moves more than dropping a fault event.** The
+  fault's own draw is made, but the device never sees the firing, so the
+  draws it would have made for the effect aren't; the run after it
+  differs through those too.
+- **Fault points aren't numbered.** `dst.Inject` and `dst.Buggify`
+  decisions aren't fault events or call faults, so "what it needs" can't
+  name one. A per-call class switched off is the weaker probe it prints.
 
 ## Overhead in production
 

@@ -53,6 +53,14 @@ noticed later. Pages named below are under `$KIT/site/`, where
      `-around 50` events around the failure. Work backwards from the
      failure to the first wrong event.
    - `dst timeline BUNDLE` writes the fault timeline as a page.
+   - `dst why -json BUNDLE` (with the replay's environment, e.g.
+     `KV_PLANT=...`) forks the run to find when the failure became
+     certain: `"curve"."verdict"`, `"curve"."window"` (`"from"`, `"to"`:
+     the steps after `from` up to `to` decided it) with
+     `"window_events"`, and `"needs"."needed"`, the numbered faults it
+     needs (`"kind"` `event` or `call`, `"n"`: the moments `fault N`,
+     `fault cN`). Then `dst explain -json BUNDLE STEP` at the window's
+     end. "certain from the start" means no single moment decides it.
 
 4. **If it's stuck, ask what it's waiting for.** The report and
    `dst explain` name what each stuck goroutine waits on; a host's

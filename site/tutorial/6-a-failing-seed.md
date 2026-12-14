@@ -207,6 +207,16 @@ debugging](/guides/time-travel) has the rest, including VS Code.
 `dst debug DIR -print` still prints the plain `dlv test` command, and
 `-dst.v` replays a seed with every event printed.
 
+## When did it become certain? `dst why`
+
+`dst why DIR` forks the run at steps, with fresh randomness from each,
+and finds the steps after which every future fails the same way. For this
+seed it is steps 18199-18220, and in them step 18211: `kv` loses power
+inside a disk call while the clients wait on it with no deadline. It also
+drops the run's numbered faults to find the ones the failure needs: here
+only that power loss (`call fault 4`), not the link cuts. [Why did it
+fail?](/guides/time-travel#why-did-it-fail) shows the whole output.
+
 A failure can also be the test's own fault, for example a check that
 promises more than the system does, or a workload no real client would
 run. [When a seed

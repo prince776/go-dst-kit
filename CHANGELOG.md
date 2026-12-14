@@ -31,6 +31,23 @@
   127.0.0.1 with a step slider and a panel that shows `dst explain` at each
   step (click an event, a fault or a waker to go there; "debug here" copies
   the `dst debug` command).
+- `dst why DIR`, experimental: when a failing seed's failure became
+  certain, and the faults it needs. It forks the run at steps (16 futures
+  each, fresh randomness from the step on) through the test's worker
+  processes, finds the window where the share failing the same way rose
+  to certain, and prints the curve, the verdict ("certain after the
+  window", "certain from the start", "never certain"), the window's
+  events, and the numbered faults the failure needs (with the others
+  dropped it still fails; dropping one of these too, it doesn't). "The
+  same way" is the same kind and check, or the same Signature for a
+  failure that names no check. Flags `-k`, `-grid`, `-window`, `-budget`,
+  `-when-only`, `-needs`, `-same sig`, `-json`; test flag `-dst.why`.
+- Call faults: every firing of a per-call fault (a device's
+  `env.Happens` answering yes, built-in or your own) is numbered in its
+  own sequence, logged as `inject: call fault N at T: NAME on COMPONENT`,
+  listed in `Result.CallLog`, named by the moment `fault cN`, and dropped
+  by a path's `~cN` (`Path.DropCalls`): its draw is made and `Happens`
+  answers no. Fault events keep their numbers, and no seed's run changes.
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and

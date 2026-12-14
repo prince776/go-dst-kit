@@ -257,6 +257,76 @@ answers.
 - **Errors are answers.** A moment that names nothing, a drift, a changed
   environment answer `422` with `{"error": text}`, which the panel prints.
 
+## The search (`dst why`)
+
+`dst why` measures how certain the failure was at a step N. A **fork**
+`SEED/@N:r` replays the seed's run to step N, then reseeds every stream of
+choices from r: scheduling, fault timing, the hosts' and devices'
+randomness. Only the configuration the root seed drew (the fault mix,
+the clocks, the settings) and what is already armed at N (timers,
+messages in flight) carry over. Of K futures with different r, the
+share that fail the same way is p(N).
+
+**Prior art.** Antithesis's causality analysis does the same thing with
+its snapshots: it rewinds to points before a bug, explores forward from
+each, and shows which moments raise the bug's probability
+([Antithesis docs](https://antithesis.com/docs/product/debugging/)). Here
+a point is a scheduler step, a future is a fork, and both run in the
+test's own worker processes, so a search costs runs of your test, not of
+a cluster of containers.
+
+**The same way.** Two failures match when their kind matches and, when
+the seed's failure names a check, the check does; else their Signatures
+do. Measured on 10 failing seeds (3,248 forks: the tutorial, the
+examples' planted bugs, hashicorp/raft and rosedb), no fork failed with
+another kind or check. Signature alone was too strict: one planted bug's
+forks broke the same atomicity check in the mirror direction. Kind and
+check alone were too loose: rosedb's harness reports every check through
+`h.Fail`, and 251 of 304 forks of its seed failed with other messages.
+
+**The steps.** A grid of 16 evenly spaced steps, plus step 0 and the step
+before the failure, with K = 16 futures each, in one batch through the
+worker pool. Then the **rise**: from the last step with p < 0.5 (or, when
+none is, below 0.9) to the first after it with p ≥ 0.9. Inside it, the gap
+between measured neighbours with the largest jump is halved, one batch of
+K at a time, until it spans 32 steps or fewer, or 12 batches are spent.
+The largest jump, not the 0.9 crossing: on the lease example's NoFencing
+seed the futures jump from 0 to 14 in 16 at a link cut, then drift up to
+16 of 16 through steps that only accept connections. Halving the 0.9
+crossing found those; the biggest jump found the cut.
+
+**The verdicts.** p(0) ≥ 0.9 is "certain from the start": the futures
+forked before the first step keep only the configuration, so almost every
+run under it fails, and no moment decides it. No step at 0.9 or above is
+"never certain": even a fork one step before the failure redraws it, so
+the failing step's own draws decide (a rare seed's luck). A fall of 6 in
+16 or more between neighbours is shown as a dip: real ones occur, after
+a fault that makes the failure less likely for a while.
+
+**What it needs.** Every numbered fault of the seed's run is a candidate:
+its fault events, numbered by the injector's turns ([drop-keeps-draws]),
+and its **call faults**, every firing of a per-call fault, numbered in a
+sequence of their own where every component's `env.Happens` answers. A
+dropped call fault's draw is made and `Happens` answers no, so everything
+before it plays the same ([call-fault-drop]). The search drops all of
+them at once, then each class's at once, then each one left, the last to
+fire first: a drop moves only what comes after it, so the earlier ones'
+numbers keep their meaning. It keeps a drop when the run still fails the
+same way. What is left, each one needed, is the answer, named in the
+bundle's numbers, so `fault 4` and `fault c4` go to it. Each per-call
+class that fired is also switched off once, as weaker evidence: that
+moves every later draw.
+
+Without call faults, half the decisive faults we measured couldn't be
+named. In the tutorial's chapter 6, in two-phase commit's "send before
+log" and in rosedb's fsync finding, the cause is a power loss inside an
+I/O call.
+
+**Cost.** Chapter 6's seed: 375 runs in about 3.5 s on 8 cores. The runs
+are as long as the seed's, and the grid's 272 run in parallel; the
+halvings run one batch of 16 at a time, and "what it needs" one run at a
+time.
+
 ## What it costs
 
 - **In a sweep: nothing.** The scheduler's wake-up bookkeeping, the

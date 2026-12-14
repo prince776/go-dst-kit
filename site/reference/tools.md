@@ -21,6 +21,7 @@ usage:
   dst replay BUNDLE [-dir DIR] [-n]
   dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
   dst timeline BUNDLE [-serve] [-dir DIR]
+  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-same sig] [-json] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -31,7 +32,7 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 
 | Flag | Of | Does |
 |---|---|---|
-| `-json` | explain, trace | machine-readable output: explain's as one object, trace's as JSON lines like `events.jsonl` |
+| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl` |
 | `-window D` | explain | how long before the failure a fault counts as active around it (default 1s) |
 | `-last N` | explain | events shown per goroutine involved (default 5) |
 | `-host H` | trace | only this host's (or process's) events |
@@ -41,13 +42,25 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-at M` | trace | the events of the moment's step, with `-around N` before and after (default 10) |
 | `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
 | `MOMENT` | explain, debug | a [moment](/guides/time-travel#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
-| `-dir DIR` | replay, explain, debug, timeline -serve | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-dir DIR` | replay, explain, debug, timeline -serve, why | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
 | `-serve` | timeline | serve the page on 127.0.0.1 (a free port, printed) with a step slider and `dst explain` at each step, until interrupted |
 | `-n` | replay | print the command instead of running it |
 | `-at STEP` | debug | the moment, as the second argument gives it (the old form for a step) |
 | `-print` | debug | print the `dlv test` command that stops there, and start nothing |
 | `-script` | debug | print the path of the Delve init file that has the kit's commands, and start nothing |
 | `-vscode` | debug | print a VS Code `launch.json` configuration that stops at the moment |
+| `-k N` | why | futures forked at each step (default 16) |
+| `-grid N` | why | evenly spaced steps measured first (default 16), plus step 0 and the step before the failure |
+| `-window N` | why | halve the rise's biggest jump down to this many steps (default 32) |
+| `-budget N` | why | halvings at most (default 12) |
+| `-when-only` | why | only when the failure became certain, not what it needs |
+| `-needs N` | why | runs "what it needs" may make (default 100) |
+| `-same sig` | why | "the same way" compares Signatures, even of a check's failures |
+
+`dst why` ([why did it fail?](/guides/time-travel#why-did-it-fail)) runs
+the test binary `explain` keeps, once, with `-dst.why`: the forks of the
+seed's run go through the test's worker processes. Its progress goes to
+stderr, and the output says how many runs it made and how long they took.
 
 A moment makes `explain` and `debug` run the seed again, on a test
 binary they build once and keep in the bundle's `.dst-at` directory

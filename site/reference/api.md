@@ -165,8 +165,10 @@ wrapping.
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
 overrides).
 
-**Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path`
-(with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+**Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
+numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
+`Drop` and `DropCalls`, the fault events and call faults it leaves out:
+`17~3,c2`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`

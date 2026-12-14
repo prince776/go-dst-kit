@@ -123,7 +123,7 @@ func check(root, skillsDir string, tools bool) []string {
 	}
 	w.json = map[string]bool{}
 	var jsonFiles []string
-	for _, g := range []string{"cmd/dst/*.go", "cmd/dstbench/*.go", "dsttest/jsonout.go", "internal/bundle/*.go"} {
+	for _, g := range []string{"cmd/dst/*.go", "cmd/dstbench/*.go", "dsttest/jsonout.go", "internal/bundle/*.go", "internal/why/*.go"} {
 		m, _ := filepath.Glob(filepath.Join(root, g))
 		jsonFiles = append(jsonFiles, m...)
 	}

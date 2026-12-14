@@ -10,13 +10,15 @@ deterministic, so the run is the recording: to be at any moment of it, run
 the seed again and stop there. Nothing is recorded during the sweep, and
 nothing changes in your program.
 
-Three tools use it:
+These tools use it:
 
 - `dst explain DIR MOMENT` prints the cluster at a moment.
 - `dst debug DIR [MOMENT]` starts [Delve](https://github.com/go-delve/delve)
   there, and lets you `goto` another moment.
 - `h.Watch` follows a value through the run, so a moment can be "when it
   changed".
+- `dst why DIR` forks the run to find when the failure became certain, and
+  which faults it needs ([below](#why-did-it-fail)).
 
 It is experimental, and works on any platform Delve runs on, with no
 recorder. [Chapter 6](/tutorial/6-a-failing-seed) uses it on one failure.
@@ -33,6 +35,7 @@ number. Every command that takes a moment takes the same forms:
 | `4812` | step 4812 |
 | `t=12.4ms` | the first step at or after simulated 12.4 ms |
 | `fault 4` | after fault event 4 fired (the number the event log shows: `fault event 1 at 4.28s: link.cut`) |
+| `fault c4` | after call fault 4 fired: the 4th firing of a per-call fault (`call fault 4 at 5.92s: disk.power-loss-in-io on kv/root`) |
 | `log "applied"` | after the first `dst.Logf` or `h.Logf` line that contains the text (`#2` after it: the second) |
 | `mark "leader elected"` | after the first time the marker was reached (`#2`, and so on) |
 | `watch total` | after the first change of the watch named `total` (`#2`, and so on) |
@@ -59,7 +62,7 @@ error that lists what was close. It is never a guess:
 
 ```text
 $ dst explain DIR zzz
-dst explain: moment "zzz": unknown moment; the kinds are fail, a step number, t=DURATION, fault N, log "TEXT", mark "NAME", watch "NAME", prev G, next G, waker, and +N or -N
+dst explain: moment "zzz": unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log "TEXT", mark "NAME", watch "NAME", prev G, next G, waker, and +N or -N
 ```
 
 ## What did the cluster look like?
@@ -429,6 +432,14 @@ Time travel here is a replay, not a reverse execution:
   that depends on them is not the one you debug. The run's steps are the
   same.
 - The VS Code Debug Console can't run the session's commands (above).
+- `dst why`'s p is a share of 16 futures, so it is rough: about ±0.12 near
+  one half. `-k 32` halves the variance, at twice the runs.
+- A fork keeps what was already set up at its step: armed timers (the next
+  fault's time), messages in flight. The window is where the failure
+  became certain, and the event that carries it out can come just after
+  it. `dst why` prints the first fault after the window for that reason.
+- Fault points (`dst.Inject`, `dst.Buggify`) aren't numbered, so "what it
+  needs" can't name one; the per-call faults of devices are.
 
 The [limits](/limits#time-travel-debugging) list them with their
 reasons.
@@ -444,12 +455,172 @@ reasons.
 | `dst debug -vscode` | print a `launch.json` configuration |
 | `-dir DIR` | build the test binary from this directory, in the module that has the test |
 | `dst trace -at M`, `-from M`, `-to M` | events around, from and until a moment |
+| `dst why DIR` | when the failure became certain, and the faults it needs ([flags](#cost)) |
 | `DST_DLV` | the `dlv` to use |
 | `-dst.at=N`, `-dst.athash` | the test flags `dst explain` uses (internal) |
 | `-dst.breakat=M`, `-dst.momentsfrom=DIR`, `-dst.from=STEP` | the test flags `dst debug` uses |
+| `-dst.why=FILE` | the test flag `dst why` uses (internal) |
 
 The [flags](/reference/flags) have the rest.
 
-<!-- Why did it fail? `dst why` (M3, M4): the step where the failure became likely, and what changed it. -->
+## Why did it fail?
+
+`dst why DIR` asks two questions of a failing seed:
+
+- **When did the failure become certain?** At a step N, it forks the run 16
+  times: each future is the seed's run up to N, then fresh randomness from
+  N on (the path `SEED/@N:r`). The share of futures that fail **the same
+  way** is p(N). Early on, few futures fail. After the step that decided
+  the failure, all of them do.
+- **What does it need?** It drops the run's numbered faults (its fault
+  events, and its call faults: every time a per-call fault fired, such as a
+  power loss inside an I/O call) and keeps each drop under which the seed
+  still fails the same way. What is left is what the failure needs.
+
+It runs the test binary that `dst explain` uses, and the runs go through
+the test's worker processes. Chapter 6's seed 6:
+
+<!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NoWriteDeadline dst why /var/folders/…/TestPlanted/6
+TestPlanted 6 failed at step 23122: workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
+the same way: kind unfinished, Signature "workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):"
+
+When it became certain: at each step, 16 futures (the run up to it, then fresh randomness)
+step  same way  pass other
+0  2 of 16     14     0  ##
+1445  3 of 16     13     0  ###
+...
+17341  0 of 16     16     0
+18063  0 of 16     16     0
+18153  3 of 16     13     0  ###
+>    18198  4 of 16     12     0  #####
+>    18220  16 of 16     0     0  ####################
+18243  16 of 16     0     0  ####################
+...
+23121  16 of 16     0     0  ####################
+from the start (step 0, only the configuration kept), 2 of 16 futures fail this way
+
+certain after steps 18199-18220: 4 of 16 the same way at step 18198, 16 of 16 at step 18220
+in steps 18199-18220:
+18201    5.91952306s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1289
+18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: call fault 4 at 5.922345696s: disk.power-loss-in-io on kv/root
+18211   5.922345696s  kv         ch6.Serve.func1      disk   power loss at disk kv/root inside an I/O call
+...
+18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
+...
+next fault after it: step 18376: inject: fault event 2 at 7.603128462s: link.cut
+look there: dst explain … 18220; dst debug … 18199
+
+What it needs (6 runs):
+1 of its 7 numbered faults; with the other 6 dropped it still fails the same way, and dropping one of these too doesn't:
+call fault 4: disk.power-loss-in-io at 5.922s, step 18211 (dst explain … 'fault c4')
+replay it with only those: -dst.path=6~1,2,3,c1,c2,c3
+per-call faults switched off by class (weaker: it moves every later draw):
+without link.reset: fails the same way
+without disk.power-loss-in-io: passes
+
+375 runs in …
+```
+
+How to read it:
+
+- **The curve.** Each row is a step and its 16 futures: how many failed the
+  same way, passed, or failed another way. Before step 18198, about 2 in
+  16 fail, as a fresh run of this setup would. From step 18220 on, all do.
+  The rows marked `>` are the **window**: whatever made the failure certain
+  happened in the steps between them.
+- **The window's events.** Here step 18211 is a power loss of `kv`
+  inside a disk call, while clients wait on `kv` with no deadline (the
+  bug chapter 6 plants). The goroutines that took the window's steps
+  follow, and the first fault after it.
+- **What it needs.** Of the run's 7 numbered faults, only call fault 4 is
+  needed: the run with the other six dropped still fails, and also
+  dropping call fault 4 passes. `-dst.path=6~1,2,3,c1,c2,c3` replays that
+  smaller run.
+- **The class probes** switch a per-call fault off for the whole run.
+  That changes every later draw, so it says that the class matters, not
+  which call. Trust the numbered drops first.
+
+The search takes 16 evenly spaced steps (plus step 0 and the step before
+the failure), then halves the gap with the biggest jump inside the last
+rise from below 0.5 to 0.9 or above, until it is 32 steps or fewer. The
+[internals](/internals/time-travel#the-search-dst-why) say why.
+
+### The same way
+
+A future fails **the same way** when it has the same kind of failure and,
+if the failure names a check (an `Always` or a `Final`), the same check.
+A failure that names no check (`h.Fail`, a stuck workload, a panic) is
+compared by its `dsttest.Signature`: its first line, with numbers and
+quoted values taken out. `-same sig` compares checks' failures by
+Signature too, for one symptom of a check only.
+
+Futures that fail another way are counted in the `other` column and named
+at the end, most frequent first. When most futures fail another way, the
+test fails anyway from there, by something else.
+
+### What the verdict says
+
+There are three verdicts. **Certain after a window** is the one above.
+
+**Certain from the start** means that 9 in 10 futures forked at step 0,
+where only the configuration is kept, already fail this way. Almost every
+run under this setup fails, so no single moment decides it: the cause is
+in the setup, or in a bug that any run hits. Chapter 2's double apply is
+like that:
+
+<!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
+...
+0  16 of 16     0     0  ####################
+...
+7922  9 of 16      7     0  ###########
+...
+certain from the start: almost every run under this setup fails this way, so no single moment decides it
+less likely after steps 7203-7922: 1.00 -> 0.56
+
+What it needs (2 runs):
+none of its 7 numbered faults: with all of them dropped it still fails the same way (2~1,2,3,4,c1,c2,c3)
+```
+
+Even with every fault dropped, the client's retries with a new id apply
+some write twice. The dip ("less likely after") is a stretch of the run
+after which the failure was less likely for a while.
+
+**Never certain** means that no step had 9 in 10 of its futures fail this
+way. The failing step's own draws decided it: a rare, lucky seed. The
+"from the start" line says how rare.
+
+### Call faults
+
+Per-call faults (a power loss inside an I/O call, a reset connection, a
+lost datagram, and a fault of your own device's `env.Happens`) are
+numbered as they fire, in a sequence of their own: the event log says
+`inject: call fault 4 at 5.92s: disk.power-loss-in-io on kv/root`. The
+moment `fault c4` is just after it, and a path's `~c4` drops it: at that
+call, `Happens` draws as always and answers no. The fault events keep
+their numbers (`~3` still drops fault event 3).
+
+### Cost
+
+Chapter 6's seed takes 375 runs, about 3.5 seconds on 8 cores. The runs
+are as long as the seed's: a run of 10 million steps makes a default
+`dst why` take minutes. Fewer futures (`-k 8`), a coarser grid (`-grid 8`)
+or `-when-only` (no "what it needs") trade precision for time. The output
+says how many runs it made and how long they took.
+
+| Flag | Meaning |
+|---|---|
+| `-k N` | futures per step (16) |
+| `-grid N` | evenly spaced steps measured first (16) |
+| `-window N` | halve the biggest jump down to this many steps (32) |
+| `-budget N` | halvings at most (12) |
+| `-when-only` | only when it became certain |
+| `-needs N` | runs "what it needs" may make (100) |
+| `-same sig` | compare by Signature, even a check's failures |
+| `-json` | the answer as one object, for an agent |
+| `-dir DIR` | build and run the test from this directory |
 
 Next: [Finding rare bugs](/guides/guided-exploration).
