@@ -19,11 +19,17 @@ import (
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/bundle/htmlpage"
+	"github.com/prince776/go-dst-kit/internal/moment"
 )
 
 // parse splits args into the positional ones (n of them, first) and the
 // flags of fs, in any order.
 func parse(fs *flag.FlagSet, args []string, n int) ([]string, error) {
+	return parseN(fs, args, n, n)
+}
+
+// parseN is parse for lo to hi positional arguments.
+func parseN(fs *flag.FlagSet, args []string, lo, hi int) ([]string, error) {
 	fs.SetOutput(io.Discard)
 	var pos []string
 	for {
@@ -39,8 +45,12 @@ func parse(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 		pos = append(pos, args[0])
 		args = args[1:]
 	}
-	if len(pos) != n {
-		return nil, usageError{fs, fmt.Errorf("want %d bundle(s), got %d arguments: %q", n, len(pos), pos)}
+	if len(pos) < lo || len(pos) > hi {
+		want := fmt.Sprintf("%d bundle(s)", lo)
+		if hi != lo {
+			want = fmt.Sprintf("a bundle and at most %d moment", hi-lo)
+		}
+		return nil, usageError{fs, fmt.Errorf("want %s, got %d arguments: %q", want, len(pos), pos)}
 	}
 	return pos, nil
 }
@@ -71,9 +81,10 @@ func traceCmd(args []string, out io.Writer) error {
 	host := fs.String("host", "", "only this host's (or process's) events")
 	g := fs.String("goroutine", "", "only this goroutine's events (a substring)")
 	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,check,user)")
-	from := fs.Duration("from", 0, "from this simulated time")
-	to := fs.Duration("to", 0, "until this simulated time (0: the end)")
-	around := fs.Int("around", 0, "only the N events before and after the failure")
+	from := fs.String("from", "", "from this simulated time (a duration) or moment (fault 4, log \"applied\", a step)")
+	to := fs.String("to", "", "until this simulated time (a duration) or moment (default: the end)")
+	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step, with -around N before and after (default 10)")
+	around := fs.Int("around", 0, "only the N events before and after the failure (or the -at moment)")
 	asJSON := fs.Bool("json", false, "JSONL, as events.jsonl")
 	pos, err := parse(fs, args, 1)
 	if err != nil {
@@ -84,7 +95,44 @@ func traceCmd(args []string, out io.Writer) error {
 		return err
 	}
 	evs := b.Events
-	if *around > 0 {
+	// A bound is a duration (simulated time) or a moment (a step).
+	bound := func(flagName, v string) (d time.Duration, step uint64, err error) {
+		if v == "" {
+			return 0, 0, nil
+		}
+		if d, err := time.ParseDuration(v); err == nil {
+			return d, 0, nil
+		}
+		r, err := moment.Resolve(b, v, 0)
+		if err != nil {
+			return 0, 0, fmt.Errorf("-%s: %w", flagName, err)
+		}
+		return 0, r.Step, nil
+	}
+	fromD, fromStep, err := bound("from", *from)
+	if err != nil {
+		return err
+	}
+	toD, toStep, err := bound("to", *to)
+	if err != nil {
+		return err
+	}
+	switch {
+	case *at != "":
+		r, err := moment.Resolve(b, *at, 0)
+		if err != nil {
+			return fmt.Errorf("-at: %w", err)
+		}
+		n := *around
+		if n == 0 {
+			n = 10
+		}
+		i := 0
+		for i < len(evs) && evs[i].Step < r.Step {
+			i++
+		}
+		evs = evs[max(0, i-n):min(len(evs), i+n+1)]
+	case *around > 0:
 		i := failureIndex(evs)
 		evs = evs[max(0, i-*around):min(len(evs), i+*around+1)]
 	}
@@ -100,7 +148,8 @@ func traceCmd(args []string, out io.Writer) error {
 		case *host != "" && e.Host != *host && e.Process != *host:
 		case *g != "" && !strings.Contains(e.Goroutine, *g):
 		case len(kinds) > 0 && !kinds[e.Kind]:
-		case time.Duration(e.Time) < *from, *to > 0 && time.Duration(e.Time) > *to:
+		case time.Duration(e.Time) < fromD, toD > 0 && time.Duration(e.Time) > toD:
+		case e.Step < fromStep, toStep > 0 && e.Step > toStep:
 		default:
 			if *asJSON {
 				enc.Encode(e)

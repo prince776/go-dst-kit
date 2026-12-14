@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -216,3 +217,45 @@ func callerStack() string {
 // exists in this process: zero-value primitives check it before paying
 // for a goroutine lookup.
 func Active() bool { return activeNow() }
+
+// goroot is where the standard library is: its frames aren't the program's.
+var goroot = runtime.GOROOT()
+
+// ProgramFrames is a goroutine's stack as runtime.Stack prints it (the
+// frame lines after its "goroutine N [state]:" header), cut to the
+// program's frames: the kit's own and the runtime's left out, and
+// everything from the task's start ((*Task).main) on. Each frame is
+// "function (file:line)".
+func ProgramFrames(stack string) []string {
+	lines := strings.Split(strings.TrimSpace(stack), "\n")
+	var out []string
+	for i := 0; i+1 < len(lines); i += 2 {
+		fn := lines[i]
+		if strings.HasPrefix(fn, "goroutine ") {
+			i-- // the header: one line, not a frame
+			continue
+		}
+		if strings.HasPrefix(fn, "created by ") {
+			break
+		}
+		if strings.HasPrefix(fn, "github.com/prince776/go-dst-kit/internal/sched.(*Task).main") {
+			break
+		}
+		if j := strings.LastIndexByte(fn, '('); j > 0 {
+			fn = fn[:j]
+		}
+		loc := strings.TrimSpace(lines[i+1])
+		if k := strings.LastIndex(loc, " +0x"); k > 0 {
+			loc = loc[:k]
+		}
+		file, _, _ := strings.Cut(loc, ":")
+		if isLibrary(fn) && !strings.HasSuffix(file, "_test.go") { // a test file's frames are the program's, as in the sites
+			continue
+		}
+		if goroot != "" && strings.HasPrefix(file, goroot+"/") {
+			continue // the standard library's
+		}
+		out = append(out, fn+" ("+loc+")")
+	}
+	return out
+}

@@ -91,6 +91,9 @@ type Options struct {
 	// BreakAt and OnBreak stop at a step (sched.Options').
 	BreakAt uint64
 	OnBreak func()
+	// AtStep and OnAt stop at a step between steps (sched.Options').
+	AtStep uint64
+	OnAt   func(t *sched.Task)
 	// Start is what clocks read at the start of the run (zero: Epoch).
 	Start    time.Time
 	Seed     uint64
@@ -185,6 +188,9 @@ func New(opts Options) *Sim {
 			MaxTime: opts.MaxTime, MaxSteps: opts.MaxSteps, AfterStep: opts.AfterStep,
 			PCTDepth: opts.PCTDepth, PCTHorizon: opts.PCTHorizon, Forks: opts.Forks, Pairs: opts.Pairs, RecordSteps: opts.RecordSteps, BreakAt: opts.BreakAt, OnBreak: opts.OnBreak}),
 		machines: map[string]*Machine{},
+	}
+	if opts.AtStep != 0 {
+		s.S.StopAt(opts.AtStep, opts.OnAt)
 	}
 	s.start = Epoch
 	s.procs, s.cpus = opts.Procs, opts.CPUs

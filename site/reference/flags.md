@@ -58,6 +58,8 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
 | `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs, or with `-dst.leaks` ([why](/internals/leaks#why-the-run-is-unchanged)) (`Options.FreshPools`) |
 | `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
+| `-dst.at=N` | | with `-dst.seed` or `-dst.path` and `-dst.json=FILE` (experimental): stop at the start of step N, on the scheduler between steps, and write the cluster there (each goroutine's wait, waker and stack, the faults active, the components' descriptions) as one JSON line to the file. The run isn't failed. `dst explain BUNDLE MOMENT` runs it on a cached test binary |
+| `-dst.athash=H:S` | | with `-dst.at`: the bundle's decision and stream hashes at that step, in hex; when the run's differ, the capture carries its step log, so `dst explain` can name the first step that differs |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
 ### JSON records

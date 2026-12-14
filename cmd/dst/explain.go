@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/internal/moment"
 )
 
 // Explanation is what explain says of a bundle: for a person, or (-json)
@@ -30,6 +32,16 @@ type Explanation struct {
 	// MoreSources counts the waits of involved goroutines past the
 	// first maxSources places.
 	MoreSources int `json:"more_look_first,omitempty"`
+	// With a moment (dst explain DIR MOMENT): the moment asked for, what
+	// it resolved to, the goroutine taking the step, and what the
+	// devices and components say. Step and Time are the moment's, Faults
+	// and Workers (every live goroutine) the cluster's at the start of
+	// it; Kind, Check and Message stay the bundle's failure.
+	Moment     string            `json:"moment,omitempty"`
+	MomentIs   string            `json:"moment_is,omitempty"`
+	Next       string            `json:"next,omitempty"`
+	Components []string          `json:"components,omitempty"`
+	Watches    map[string]string `json:"watches,omitempty"`
 }
 
 // ActiveFault is a fault active in the window before the failure.
@@ -48,6 +60,17 @@ type Goroutine struct {
 	Where  string         `json:"where"`
 	Why    string         `json:"why"`
 	Recent []bundle.Event `json:"recent"`
+	// Its task ("host/name#id"), whether it takes the step, is runnable or
+	// waits, what it waits on, who woke it last (read from the step list
+	// for the failure, recorded by the replay for a moment), and its stack
+	// cut to the program's frames: with a moment, or the waker alone for
+	// the failure's goroutines.
+	Task  string         `json:"task,omitempty"`
+	State string         `json:"state,omitempty"`
+	Waits string         `json:"waits,omitempty"`
+	On    string         `json:"on,omitempty"`
+	Waker *bundle.AtWake `json:"waker,omitempty"`
+	Stack []string       `json:"stack,omitempty"`
 }
 
 // Source is a place in the user's code to look at, nearest the failure
@@ -63,7 +86,8 @@ func explainCmd(args []string, out io.Writer) error {
 	asJSON := fs.Bool("json", false, "JSON, for an agent")
 	window := fs.Duration("window", time.Second, "faults active this long before the failure count")
 	last := fs.Int("last", 5, "events shown per goroutine")
-	pos, err := parse(fs, args, 1)
+	dir := fs.String("dir", ".", "for a moment: build and run the test from here (in the module that has the test)")
+	pos, err := parseN(fs, args, 1, 2)
 	if err != nil {
 		return err
 	}
@@ -72,6 +96,11 @@ func explainCmd(args []string, out io.Writer) error {
 		return err
 	}
 	x := explain(b, *window, *last)
+	if len(pos) == 2 && strings.TrimSpace(pos[1]) != "" && strings.TrimSpace(pos[1]) != "fail" {
+		if x, err = explainAt(b, pos[0], *dir, pos[1], *last, os.Stderr); err != nil {
+			return err
+		}
+	}
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -159,7 +188,44 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 		involved = append(involved, g.Name)
 	}
 	x.Sources, x.MoreSources = sources(b.Stacks, f.Site, f.Resumed, f.ResumedAt, involved)
+	for i := range x.Workers {
+		g := &x.Workers[i]
+		if task, step := lastTask(b, g.Name, g.Where, f.Step); task != "" {
+			g.Task = task
+			g.Waker = wakerFromSteps(b.Steps, task, step)
+		}
+	}
 	return x
+}
+
+// lastTask is the task ("host/name#id") of the latest step at or before
+// step that a goroutine of that name took on that host or process, and
+// the step ("" if the bundle has no step list or no such step).
+func lastTask(b *bundle.Bundle, name, where string, step uint64) (string, uint64) {
+	for k := min(step, uint64(len(b.Steps))); k >= 1; k-- {
+		task := b.Steps[k-1].Goroutine
+		host, n := bundle.SplitTask(task)
+		if n == name && (host == "" || host == where || strings.HasPrefix(where, host)) {
+			return task, k
+		}
+	}
+	return "", 0
+}
+
+// wakerFromSteps is who woke task for the step here, read from the step
+// list: the goroutine of the step before the record that lists it as
+// woken (or a timer or callback after that step), and the object that
+// goroutine handed off at. nil when the list can't say.
+func wakerFromSteps(steps []bundle.Step, task string, here uint64) *bundle.AtWake {
+	s, ok := moment.LastWake(steps, task, here)
+	if !ok {
+		return nil
+	}
+	w := &bundle.AtWake{Step: s, How: "step", By: steps[s-1].Goroutine}
+	if s < uint64(len(steps)) {
+		w.Via = steps[s].On
+	}
+	return w
 }
 
 func where(e bundle.Event) string {
@@ -386,6 +452,10 @@ func section(stacks, head string) string {
 }
 
 func writeExplanation(out io.Writer, x Explanation) {
+	if x.Moment != "" {
+		writeCluster(out, x)
+		return
+	}
 	check := x.Kind
 	if x.Check != "" {
 		check += " " + fmt.Sprintf("%q", x.Check)
@@ -409,6 +479,9 @@ func writeExplanation(out io.Writer, x Explanation) {
 	fmt.Fprintf(out, "\ngoroutines involved:\n")
 	for _, g := range x.Workers {
 		fmt.Fprintf(out, "  %s on %s: %s\n", g.Name, g.Where, g.Why)
+		if g.Waker != nil {
+			fmt.Fprintf(out, "    %s\n", wakerText(*g.Waker))
+		}
 		for _, e := range g.Recent {
 			fmt.Fprintf(out, "    %s\n", line(e))
 		}
@@ -426,5 +499,125 @@ func writeExplanation(out io.Writer, x Explanation) {
 	}
 	if x.MoreSources > 0 {
 		fmt.Fprintf(out, "  (and where %d more involved goroutines wait: stacks.txt)\n", x.MoreSources)
+	}
+}
+
+// wakerText says how a goroutine last became runnable.
+func wakerText(w bundle.AtWake) string {
+	via := ""
+	if w.Via != "" {
+		via = " on " + w.Via
+	}
+	switch w.How {
+	case "":
+		return "(its waker isn't recorded)"
+	case "step":
+		return fmt.Sprintf("last woken by the step %d of %s%s (or a timer or callback right after it)", w.Step, w.By, via)
+	case "task":
+		return fmt.Sprintf("last woken at step %d by %s%s", w.Step, w.By, via)
+	case "spawn":
+		if w.By == "" {
+			return fmt.Sprintf("started at step %d", w.Step)
+		}
+		return fmt.Sprintf("started at step %d by %s", w.Step, w.By)
+	case "timer":
+		return fmt.Sprintf("last woken by its timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
+	case "spinner":
+		return fmt.Sprintf("last woken after step %d: it was spinning, waiting for another goroutine to make progress", w.Step)
+	}
+	return fmt.Sprintf("last woken by a timer or a device's callback after step %d%s", w.Step, via)
+}
+
+// explainAt is explain for the moment m: the cluster at the start of its
+// step, replayed on the test binary kept in the bundle's directory.
+func explainAt(b *bundle.Bundle, bundleDir, modDir, m string, last int, note io.Writer) (Explanation, error) {
+	r, err := moment.Resolve(b, m, 0)
+	if err != nil {
+		return Explanation{}, err
+	}
+	at, err := capture(b, bundleDir, modDir, r.Step, note)
+	if err != nil {
+		return Explanation{}, err
+	}
+	f := b.Manifest.Failure
+	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
+		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
+		Moment: m, MomentIs: r.How, Next: at.Next, Components: at.Components, Watches: at.Watches}
+	for _, e := range at.Faults {
+		x.Faults = append(x.Faults, ActiveFault{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: time.Duration(e.From).String(), To: "still"})
+	}
+	for _, g := range at.Goroutines {
+		w := g.Waker
+		where := g.Host
+		if g.Process != "" {
+			where = g.Process
+		}
+		host, name := bundle.SplitTask(g.Task)
+		var recent []bundle.Event
+		for i := len(b.Events) - 1; i >= 0 && len(recent) < last; i-- {
+			if e := b.Events[i]; e.Step < at.Step && e.Goroutine == name && (host == "" || e.Host == host || e.Process == host) {
+				recent = append(recent, e)
+			}
+		}
+		slices.Reverse(recent)
+		x.Workers = append(x.Workers, Goroutine{Name: name, Where: where, Why: g.State, Recent: recent, Task: g.Task, State: g.State, Waits: g.Waits, On: g.On, Waker: &w, Stack: g.Stack})
+	}
+	return x, nil
+}
+
+// writeCluster prints the cluster at a moment.
+func writeCluster(out io.Writer, x Explanation) {
+	fmt.Fprintf(out, "%s %s at step %d, %s simulated (%s: %s)\n", x.Test, x.Path, x.Step, x.Time, x.Moment, x.MomentIs)
+	fmt.Fprintf(out, "  the state at the start of the step, before it runs; it is taken by %s\n", x.Next)
+	fmt.Fprintf(out, "  the run's failure: %s\n", x.Message)
+	fmt.Fprintf(out, "\nfaults active:\n")
+	if len(x.Faults) == 0 {
+		fmt.Fprintln(out, "  none")
+	}
+	for _, f := range x.Faults {
+		by := ""
+		if f.Fault != "" {
+			by = fmt.Sprintf(" (%s, event %d)", f.Fault, f.N)
+		}
+		fmt.Fprintf(out, "  %s %s since %s%s\n", f.What, f.Target, f.From, by)
+	}
+	cur := ""
+	for _, g := range x.Workers {
+		if g.Where != cur {
+			cur = g.Where
+			fmt.Fprintf(out, "\n%s:\n", cur)
+		}
+		wait := g.Waits
+		if wait == "" {
+			wait = g.State
+		}
+		fmt.Fprintf(out, "  %s [%s] %s\n", g.Task, g.State, wait)
+		if g.Waker != nil {
+			fmt.Fprintf(out, "      %s\n", wakerText(*g.Waker))
+		}
+		for i, fr := range g.Stack {
+			if i >= 3 {
+				fmt.Fprintf(out, "      ... %d more frames (-json)\n", len(g.Stack)-i)
+				break
+			}
+			fmt.Fprintf(out, "      %s\n", fr)
+		}
+	}
+	if len(x.Components) > 0 {
+		fmt.Fprintf(out, "\ncomponents:\n")
+		for _, c := range x.Components {
+			fmt.Fprintf(out, "  %s\n", c)
+		}
+	}
+	if len(x.Watches) > 0 {
+		fmt.Fprintf(out, "\nwatches:\n")
+		keys := make([]string, 0, len(x.Watches))
+		for k := range x.Watches {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			fmt.Fprintf(out, "  %s = %s\n", k, x.Watches[k])
+		}
 	}
 }

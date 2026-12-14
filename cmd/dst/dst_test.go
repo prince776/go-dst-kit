@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -48,9 +49,13 @@ func ledger(h *dsttest.Harness) {
 // counter breaks an Always.
 func counter(h *dsttest.Harness) {
 	n := 0
+	pause := 10 * time.Millisecond
+	if os.Getenv("DST_DRIFT") != "" { // a "code edit", for the drift test
+		pause = 11 * time.Millisecond
+	}
 	h.Host("a", func(w *dst.World) {
 		for {
-			w.Sleep(10 * time.Millisecond) // the step
+			w.Sleep(pause) // the step
 			n++
 		}
 	})
@@ -465,5 +470,182 @@ func TestReleasedBundlesOpen(t *testing.T) {
 		if got, out = code("timeline", dir); got != 0 || !strings.Contains(out, "file://") {
 			t.Errorf("%s: dst timeline exit %d:\n%s", d, got, out)
 		}
+	}
+}
+
+// explainJSON runs dst explain with -json and decodes it.
+func explainJSON(t *testing.T, args ...string) (Explanation, string, int) {
+	t.Helper()
+	var out, errw bytes.Buffer
+	code := run(append([]string{"explain"}, append(args, "-json", "-dir", ".")...), &out, &errw)
+	var x Explanation
+	if code == 0 {
+		if err := json.Unmarshal(out.Bytes(), &x); err != nil {
+			t.Fatalf("explain -json: %v\n%s", err, tail(out.String()))
+		}
+	}
+	return x, errw.String(), code
+}
+
+// Verifies: [explain-moment-is-the-step]
+// Fails if: dst explain DIR MOMENT, on a real bundle, doesn't replay to the
+// step the moment names (its Step, and the goroutine it says takes it,
+// are the step list's); doesn't list the live goroutines with their
+// waits and wakers (each of a's goroutines, with a waker that names a step
+// at or before this one); prints a different cluster for the same moment
+// twice; doesn't reuse the cached test binary on the second call; or
+// changes explain's output with no moment (the failing goroutine is
+// still named, and gets its waker from the step list).
+func TestExplainMoment(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := b.Manifest.Failure.Step
+	for _, m := range []string{"fail -3", "t=100ms", "7", "fail"} {
+		if m == "fail" { // the offline form
+			x, _, code := explainJSON(t, dir)
+			if code != 0 || x.Moment != "" || x.Step != fail {
+				t.Fatalf("explain with no moment: exit %d, moment %q step %d", code, x.Moment, x.Step)
+			}
+			var waker bool
+			for _, g := range x.Workers {
+				waker = waker || g.Waker != nil
+			}
+			if !waker {
+				t.Errorf("the failure's goroutines have no waker from the step list: %+v", x.Workers)
+			}
+			continue
+		}
+		want := map[string]uint64{"fail -3": fail - 3, "t=100ms": 0, "7": 7}[m]
+		if want == 0 {
+			for i, s := range b.Steps {
+				if time.Duration(s.Time) >= 100*time.Millisecond {
+					want = uint64(i + 1)
+					break
+				}
+			}
+		}
+		x, msg, code := explainJSON(t, dir, m)
+		if code != 0 {
+			t.Fatalf("explain %q: exit %d\n%s", m, code, msg)
+		}
+		if x.Step != want || x.Next != b.Steps[want-1].Goroutine {
+			t.Errorf("%q: step %d taken by %s, want step %d taken by %s", m, x.Step, x.Next, want, b.Steps[want-1].Goroutine)
+		}
+		found := false
+		for _, g := range x.Workers {
+			if strings.HasPrefix(g.Task, "a/a.main#") {
+				found = true
+				if g.Waker == nil || g.Waker.Step > want || g.Waits == "" && g.State != "next" {
+					t.Errorf("%q: a.main's waits and waker: %+v", m, g)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%q: no a/a.main goroutine in %+v", m, x.Workers)
+		}
+		x2, msg2, _ := explainJSON(t, dir, m)
+		if !reflect.DeepEqual(x, x2) {
+			t.Errorf("%q: two calls differ", m)
+		}
+		if strings.Contains(msg2, "built the test binary") {
+			t.Errorf("%q: the second call rebuilt the test binary", m)
+		}
+	}
+	// An unresolvable moment is an error with candidates, and no replay.
+	if _, msg, code := explainJSON(t, dir, "fault 3"); code == 0 || !strings.Contains(msg, "no fault event 3") {
+		t.Errorf("fault 3 in a run with no faults: exit %d: %s", code, msg)
+	}
+}
+
+// Verifies: [explain-moment-detects-drift]
+// Fails if: dst explain DIR MOMENT, with the program's code changed since
+// the bundle was written (the fixture's pause, changed by DST_DRIFT), gives
+// a cluster instead of saying so and naming the first step that differs;
+// that step isn't the first step past 5ms (the edit moves the first
+// wake-up, at about 10ms, to 11ms); or a moment before the first
+// difference is refused.
+func TestExplainMomentDetectsDrift(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	b, _ := bundle.Read(dir)
+	t.Setenv("DST_DRIFT", "1")
+	_, msg, code := explainJSON(t, dir, "fail -3")
+	first := 0
+	for i, s := range b.Steps {
+		if time.Duration(s.Time) >= 5*time.Millisecond { // the first wake-up, 10ms less the host clock's offset
+			first = i + 1
+			break
+		}
+	}
+	if code == 0 || !strings.Contains(msg, "no longer plays the bundle's run") || !strings.Contains(msg, fmt.Sprintf("first difference at step %d,", first)) {
+		t.Errorf("a drifted run: exit %d, want a drift error naming step %d:\n%s", code, first, msg)
+	}
+	if x, msg, code := explainJSON(t, dir, fmt.Sprint(first-1)); code != 0 || x.Step != uint64(first-1) {
+		t.Errorf("a moment before the first difference (step %d) is refused: exit %d\n%s", first-1, code, msg)
+	}
+}
+
+// Verifies: [trace-takes-moments]
+// Fails if: trace -at MOMENT doesn't center on the step the moment names
+// (its events with -around N before and after, the first of them at or
+// after that step), or -from and -to with moments don't keep exactly the
+// events from the first step to the last, or a duration there stops
+// working.
+func TestTraceTakesMoments(t *testing.T) {
+	dir := bundleFor(t, "TestFixtureLedger", ledger)
+	b, _ := bundle.Read(dir)
+	var logs []bundle.Event
+	for _, e := range b.Events {
+		if e.Kind == "user" {
+			logs = append(logs, e)
+		}
+	}
+	if len(logs) < 6 {
+		t.Fatalf("only %d log lines", len(logs))
+	}
+	trace := func(args ...string) []bundle.Event {
+		var out bytes.Buffer
+		if code := run(append([]string{"trace", dir, "-json"}, args...), &out, &out); code != 0 {
+			t.Fatalf("trace %v: exit %d\n%s", args, code, out.String())
+		}
+		var evs []bundle.Event
+		for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+			var e bundle.Event
+			if err := json.Unmarshal([]byte(l), &e); err != nil {
+				t.Fatal(err)
+			}
+			evs = append(evs, e)
+		}
+		return evs
+	}
+	evs := trace("-at", `log "moved 1 to 2"`, "-around", "2")
+	i := slices.IndexFunc(evs, func(e bundle.Event) bool { return strings.Contains(e.Msg, "moved 1 to 2") })
+	if i < 0 || len(evs) > 5 || evs[i].Step != logs[1].Step {
+		t.Errorf("trace -at: %d events, the line at %d", len(evs), i)
+	}
+	from, to := logs[1].Step, logs[4].Step
+	evs = trace("-from", fmt.Sprint(from), "-to", fmt.Sprint(to))
+	want := 0
+	for _, e := range b.Events {
+		if e.Step >= from && e.Step <= to {
+			want++
+		}
+	}
+	if len(evs) != want || want == 0 || evs[0].Step < from || evs[len(evs)-1].Step > to {
+		t.Errorf("-from/-to moments kept %d events, want %d", len(evs), want)
+	}
+	evs = trace("-from", time.Duration(logs[1].Time).String(), "-to", time.Duration(logs[4].Time).String())
+	if len(evs) == 0 || time.Duration(evs[0].Time) < time.Duration(logs[1].Time) {
+		t.Errorf("-from/-to durations: %d events", len(evs))
 	}
 }

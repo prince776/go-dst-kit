@@ -10,6 +10,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -259,6 +260,13 @@ type Options struct {
 	// (-dst.breakat).
 	breakAt uint64
 	onBreak func()
+	// atStep stops the run at the start of that step and fills atOut with
+	// the cluster's state there ([at-is-the-step], -dst.at); atCheck holds
+	// the bundle's hashes there, for [at-detects-drift]. The run isn't
+	// failed.
+	atStep  uint64
+	atCheck *atCheck
+	atOut   *bundle.At
 	// watchdog replaces the scheduler's (tests only; zero: its default).
 	watchdog time.Duration
 	// testName is the test's name, for T.Name ("" for RunSeed and

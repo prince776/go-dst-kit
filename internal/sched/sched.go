@@ -120,6 +120,17 @@
 //   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
 //     is killed before it runs passes to the next waiter on the same key:
 //     a waiter of another machine isn't left parked on a free lock.
+//   - [at-stops-between-steps] A run told to StopAt step N, with
+//     RecordSteps, ends with ErrAtStopped between steps: step N's task is
+//     picked (its decision is in the step log, N entries long) and none of
+//     its code has run. A run that ends before step N reports no stop.
+//   - [wakers-name-the-edge] A run that records its steps keeps, for each
+//     task, how it last became runnable (Task.Woken): the step, the task
+//     whose step did it (none for a timer or callback), whether it was a
+//     task's wake-up, a spawn or a timer (with the step the timer was
+//     armed at), and the object it waited on. A run that doesn't record
+//     keeps nothing: no field of Task or Scheduler, no branch in the step
+//     loop.
 //   - [run-owns-its-goroutines] Once Run returns, no goroutine of the run
 //     executes another statement of the program. A run that fails stops
 //     at the next step and Shutdown parks the rest ([nothing-leaks]); a
@@ -149,6 +160,7 @@ import (
 	"cmp"
 	"container/heap"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -232,6 +244,84 @@ type Options struct {
 	// stops there with the task's stack. Zero is off.
 	BreakAt uint64
 	OnBreak func()
+}
+
+// StopAt stops the run at the start of step step, on the scheduler
+// between steps: the step's task is picked and no code of it has run.
+// fn runs there (as an AfterStep does: it must not use the World), then
+// the run ends with ErrAtStopped, not as a failure
+// ([at-stops-between-steps]). Needs Options.RecordSteps, whose step loop
+// it rides on: a run that doesn't record its steps pays nothing for it
+// (no field of Scheduler or Task, no branch in the loop), and the wakers
+// (Task.Woken) are recorded only then. Call it before Run.
+func (s *Scheduler) StopAt(step uint64, fn func(t *Task)) {
+	rs := s.rec()
+	rs.atStep, rs.onAt = step, fn
+}
+
+// recKey keys a recording run's extra state in the scheduler's locals.
+type recKey struct{}
+
+// recState is what a run that records its steps keeps beyond the step
+// log: the step to stop at, how the loop's wake-ups come, and each
+// task's waker record. It lives in the scheduler's locals, so a run
+// that doesn't record has no field for it.
+type recState struct {
+	atStep uint64
+	onAt   func(t *Task)
+	waking string // how the loop's wake-ups come now ("spinner"), "" if a timer's
+	tasks  map[*Task]*taskRec
+}
+
+// taskRec is a task's waker record: how it last became runnable, the
+// object its last YieldOn named (and the step it came back in), the
+// object it parked on, and the step its Sleep was armed at.
+type taskRec struct {
+	woken   Wake
+	obj     string
+	objStep uint64
+	waitOn  string
+	armed   uint64
+}
+
+func (s *Scheduler) rec() *recState {
+	if rs, ok := s.locals[recKey{}].(*recState); ok {
+		return rs
+	}
+	if s.locals == nil {
+		s.locals = map[any]any{}
+	}
+	rs := &recState{tasks: map[*Task]*taskRec{}}
+	s.locals[recKey{}] = rs
+	return rs
+}
+
+func (s *Scheduler) recOf(t *Task) *taskRec {
+	rs := s.rec()
+	r := rs.tasks[t]
+	if r == nil {
+		r = &taskRec{}
+		rs.tasks[t] = r
+	}
+	return r
+}
+
+// ErrAtStopped is the run's error when it ended at Options.AtStep.
+var ErrAtStopped = errors.New("sched: the run stopped at Options.AtStep")
+
+// Wake is how a task last became runnable (recorded with
+// Options.RecordSteps, else the zero value): the step that was running
+// (a timer or callback after it counts as the step before it), the task
+// that made it runnable ("" for a timer or callback), how, and the
+// object it waited on.
+type Wake struct {
+	Step uint64
+	By   string // the task whose step woke it ("host/name#id"), "" if none
+	How  string // "task", "spawn", "timer", "spinner", "callback"
+	Via  string // the object it waited on ("chan#7", "dst.Mutex#3"), "" if none known
+	// ArmedAt is, for a woken Sleep, the step at which the timer was
+	// armed.
+	ArmedAt uint64
 }
 
 // StepRecord is one step of a run (Options.RecordSteps): the fingerprint
@@ -1940,6 +2030,13 @@ func (s *Scheduler) Park(why string) {
 	}
 	t.state = parked
 	t.blocked = why
+	if s.opts.RecordSteps {
+		r := s.recOf(t)
+		r.waitOn = ""
+		if r.objStep == s.steps { // the YieldOn of this step named it
+			r.waitOn = r.obj
+		}
+	}
 	s.noteSite(t)
 	s.handOff(t)
 	t.awaitBaton()
@@ -2076,6 +2173,7 @@ func (s *Scheduler) wakeSoftSpinners() bool {
 //go:norace
 func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
+	name := ""
 	if s.opts.RecordSteps && s.Current() != nil {
 		v := id.v.Load()
 		if v>>32 != uint64(s.serial) { // first met in this run
@@ -2083,9 +2181,14 @@ func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
 			v = uint64(s.serial)<<32 | uint64(s.objs)
 			id.v.Store(v)
 		}
-		s.pendingOn = kind + "#" + strconv.FormatUint(v&(1<<32-1), 10)
+		name = kind + "#" + strconv.FormatUint(v&(1<<32-1), 10)
+		s.pendingOn = name
 	}
 	r := s.Yield()
+	if s.opts.RecordSteps && s.cur != nil { // back with the baton: the object this step works on
+		r := s.recOf(s.cur)
+		r.obj, r.objStep = name, s.steps
+	}
 	raceOn()
 	return r
 }
@@ -2176,9 +2279,15 @@ func (s *Scheduler) wakeSpinners() {
 	if len(s.spinners) == 0 {
 		return
 	}
+	if s.opts.RecordSteps {
+		s.rec().waking = "spinner"
+	}
 	for _, t := range s.spinners {
 		t.softSpin = false
 		s.Ready(t)
+	}
+	if s.opts.RecordSteps {
+		s.rec().waking = ""
 	}
 	s.spinners = s.spinners[:0]
 }
@@ -2207,7 +2316,44 @@ func (s *Scheduler) Ready(t *Task) {
 func (s *Scheduler) noteWoke(how string, t *Task) {
 	if s.opts.RecordSteps {
 		s.woke = append(s.woke, how+t.String())
+		r := s.recOf(t)
+		w := Wake{Step: s.steps, How: "callback", Via: r.waitOn}
+		switch {
+		case how == "+":
+			w.How, w.Via = "spawn", ""
+			if t.Parent != nil {
+				w.By = t.Parent.String()
+			}
+		case s.cur != nil:
+			w.How, w.By = "task", s.cur.String()
+		case t.blocked == sleeping:
+			w.How, w.Via, w.ArmedAt = "timer", "", r.armed
+		case s.rec().waking != "":
+			w.How = s.rec().waking
+		}
+		r.woken = w
 	}
+}
+
+// Woken is how the task last became runnable, when the run records
+// its steps (else the zero Wake).
+func (t *Task) Woken() Wake {
+	if !t.s.opts.RecordSteps {
+		return Wake{}
+	}
+	return t.s.recOf(t).woken
+}
+
+// Runnable reports whether the task is woken and waits for its step.
+func (t *Task) Runnable() bool { return t.state == runnable }
+
+// WaitingOn is the object the task is parked on, when the run records
+// its steps and the wait named one ("chan#7"), else "".
+func (t *Task) WaitingOn() string {
+	if !t.s.opts.RecordSteps {
+		return ""
+	}
+	return t.s.recOf(t).waitOn
 }
 
 // ParkOn parks the current task on a wait queue keyed by key (usually a
@@ -2414,6 +2560,9 @@ func (s *Scheduler) Sleep(d time.Duration) {
 	}
 	t.sleepTimer = s.AtFire(t.Machine.Inc(), SatAdd(s.now, d), (*sleepWake)(t))
 	t.sleepUntil = SatAdd(s.now, d)
+	if s.opts.RecordSteps {
+		s.recOf(t).armed = s.steps
+	}
 	s.Park(sleeping)
 	raceOn()
 }
@@ -2672,6 +2821,13 @@ func (s *Scheduler) loop(done func() bool) error {
 			if s.opts.RecordSteps {
 				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: strings.Join(s.woke, " "), On: s.lastOn})
 				s.woke = s.woke[:0]
+				if rs := s.rec(); rs.atStep == s.steps { // [at-stops-between-steps]
+					if rs.onAt != nil {
+						s.callback("the capture at -dst.at", Inc{}, func() { rs.onAt(t) })
+					}
+					s.Fail(ErrAtStopped)
+					break
+				}
 			}
 			if s.steps%s.opts.CheckpointEvery == 0 {
 				s.checks = append(s.checks, s.hash)

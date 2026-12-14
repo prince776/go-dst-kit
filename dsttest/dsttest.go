@@ -421,6 +421,19 @@
 //     takes the baton, before running any of the step; the run is
 //     otherwise the same (its fingerprint), a pause there is no stall, and
 //     a sweep refuses the flag.
+//   - [at-is-the-step] With -dst.at=N (one seed, and -dst.json), the run
+//     stops at the start of step N, between steps, without failing, and
+//     writes what the cluster looked like: the goroutines (each one's wait,
+//     waker and stack cut to the program's frames), the faults active and
+//     the components' descriptions. It equals what a check run between
+//     steps captures at the last call before step N begins (3 seeds, 5
+//     steps each, with a user-written device among the components), and
+//     the task it names as taking the step is the step log's.
+//   - [at-detects-drift] -dst.athash (the bundle's hashes at step N) makes
+//     a capture of a run that differs carry the run's step log, so the
+//     first differing step can be named; code edited after the bundle was
+//     written is found at the first step it differs at, when that is at or
+//     before N.
 //   - [html-self-contained] A bundle's page loads nothing from outside
 //     and has a lane for every host.
 //   - [released-runs-hollow] Once a run's Result is complete, what the

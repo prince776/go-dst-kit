@@ -16,6 +16,7 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/execution"
@@ -325,6 +326,9 @@ func lockdepMaxOrders(opts Options) int {
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
+	if opts.atStep != 0 {
+		opts.recordSteps = true // the wakers are recorded with the steps
+	}
 	// A malformed LockdepExcuse entry or a negative cap is also caught
 	// here for a caller that runs one seed itself (RunSeed, RunPath); the
 	// sweeps catch it once before any seed or worker starts, in
@@ -411,6 +415,8 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Pairs:            opts.recordPairs,
 		RecordSteps:      opts.recordSteps,
 		BreakAt:          opts.breakAt,
+		AtStep:           opts.atStep,
+		OnAt:             func(t *sched.Task) { h.atCapture(t) },
 		OnBreak:          opts.breakHook(),
 		Watchdog:         opts.watchdogFor(),
 		AfterStep: betweenSteps(opts, func() error {
@@ -577,6 +583,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		}
 		h.tb.cleanup() // the checks passed: the T cleanups ([tb-cleanup-lifo])
 	})
+	if isAtStopped(r.Err) {
+		r.Err = nil // stopped on purpose at -dst.at's step: not a failure
+	}
+	atEnded(opts, r.Steps, h.sim.S.StepLog())
 	if hc != nil && r.Err == nil {
 		r.Err = hc.sample() // what the run still holds at its end
 	}
@@ -794,10 +804,17 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		opts.breakAt = *flagBreakAt
 		opts.testName = t.Name()
+		if *flagAt != 0 {
+			chk, err := parseAtHash(*flagAtHash)
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			opts.atStep, opts.atCheck, opts.atOut = *flagAt, chk, &bundle.At{}
+		}
 		failed := treeFailed(t, false)
 		f0, own0 := failed(), t.Failed()
 		var r Result
-		if raceInWorkers(opts) && execution.Supported() && !*flagInProcess && !opts.inProcess && opts.breakAt == 0 && t.Name() != "" {
+		if raceInWorkers(opts) && execution.Supported() && !*flagInProcess && !opts.inProcess && opts.breakAt == 0 && opts.atStep == 0 && t.Name() != "" {
 			// Race detection runs in worker processes: the path runs in
 			// one, as a sweep's seeds do, and its event log (-dst.v) comes
 			// back with its result.
@@ -825,6 +842,19 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())
 		}
+		if opts.atStep != 0 {
+			// -dst.at: the state at the step, not a seed's record, goes to -dst.json.
+			if *flagJSON == "" {
+				t.Fatalf("dsttest: -dst.at needs -dst.json: where the state at the step is written")
+			}
+			if err := writeAt(*flagJSON, opts.atOut); err != nil {
+				t.Fatalf("dsttest: -dst.at: %v", err)
+			}
+			if r.Err != nil {
+				t.Fatalf("seed %d: %v", r.Seed, r.Err)
+			}
+			return Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
+		}
 		if *flagJSON != "" {
 			one := Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
 			if r.Err != nil {
@@ -851,6 +881,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			t.Fatalf("seed %d: %v", r.Seed, r.Err)
 		}
 		return Report{FirstSeed: r.Seed, Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds, SimTime: r.SimTime, Steps: r.Steps, Results: []Result{r}}
+	}
+	if *flagAt != 0 {
+		t.Fatalf("dsttest: -dst.at needs -dst.seed or -dst.path: it stops one run")
 	}
 	if *flagBreakAt != 0 {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")

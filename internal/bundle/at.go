@@ -1,0 +1,57 @@
+package bundle
+
+// At is the cluster at the start of one step of a run: what -dst.at
+// captures and `dst explain DIR MOMENT` prints. The test binary writes
+// it as one JSON line to -dst.json; the format is as experimental as the
+// bundle's.
+type At struct {
+	Step uint64 `json:"step"`
+	// Reached is false if the run ended before step Step (Steps then
+	// holds the steps it did take, as a drift report needs).
+	Reached bool  `json:"reached"`
+	Time    int64 `json:"sim_ns"`
+	// Next is the goroutine that takes the step ("host/name#id").
+	Next       string        `json:"next,omitempty"`
+	Faults     []Entry       `json:"faults_active,omitempty"` // timeline entries still open
+	Goroutines []AtGoroutine `json:"goroutines"`
+	// Components are the descriptions of the devices and components that
+	// have one (sim.Describer), as the failure report lists them.
+	Components []string `json:"components,omitempty"`
+	// Watches are the values of the run's watches (none until Harness.Watch).
+	Watches map[string]string `json:"watches,omitempty"`
+	// Hash and Streams are the run's own hashes at the step, which the
+	// CLI compares with the bundle's.
+	Hash    uint64 `json:"hash"`
+	Streams uint64 `json:"streams"`
+	// Steps is the run's step log up to the step (or its end), sent only
+	// when the run was given hashes to check and they differed.
+	Steps []Step `json:"steps,omitempty"`
+	// Checked is "same" (the hashes matched), "differs", or "" (none given).
+	Checked string `json:"checked,omitempty"`
+	// TotalSteps is how many steps the run took, when it ended before Step.
+	TotalSteps uint64 `json:"total_steps,omitempty"`
+}
+
+// AtGoroutine is one goroutine alive at the step.
+type AtGoroutine struct {
+	Task    string `json:"task"`    // "host/name#id"
+	Host    string `json:"host"`    // "test" for the test's own
+	Process string `json:"process"` // "" for the test's own
+	// State is "next" (it takes the step), "runnable" (woken, waiting for
+	// its turn) or "waiting".
+	State string   `json:"state"`
+	Waits string   `json:"waits,omitempty"` // what it waits on
+	On    string   `json:"on,omitempty"`    // the object, "chan#7"
+	Waker AtWake   `json:"waker"`
+	Stack []string `json:"stack,omitempty"` // the program's frames, innermost first
+}
+
+// AtWake is how a goroutine last became runnable. Step 0 and no By: not
+// recorded.
+type AtWake struct {
+	Step    uint64 `json:"step"`
+	By      string `json:"by,omitempty"`
+	How     string `json:"how,omitempty"` // task, spawn, timer, spinner, callback
+	Via     string `json:"via,omitempty"`
+	ArmedAt uint64 `json:"armed_at,omitempty"` // a Sleep's timer was armed at this step
+}

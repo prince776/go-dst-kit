@@ -1,7 +1,7 @@
 // Command dst reads the failure bundles dsttest writes (a failing seed's
 // "bundle: DIR" line) and replays them.
 //
-//	dst explain BUNDLE [-json]   what failed, where to look first
+//	dst explain BUNDLE [MOMENT]  what failed, where to look first; or the cluster at a moment
 //	dst trace BUNDLE [filters]   the run's events, filtered
 //	dst diff A B [-around N]     two bundles: their differences, then the first diverging event
 //	dst replay BUNDLE            rerun it (go test), and check it replays the same
@@ -26,6 +26,21 @@
 //     goroutine first among those involved, with what it waits on, and
 //     ranks its innermost user frame among the places to look first; the
 //     bundle's summary of goroutines lists it under the test's own host.
+//   - [explain-moment-is-the-step] explain BUNDLE MOMENT replays the
+//     bundle's run on a test binary kept in the bundle's directory (built
+//     once, rebuilt when the program's code or the toolchain changes) to
+//     the start of the step the moment names, and prints the cluster
+//     there in explain's own shape (the goroutines with their waits and
+//     wakers, the faults active, the components); without a moment (or at
+//     "fail") it is the offline explanation, its goroutines with their
+//     wakers read from the step list.
+//   - [explain-moment-detects-drift] A replay whose decisions or random
+//     draws at that step differ from the bundle's is refused, naming the
+//     first step at which the run differs: the code was edited or built
+//     differently since the bundle was written.
+//   - [trace-takes-moments] trace -at MOMENT shows the events around the
+//     moment's step, and -from and -to take a moment as well as a
+//     duration.
 //   - [diff-first-divergence] diff names the first event two bundles
 //     differ at, with its step; a bundle and itself are the same run.
 //   - [diff-shows-the-step] diff of two bundles whose runs were scheduled
@@ -44,7 +59,7 @@
 //     diff exits 0 for the same run, 1 when the bundles differ, 2 when it
 //     can't read one.
 //
-// Depends on: internal/bundle, internal/bundle/htmlpage
+// Depends on: internal/bundle, internal/bundle/htmlpage, internal/moment
 package main
 
 import (
@@ -65,8 +80,8 @@ var commands = []struct {
 	name, synopsis string
 	run            func([]string, io.Writer) error
 }{
-	{"explain", "dst explain BUNDLE [-json] [-window D] [-last N]", explainCmd},
-	{"trace", "dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D] [-to D] [-around N] [-json]", traceCmd},
+	{"explain", "dst explain BUNDLE [MOMENT] [-json] [-window D] [-last N] [-dir DIR]", explainCmd},
+	{"trace", "dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D|MOMENT] [-to D|MOMENT] [-at MOMENT] [-around N] [-json]", traceCmd},
 	{"diff", "dst diff A B [-around N]", diffCmd},
 	{"replay", "dst replay BUNDLE [-dir DIR] [-n]", replayCmd},
 	{"debug", "dst debug BUNDLE [-at STEP]", debugCmd},
