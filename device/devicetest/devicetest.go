@@ -127,22 +127,40 @@ const (
 // FS runs the file checks against a simulated disk: each check on the root disk
 // newDisk makes for a fresh host, in a dsttest run with no faults, for
 // 5 seeds. Each failure is reported with t.Errorf (the suite never stops
-// t), naming the check and the seed.
+// t), naming the check and the seed. In a -race build it also checks
+// fs/race-between-calls, with race detection on (dsttest.Options.Race):
+// that the disk hides no program race between two tasks' calls, as a
+// lock of its own held across calls would.
+//
+// Verified:
+//   - [fs-race-between-calls] In a -race build, FS fails a disk that
+//     orders its callers with a lock of its own (a sync.Mutex or a
+//     dst.Mutex around every call), naming fs/race-between-calls, and
+//     passes the built-in disk and a user-written one that doesn't.
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk) {
 	t.Helper()
 	for _, c := range fsChecks {
 		simCheck(t, c, fsSeeds, dsttest.Options{}, dsttest.RootDisk(newDisk))
 	}
+	fsRaceSeen(t, newDisk) // a -race build only
 }
 
 // Net runs the network checks against a simulated network: each check on a
 // host of a run whose network newNet makes, with no faults, for 20
-// seeds. Failures are reported as FS's are.
+// seeds. Failures are reported as FS's are. In a -race build it also
+// checks net/race-between-calls, as FS checks fs/race-between-calls.
+//
+// Verified:
+//   - [net-race-between-calls] In a -race build, Net fails a network
+//     that orders its callers with a lock of its own (around every Dial
+//     and connection Write), naming net/race-between-calls, and passes
+//     the built-in network and a user-written one that doesn't.
 func Net(t testing.TB, newNet func(env sim.Env) device.Network) {
 	t.Helper()
 	for _, c := range netChecks {
 		simCheck(t, c, netSeeds, dsttest.Options{Network: newNet})
 	}
+	netRaceSeen(t, newNet) // a -race build only
 }
 
 // simCheck runs c on host "dut" for seeds 1..n.

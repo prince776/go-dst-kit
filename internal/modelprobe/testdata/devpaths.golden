@@ -1,0 +1,1195 @@
+run: err=<nil>
+PATH fake goroutine: AfterFunc
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fake goroutine: World.Go
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fake op
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dst.runOp[...]
+  @inject.go
+github.com/prince776/go-dst-kit/dst.callSim[...]
+  @inject.go
+github.com/prince776/go-dst-kit/dst.Call[...]
+  @inject.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fake op on a service host
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dst.runOp[...]
+  @inject.go
+callService[...].func
+  @inject.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Choose
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/fault.keep
+  @target.go
+github.com/prince776/go-dst-kit/fault.candidates
+  @target.go
+github.com/prince776/go-dst-kit/fault.Choose
+  @target.go
+github.com/prince776/go-dst-kit/fault.(*scheduledRun).Choose
+  @declare.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Inject
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+Scheduled[...].func
+  @declare.go
+github.com/prince776/go-dst-kit/fault.(*scheduledRun).Inject
+  @declare.go
+(*Loop).inject.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Summary
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.Summary
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).FaultSummary
+  @harness.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Undo.Do
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Loop).undo.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+(*Loop).undo.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Undo.Next
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Loop).undo.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+(*Loop).undo.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault Wait
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.Wait
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault goroutine from Inject: AfterDone
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault goroutine from Inject: AfterFunc
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH fault goroutine from Inject: World.Go
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd Crash
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Crash
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd Describe
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Describe
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).describe
+  @report.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH nd OpenFiles
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFiles
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).OpenFiles
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd Pause
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Pause
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Freeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).freeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Pause
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd ProcessGone
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).ProcessGone
+  @devpaths_test.go
+(*Machine).newProcess.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).runHooks
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).crash
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Kill
+  @sched.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Process).Kill
+  @process.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Kill
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Kill
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd Release
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Release
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Release
+  @simworld.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH nd Restart
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Restart
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).PowerOn
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Restart
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOn
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd Resume
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Resume
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Unfreeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Resume
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd StopFaults
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).StopFaults
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd Timeline
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Timeline
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
+  @timeline.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH nd construction
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+Mount.func
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Attach
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Attach
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Machine
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH net Block
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Block
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).block
+  @harness.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Partition
+  @harness.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Describe
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Describe
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).describe
+  @report.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH net Heal
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Heal
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Heal
+  @harness.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Latency
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Latency
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH net Link
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Link
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Link
+  @harness.go
+github.com/prince776/go-dst-kit/dsttest.Delay
+  @system.go
+callService[...].func
+  @inject.go
+github.com/prince776/go-dst-kit/dst.callService[...]
+  @inject.go
+github.com/prince776/go-dst-kit/dst.callSim[...]
+  @inject.go
+github.com/prince776/go-dst-kit/dst.Call[...]
+  @inject.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Release
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Release
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Release
+  @simworld.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH net StopFaults
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).StopFaults
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Timeline
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Timeline
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
+  @timeline.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Unblock
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpNet).Unblock
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).unblock
+  @system.go
+github.com/prince776/go-dst-kit/dsttest.Heal
+  @system.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Loop).undo.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+(*Loop).undo.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net construction
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+github.com/prince776/go-dst-kit/internal/simworld.New
+  @simworld.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH program goroutine: AfterDone
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program goroutine: AfterFunc
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program goroutine: World.Go
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root Crash
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Crash
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root Describe
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Describe
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).describe
+  @report.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH root OpenFiles
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFiles
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).OpenFiles
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root Pause
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Pause
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Freeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).freeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Pause
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root PrepareMount
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).PrepareMount
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.newMux
+  @mux.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root ProcessGone
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).ProcessGone
+  @devpaths_test.go
+(*Machine).newProcess.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).runHooks
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).crash
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Kill
+  @sched.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Process).Kill
+  @process.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Kill
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Kill
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root Release
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Release
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Release
+  @simworld.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH root Restart
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Restart
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).PowerOn
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Restart
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOn
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root Resume
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Resume
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Unfreeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Resume
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root StopFaults
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).StopFaults
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root Timeline
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Timeline
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
+  @timeline.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root construction
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Host.func
+  @host.go
+(*Sim).AddMachine.func
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root goroutine on its World: AfterDone
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+(*dpDisk).OpenFile.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root goroutine on its World: AfterFunc
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+(*dpDisk).OpenFile.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH root goroutine on its World: World.Go
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+(*dpDisk).OpenFile.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH tool Crash
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.Crash
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH tool construction
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+Device[...].func
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal Crash
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Crash
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal Describe
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Describe
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).describe
+  @report.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH wal OpenFiles
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).OpenFiles
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).OpenFiles
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal Pause
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Pause
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Freeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).freeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Pause
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal ProcessGone
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).ProcessGone
+  @devpaths_test.go
+(*Machine).newProcess.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).runHooks
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).crash
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Kill
+  @sched.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Process).Kill
+  @process.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Kill
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Kill
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal Release
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Release
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).Release
+  @simworld.go
+github.com/prince776/go-dst-kit/dsttest.runPathRec
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.runPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunPath
+  @run.go
+github.com/prince776/go-dst-kit/dsttest.RunSeed
+  @run.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.check
+  @probe_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.TestDevicePathsProbe
+  @devpaths_test.go
+testing.tRunner
+  @testing.go
+created by testing.(*T).Run in goroutine N
+  @testing.go
+PATH wal Restart
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Restart
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).PowerOn
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Restart
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOn
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal Resume
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Resume
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Unfreeze
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).Resume
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal StopFaults
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).StopFaults
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal Timeline
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*dpDisk).Timeline
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Timeline
+  @timeline.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Go.func
+  @harness.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH wal construction
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+(*Harness).Host.func
+  @host.go
+(*Sim).AddMachine.func
+  @host.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).AddMachine
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Harness).Host
+  @host.go
+TestDevicePathsProbe.func
+  @devpaths_test.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
 
 	"github.com/prince776/go-dst-kit/device"
@@ -358,7 +360,10 @@ func (t procT) Terminate(grace time.Duration) bool {
 	}
 	sm.OnDrain(func() { p.endTerm("exited") })
 	end := p.endTerm
-	m.h.sim.S.At(sm.TrueAfter(grace), func() { end("killed at the end of its grace period") })
+	// The kill runs the harness's code and the devices' crash hooks: under
+	// race detection on a goroutine of its own, never on the loop
+	// (sched's [race-loop-no-task-clock]).
+	m.h.sim.S.AtGo(sched.Inc{}, sm.TrueAfter(grace), func() { end("killed at the end of its grace period") })
 	return true
 }
 
@@ -556,13 +561,25 @@ func (h *Harness) unblock(from, to string) {
 	}
 	c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 	if u, ok := dst.As[device.Unblocker](h.sim.Net); ok {
-		u.Unblock(from, to)
+		if sched.RaceSim() {
+			devmark.Call2(h.sim.S, u.Unblock, from, to) // race detection: device code
+		} else {
+			u.Unblock(from, to)
+		}
 		return
 	}
-	h.sim.Net.Heal()
+	if sched.RaceSim() {
+		devmark.Call(h.sim.S, h.sim.Net.Heal)
+	} else {
+		h.sim.Net.Heal()
+	}
 	for _, k2 := range slices.SortedFunc(maps.Keys(h.cuts), func(a, b [2]string) int { return strings.Compare(a[0]+">"+a[1], b[0]+">"+b[1]) }) {
 		if c2 := h.cuts[k2]; len(c2) > 0 && c2[len(c2)-1].Open {
-			h.sim.Net.Block(k2[0], k2[1])
+			if sched.RaceSim() {
+				devmark.Call2(h.sim.S, h.sim.Net.Block, k2[0], k2[1])
+			} else {
+				h.sim.Net.Block(k2[0], k2[1])
+			}
 		}
 	}
 }

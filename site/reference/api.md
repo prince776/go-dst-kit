@@ -79,6 +79,11 @@ registers a resource a fake or device hands out; the `Tracker` it
 returns has `Use(op)` and `Close()`. The zero `Tracker` does nothing
 ([Leak detection](/guides/leaks#your-own-resources-fakes-and-devices)).
 
+**Race detection for fakes:** `Callback(ctx, fn)` runs a function of the
+program's that a fake calls inside its `Call` operation, so race
+detection judges it as the program's code. In the real World it calls
+`fn` ([Race detection](/guides/fakes#under-race-detection)).
+
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
 
@@ -163,8 +168,9 @@ overrides).
 (with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
-`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LeakError`, `LockOrderError` (both from the [detectors](/guides/detectors)),
+`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
+(also from [race detection](/guides/race)), `LeakError`, `LockOrderError`
+(both from the [detectors](/guides/detectors)),
 classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`

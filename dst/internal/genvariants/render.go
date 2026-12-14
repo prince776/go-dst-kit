@@ -18,7 +18,7 @@ func renderTest() string {
 	b.WriteString("// check. Regenerate with go generate ./dst.\n\n")
 	b.WriteString("package dst\n\nimport (\n")
 	b.WriteString("\t\"bytes\"\n\t\"errors\"\n\t\"fmt\"\n\t\"io\"\n\t\"io/fs\"\n\t\"net\"\n")
-	b.WriteString("\t\"net/netip\"\n\t\"os\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n")
+	b.WriteString("\t\"net/netip\"\n\t\"os\"\n\t\"runtime\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n")
 	b.WriteString("\t\"github.com/prince776/go-dst-kit/dst/internal/genvariants\"\n")
 	b.WriteString("\t\"github.com/prince776/go-dst-kit/internal/resourcetrack\"\n")
 	b.WriteString("\t\"github.com/prince776/go-dst-kit/internal/sched\"\n)\n\n")
@@ -62,7 +62,7 @@ func renderFakes(k *kindSpec) string {
 			addCounter(m.name)
 		}
 	}
-	fields = append(fields, "closed")
+	fields = append(fields, "closed", "marked", "unmarked")
 
 	for _, line := range k.fakeDoc {
 		b.WriteString(line + "\n")
@@ -88,6 +88,8 @@ func renderFakes(k *kindSpec) string {
 		b.WriteString(line + "\n")
 	}
 	b.WriteString("func (f *" + k.fakeBase + ") counts() *" + k.fakeBase + " { return f }\n\n")
+	b.WriteString("// mark counts a call inside a device call (devmark.Call) or not.\n")
+	b.WriteString("func (f *" + k.fakeBase + ") mark() {\n\tif fakeInDevCall() {\n\t\tf.marked++\n\t} else {\n\t\tf.unmarked++\n\t}\n}\n\n")
 	for _, m := range k.baseMethods {
 		b.WriteString(m.fakeDecl("f *"+k.fakeBase) + "\n")
 	}
@@ -228,9 +230,8 @@ func renderForward(k *kindSpec) string {
 	return strings.Replace(b.String(), "<<OPTIONAL>>", renderOptionalBlocks(k), 1)
 }
 
-const forwardConn = `func forwardConn(t *testing.T, mask int) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+const forwardConn = `func forwardConn(t *testing.T, mask int, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := fakeConnFor(mask)
 	cc := inner.(interface{ counts() *fakeConnBase }).counts()
 	w := newTrackedConn(th, "fwd:1", inner)
@@ -278,15 +279,15 @@ const forwardConn = `func forwardConn(t *testing.T, mask int) {
 	if !cc.closed {
 		t.Errorf("mask %d: Close did not reach the inner", mask)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 1) {
 		t.Errorf("mask %d: stats after Close: %d open %d closed, want 0 and 1", mask, st.Open, st.Closed)
 	}
+	checkMarks(t, fmt.Sprintf("mask %d", mask), cc.marked, cc.unmarked)
 }
 `
 
-const forwardFile = `func forwardFile(t *testing.T, mask int) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+const forwardFile = `func forwardFile(t *testing.T, mask int, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := fakeFileFor(mask)
 	cc := inner.(interface{ counts() *fakeFileBase }).counts()
 	w := newTrackedFile(th, "fwd.txt", inner)
@@ -358,15 +359,15 @@ const forwardFile = `func forwardFile(t *testing.T, mask int) {
 	if !cc.closed {
 		t.Errorf("mask %d: Close did not reach the inner", mask)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 1) {
 		t.Errorf("mask %d: stats after Close: %d open %d closed, want 0 and 1", mask, st.Open, st.Closed)
 	}
+	checkMarks(t, fmt.Sprintf("mask %d", mask), cc.marked, cc.unmarked)
 }
 `
 
-const forwardPacketConn = `func forwardPacketConn(t *testing.T, mask int) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+const forwardPacketConn = `func forwardPacketConn(t *testing.T, mask int, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := fakePCFor(mask)
 	cc := inner.(interface{ counts() *fakePCBase }).counts()
 	w := newTrackedPacketConn(th, "fwd:5353", inner)
@@ -411,15 +412,15 @@ const forwardPacketConn = `func forwardPacketConn(t *testing.T, mask int) {
 	if !cc.closed {
 		t.Errorf("mask %d: Close did not reach the inner", mask)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 1) {
 		t.Errorf("mask %d: stats after Close: %d open %d closed, want 0 and 1", mask, st.Open, st.Closed)
 	}
+	checkMarks(t, fmt.Sprintf("mask %d", mask), cc.marked, cc.unmarked)
 }
 `
 
-const forwardListener = `func forwardListener(t *testing.T) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+const forwardListener = `func forwardListener(t *testing.T, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := &fakeListener{queued: []net.Conn{&fakeConnM0{}}}
 	w := newTrackedListener(th, "localhost:1", inner)
 	if got := w.Addr(); got == nil || inner.nAddr != 1 {
@@ -432,7 +433,7 @@ const forwardListener = `func forwardListener(t *testing.T) {
 	if inner.nAccept != 1 {
 		t.Errorf("Accept reached the inner %d times, want 1", inner.nAccept)
 	}
-	if st := reg.Stats(); st.Open != 2 {
+	if st := reg.Stats(); tracked && st.Open != 2 {
 		t.Errorf("stats after Accept: %d open, want 2 (the listener and the conn)", st.Open)
 	}
 	innerConn := acc.(interface{ Unwrap() any }).Unwrap().(interface{ counts() *fakeConnBase }).counts()
@@ -457,10 +458,64 @@ const forwardListener = `func forwardListener(t *testing.T) {
 	if !inner.closed {
 		t.Error("Close did not reach the inner listener")
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 2) {
 		t.Errorf("stats after Close: %d open %d closed, want 0 and 2", st.Open, st.Closed)
 	}
+	checkMarks(t, "listener", inner.marked, inner.unmarked)
+	checkMarks(t, "accepted conn", innerConn.marked, innerConn.unmarked)
 }
+`
+
+// fwdHelpers are the forward tests' shared pieces: the handle (tracking
+// on or off; the run's scheduler with race detection on, as newWorld
+// gives it), the fakes' device-call check, and the marks' verdict.
+const fwdHelpers = `// trackVarRaceChild marks the child TestTrackVarRaceOn runs these
+// tests in, with race detection on.
+const trackVarRaceChild = "DST_TRACKVAR_RACE_CHILD"
+
+// fwdHandle is a forward test's registry and handle: the registry in the
+// handle only with tracking on, and the scheduler only with race
+// detection on (as newWorld sets them).
+func fwdHandle(tracked bool) (*resourcetrack.Registry, trackHandle) {
+	reg := resourcetrack.New()
+	th := trackHandle{m: &sched.Machine{Name: "fwd"}}
+	if tracked {
+		th.reg = reg
+	}
+	if sched.RaceSim() {
+		th.s = sched.New(sched.Options{Seed: 1, Watchdog: time.Hour})
+	}
+	return reg, th
+}
+
+// fakeInDevCall reports whether the caller runs inside a device call:
+// devmark.Call is on its stack.
+func fakeInDevCall() bool {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		if f.Function == "github.com/prince776/go-dst-kit/internal/devmark.Call" {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+// checkMarks fails unless every call reached the fake inside a device
+// call with race detection on, and none did with it off.
+func checkMarks(t *testing.T, label string, marked, unmarked int) {
+	t.Helper()
+	if sched.RaceSim() && (unmarked != 0 || marked == 0) {
+		t.Errorf("%s: race detection on: %d calls reached the inner outside a device call (%d inside)", label, unmarked, marked)
+	}
+	if !sched.RaceSim() && marked != 0 {
+		t.Errorf("%s: race detection off: %d calls reached the inner inside a device call", label, marked)
+	}
+}
+
 `
 
 // renderTests writes the four test functions: parity over every mask of
@@ -498,27 +553,39 @@ func renderTests() string {
 	}
 	b.WriteString("}\n\n")
 
-	b.WriteString("// Verifies: [leak-no-schedule-change]\n")
-	b.WriteString("// For every membership combination of every kind: every base\n")
-	b.WriteString("// method and every present optional method of the wrapper reaches\n")
-	b.WriteString("// the inner exactly once, and Close unregisters before forwarding.\n")
+	b.WriteString("// Verifies: [leak-no-schedule-change] [race-wrapper-path]\n")
+	b.WriteString("// For every membership combination of every kind, with tracking on\n")
+	b.WriteString("// and off: every base method and every present optional method of\n")
+	b.WriteString("// the wrapper reaches the inner exactly once, Close unregisters\n")
+	b.WriteString("// before forwarding (tracking on), and every call reaches the inner\n")
+	b.WriteString("// inside a device call (devmark.Call) with race detection on and\n")
+	b.WriteString("// never with it off (TestTrackVarRaceOn runs this in a child with it\n")
+	b.WriteString("// on).\n")
 	b.WriteString("// Fails if: a call is swallowed or doubled (the wrapper forwards to\n")
-	b.WriteString("// the wrong place or mirrors state), or Close doesn't unregister.\n")
+	b.WriteString("// the wrong place or mirrors state), Close doesn't unregister, or a\n")
+	b.WriteString("// method's race path is missing (a call unmarked with race detection\n")
+	b.WriteString("// on) or taken with race detection off.\n")
 	b.WriteString("func TestTrackVarForward(t *testing.T) {\n")
+	b.WriteString("\tif os.Getenv(trackVarRaceChild) != \"\" && !sched.RaceSim() {\n")
+	b.WriteString("\t\tt.Fatal(\"the race-on child runs with race detection off\")\n")
+	b.WriteString("\t}\n")
+	b.WriteString("\tfor _, tracked := range []bool{false, true} {\n")
 	for i := range kinds {
 		k := &kinds[i]
 		n := 1 << len(k.optional)
 		fwd := "forward" + k.prefix[len("track"):]
 		label := strings.ToLower(k.prefix[len("track"):])
 		if n == 1 {
-			b.WriteString("\tt.Run(\"" + label + "\", " + fwd + ")\n")
+			b.WriteString("\t\tt.Run(fmt.Sprintf(\"" + label + "/tracked=%v\", tracked), func(t *testing.T) { " + fwd + "(t, tracked) })\n")
 			continue
 		}
-		b.WriteString("\tfor mask := range " + itoa(n) + " {\n")
-		b.WriteString("\t\tt.Run(fmt.Sprintf(\"" + label + "%d\", mask), func(t *testing.T) { " + fwd + "(t, mask) })\n")
-		b.WriteString("\t}\n")
+		b.WriteString("\t\tfor mask := range " + itoa(n) + " {\n")
+		b.WriteString("\t\t\tt.Run(fmt.Sprintf(\"" + label + "%d/tracked=%v\", mask, tracked), func(t *testing.T) { " + fwd + "(t, mask, tracked) })\n")
+		b.WriteString("\t\t}\n")
 	}
+	b.WriteString("\t}\n")
 	b.WriteString("}\n\n")
+	b.WriteString(fwdHelpers)
 
 	b.WriteString("// Verifies: [leak-no-schedule-change]\n")
 	b.WriteString("// The parity checks' negative control: they must be able to fail.\n")

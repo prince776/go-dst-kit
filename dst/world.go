@@ -211,7 +211,11 @@ func init() {
 	worldhook.OSNetwork = func() any { return osNetwork{} }
 	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
 	worldhook.NewWorld = func(sp worldhook.Spec) any { return newWorld(sp) }
-	worldhook.CwdFS = func(fsys any, start string) any { return newCwdFS(fsys.(FS), start) }
+	worldhook.CwdFS = func(fsys any, start string) any {
+		c := newCwdFS(fsys.(FS), start)
+		c.sim = true
+		return c
+	}
 }
 
 // newWorld is the World sp describes.
@@ -245,12 +249,22 @@ func newWorld(sp worldhook.Spec) *World {
 		// never scanned -- the weak pointers are to the handles the user
 		// holds ([leak-unreachable-while-open]). The reg != nil check:
 		// a producer's nil *Registry in the any field is non-nil here.
-		if reg, ok := sp.Resources.(*resourcetrack.Registry); ok && reg != nil {
-			if w.fs != nil {
-				w.fs = newTrackFS(w.fs, reg, w.m)
+		// With race detection on, the same wrappers are its World-layer
+		// boundary (trackrace.go), tracking on or off; with both off,
+		// nothing is wrapped.
+		reg, _ := sp.Resources.(*resourcetrack.Registry)
+		var rs *sched.Scheduler
+		if sched.RaceSim() {
+			rs = w.s
+		}
+		if reg != nil || rs != nil {
+			if w.fs != nil && rs != nil {
+				w.fs = &trackRaceFS{newTrackFS(w.fs, reg, w.m, rs)}
+			} else if w.fs != nil {
+				w.fs = newTrackFS(w.fs, reg, w.m, rs)
 			}
 			if w.net != nil {
-				w.net = newTrackNet(w.net, reg, w.m)
+				w.net = newTrackNet(w.net, reg, w.m, rs)
 			}
 		}
 	}
@@ -362,6 +376,9 @@ func (w *World) GoNamed(name string, fn func()) {
 	nilFunc(fn == nil, "World.GoNamed")
 	w.deadUse("start a goroutine")
 	w.s.Current()
+	if sched.RaceSim() {
+		fn = devGoBody(w, fn)
+	}
 	t := w.s.Spawn(w.m, name, fn)
 	if w.s.Resources != nil {
 		inheritCall(w, t) // a goroutine an op starts hands out what the op hands out

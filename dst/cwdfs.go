@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // cwdFS is a filesystem with a working directory of its own, wrapping the
@@ -25,6 +27,29 @@ type cwdFS struct {
 	mu    sync.Mutex
 	dir   string // the working directory, cleaned, "." for the root
 	start string // the directory every incarnation starts in
+	sim   bool   // a simulated process's (worldhook.CwdFS)
+}
+
+// lock and unlock are mu's. In a simulated process with race detection
+// on, its sync is hidden from the detector (sched.RaceOff, as tracking's
+// bookkeeping, track.go's trackSync): every name the process's FS takes
+// locks it, and seen, it would order any two goroutines' FS calls, an
+// edge real I/O doesn't have (the kernel's working directory adds none),
+// hiding the program's races between them. Its memory is the
+// filesystem's, reached inside the World layer's device call: device
+// code. A rooted real World's stays seen: its goroutines are real.
+func (f *cwdFS) lock() {
+	if f.sim {
+		sched.RaceOff()
+	}
+	f.mu.Lock()
+}
+
+func (f *cwdFS) unlock() {
+	f.mu.Unlock()
+	if f.sim {
+		sched.RaceOn()
+	}
 }
 
 // newCwdFS wraps fsys with a working directory that starts at start (""
@@ -40,9 +65,9 @@ func newCwdFS(fsys FS, start string) *cwdFS {
 // process restarts there, as a real one is relaunched in the directory
 // its launcher chose ([start-dir]).
 func (f *cwdFS) ResetCwd() {
-	f.mu.Lock()
+	f.lock()
 	f.dir = f.start
-	f.mu.Unlock()
+	f.unlock()
 }
 
 // join is name resolved against the working directory: name itself when
@@ -55,9 +80,9 @@ func (f *cwdFS) join(name string) string {
 	if path.IsAbs(name) {
 		return name
 	}
-	f.mu.Lock()
+	f.lock()
 	dir := f.dir
-	f.mu.Unlock()
+	f.unlock()
 	if dir == "." {
 		// path.Join(".", name) is path.Clean(name), and Clean allocates
 		// nothing for a name already clean: the common case (the root
@@ -93,18 +118,18 @@ func (f *cwdFS) Chdir(dir string) error {
 		// accepts one would put Getwd outside the tree.
 		return &fs.PathError{Op: "chdir", Path: dir, Err: errEscapes}
 	}
-	f.mu.Lock()
+	f.lock()
 	f.dir = clean
-	f.mu.Unlock()
+	f.unlock()
 	return nil
 }
 
 // Getwd is dst.Getwd: the working directory ("." for the root), never an
 // error.
 func (f *cwdFS) Getwd() (string, error) {
-	f.mu.Lock()
+	f.lock()
 	dir := f.dir
-	f.mu.Unlock()
+	f.unlock()
 	return dir, nil
 }
 

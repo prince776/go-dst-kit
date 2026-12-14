@@ -20,6 +20,15 @@ import (
 // (newWorld); the real World's FS and Net stay the os and net packages'
 // exactly ([real-is-std]).
 //
+// The same layer is race detection's World-layer boundary (DESIGN-RACE
+// §4.4, trackrace.go): with race detection on, a simulated World's FS
+// and Net are wrapped whether or not tracking is on, and every method
+// takes the race path -- the device call inside devmark.Call, the
+// caller's buffer accesses and ioSync recorded as syscalls record them.
+// One wrapper, two features: each method does the registry's accounting
+// when tracking is on and the race path when race detection is on; with
+// both off no wrapper is made at all (main's path).
+//
 // trackvar.go holds the handle wrappers' variants -- one type per
 // membership combination over each kind's optional-interface list --
 // generated from the tables in internal/genvariants. After editing a
@@ -28,10 +37,33 @@ import (
 //go:generate go run ./internal/genvariants/cmd
 
 // trackHandle is what the wrappers hold in common: the run's registry
-// and the machine of the process whose World they wrap.
+// (nil with tracking off: the layer is there for race detection alone),
+// the machine of the process whose World they wrap, and, with race
+// detection on, the run's scheduler (trackrace.go).
 type trackHandle struct {
 	reg *resourcetrack.Registry
 	m   *sched.Machine
+	s   *sched.Scheduler // set only with race detection on (newWorld)
+}
+
+// race is the run's scheduler when the wrapper takes race detection's
+// path (trackrace.go), nil when it forwards as tracking alone does.
+// Without -race it is a constant nil, and the race path compiles away.
+func (th *trackHandle) race() *sched.Scheduler {
+	if !sched.RaceSim() {
+		return nil
+	}
+	return th.s
+}
+
+// noteDevice records a handle a device handed out (the wrapper's inner)
+// as one of the run's device values, with race detection on: its type's
+// methods, reached through dst.As past the wrapper with no marker, are
+// device code ([race-device-package]). Nothing otherwise.
+func (th *trackHandle) noteDevice(v any) {
+	if s := th.race(); s != nil {
+		s.RaceNoteDevice(v)
+	}
 }
 
 // owner is who a handle belongs to: the process incarnation and the task
@@ -88,12 +120,28 @@ func newEntry[H any](o owner, kind, name string, holder *H, pcs []uintptr, skipO
 
 // newTracked registers a handle the user holds in holder. It returns the
 // entry whether or not the registry took it: at the cap the handle works
-// like any other but stays unregistered ([leak-cap]).
+// like any other but stays unregistered ([leak-cap]). With tracking off
+// (the layer there for race detection alone) there is no entry: nil.
 func newTracked[H any](th trackHandle, kind, name string, holder *H) *resourcetrack.Entry {
+	if th.reg == nil {
+		return nil
+	}
 	e := newEntry(ownerHere(th.m), kind, name, holder, openPCs(), false)
+	sched.RaceOff() // race detection: the bookkeeping's sync hidden (trackSync)
 	th.reg.Register(e)
+	sched.RaceOn()
 	return e
 }
+
+// trackSync: the registry's and trackClose's mutexes are the kit's
+// bookkeeping, taken by whichever task opens, uses or closes a handle.
+// With race detection on, their sync is hidden (sched.RaceOff, as
+// lockdep's bookkeeping in sync.go): seen, a Close in one task and an
+// open in another would be ordered by the registry's lock, an edge real
+// I/O doesn't have, hiding the program's races between the two (the
+// device contract's rule 4, which the kit's own layer keeps too). Their
+// memory is the kit's: what race detection reports on it is the
+// filter's to drop.
 
 // acceptName is the name of an accepted conn's entry: the listener's
 // recorded address and the accept's ordinal, 1-based. The name comes
@@ -168,6 +216,11 @@ func currentTaskID() int {
 // state into it). With UAC on, a second Close is recorded as a double
 // close and the first one's task and site are kept.
 func (t *trackClose) close() {
+	if t.th.reg == nil {
+		return // tracking off: the layer is race detection's alone
+	}
+	sched.RaceOff() // trackSync
+	defer sched.RaceOn()
 	uac := t.th.reg.UAC
 	var first *closeInfo
 	t.mu.Lock()
@@ -192,15 +245,17 @@ func (t *trackClose) close() {
 // reporting only). It reads one bool when UAC is off; it never waits,
 // yields or calls the device, and a call already blocked inside the
 // handle when Close ran never passes through it again (the shutdown
-// idiom stays quiet).
+// idiom stays quiet). With tracking off it reads one pointer.
 func (t *trackClose) use(op string) {
-	if !t.th.reg.UAC {
+	if r := t.th.reg; r == nil || !r.UAC {
 		return
 	}
 	t.useSlow(op)
 }
 
 func (t *trackClose) useSlow(op string) {
+	sched.RaceOff() // trackSync
+	defer sched.RaceOn()
 	t.mu.Lock()
 	first := t.closer
 	t.mu.Unlock()

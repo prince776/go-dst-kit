@@ -46,6 +46,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
 - [Leaks](https://go-dst-kit.prince776.dev/guides/leaks.md): A file, a connection or a listener that is opened and never closed holds a descriptor, a lock or a port for as long as the process lives.
 - [Lock order](https://go-dst-kit.prince776.dev/guides/lockdep.md): Two goroutines that take the same two locks in opposite orders can deadlock.
+- [Races](https://go-dst-kit.prince776.dev/guides/race.md): Two goroutines that touch the same memory without synchronisation, one of them writing, make a data race.
 - [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md): A simulation test is an ordinary Go test, so it runs in your CI like any other.
 - [Using Bazel](https://go-dst-kit.prince776.dev/guides/bazel.md): go-dst-kit runs under Bazel's `go_test` (rules_go) like any Go test.
 
@@ -83,6 +84,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Shrinking (experimental)](https://go-dst-kit.prince776.dev/internals/shrinking.md): A failing run carries every kind of fault its seed drew, and it may be several forks deep.
 - [Leak detection](https://go-dst-kit.prince776.dev/internals/leaks.md): A handle the program can no longer name can never be closed.
 - [Lock-order detection](https://go-dst-kit.prince776.dev/internals/lockdep.md): Linux's lockdep learns the order in which locks are taken.
+- [Race detection](https://go-dst-kit.prince776.dev/internals/race.md): Go's race detector is ThreadSanitizer (TSan) built into the runtime.
 
 ## API
 

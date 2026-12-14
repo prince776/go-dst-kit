@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -43,251 +44,266 @@ type fakeConnBase struct {
 	nCloseWrite       int
 	nCloseRead        int
 	closed            bool
+	marked            int
+	unmarked          int
 }
 
 // counts is how the tests reach the recording base through a fake's
 // concrete type (the per-mask fakes embed it).
 func (f *fakeConnBase) counts() *fakeConnBase { return f }
 
-func (f *fakeConnBase) Read(p []byte) (int, error) { f.nRead++; return 0, nil }
+// mark counts a call inside a device call (devmark.Call) or not.
+func (f *fakeConnBase) mark() {
+	if fakeInDevCall() {
+		f.marked++
+	} else {
+		f.unmarked++
+	}
+}
 
-func (f *fakeConnBase) Write(p []byte) (int, error) { f.nWrite++; return len(p), nil }
+func (f *fakeConnBase) Read(p []byte) (int, error) { f.mark(); f.nRead++; return 0, nil }
 
-func (f *fakeConnBase) SetDeadline(t time.Time) error { f.nSetDeadline++; return nil }
+func (f *fakeConnBase) Write(p []byte) (int, error) { f.mark(); f.nWrite++; return len(p), nil }
 
-func (f *fakeConnBase) SetReadDeadline(t time.Time) error { f.nSetReadDeadline++; return nil }
+func (f *fakeConnBase) SetDeadline(t time.Time) error { f.mark(); f.nSetDeadline++; return nil }
 
-func (f *fakeConnBase) SetWriteDeadline(t time.Time) error { f.nSetWriteDeadline++; return nil }
+func (f *fakeConnBase) SetReadDeadline(t time.Time) error { f.mark(); f.nSetReadDeadline++; return nil }
 
-func (f *fakeConnBase) LocalAddr() net.Addr { f.nLocalAddr++; return &net.TCPAddr{} }
+func (f *fakeConnBase) SetWriteDeadline(t time.Time) error {
+	f.mark()
+	f.nSetWriteDeadline++
+	return nil
+}
 
-func (f *fakeConnBase) RemoteAddr() net.Addr { f.nRemoteAddr++; return &net.TCPAddr{} }
+func (f *fakeConnBase) LocalAddr() net.Addr { f.mark(); f.nLocalAddr++; return &net.TCPAddr{} }
 
-func (f *fakeConnBase) Close() error { f.nClose++; f.closed = true; return nil }
+func (f *fakeConnBase) RemoteAddr() net.Addr { f.mark(); f.nRemoteAddr++; return &net.TCPAddr{} }
+
+func (f *fakeConnBase) Close() error { f.mark(); f.nClose++; f.closed = true; return nil }
 
 type fakeConnM0 struct{ fakeConnBase }
 
 type fakeConnM1 struct{ fakeConnBase }
 
-func (f *fakeConnM1) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM1) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
 type fakeConnM2 struct{ fakeConnBase }
 
-func (f *fakeConnM2) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM2) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
 type fakeConnM3 struct{ fakeConnBase }
 
-func (f *fakeConnM3) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM3) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM3) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM3) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
 type fakeConnM4 struct{ fakeConnBase }
 
-func (f *fakeConnM4) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM4) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeConnM5 struct{ fakeConnBase }
 
-func (f *fakeConnM5) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM5) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM5) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM5) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeConnM6 struct{ fakeConnBase }
 
-func (f *fakeConnM6) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM6) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM6) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM6) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeConnM7 struct{ fakeConnBase }
 
-func (f *fakeConnM7) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM7) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM7) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM7) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM7) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM7) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeConnM8 struct{ fakeConnBase }
 
-func (f *fakeConnM8) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM8) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM9 struct{ fakeConnBase }
 
-func (f *fakeConnM9) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM9) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM9) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM9) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM10 struct{ fakeConnBase }
 
-func (f *fakeConnM10) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM10) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM10) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM10) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM11 struct{ fakeConnBase }
 
-func (f *fakeConnM11) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM11) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM11) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM11) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM11) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM11) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM12 struct{ fakeConnBase }
 
-func (f *fakeConnM12) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM12) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM12) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM12) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM13 struct{ fakeConnBase }
 
-func (f *fakeConnM13) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM13) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM13) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM13) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM13) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM13) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM14 struct{ fakeConnBase }
 
-func (f *fakeConnM14) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM14) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM14) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM14) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM14) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM14) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM15 struct{ fakeConnBase }
 
-func (f *fakeConnM15) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM15) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM15) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM15) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM15) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM15) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM15) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM15) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
 type fakeConnM16 struct{ fakeConnBase }
 
-func (f *fakeConnM16) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM16) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM17 struct{ fakeConnBase }
 
-func (f *fakeConnM17) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM17) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM17) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM17) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM18 struct{ fakeConnBase }
 
-func (f *fakeConnM18) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM18) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM18) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM18) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM19 struct{ fakeConnBase }
 
-func (f *fakeConnM19) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM19) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM19) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM19) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM19) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM19) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM20 struct{ fakeConnBase }
 
-func (f *fakeConnM20) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM20) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM20) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM20) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM21 struct{ fakeConnBase }
 
-func (f *fakeConnM21) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM21) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM21) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM21) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM21) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM21) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM22 struct{ fakeConnBase }
 
-func (f *fakeConnM22) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM22) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM22) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM22) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM22) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM22) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM23 struct{ fakeConnBase }
 
-func (f *fakeConnM23) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM23) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM23) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM23) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM23) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM23) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM23) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM23) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM24 struct{ fakeConnBase }
 
-func (f *fakeConnM24) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM24) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM24) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM24) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM25 struct{ fakeConnBase }
 
-func (f *fakeConnM25) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM25) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM25) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM25) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM25) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM25) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM26 struct{ fakeConnBase }
 
-func (f *fakeConnM26) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM26) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM26) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM26) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM26) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM26) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM27 struct{ fakeConnBase }
 
-func (f *fakeConnM27) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM27) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM27) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM27) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM27) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM27) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM27) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM27) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM28 struct{ fakeConnBase }
 
-func (f *fakeConnM28) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM28) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM28) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM28) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM28) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM28) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM29 struct{ fakeConnBase }
 
-func (f *fakeConnM29) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM29) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM29) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM29) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM29) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM29) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM29) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM29) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM30 struct{ fakeConnBase }
 
-func (f *fakeConnM30) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM30) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM30) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM30) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM30) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM30) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM30) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM30) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 type fakeConnM31 struct{ fakeConnBase }
 
-func (f *fakeConnM31) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeConnM31) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeConnM31) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeConnM31) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeConnM31) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeConnM31) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
-func (f *fakeConnM31) CloseWrite() error { f.nCloseWrite++; return nil }
+func (f *fakeConnM31) CloseWrite() error { f.mark(); f.nCloseWrite++; return nil }
 
-func (f *fakeConnM31) CloseRead() error { f.nCloseRead++; return nil }
+func (f *fakeConnM31) CloseRead() error { f.mark(); f.nCloseRead++; return nil }
 
 func fakeConnFor(mask int) net.Conn {
 	switch mask {
@@ -378,73 +394,92 @@ type fakeFileBase struct {
 	nWriteTo     int
 	nWriteString int
 	closed       bool
+	marked       int
+	unmarked     int
 }
 
 // counts is how the tests reach the recording base through a fake's
 // concrete type (the per-mask fakes embed it).
 func (f *fakeFileBase) counts() *fakeFileBase { return f }
 
-func (f *fakeFileBase) Read(p []byte) (int, error) { f.nRead++; return 0, nil }
+// mark counts a call inside a device call (devmark.Call) or not.
+func (f *fakeFileBase) mark() {
+	if fakeInDevCall() {
+		f.marked++
+	} else {
+		f.unmarked++
+	}
+}
 
-func (f *fakeFileBase) Write(p []byte) (int, error) { f.nWrite++; return len(p), nil }
+func (f *fakeFileBase) Read(p []byte) (int, error) { f.mark(); f.nRead++; return 0, nil }
 
-func (f *fakeFileBase) ReadAt(p []byte, off int64) (int, error) { f.nReadAt++; return 0, nil }
+func (f *fakeFileBase) Write(p []byte) (int, error) { f.mark(); f.nWrite++; return len(p), nil }
 
-func (f *fakeFileBase) WriteAt(p []byte, off int64) (int, error) { f.nWriteAt++; return len(p), nil }
+func (f *fakeFileBase) ReadAt(p []byte, off int64) (int, error) { f.mark(); f.nReadAt++; return 0, nil }
 
-func (f *fakeFileBase) Seek(offset int64, whence int) (int64, error) { f.nSeek++; return 0, nil }
+func (f *fakeFileBase) WriteAt(p []byte, off int64) (int, error) {
+	f.mark()
+	f.nWriteAt++
+	return len(p), nil
+}
 
-func (f *fakeFileBase) Close() error { f.nClose++; f.closed = true; return nil }
+func (f *fakeFileBase) Seek(offset int64, whence int) (int64, error) {
+	f.mark()
+	f.nSeek++
+	return 0, nil
+}
 
-func (f *fakeFileBase) Name() string { f.nName++; return "fake" }
+func (f *fakeFileBase) Close() error { f.mark(); f.nClose++; f.closed = true; return nil }
 
-func (f *fakeFileBase) Stat() (fs.FileInfo, error) { f.nStat++; return nil, nil }
+func (f *fakeFileBase) Name() string { f.mark(); f.nName++; return "fake" }
 
-func (f *fakeFileBase) Sync() error { f.nSync++; return nil }
+func (f *fakeFileBase) Stat() (fs.FileInfo, error) { f.mark(); f.nStat++; return nil, nil }
 
-func (f *fakeFileBase) Truncate(size int64) error { f.nTruncate++; return nil }
+func (f *fakeFileBase) Sync() error { f.mark(); f.nSync++; return nil }
 
-func (f *fakeFileBase) ReadDir(n int) ([]fs.DirEntry, error) { f.nReadDir++; return nil, nil }
+func (f *fakeFileBase) Truncate(size int64) error { f.mark(); f.nTruncate++; return nil }
+
+func (f *fakeFileBase) ReadDir(n int) ([]fs.DirEntry, error) { f.mark(); f.nReadDir++; return nil, nil }
 
 type fakeFileM0 struct{ fakeFileBase }
 
 type fakeFileM1 struct{ fakeFileBase }
 
-func (f *fakeFileM1) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeFileM1) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
 type fakeFileM2 struct{ fakeFileBase }
 
-func (f *fakeFileM2) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeFileM2) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
 type fakeFileM3 struct{ fakeFileBase }
 
-func (f *fakeFileM3) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeFileM3) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeFileM3) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeFileM3) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
 type fakeFileM4 struct{ fakeFileBase }
 
-func (f *fakeFileM4) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeFileM4) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeFileM5 struct{ fakeFileBase }
 
-func (f *fakeFileM5) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeFileM5) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeFileM5) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeFileM5) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeFileM6 struct{ fakeFileBase }
 
-func (f *fakeFileM6) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeFileM6) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeFileM6) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeFileM6) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 type fakeFileM7 struct{ fakeFileBase }
 
-func (f *fakeFileM7) ReadFrom(r io.Reader) (int64, error) { f.nReadFrom++; return 0, nil }
+func (f *fakeFileM7) ReadFrom(r io.Reader) (int64, error) { f.mark(); f.nReadFrom++; return 0, nil }
 
-func (f *fakeFileM7) WriteTo(w io.Writer) (int64, error) { f.nWriteTo++; return 0, nil }
+func (f *fakeFileM7) WriteTo(w io.Writer) (int64, error) { f.mark(); f.nWriteTo++; return 0, nil }
 
-func (f *fakeFileM7) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakeFileM7) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 func fakeFileFor(mask int) File {
 	switch mask {
@@ -480,31 +515,50 @@ type fakePCBase struct {
 	nClose            int
 	nWriteString      int
 	closed            bool
+	marked            int
+	unmarked          int
 }
 
 // counts is how the tests reach the recording base through a fake's
 // concrete type (the per-mask fakes embed it).
 func (f *fakePCBase) counts() *fakePCBase { return f }
 
-func (f *fakePCBase) ReadFrom(p []byte) (int, net.Addr, error) { f.nReadFrom++; return 0, nil, nil }
+// mark counts a call inside a device call (devmark.Call) or not.
+func (f *fakePCBase) mark() {
+	if fakeInDevCall() {
+		f.marked++
+	} else {
+		f.unmarked++
+	}
+}
 
-func (f *fakePCBase) WriteTo(p []byte, addr net.Addr) (int, error) { f.nWriteTo++; return len(p), nil }
+func (f *fakePCBase) ReadFrom(p []byte) (int, net.Addr, error) {
+	f.mark()
+	f.nReadFrom++
+	return 0, nil, nil
+}
 
-func (f *fakePCBase) LocalAddr() net.Addr { f.nLocalAddr++; return &net.UDPAddr{} }
+func (f *fakePCBase) WriteTo(p []byte, addr net.Addr) (int, error) {
+	f.mark()
+	f.nWriteTo++
+	return len(p), nil
+}
 
-func (f *fakePCBase) SetDeadline(t time.Time) error { f.nSetDeadline++; return nil }
+func (f *fakePCBase) LocalAddr() net.Addr { f.mark(); f.nLocalAddr++; return &net.UDPAddr{} }
 
-func (f *fakePCBase) SetReadDeadline(t time.Time) error { f.nSetReadDeadline++; return nil }
+func (f *fakePCBase) SetDeadline(t time.Time) error { f.mark(); f.nSetDeadline++; return nil }
 
-func (f *fakePCBase) SetWriteDeadline(t time.Time) error { f.nSetWriteDeadline++; return nil }
+func (f *fakePCBase) SetReadDeadline(t time.Time) error { f.mark(); f.nSetReadDeadline++; return nil }
 
-func (f *fakePCBase) Close() error { f.nClose++; f.closed = true; return nil }
+func (f *fakePCBase) SetWriteDeadline(t time.Time) error { f.mark(); f.nSetWriteDeadline++; return nil }
+
+func (f *fakePCBase) Close() error { f.mark(); f.nClose++; f.closed = true; return nil }
 
 type fakePCM0 struct{ fakePCBase }
 
 type fakePCM1 struct{ fakePCBase }
 
-func (f *fakePCM1) WriteString(s string) (int, error) { f.nWriteString++; return 0, nil }
+func (f *fakePCM1) WriteString(s string) (int, error) { f.mark(); f.nWriteString++; return 0, nil }
 
 func fakePCFor(mask int) net.PacketConn {
 	switch mask {
@@ -519,18 +573,30 @@ func fakePCFor(mask int) net.PacketConn {
 // fakeListener is the listener fake: Accept pops the queue (the
 // test queues fakes for it to hand out), everything else counts.
 type fakeListener struct {
-	nAccept int
-	nClose  int
-	nAddr   int
-	closed  bool
-	queued  []net.Conn
+	nAccept  int
+	nClose   int
+	nAddr    int
+	closed   bool
+	marked   int
+	unmarked int
+	queued   []net.Conn
 }
 
 // counts is how the tests reach the recording base through a fake's
 // concrete type (the per-mask fakes embed it).
 func (f *fakeListener) counts() *fakeListener { return f }
 
+// mark counts a call inside a device call (devmark.Call) or not.
+func (f *fakeListener) mark() {
+	if fakeInDevCall() {
+		f.marked++
+	} else {
+		f.unmarked++
+	}
+}
+
 func (f *fakeListener) Accept() (net.Conn, error) {
+	f.mark()
 	f.nAccept++
 	if len(f.queued) == 0 {
 		return nil, errors.New("fakeListener: no queued conn")
@@ -540,9 +606,9 @@ func (f *fakeListener) Accept() (net.Conn, error) {
 	return c, nil
 }
 
-func (f *fakeListener) Close() error { f.nClose++; f.closed = true; return nil }
+func (f *fakeListener) Close() error { f.mark(); f.nClose++; f.closed = true; return nil }
 
-func (f *fakeListener) Addr() net.Addr { f.nAddr++; return &net.TCPAddr{} }
+func (f *fakeListener) Addr() net.Addr { f.mark(); f.nAddr++; return &net.TCPAddr{} }
 
 // parityConn lists every interface the wrapper of a connection must mirror: the
 // optional interfaces, present on the wrapper if and only if the inner has them,
@@ -715,9 +781,8 @@ func parityListener(inner, wrapper any) []string {
 	return bad
 }
 
-func forwardConn(t *testing.T, mask int) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+func forwardConn(t *testing.T, mask int, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := fakeConnFor(mask)
 	cc := inner.(interface{ counts() *fakeConnBase }).counts()
 	w := newTrackedConn(th, "fwd:1", inner)
@@ -840,14 +905,14 @@ func forwardConn(t *testing.T, mask int) {
 	if !cc.closed {
 		t.Errorf("mask %d: Close did not reach the inner", mask)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 1) {
 		t.Errorf("mask %d: stats after Close: %d open %d closed, want 0 and 1", mask, st.Open, st.Closed)
 	}
+	checkMarks(t, fmt.Sprintf("mask %d", mask), cc.marked, cc.unmarked)
 }
 
-func forwardFile(t *testing.T, mask int) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+func forwardFile(t *testing.T, mask int, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := fakeFileFor(mask)
 	cc := inner.(interface{ counts() *fakeFileBase }).counts()
 	w := newTrackedFile(th, "fwd.txt", inner)
@@ -964,14 +1029,14 @@ func forwardFile(t *testing.T, mask int) {
 	if !cc.closed {
 		t.Errorf("mask %d: Close did not reach the inner", mask)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 1) {
 		t.Errorf("mask %d: stats after Close: %d open %d closed, want 0 and 1", mask, st.Open, st.Closed)
 	}
+	checkMarks(t, fmt.Sprintf("mask %d", mask), cc.marked, cc.unmarked)
 }
 
-func forwardPacketConn(t *testing.T, mask int) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+func forwardPacketConn(t *testing.T, mask int, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := fakePCFor(mask)
 	cc := inner.(interface{ counts() *fakePCBase }).counts()
 	w := newTrackedPacketConn(th, "fwd:5353", inner)
@@ -1031,14 +1096,14 @@ func forwardPacketConn(t *testing.T, mask int) {
 	if !cc.closed {
 		t.Errorf("mask %d: Close did not reach the inner", mask)
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 1 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 1) {
 		t.Errorf("mask %d: stats after Close: %d open %d closed, want 0 and 1", mask, st.Open, st.Closed)
 	}
+	checkMarks(t, fmt.Sprintf("mask %d", mask), cc.marked, cc.unmarked)
 }
 
-func forwardListener(t *testing.T) {
-	reg := resourcetrack.New()
-	th := trackHandle{reg: reg, m: &sched.Machine{Name: "fwd"}}
+func forwardListener(t *testing.T, tracked bool) {
+	reg, th := fwdHandle(tracked)
 	inner := &fakeListener{queued: []net.Conn{&fakeConnM0{}}}
 	w := newTrackedListener(th, "localhost:1", inner)
 	if got := w.Addr(); got == nil || inner.nAddr != 1 {
@@ -1051,7 +1116,7 @@ func forwardListener(t *testing.T) {
 	if inner.nAccept != 1 {
 		t.Errorf("Accept reached the inner %d times, want 1", inner.nAccept)
 	}
-	if st := reg.Stats(); st.Open != 2 {
+	if st := reg.Stats(); tracked && st.Open != 2 {
 		t.Errorf("stats after Accept: %d open, want 2 (the listener and the conn)", st.Open)
 	}
 	innerConn := acc.(interface{ Unwrap() any }).Unwrap().(interface{ counts() *fakeConnBase }).counts()
@@ -1076,9 +1141,11 @@ func forwardListener(t *testing.T) {
 	if !inner.closed {
 		t.Error("Close did not reach the inner listener")
 	}
-	if st := reg.Stats(); st.Open != 0 || st.Closed != 2 {
+	if st := reg.Stats(); tracked && (st.Open != 0 || st.Closed != 2) {
 		t.Errorf("stats after Close: %d open %d closed, want 0 and 2", st.Open, st.Closed)
 	}
+	checkMarks(t, "listener", inner.marked, inner.unmarked)
+	checkMarks(t, "accepted conn", innerConn.marked, innerConn.unmarked)
 }
 
 // Verifies: [leak-no-schedule-change]
@@ -1126,23 +1193,81 @@ func TestTrackVarParity(t *testing.T) {
 	}
 }
 
-// Verifies: [leak-no-schedule-change]
-// For every membership combination of every kind: every base
-// method and every present optional method of the wrapper reaches
-// the inner exactly once, and Close unregisters before forwarding.
+// Verifies: [leak-no-schedule-change] [race-wrapper-path]
+// For every membership combination of every kind, with tracking on
+// and off: every base method and every present optional method of
+// the wrapper reaches the inner exactly once, Close unregisters
+// before forwarding (tracking on), and every call reaches the inner
+// inside a device call (devmark.Call) with race detection on and
+// never with it off (TestTrackVarRaceOn runs this in a child with it
+// on).
 // Fails if: a call is swallowed or doubled (the wrapper forwards to
-// the wrong place or mirrors state), or Close doesn't unregister.
+// the wrong place or mirrors state), Close doesn't unregister, or a
+// method's race path is missing (a call unmarked with race detection
+// on) or taken with race detection off.
 func TestTrackVarForward(t *testing.T) {
-	for mask := range 32 {
-		t.Run(fmt.Sprintf("conn%d", mask), func(t *testing.T) { forwardConn(t, mask) })
+	if os.Getenv(trackVarRaceChild) != "" && !sched.RaceSim() {
+		t.Fatal("the race-on child runs with race detection off")
 	}
-	for mask := range 8 {
-		t.Run(fmt.Sprintf("file%d", mask), func(t *testing.T) { forwardFile(t, mask) })
+	for _, tracked := range []bool{false, true} {
+		for mask := range 32 {
+			t.Run(fmt.Sprintf("conn%d/tracked=%v", mask, tracked), func(t *testing.T) { forwardConn(t, mask, tracked) })
+		}
+		for mask := range 8 {
+			t.Run(fmt.Sprintf("file%d/tracked=%v", mask, tracked), func(t *testing.T) { forwardFile(t, mask, tracked) })
+		}
+		for mask := range 2 {
+			t.Run(fmt.Sprintf("packetconn%d/tracked=%v", mask, tracked), func(t *testing.T) { forwardPacketConn(t, mask, tracked) })
+		}
+		t.Run(fmt.Sprintf("listener/tracked=%v", tracked), func(t *testing.T) { forwardListener(t, tracked) })
 	}
-	for mask := range 2 {
-		t.Run(fmt.Sprintf("packetconn%d", mask), func(t *testing.T) { forwardPacketConn(t, mask) })
+}
+
+// trackVarRaceChild marks the child TestTrackVarRaceOn runs these
+// tests in, with race detection on.
+const trackVarRaceChild = "DST_TRACKVAR_RACE_CHILD"
+
+// fwdHandle is a forward test's registry and handle: the registry in the
+// handle only with tracking on, and the scheduler only with race
+// detection on (as newWorld sets them).
+func fwdHandle(tracked bool) (*resourcetrack.Registry, trackHandle) {
+	reg := resourcetrack.New()
+	th := trackHandle{m: &sched.Machine{Name: "fwd"}}
+	if tracked {
+		th.reg = reg
 	}
-	t.Run("listener", forwardListener)
+	if sched.RaceSim() {
+		th.s = sched.New(sched.Options{Seed: 1, Watchdog: time.Hour})
+	}
+	return reg, th
+}
+
+// fakeInDevCall reports whether the caller runs inside a device call:
+// devmark.Call is on its stack.
+func fakeInDevCall() bool {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		if f.Function == "github.com/prince776/go-dst-kit/internal/devmark.Call" {
+			return true
+		}
+		if !more {
+			return false
+		}
+	}
+}
+
+// checkMarks fails unless every call reached the fake inside a device
+// call with race detection on, and none did with it off.
+func checkMarks(t *testing.T, label string, marked, unmarked int) {
+	t.Helper()
+	if sched.RaceSim() && (unmarked != 0 || marked == 0) {
+		t.Errorf("%s: race detection on: %d calls reached the inner outside a device call (%d inside)", label, unmarked, marked)
+	}
+	if !sched.RaceSim() && marked != 0 {
+		t.Errorf("%s: race detection off: %d calls reached the inner inside a device call", label, marked)
+	}
 }
 
 // Verifies: [leak-no-schedule-change]

@@ -164,8 +164,21 @@ func (h *Harness) Sometimes(name string) func() {
 // It may be called from anywhere at any time, as a component's
 // sim.Env.Mark can. A behaviour that must happen is declared with
 // Sometimes, whose marker is a Mark of its name.
+//
+// Never inlined, and its bookkeeping in calls of its own (coverAdd, the
+// scheduler's Mark), race-instrumented: under race detection the kit's
+// frame must stay in a report's stack. A report shows a frame through its
+// callee's instrumented entry, or as the access's caller pc, which Go
+// 1.27's single-result map read (runtime.mapaccess1_faststr calling
+// mapaccess2_faststr, internal/runtime/maps/runtime_faststr.go) replaces
+// by the runtime function itself; with neither, the kit's bookkeeping
+// touched by the program's code read as the program's
+// ([race-mark-bookkeeping]: wal-g's log hook marking a message vs a disk
+// marking an error).
+//
+//go:noinline
 func (h *Harness) Mark(name string) {
-	h.cover[name]++
+	h.coverAdd(name)
 	h.sim.S.Mark(name)
 	if h.inject != nil {
 		h.inject.Marker(name)
@@ -175,7 +188,20 @@ func (h *Harness) Mark(name string) {
 // Count is how many times the behaviour name (a Sometimes marker called,
 // or a fault, point or event the runner recorded) has happened so far in
 // this run.
-func (h *Harness) Count(name string) int { return h.cover[name] }
+//
+// Never inlined, as Mark.
+//
+//go:noinline
+func (h *Harness) Count(name string) int { return h.coverOf(name) }
+
+// coverAdd and coverOf are the coverage map's updates and reads, each a
+// frame of its own under Mark's and Count's (see Mark).
+//
+//go:noinline
+func (h *Harness) coverAdd(name string) { h.cover[name]++ }
+
+//go:noinline
+func (h *Harness) coverOf(name string) int { return h.cover[name] }
 
 // unfinished reports workload goroutines (and goroutines they started)
 // still running when the recovery phase ends. To tell slow from stuck, it

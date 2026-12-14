@@ -17,6 +17,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/lockdep"
@@ -233,6 +234,13 @@ type Result struct {
 	// crosses the worker pipe in a resultRecord: the sweep's summary line
 	// and the edge cap's note are built from every seed's.
 	lockdep lockdep.Stats
+	// race is the seed's race-detection numbers (Options.Race), zero
+	// with On false when it had none. It crosses the worker pipe in the
+	// result record.
+	race raceStats
+	// devTypes is the run's device types (race detection's filter:
+	// [race-device-package]), set in a race pass only.
+	devTypes []string
 	// lockdepStale is the seed's excuse entries (Options.LockdepExcuse)
 	// that excused nothing in it; the sweep's stale note reports an entry
 	// once only when no seed used it, so lockdepUsed goes alongside.
@@ -242,6 +250,7 @@ type Result struct {
 	// any seed used is not stale.
 	lockdepUsed []string
 	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	vlog        string             // a replay's -dst.v event log, from the worker it ran in (race detection)
 	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
@@ -363,7 +372,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		},
 	}
 	var hc *heapCheck
-	if opts.heapLimit > 0 {
+	if opts.heapLimit > 0 && !opts.racePass {
 		hc = newHeapCheck(opts.heapLimit)
 	}
 	var newNet func(env *devenv.Env) device.Network
@@ -404,7 +413,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		BreakAt:          opts.breakAt,
 		OnBreak:          opts.breakHook(),
 		Watchdog:         opts.watchdogFor(),
-		AfterStep: func() error {
+		AfterStep: betweenSteps(opts, func() error {
 			if hc != nil {
 				if err := hc.step(); err != nil {
 					return err
@@ -458,7 +467,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 				}
 			}
 			return nil
-		},
+		}),
 	})
 	// Fault-point firings count as coverage, but aren't markers: they
 	// look rare (the swarm turns points off) and forking from them rarely
@@ -470,14 +479,18 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	}
 	h.inject = injector.NewLoop(h.sim.S, injEnv{h}, injector.Config{Phase: opts.FaultPhase, Drop: h.path.Drop, Strikes: strikes}, h.faults.Entries)
 	if l, ok := dst.As[device.LatencyReporter](h.sim.Net); ok {
-		h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
+		if sched.RaceSim() {
+			h.settings.MinLatency, h.settings.MeanLatency = devmark.Ret0x2(h.sim.S, l.Latency) // race detection: device code
+		} else {
+			h.settings.MinLatency, h.settings.MeanLatency = l.Latency() // a latency spike's included
+		}
 	}
-	h.faults.Fire = func(c *injector.Call) { h.cover[c.Marker]++ }
+	h.faults.Fire = func(c *injector.Call) { h.coverAdd(c.Marker) }
 	for _, p := range h.faults.Resolved.Problems {
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	var problem string
-	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.cover[name]++ }, h.Logf)
+	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.coverAdd(name) }, h.Logf)
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
@@ -510,11 +523,19 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.points.SetActive(false) // and every outage with it
 		h.faults.Active = false   // no per-call fault fires from now on
 		h.phase = Recovery
-		h.sim.Net.StopFaults() // first, so the last heal resets nothing
+		if sched.RaceSim() {
+			devmark.Call(h.sim.S, h.sim.Net.StopFaults) // race detection: device code
+		} else {
+			h.sim.Net.StopFaults() // first, so the last heal resets nothing
+		}
 		h.Heal()
 		for _, m := range h.hosts {
 			for _, d := range m.m.Disks {
-				d.StopFaults() // no more power loss inside I/O
+				if sched.RaceSim() {
+					devmark.Call(h.sim.S, d.StopFaults)
+				} else {
+					d.StopFaults() // no more power loss inside I/O
+				}
 			}
 			// Every process of every host that isn't lost runs again:
 			// thawed, then restarted if dead, sidecars included
@@ -541,6 +562,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			return
 		}
 		h.phase = Checking
+		// Race detection: Final checks look at the state the workload
+		// left; the kit's wait for its end is hidden, so order it here
+		// (nothing without it).
+		h.sim.S.RaceJoinAll()
 		for _, f := range h.final {
 			if err := f.fn(w); err != nil {
 				if h.rec != nil {
@@ -559,7 +584,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if rec != nil {
 		rec.done(h)
 	}
-	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults), Settings: h.settings, Fingerprint: r.Fingerprint, checkpoints: r.Checkpoints,
+	res := Result{Seed: seed, Err: ownErrors(r.Err), Warnings: ownWarnings(r.Warnings), Faults: faultStates(h.faults, h.sim.S), Settings: h.settings, Fingerprint: r.Fingerprint, checkpoints: r.Checkpoints,
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, expect: h.expect, Features: h.features,
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
@@ -594,21 +619,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// The detection flags the run had by flag, recorded for the replay
 	// lines ([replay-command]): a replay is a fresh process, and
 	// the Options' own settings the test makes itself.
-	if *flagLeaks {
-		res.detection = append(res.detection, "-dst.leaks")
-	}
-	if *flagLeaksAtExit {
-		res.detection = append(res.detection, "-dst.leaksatexit")
-	}
-	if *flagUseAfterClose {
-		res.detection = append(res.detection, "-dst.useafterclose")
-	}
-	if *flagLockdep {
-		res.detection = append(res.detection, "-dst.lockdep")
-	}
-	if n := *flagLockdepMax; n != 0 {
-		res.detection = append(res.detection, fmt.Sprintf("-dst.lockdepmax=%d", n))
-	}
+	// Race detection was on (a -race build's worker): the replay needs
+	// -race, a build flag, which replayLine puts first.
+	res.detection = detectionFlags(sched.RaceSim())
 	if opts.UseAfterClose || *flagUseAfterClose {
 		res.uac = uacStats{On: true, Report: h.sim.Resources().UACRecord()}
 	}
@@ -619,6 +632,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// incarnation's end ([leak-judged-at-end]). A run the watchdog
 	// aborts (Release false, below) isn't judged: its last goroutine may
 	// still be running, and its report is dropped.
+	if opts.racePass {
+		res.devTypes = h.sim.DeviceTypes()
+	}
 	var leakReport string
 	var leakSt leakStats
 	if leaksOn {
@@ -707,7 +723,7 @@ func surfaceLines(rep Report, stale bool) []string {
 		}
 		out = append(out, line)
 	}
-	return out
+	return append(out, raceLines(rep)...)
 }
 
 func (r *runner) sweep() Report {
@@ -780,7 +796,32 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		opts.testName = t.Name()
 		failed := treeFailed(t, false)
 		f0, own0 := failed(), t.Failed()
-		r := RunPath(path, opts, setup, logf)
+		var r Result
+		if raceInWorkers(opts) && execution.Supported() && !*flagInProcess && !opts.inProcess && opts.breakAt == 0 && t.Name() != "" {
+			// Race detection runs in worker processes: the path runs in
+			// one, as a sweep's seeds do, and its event log (-dst.v) comes
+			// back with its result.
+			o := opts
+			o.Parallel = 1
+			rn := newRunner(t, o, setup) // in the worker: serves, and exits
+			r = rn.Run([]Path{path}, variant{})[0]
+			rn.Close()
+			if logf != nil {
+				fmt.Fprint(os.Stdout, r.vlog)
+			}
+		} else {
+			why := ""
+			switch {
+			case opts.breakAt != 0:
+				why = "-dst.breakat stops this process in a debugger"
+			case *flagInProcess:
+				why = "-dst.inprocess"
+			case !execution.Supported() || opts.inProcess || t.Name() == "":
+				why = inProcessWhy(opts, t)
+			}
+			raceNote(t, opts, why)
+			r = RunPath(path, opts, setup, logf)
+		}
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())
 		}
@@ -801,7 +842,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			t.Logf("%s", w)
 		}
 		one := Report{Runs: 1, Results: []Result{r}}
-		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one)} {
+		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one), raceLines(one)} {
 			for _, line := range lines {
 				t.Logf("%s", line)
 			}
@@ -856,6 +897,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Logf("%s", line)
 	}
 	for _, line := range lockdepLines(rep) {
+		t.Logf("%s", line)
+	}
+	for _, line := range raceLines(rep) {
 		t.Logf("%s", line)
 	}
 	for _, w := range nilWorldWarnings(rep) {
@@ -942,6 +986,34 @@ func (o Options) watchdogFor() time.Duration {
 func (o Options) stallAfter(d time.Duration) time.Duration {
 	if o.breakAt != 0 {
 		return paused
+	}
+	return d
+}
+
+// detectionFlags are the detection flags a run had by flag, for its replay
+// line; race says race detection was on (a build flag: -race first).
+func detectionFlags(race bool) []string {
+	var d []string
+	if race {
+		d = append(d, "-race")
+	}
+	if *flagRace {
+		d = append(d, "-dst.race")
+	}
+	if *flagLeaks {
+		d = append(d, "-dst.leaks")
+	}
+	if *flagLeaksAtExit {
+		d = append(d, "-dst.leaksatexit")
+	}
+	if *flagUseAfterClose {
+		d = append(d, "-dst.useafterclose")
+	}
+	if *flagLockdep {
+		d = append(d, "-dst.lockdep")
+	}
+	if n := *flagLockdepMax; n != 0 {
+		d = append(d, fmt.Sprintf("-dst.lockdepmax=%d", n))
 	}
 	return d
 }

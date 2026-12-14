@@ -92,9 +92,11 @@ func (l *Ledger) Total() int {
 // Accounts are the account names, sorted.
 func (l *Ledger) Accounts() []string {
 	var out []string
+	l.mu.Lock()
 	for k := range l.balances {
 		out = append(out, k)
 	}
+	l.mu.Unlock()
 	slices.Sort(out)
 	return out
 }

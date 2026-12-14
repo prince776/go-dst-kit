@@ -212,6 +212,46 @@ hold, even though nothing calls it afterwards. A run that the watchdog
 aborted isn't released. simdisk and simnet are released through the
 same interface.
 
+## Under race detection
+
+[Race detection](/guides/race) judges your device exactly as it judges
+the built-in disk and network. Your device's code is **device code**: a
+race between two of its own accesses is its business and dropped, and a
+race between it and the program is reported. The kit marks device code
+at the World's boundary, so your device needs no annotations. It must
+keep five rules, or races are missed or invented:
+
+1. **Start goroutines and timers through the World you were given**
+   (`env.World().Go`, `env.After`, or `dst.AfterDone` inside a call).
+   The kit knows them as yours only that way.
+2. **Hand the program finished results.** A `DirEntry` whose `Info`
+   reads the device later, or a `DirFS` that touches the device's state
+   after the call returned, runs your code where the kit sees the
+   program's. That reports races that aren't there.
+3. **In `ReadFrom` and `WriteTo`, use the reader or writer you were
+   handed.** The kit hands you one that runs the program's code as the
+   program's. Don't reach around it for the program's own.
+4. **Don't order your callers with a lock of your own.** A lock taken in
+   every call orders one task's call before the next. Real I/O has no
+   such edge, so the lock hides the races of the program around the
+   calls. A simulated device needs no lock for that: calls never run at
+   the same time. `devicetest.FS` and `devicetest.Net` check this in a
+   `-race` build (`fs/race-between-calls`, `net/race-between-calls`).
+5. **Call the program back only on the program's goroutine.** Deliver a
+   notification on a channel the program reads, never from your own
+   timer or goroutine. A callback run there is judged as device code,
+   and its races are missed ([limits](/limits#race-detection)).
+
+The same rules hold for a fake behind `dst.Call`: its operation is device
+code too. A fake that calls a function of the program's inside its
+operation runs it through `dst.Callback`
+([Faking the services you call](/guides/fakes#under-race-detection)).
+
+A device does not copy the program's buffers, and neither does the kit.
+A device that keeps a buffer after the call returned, or hands out a
+slice of its own state, races with the program's later use of it. That
+race is real, and it is reported.
+
 ## Prove it behaves
 
 A filesystem that misbehaves makes every simulation on it report wrong

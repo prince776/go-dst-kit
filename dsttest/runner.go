@@ -150,6 +150,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	if err := lockdepConfigErr(opts); err != nil {
 		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
 	}
+	if err := raceConfigErr(opts); err != nil {
+		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
+	}
 	r := &runner{t: t, opts: opts, setup: setup, failed: treeFailed(t, execution.IsWorker())}
 	key := runnerKey{t.Name(), realTB(t)}
 	runnersMu.Lock()
@@ -162,6 +165,10 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		if name == t.Name() && want == n {
 			checkPriorMet(name, want)
 			r.heapLimit = execution.WorkerHeap()
+			if err := raceQuietT(t); err != nil { // race detection: the filter, not testing, judges the worker's races
+				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
+				os.Exit(3)
+			}
 			if err := execution.Serve(optionsTag(opts), r.handle, usage); err != nil {
 				fmt.Fprintf(os.Stderr, "dsttest: worker: %v\n", err)
 				os.Exit(3)
@@ -181,6 +188,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 		r.deadline, r.cutoff = d, cutoffOf(d, procStart)
 	}
 	if opts.inProcess || *flagInProcess || !execution.Supported() || t.Name() == "" {
+		raceNote(t, opts, inProcessWhy(opts, t))
 		b := budget(opts.Parallel)
 		if opts.budget != nil {
 			b = *opts.budget
@@ -194,6 +202,10 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			b = *opts.budget
 		}
 		env := []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}
+		raceNote(t, opts, "")
+		if raceInWorkers(opts) {
+			env = append(env, sched.RaceEnv+"=1") // the workers' runs have race detection
+		}
 		file, err := writePrior(r)
 		if err != nil {
 			t.Fatalf("dsttest: handing the earlier runs' reports to the workers: %v", err)
@@ -202,9 +214,22 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			env = append(env, priorEnv+"="+file)
 			r.priorFile = file
 		}
-		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts)}, opts.Parallel, b)
+		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts), RaceLog: raceInWorkers(opts)}, opts.Parallel, b)
 	}
 	return r
+}
+
+// inProcessWhy is why a runner runs its seeds in this process.
+func inProcessWhy(o Options, t testing.TB) string {
+	switch {
+	case *flagInProcess:
+		return "-dst.inprocess"
+	case !execution.Supported():
+		return "no worker processes on this platform"
+	case t.Name() == "":
+		return "a testing.TB with no name"
+	}
+	return "the kit's own in-process runner"
 }
 
 // replayed is what a skipped runner's next call returns: the report the
@@ -420,7 +445,7 @@ func treeFailed(tb testing.TB, root bool) func() bool {
 // for good, and the plant switches' counters.
 func usage() wire.Usage {
 	g, runs := sched.Parked()
-	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All(), Poisoned: outerPoisoned.Load()}
+	return wire.Usage{Parked: g, ParkedRuns: runs, Counters: plantcount.All(), Poisoned: outerPoisoned.Load() || raceRetire.Load()}
 }
 
 // Close ends the runner's workers.
@@ -445,6 +470,7 @@ func (r *runner) Run(paths []Path, v variant) []Result {
 	}
 	r.run(reqs, func(i int, rr resultRecord, _ int) ([]followUp, bool) {
 		out[i] = rr.R
+		out[i].vlog = rr.Log
 		return nil, false
 	})
 	return out
@@ -486,6 +512,10 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 			p, _ := ParsePath(paths[o.ID])
 			rr.R = Result{Seed: p.Seed, Path: p, Err: &EndedError{Seed: p.Seed, How: o.Crash.How, Output: o.Crash.Output}}
 			rr.R.Kind = failureOf(rr.R.Err).Kind
+			// The worker's record never came back: its detection flags are
+			// the ones its runs had (REVIEW-B N8: a race worker's replay
+			// line needs -race).
+			rr.R.detection = detectionFlags(raceInWorkers(r.opts))
 		} else {
 			var err error
 			if rr, err = decodeResult(o.Body); err != nil {
@@ -564,11 +594,14 @@ func (r *runner) handle(body []byte) []byte {
 		// failure would lose the bundle as "didn't reproduce" ([heap-limit]).
 		o.heapLimit = 0
 	}
+	if raceVerdictOn() && q.Want != wantResult {
+		defer workerRaceLog.skip() // a recording rerun's races are no seed's verdict
+	}
 	switch q.Want {
 	case wantSteps:
 		o.recordSteps = true
 		if q.BundleDir != "" { // a nondeterministic seed's run: its bundle, whatever it did
-			res, err := bundleAt(q.Test, o, r.setup, p, 0, q.BundleDir)
+			res, err := bundleAt(q.Test, o, r.setup, p, 0, q.BundleDir, nil)
 			rr.R = res
 			if err != nil {
 				rr.Bundle = err.Error()
@@ -577,7 +610,11 @@ func (r *runner) handle(body []byte) []byte {
 			return encodeResult(rr)
 		}
 	case wantBundle:
-		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir)
+		var raceErr error
+		if q.Race != "" {
+			raceErr = &RaceError{Seed: p.Seed, Report: q.Race, filtered: true}
+		}
+		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir, raceErr)
 		rr.R = res
 		if err != nil {
 			rr.Bundle = err.Error()
@@ -586,7 +623,28 @@ func (r *runner) handle(body []byte) []byte {
 	}
 	t0 := time.Now()
 	f0, own0 := r.failed(), r.t.Failed()
-	rr.R = runPath(p, o, r.setup, nil)
+	var logf func(string, ...any)
+	var vlog strings.Builder
+	if execution.IsWorker() && *flagVerbose && (*flagSeed != 0 || *flagPath != "") {
+		// A replay (-dst.seed, -dst.path with -dst.v) run in a worker
+		// (race detection): its event log goes back with the result, for
+		// the test's process to print.
+		logf = func(format string, args ...any) { fmt.Fprintf(&vlog, format+"\n", args...) }
+	}
+	if raceVerdictOn() && q.Want == wantResult {
+		// Race detection: the seed's race pass, then its invariant pass
+		// (raceverdict.go). A recording rerun (a pin's) is the invariant
+		// pass alone.
+		rr.R = raceSeed(func(o Options) Result {
+			if o.racePass {
+				return runPath(p, o, r.setup, nil) // the event log is the invariant pass's
+			}
+			return runPath(p, o, r.setup, logf)
+		}, o)
+	} else {
+		rr.R = runPath(p, o, r.setup, logf)
+	}
+	rr.Log = vlog.String()
 	rr.R.Wall = time.Since(t0)
 	flipped := !f0 && r.failed()
 	// In a worker, which runs this one test, any flip is the run's; in this
@@ -721,7 +779,11 @@ func (r *runner) bundle(res Result) (string, error) {
 	}
 	var why string
 	var crashed error
-	r.run([]request{{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Fingerprint: res.Fingerprint}}, func(_ int, rr resultRecord, _ int) ([]followUp, bool) {
+	q := request{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Fingerprint: res.Fingerprint}
+	if re := (*RaceError)(nil); errors.As(res.Err, &re) && re.err == nil {
+		q.Race = re.Report // race detection alone failed it ([race-bundle-failure])
+	}
+	r.run([]request{q}, func(_ int, rr resultRecord, _ int) ([]followUp, bool) {
 		why = rr.Bundle
 		var end *EndedError
 		if errors.As(rr.R.Err, &end) {

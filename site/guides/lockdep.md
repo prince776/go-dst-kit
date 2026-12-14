@@ -125,4 +125,4 @@ Each sweep ends with a summary line:
 lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
-Next: [Running in CI](/guides/ci).
+Next: [Race detection](/guides/race).

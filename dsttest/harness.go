@@ -12,6 +12,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
 	"github.com/prince776/go-dst-kit/fault/faults"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/injector"
 	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -272,6 +273,9 @@ func (h *Harness) FaultOn(name string) bool { return h.faults.On(name) != nil }
 // FaultSettings("link.udp-loss").Rate ([rate-is-the-runs]).
 func (h *Harness) FaultSettings(name string) fault.RunSettings {
 	if sr, ok := fault.Capability[fault.SettingsReporter](h.faults.On(name)); ok {
+		if sched.RaceSim() {
+			return devmark.Ret0(h.sim.S, sr.Settings) // race detection: a fault's methods are device code
+		}
 		return sr.Settings()
 	}
 	return fault.RunSettings{}
@@ -281,6 +285,9 @@ func (h *Harness) FaultSettings(name string) fault.RunSettings {
 // "" if it is off.
 func (h *Harness) FaultSummary(name string) string {
 	if inj := h.faults.On(name); inj != nil {
+		if sched.RaceSim() {
+			return devmark.Ret0(h.sim.S, inj.Summary) // race detection: device code
+		}
 		return inj.Summary()
 	}
 	return ""
@@ -425,7 +432,11 @@ func (h *Harness) block(from, to string) {
 		}
 		h.cuts[k] = append(c, sim.Span{From: h.sim.S.Now(), Open: true})
 	}
-	h.sim.Net.Block(from, to)
+	if sched.RaceSim() {
+		devmark.Call2(h.sim.S, h.sim.Net.Block, from, to) // race detection: device code
+	} else {
+		h.sim.Net.Block(from, to)
+	}
 }
 
 // Heal ends every partition.
@@ -436,7 +447,11 @@ func (h *Harness) Heal() {
 			c[len(c)-1].To, c[len(c)-1].Open = h.sim.S.Now(), false
 		}
 	}
-	h.sim.Net.Heal()
+	if sched.RaceSim() {
+		devmark.Call(h.sim.S, h.sim.Net.Heal) // race detection: device code
+	} else {
+		h.sim.Net.Heal()
+	}
 }
 
 // Interval is a stretch of a run in true time, as Harness.Now reads it.
@@ -516,6 +531,9 @@ func (h *Harness) Link(from, to string) LinkInfo {
 	lr, ok := dst.As[device.LinkReporter](h.sim.Net)
 	if !ok {
 		return LinkInfo{}
+	}
+	if sched.RaceSim() {
+		return devmark.Ret2(h.sim.S, lr.Link, from, to) // race detection: device code
 	}
 	return lr.Link(from, to)
 }
@@ -600,11 +618,13 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 }
 
 // faultStates are the run's enabled faults, on or off.
-func faultStates(run *injector.Faults) []FaultState {
+func faultStates(run *injector.Faults, s *sched.Scheduler) []FaultState {
 	var out []FaultState
 	for _, e := range run.Entries {
 		st := FaultState{Name: e.Fault.Name(), On: e.Inj != nil}
-		if st.On {
+		if st.On && sched.RaceSim() {
+			st.Summary = devmark.Ret0(s, e.Inj.Summary) // race detection: device code
+		} else if st.On {
 			st.Summary = e.Inj.Summary()
 		}
 		out = append(out, st)

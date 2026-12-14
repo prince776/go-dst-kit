@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"time"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -136,8 +137,11 @@ func withDeadline(w *World, parent context.Context, deadline time.Time, cause er
 	} else if c.err == nil {
 		// The deadline is in this host's local time.
 		// A deadline of an incarnation that died never fires
-		// ([dead-runs-nothing]).
-		c.timer = w.s.AtFor(w.m.Inc(), w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
+		// ([dead-runs-nothing]). Its cancel runs the context package's
+		// code (the inner context's mutex): under race detection on a
+		// goroutine of its own, after this arming, as Go's timer runs
+		// it, never on the loop ([race-loop-no-task-clock]).
+		c.timer = w.s.AtGo(w.m.Inc(), w.m.TrueAt(w.local(deadline)), func() { c.cancel(context.DeadlineExceeded, cause) })
 	}
 	return c, cancel
 }
@@ -244,10 +248,17 @@ func (c *simCtx) Deadline() (time.Time, bool) {
 }
 
 func (c *simCtx) Done() <-chan struct{} { c.foreign("Done"); return c.inner.Done() }
+
+// Err and cancel are go:norace (race detection): c.err stands for
+// context's atomic err, and its order is the explicit edge (RaceRelease
+// in cancel, RaceAcquire here).
+//
+//go:norace
 func (c *simCtx) Err() error {
 	if c.foreign("Err") {
 		return c.inner.Err() // synchronized, unlike err, which the run's goroutines write
 	}
+	sched.RaceAcquire(unsafe.Pointer(&c.err)) // race detection: the cancel happens before
 	return c.err
 }
 
@@ -287,6 +298,7 @@ func (c *simCtx) AfterFunc(f func()) (stop func() bool) {
 	}
 }
 
+//go:norace
 func (c *simCtx) cancel(err, cause error) {
 	if c.err != nil {
 		return
@@ -295,7 +307,8 @@ func (c *simCtx) cancel(err, cause error) {
 		cause = err
 	}
 	c.err, c.cause = err, cause
-	c.innerCancel(cause) // closes Done and cancels standard children, synchronously
+	sched.RaceRelease(unsafe.Pointer(&c.err)) // race detection: for Err (context's err is an atomic: cancel happens before an Err that sees it)
+	c.innerCancel(cause)                      // closes Done and cancels standard children, synchronously
 	c.sig.CloseNow()
 	c.timer.Stop()
 	if c.unlink != nil {
@@ -327,6 +340,9 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 	}
 	if c := simCtxOf(ctx); c != nil {
 		nilFunc(f == nil, "AfterDone")
+		if sched.RaceSim() {
+			return afterDoneRace(c, f)
+		}
 		inc := c.w.m.Inc()
 		return c.AfterFunc(func() {
 			// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
@@ -334,6 +350,37 @@ func AfterDone(ctx context.Context, f func()) (stop func() bool) {
 		})
 	}
 	return afterDoneStd(ctx, f)
+}
+
+// afterDoneRace is AfterDone's simulated path under race detection. f's
+// name is read on the registering task, not the canceller's (the kit never
+// reads the program's closure from another task), and f is ordered as Go
+// orders it ([race-afterdone-edge]): Go's context.AfterFunc registers
+// under the parent's mutex, and the cancel takes that mutex and, holding
+// it, starts go f() ($GOROOT/src/context/context.go: AfterFunc,
+// propagateCancel, cancelCtx.cancel). So f happens after every
+// registration made before the cancel and after the canceller up to the
+// cancel, and after nothing the canceller or anyone else does later (a
+// registration after the cancel included: Go's would take the mutex after
+// f's go statement). Here the context's token (the address of its
+// children map, a sync address only) stands for the mutex: a registration
+// acquires and release-merges it (Lock, Unlock), and the cancel, on the
+// canceller's goroutine, acquires it before it spawns f and release-merges
+// it after; f gets the canceller's clock of that moment by the spawn's own
+// edge (raceSpawned), acquiring nothing later.
+func afterDoneRace(c *simCtx, f func()) (stop func() bool) {
+	inc := c.w.m.Inc()
+	name := funcName(f)
+	f = devGoBody(c.w, f)
+	tok := unsafe.Pointer(&c.children)
+	sched.RaceAcquire(tok)
+	sched.RaceReleaseMerge(tok)
+	return c.AfterFunc(func() {
+		sched.RaceAcquire(tok) // the cancel's Lock
+		// A dead incarnation's goroutine never starts ([dead-runs-nothing]).
+		c.w.s.SpawnFor(inc, "AfterDone "+name, f)
+		sched.RaceReleaseMerge(tok) // and Unlock
+	})
 }
 
 // afterDoneSync is AfterDone with f run synchronously, inside whatever

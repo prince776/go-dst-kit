@@ -3712,6 +3712,46 @@ hold, even though nothing calls it afterwards. A run that the watchdog
 aborted isn't released. simdisk and simnet are released through the
 same interface.
 
+## Under race detection
+
+[Race detection](https://go-dst-kit.prince776.dev/guides/race.md) judges your device exactly as it judges
+the built-in disk and network. Your device's code is **device code**: a
+race between two of its own accesses is its business and dropped, and a
+race between it and the program is reported. The kit marks device code
+at the World's boundary, so your device needs no annotations. It must
+keep five rules, or races are missed or invented:
+
+1. **Start goroutines and timers through the World you were given**
+   (`env.World().Go`, `env.After`, or `dst.AfterDone` inside a call).
+   The kit knows them as yours only that way.
+2. **Hand the program finished results.** A `DirEntry` whose `Info`
+   reads the device later, or a `DirFS` that touches the device's state
+   after the call returned, runs your code where the kit sees the
+   program's. That reports races that aren't there.
+3. **In `ReadFrom` and `WriteTo`, use the reader or writer you were
+   handed.** The kit hands you one that runs the program's code as the
+   program's. Don't reach around it for the program's own.
+4. **Don't order your callers with a lock of your own.** A lock taken in
+   every call orders one task's call before the next. Real I/O has no
+   such edge, so the lock hides the races of the program around the
+   calls. A simulated device needs no lock for that: calls never run at
+   the same time. `devicetest.FS` and `devicetest.Net` check this in a
+   `-race` build (`fs/race-between-calls`, `net/race-between-calls`).
+5. **Call the program back only on the program's goroutine.** Deliver a
+   notification on a channel the program reads, never from your own
+   timer or goroutine. A callback run there is judged as device code,
+   and its races are missed ([limits](https://go-dst-kit.prince776.dev/limits.md#race-detection)).
+
+The same rules hold for a fake behind `dst.Call`: its operation is device
+code too. A fake that calls a function of the program's inside its
+operation runs it through `dst.Callback`
+([Faking the services you call](https://go-dst-kit.prince776.dev/guides/fakes.md#under-race-detection)).
+
+A device does not copy the program's buffers, and neither does the kit.
+A device that keeps a buffer after the call returned, or hands out a
+slice of its own state, races with the program's later use of it. That
+race is real, and it is reported.
+
 ## Prove it behaves
 
 A filesystem that misbehaves makes every simulation on it report wrong
@@ -4592,6 +4632,46 @@ func (r *blobReader) Close() error {
 	return nil
 }
 ```
+## Under race detection
+
+[Race detection](https://go-dst-kit.prince776.dev/guides/race.md) treats a fake as a device. The operation
+`dst.Call` runs is device code, on the caller's goroutine or on a
+service host's, and so are the goroutines and timers it starts. A race
+inside the fake is its own business and dropped. A race between the fake
+and the program, such as the program reading the fake's state without
+its lock, is reported. The [device rules](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection)
+apply.
+
+A function of the program's that the operation calls (a visitor, an
+`io.Writer`, a watch callback) must run through `dst.Callback`. Without
+it the function runs as the fake's code, and a race between two of its
+calls goes unreported:
+
+```go
+// fakeStore is a test's fake of a key-value service.
+type fakeStore struct {
+	mu   dst.Mutex
+	keys []string
+}
+
+// Walk calls fn for each key, as the real client's Walk does.
+func (f *fakeStore) Walk(ctx context.Context, fn func(key string)) error {
+	_, err := dst.Call(dst.FromContext(ctx), ctx, "store.walk", dst.Errors{},
+		func(ctx context.Context) (struct{}, error) {
+			f.mu.Lock()
+			keys := slices.Clone(f.keys)
+			f.mu.Unlock()
+			for _, k := range keys {
+				dst.Callback(ctx, func() { fn(k) }) // fn is the program's code
+			}
+			return struct{}{}, nil
+		})
+	return err
+}
+```
+In the real World, and without race detection, `dst.Callback` just calls
+the function: no allocation, no yield, no random draw.
+
 ## When a run ends
 
 Goroutines that are still blocked when a run ends stay parked for good,
@@ -5631,6 +5711,216 @@ Each sweep ends with a summary line:
 lockdep: 100 seeds: max 5575 locks, 6014 orders in a seed; 0 findings, 0 excused
 ```
 
+Next: [Race detection](https://go-dst-kit.prince776.dev/guides/race.md).
+
+---
+
+<!-- page: guides/race.md -->
+
+# Race detection
+
+Two goroutines that touch the same memory without synchronisation, one
+of them writing, make a data race. Go's race detector finds them in an
+ordinary test. In a simulation it finds almost nothing, because the
+scheduler runs one goroutine at a time and its hand-offs look like
+synchronisation to the detector.
+
+**Race detection** makes the race detector see a simulated run the way
+it sees the real program. The program's data races fail the seed. The
+simulation's own memory traffic, between its scheduler, its devices and
+its harness, is not reported.
+
+```sh
+go test -race -dst.race ./...
+```
+
+or in the test itself, so CI and everyone else gets it:
+
+```go
+	dsttest.Run(t, dsttest.Options{
+		Race: true, // takes effect under go test -race
+		// ... your faults and phases
+	}, func(h *dsttest.Harness) {
+		// ... your hosts, processes and goroutines
+	})
+```
+It needs a `-race` build. Without `-race` the option is accepted and does
+nothing: the test logs one line saying race detection is off, and the
+sweep runs as usual.
+
+It is one of the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md).
+
+## What it finds
+
+This counter forgets its lock, and two goroutines serve a request each:
+
+```go
+// counter counts the requests it served.
+type counter struct {
+	mu     dst.Mutex // guards served
+	served int
+}
+
+// serve forgets the lock.
+func (c *counter) serve() {
+	c.served++
+}
+
+func testRacy(t *testing.T) {
+	dsttest.Run(t, dsttest.Options{Race: true}, func(h *dsttest.Harness) {
+		c := &counter{}
+		h.Go(func(w *dst.World) { c.serve() })
+		h.Go(func(w *dst.World) { c.serve() })
+	})
+}
+```
+Every seed fails with a `RaceError`, kind `race`. Trimmed:
+
+```text
+seed 1 failed: data race: read by example.com/app.(*counter).serve (app.go:34) vs write by example.com/app.(*counter).serve (app.go:34)
+  Read at 0x00c0000fe3f0 by goroutine 14:
+    example.com/app.(*counter).serve
+        /src/app/app.go:34
+    example.com/app.TestServe.func1.1
+        /src/app/app.go:40
+  Previous write at 0x00c0000fe3f0 by goroutine 15:
+    example.com/app.(*counter).serve
+        /src/app/app.go:34
+    example.com/app.TestServe.func1.2
+        /src/app/app.go:41
+race detection: 1 race reports in the seed's race pass, 1 kept
+replay: go test -race -run '^TestServe$' -v example.com/app -dst.seed=1 -dst.v -dst.race
+```
+
+The sweep ends with a summary line:
+
+```text
+race detection: 3 seeds, 3 race reports in their race passes, 3 kept (3 seeds failed by them)
+```
+
+The detector reports a race when the two accesses are unordered in Go's
+memory model, whatever order this run took them in. In this run the two
+goroutines never overlapped. They still race, because nothing orders
+them.
+
+## Reading a finding
+
+- **The first line names the two sides.** Each is the access (read or
+  write) and the function and file:line that made it. Look there first.
+- **A device's side** reads `write by device code F, called from G`: F is
+  the device's (or fake's) own frame, and G is the program's call that
+  led to it. Fix the program at G, or the device at F if it shares state
+  it shouldn't.
+- **The stacks** follow, one per access, as the race detector printed
+  them, cut where the simulated goroutine starts. The address is the raced
+  word's in this run.
+- **The verdict line** counts the race pass's reports: kept, and dropped
+  by why ([below](#how-it-s-controlled)).
+- **Several races** are shown up to 8, one per distinct pair of places,
+  then `... and N more`.
+- **A lost stack** is said in so many words. The race detector keeps
+  little history by default here ([the knobs](#the-knobs)). Replay the
+  seed with a larger one.
+
+The replay line asks for `-race` and `-dst.race`, so the replay finds the
+same race.
+
+To fix one, order the two accesses the way Go orders them: a lock both
+take, a channel between them, a `WaitGroup`, an atomic. Here, take the
+counter's lock:
+
+```go
+func (c *counter) serveLocked() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.served++
+}
+```
+## How it's controlled
+
+| | |
+|---|---|
+| **Enabled by** | `-dst.race` or `Options.Race`. |
+| **Needs `-race`** | Without it, race detection is off and the test logs a line saying so. It runs only in worker processes. Where seeds run in the test's own process (`-dst.inprocess`, a platform without workers), it is off, and the sweep says so. `RunSeed` and `RunPath` run without it too, silently: they have no test to log to. |
+| **The two passes** | Each seed runs twice in its worker. The **race pass** runs without the checks between steps (`Always`, `State`, `Progress`, the heap check), and its races fail the seed. The **invariant pass** is the run as without race detection, and its checks, failures and exploration signals are the seed's. A check reading memory between steps would make the race detector forget that word's history, and hide the program's later race on it. |
+| **What's reported** | A race with the program on at least one side: two program goroutines, the program and a device or fake (a buffer it keeps, state it hands out), the program and a check goroutine of the test's. Also two runs' schedulers racing in one process, which is a bug of the kit's. |
+| **What's dropped** | A race between two device-code sides: a device's or a fake's own internals. A race on one of the scheduler's goroutines, or in the kit's code. A race whose two sides are both in `_test.go` files. The verdict line counts each. |
+| **Devices and fakes** | Judged alike: the built-in disk and network, [your own devices](https://go-dst-kit.prince776.dev/guides/devices.md), named devices ([`dsttest.Device`](https://go-dst-kit.prince776.dev/guides/custom-devices.md#under-race-detection), by their type's methods) and fakes behind `dst.Call` are all device code. Each must keep the [device contract](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection). |
+| **Workers** | The race detector reports a pair of stacks once per process. So a worker that kept a race retires after that seed, and the next seed gets a fresh worker. |
+| **Effect on the run** | None on the run itself: a seed takes the same steps with race detection on or off. But the invariant pass is the seed's second run in its worker process, so a program with package-level state starts it with what the race pass left there, and its history can differ from the same seed in a sweep without race detection ([limits](https://go-dst-kit.prince776.dev/limits.md#race-detection)). The determinism check leaves race findings out, because a second run in another process may report the same race differently. |
+| **Cost** | Two runs a seed under `-race`. On real systems' seeds, about 1.8x to 9x a `-race` run without race detection. [Internals](https://go-dst-kit.prince776.dev/internals/race.md#what-it-costs). |
+
+## What it reports that may surprise you
+
+A test often watches the program from a goroutine of its own. In a
+simulation that looks safe: the watcher never runs at the same time as
+the program. In Go's memory model it is a race all the same:
+
+```go
+		// A goroutine of the test's that watches the program's state.
+		h.Go(func(w *dst.World) {
+			for range 10 {
+				w.Sleep(time.Second)
+				if c.served < 0 { // reads served without c.mu: a race
+					h.Failf("negative count")
+				}
+			}
+		})
+```
+```text
+data race: read by example.com/app.TestServe.func1.2 (app_test.go:65) vs write by example.com/app.(*counter).serveLocked (app.go:51)
+```
+
+The program locks `served`. The watcher doesn't, so a real deployment
+with a real monitoring goroutine could read a torn value. Take the
+program's lock, as its own readers do:
+
+```go
+		h.Go(func(w *dst.World) {
+			for range 10 {
+				w.Sleep(time.Second)
+				c.mu.Lock() // the program's lock, as its own readers take it
+				n := c.served
+				c.mu.Unlock()
+				if n < 0 {
+					h.Failf("negative count")
+				}
+			}
+		})
+```
+If the program has no lock to take, read the state through a method that
+takes one, or send it over a channel. A race between two sides that are
+both in `_test.go` files is never reported, so a watcher racing only
+with other test code passes.
+
+## What it can't see
+
+Race detection finds only what the race detector finds in the run:
+races on paths no seed reaches go unseen. Like plain `-race`, it may
+miss a race in some runs. Races inside a device's or fake's code are
+its own business and dropped. A device that calls the program back from
+its own timer, or a fake that calls it without `dst.Callback`, runs the
+program's code as device code. The full list is in the
+[limits](https://go-dst-kit.prince776.dev/limits.md#race-detection).
+
+## The knobs
+
+| Option | Flag | Default | Meaning |
+|---|---|---|---|
+| `Race` | `-dst.race` | off | report the program's data races, under `go test -race` |
+
+The workers run with these `GORACE` settings, which the verdict relies
+on. Your own `GORACE` is passed on with these keys replaced:
+
+| Key | Value | Why |
+|---|---|---|
+| `halt_on_error` | 0 | most reports are dropped, so the first must not end the worker |
+| `suppress_equal_stacks` | 1 | a repeated pair of stacks is reported once; turning it off costs about 4x |
+| `suppress_equal_addresses` | 0 | a later seed's race on a reused address is still reported |
+| `strip_path_prefix` | removed | the filter reads full file paths |
+| `log_path` | the worker's own | the worker reads its reports there |
+| `history_size` | 0 | the default here, and yours if you set one: raise it (up to 7) when a finding says a stack was lost |
+
 Next: [Running in CI](https://go-dst-kit.prince776.dev/guides/ci.md).
 
 ---
@@ -6125,6 +6415,20 @@ after a kill, the ID belongs to no one.
 
 The World's own handles (files, connections, listeners) are tracked for free by the [leak detectors](https://go-dst-kit.prince776.dev/guides/leaks.md), in a fake or a device as anywhere else. A resource your own code hands out (a blob reader, a transaction, a lease, a session) is tracked only if it calls `dst.Opened` ([Your own resources](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
 
+## Under race detection
+
+[Race detection](https://go-dst-kit.prince776.dev/guides/race.md) judges a named device like the disk and
+the network: its code is device code, and races inside it are dropped.
+The program reaches a named device by calling its methods directly, with
+no World call in between, so the kit tells its code by its type: a method
+of the device's type (or of a type it wraps or embeds), and what that
+method calls in its package, is device code. The rest of the package is
+the program's, so the device can live anywhere, the package under test
+included, beside program code whose races are still reported.
+
+The [device rules](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection) apply, and a
+fake behind `dst.Call` follows them too.
+
 ## When a run ends
 
 At the end of a run, the runner calls `Release()` on each device that
@@ -6354,10 +6658,12 @@ them is explored. Plain `sync/atomic` and memory accesses are not. A loop
 spinning on a `sync/atomic` must call `w.Yield()`, or the goroutine it
 waits for never runs.
 
-`-race` can't see races between simulated goroutines, because each
+Plain `-race` can't see races between simulated goroutines, because each
 hand-off orders one goroutine before the next. It still catches a
-simulated goroutine racing a raw one, and fails that seed. For the
-rest, run your ordinary tests under `-race`.
+simulated goroutine racing a raw one, and fails that seed. For races
+between simulated goroutines, turn on [race
+detection](https://go-dst-kit.prince776.dev/guides/race.md) (`go test -race -dst.race`); its limits are
+[below](#race-detection).
 
 ## Exploration is random, not exhaustive
 
@@ -6626,6 +6932,112 @@ The wrappers cost a tracking-on run these things:
   base interfaces are covered automatically). *Fix:* none for now; a
   kit update adds the method, and its parity tests fail loudly until
   it does.
+
+## Race detection
+
+`-dst.race` ([the guide](https://go-dst-kit.prince776.dev/guides/race.md)) reports the program's data races
+in a simulated run, under `go test -race`. It finds what Go's race
+detector finds, judged by whose code made each access. These are the
+places where its silence or its report doesn't mean what you'd hope:
+
+- **It finds only what the race detector finds in the run.** A race on a
+  path no seed reaches is missed. And like plain `-race`, it can miss a
+  race in some runs and report it in others, with the same schedule.
+  *Fix:* more seeds; guided exploration widens what runs.
+- **A device calling the program back from its own timer or goroutine.**
+  The callback runs as device code, so its races are dropped. *Fix:*
+  deliver the notification on a channel the program reads
+  ([device rule 5](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection)).
+- **A fake calling the program inside its operation without
+  `dst.Callback`.** The same: the program's function runs as the fake's
+  code. *Fix:* wrap the call in `dst.Callback`
+  ([fakes](https://go-dst-kit.prince776.dev/guides/fakes.md#under-race-detection)).
+- **A device type's methods are device code, whoever calls them.** The
+  kit recognises a capability reached through `dst.As`, and a named
+  device, by its type: the methods of a run's device types (its devices',
+  the handles they hand out, a fake's `dst.Opened` resources, and what
+  each wraps), and the helpers they call in their package. Program code
+  written as a method of such a type is judged as the device's. *Fix:*
+  keep the program's code off the device's types; functions and other
+  types beside them stay the program's.
+- **A device that orders its callers with a lock of its own** hides the
+  program's races around its calls. *Fix:* `devicetest.FS` and
+  `devicetest.Net` check for it in a `-race` build; a simulated device
+  needs no such lock.
+- **A device that hands out a lazy result** whose code is not a device
+  type's method (a `DirEntry.Info` of a type of its own that reads the
+  device's state itself, later) is reported as racing with the program,
+  though it isn't. One that calls the device's own method (its `Stat`) is
+  judged as device code. *Fix:* hand out finished results
+  ([device rule 2](https://go-dst-kit.prince776.dev/guides/devices.md#under-race-detection)).
+- **One race per word.** The race detector reports a word's race once
+  in a process. When a dropped device-against-device race used it up, a
+  later program race on that word (device storage handed to the program)
+  goes unreported. *Fix:* none; every approach has it.
+- **Races between two test files aren't reported.** A race whose two
+  accesses are both in `_test.go` files is taken for the harness's own,
+  which may rely on one goroutine at a time. A program written entirely
+  in test files has its races dropped. *Fix:* keep the program, and
+  stand-ins for production code, in non-test files.
+- **Checks between steps aren't checked for races.** `Always`, `State`
+  and `Progress` run only in the seed's invariant pass, whose reports are
+  skipped. A check that reads program state without its lock passes.
+  *Fix:* read through the program's lock; a check goroutine started with
+  `h.Go` is checked.
+- **`Final` checks run after every goroutine is ordered before them.** A
+  `Final` check racing with a goroutine that is still running isn't
+  reported. *Fix:* end the workload's goroutines before the checks, as a
+  real shutdown would wait for them.
+- **The invariant pass is the seed's second run in its process.**
+  Package-level state the first run changed is still changed, so its
+  history can differ from the same seed in a sweep without race
+  detection, and a planted bug's reach is counted twice.
+- **Go's per-P timer context isn't copied.** In Go, a timer's receiver
+  is also ordered after every timer that ran before on the same P. Here
+  it is ordered after its own timer's arming only. So a race that the
+  real program's timers happen to order can be reported. It is still a
+  race in Go's memory model.
+- **Datagram buffers are checked where plain `-race` can't see them.**
+  The kernel's copy is invisible to Go's detector, so a race on a UDP
+  buffer against a concurrent receive is reported here and not by plain
+  `-race`. It is a real race.
+- **A raw goroutine made by the standard library** (`context.AfterFunc`'s,
+  `net/http`'s `go c.serve`) can get another verdict for a race that
+  repeats in a worker: the detector reports a pair of stacks once per
+  process, and its creation stack is hashed only to the `go` statement.
+  *Fix:* `dst.AfterDone` and the adapters (`dsthttp`), which a
+  simulation needs anyway.
+- **Only in worker processes.** The detector reports a pair of stacks
+  once per process, so the verdict needs a worker it can retire. In the
+  test's own process (`-dst.inprocess`, a platform without workers),
+  race detection is off, and the sweep says so. `RunSeed` and `RunPath`
+  run without it too, and say nothing: they have no test to log to. `dstbench` refuses `-dst.race`.
+- **`GOMAXPROCS` is 1 in a race-detection worker.** The runtime's own
+  garbage collector loses its parallelism. The simulation runs one
+  goroutine at a time anyway. Code that asks the runtime directly,
+  `runtime.GOMAXPROCS(0)`, sees 1 there. *Fix:* `w.GOMAXPROCS()`, which
+  returns the simulated value with race detection on or off (and which
+  `dstlint` asks for).
+- **A report written as a seed's log is read can be lost.** Only a real
+  goroutine leaked by an earlier seed writes at that moment. *Fix:* start
+  goroutines with `w.Go`, so none keeps running after its seed.
+- **Go 1.27 can lose a caller's frame.** A single-result map read reports
+  the runtime's function in place of its caller in some cases, so a side
+  can be attributed to the frame below. The kit's own bookkeeping is
+  checked for this on Go 1.27.
+- **It depends on the testing package's internals.** It stops `testing`
+  from failing the test on reports it drops, through two unexported
+  fields of `testing.common`. A Go release that changes them fails the
+  sweep once, before any seed, naming the field. *Fix:* a kit update.
+- **Wrapper types.** With race detection on, every file and connection
+  is wrapped, as with leak tracking on, and a device's `ReadFrom` or
+  `WriteTo` gets the kit's reader or writer. Code that asserts a handle's
+  concrete type sees the wrapper. *Fix:* `dst.As`.
+- **Cost.** Two runs a seed under `-race`: about 1.8x to 9x a `-race` run
+  without race detection, the most on device-heavy and timer-heavy
+  programs ([internals](https://go-dst-kit.prince776.dev/internals/race.md#what-it-costs)).
+- **You have to turn it on,** and build with `-race`. By default a sweep
+  reports no races between simulated goroutines.
 
 ## Overhead in production
 
@@ -7163,6 +7575,11 @@ registers a resource a fake or device hands out; the `Tracker` it
 returns has `Use(op)` and `Close()`. The zero `Tracker` does nothing
 ([Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
 
+**Race detection for fakes:** `Callback(ctx, fn)` runs a function of the
+program's that a fake calls inside its `Call` operation, so race
+detection judges it as the program's code. In the real World it calls
+`fn` ([Race detection](https://go-dst-kit.prince776.dev/guides/fakes.md#under-race-detection)).
+
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
 
@@ -7247,8 +7664,9 @@ overrides).
 (with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
-`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LeakError`, `LockOrderError` (both from the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)),
+`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
+(also from [race detection](https://go-dst-kit.prince776.dev/guides/race.md)), `LeakError`, `LockOrderError`
+(both from the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)),
 classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
@@ -7628,8 +8046,9 @@ Every World operation is a **scheduling point**. That includes `Lock`,
 `RLock` and dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so
 both races between critical sections and lock-free races are explored.
 Plain memory accesses and `sync/atomic` are not scheduling points. A
-loop that spins on them needs `w.Yield()`, and data races need ordinary
-tests under `-race` ([Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races)).
+loop that spins on them needs `w.Yield()`, and data races need [race
+detection](https://go-dst-kit.prince776.dev/guides/race.md) or ordinary tests under `-race`
+([Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races)).
 
 ## Atomics and spin-waits
 
@@ -8328,7 +8747,11 @@ outside the World for 10 seconds is caught sooner, by the
 
 **Races.** Under `-race`, a data race the detector reports in a worker
 fails the seed that ran then, and no other, with a `RaceError`
-([worker-races-reported]).
+([worker-races-reported]). With [race detection](https://go-dst-kit.prince776.dev/guides/race.md) on, the
+worker judges the reports itself instead: each worker logs its reports
+to a file of its own, reads what each seed added, and retires after a
+seed with a race it kept ([How race detection
+works](https://go-dst-kit.prince776.dev/internals/race.md#two-passes-the-workers-and-why-the-run-is-unchanged)).
 
 **The test's own `t`, failed by simulated code.** A worker runs the test
 function again, so a `t` the setup captured is the worker's own
@@ -9779,6 +10202,263 @@ not that anything was found.
 
 ---
 
+<!-- page: internals/race.md -->
+
+# How race detection works
+
+Go's race detector is ThreadSanitizer (TSan) built into the runtime. It
+gives each goroutine a vector clock, and every synchronising operation
+(a channel send, an unlock, a `WaitGroup.Done`) carries clocks from one
+goroutine to another. Two accesses to one word, one a write, whose clocks
+don't order them are a data race. It reports races Go's memory model
+allows, not only the ones a run happened to hit.
+
+A simulation hides them. The scheduler runs one goroutine at a time and
+passes a **baton** between them through real channels and mutexes. TSan
+sees each hand-off as synchronisation, so every access looks ordered
+after every earlier one, and plain `-race` reports almost nothing. The
+kit's own code (the scheduler, the devices, the harness) also touches
+memory from many goroutines, which TSan would report as noise if the
+hand-offs were simply hidden.
+
+So race detection does three things. It hides the baton from TSan, adds
+back exactly the edges Go itself would record, and sorts each report by
+whose code made its two accesses. It changes nothing the program can see.
+[Race detection](https://go-dst-kit.prince776.dev/guides/race.md) says how to use it.
+
+## Hiding the baton, and Go's edges
+
+With race detection on, each task's goroutine turns TSan's annotations
+off around the baton's hand-offs, with a depth count so nested regions
+nest. The scheduler's bookkeeping is `go:norace`. What is left is the
+program's own synchronisation, which the World's primitives record where
+Go's runtime does:
+
+| Operation | Edge added |
+|---|---|
+| a goroutine started with `w.Go` | the start happens after the `go` statement |
+| `Chan` send and receive, buffered and unbuffered | the send happens before the receive completes; a buffered slot orders the k-th receive before the (k+cap)-th send; a zero-size element keeps one sync object for all slots, as Go does |
+| `Chan` close | the close happens before a receive that sees it; the close and a send both touch the channel's own word, so an unordered pair is a race |
+| `Select` | the arm that runs gets its channel's edge |
+| `Mutex`, `RWMutex` | the real `sync` lock inside is taken with TSan on, so its own edges are Go's |
+| `WaitGroup` | `Done` before the `Wait` it releases; `Add` from 0 and a `Wait` touch the sema word, so an unordered pair is a race |
+| `Once`, `OnceFunc`, `OnceValue` | `sync.Once`'s algorithm, with its lock and atomic seen |
+| `Cond` | the user's lock is seen; the waiters' bookkeeping is hidden |
+| `Pool` | `Put` release-merges and `Get` acquires on `sync.Pool`'s hashed address |
+| typed atomics (`dst.Int64`, ...) | `sync/atomic`'s own edges |
+| timers and `AfterFunc` | the arming (`NewTimer`, `Reset`, `AfterFunc`, `NewTicker`, `After`, `Tick`) happens before the callback, or before the receive of the value it sends; each arming has its own token |
+| contexts | the cancel happens before `Done`, `Err` and `Cause` see it; a `dst.AfterDone` callback happens after every registration made before the cancel, and after the canceller up to the cancel, as Go's context mutex orders it: a registration takes the context's token and the cancel takes it before it starts the callback |
+| I/O through the World | a write happens before a later successful read (one sync object per run, as `syscall.Write` and `syscall.Read` record) |
+
+A dropped tick, a `Stop`'s drain, a stat and a datagram's send and receive
+carry no edge, as in Go. `sync.Pool`'s habit of dropping one `Put` in four
+under `-race` is not copied, because it would move seeds.
+
+## The loop: rule L and fire goroutines
+
+The scheduler's loop runs between steps. Its own sync stays visible, so a
+real lock between two runs' loops in one process is seen, and two runs
+racing on a global are caught. But the loop must never take a task's
+clock: whatever clock the loop holds, it hands to every task it wakes.
+That is **rule L**. The program-edge annotations return early on the
+loop.
+
+Rule L needs the loop to run nothing but the kit's own bookkeeping. Code
+that might synchronise with a task runs on a **fire goroutine** instead:
+a fresh goroutine the loop starts and waits for, with the hand-off hidden
+on the loop's side.
+
+| Callback | Runs on | Ordered after |
+|---|---|---|
+| a device's own timer (`sim.Env.After`) | a fire goroutine, as device code | its arming |
+| a context's deadline cancel | a fire goroutine | its arming |
+| the harness's grace kill after a termination | a fire goroutine | its arming |
+| `Always`, `State` and `Progress` checks (the invariant pass) | a fire goroutine, chained | the check before it |
+| a sleep's wake, a `dst` timer's send, `AfterFunc`'s spawn, a `Cond`'s timeout, a fork | the loop | (bookkeeping, annotated explicitly) |
+
+This is Go's own shape. Go runs an `AfterFunc` callback on a new
+goroutine, ordered after the timer's arming and before nothing. A fire
+goroutine acquires its arming's token and then runs with its own sync
+seen, so a device's lock taken in a timer orders the timer before the
+device's later calls that take it. The checks are chained by one token,
+so consecutive checks are one observer, as they were on the loop. A
+program's `dst.Mutex` taken by the loop itself is a kit bug, and fails the
+run with a `KitBugError`.
+
+The stall watcher and the profile sampler run beside the baton, on their
+own goroutines, with their sync seen.
+
+## The device marker
+
+A report has two stacks. The filter must tell, for each, whether the
+access is the program's or a device's. It does so by position (a marker
+frame below the access) and, where no marker can be, by the run's device
+types, never by a list of packages or by which device it is, so the
+built-in disk and a user's disk are judged the same.
+
+A **marker** is a small function in the kit's `internal/devmark`, never
+inlined, that calls a closure so that its frame shows in TSan's stack.
+There are three:
+
+- `devmark.Call` wraps every call into a device: the World layer's
+  calls, the kit's own calls (fault injection, crashes and restarts,
+  construction, `Release`, the harness's network calls), and a fake's
+  operation inside `dst.Call`.
+- `devmark.Go` wraps a goroutine a device starts: one on a device's own
+  World, or one started inside a device call.
+- `devmark.Prog` wraps the program's code that a device runs: a `WalkDir`
+  visitor, the reader of an `io.Copy` fast path, and a fake's
+  `dst.Callback`. Goroutines started there are the program's.
+
+An access is **device code** when the first marker below it is `Call` or
+`Go`. A task also counts its depth of device calls, so a goroutine
+started inside a device call is a device goroutine, and `Prog` resets the
+depth for the program's callback.
+
+**Fakes are devices.** `dst.Call` enters the same marker around its
+operation, on the caller's goroutine or on a service host's. A fake's
+goroutines and timers are device goroutines and timers. The fault
+decision and `dst.Call`'s own bookkeeping stay the kit's.
+
+**A device type's methods are device code too.** A capability the
+program reaches through `dst.As` (a socket setter, a disk's extra method,
+a method of a file the disk handed out) runs with no marker. So the run
+records its **device types**: its disks', its network's and its named
+devices' (`dsttest.Device`) types; the type of every handle a device
+hands out, which the World layer sees as it wraps it (files, connections,
+listeners, packet connections, `DirFS`); the type of every resource a
+fake behind `dst.Call` registers with `dst.Opened`; and, for each, the
+types it wraps (its `Unwrap` chain and its embedded fields). An access
+with no marker is device code when its first frame outside the standard
+library and the kit is in a device type's package and is, or is called
+from that package by, a method of a device type: a capability and the
+helpers it calls. Other code in the same package (a function, another
+type's method) is the program's, so a named device declared next to the
+program, even in the package under test, changes nothing about the
+program's own races.
+
+## The World layer
+
+Leak tracking already wraps every handle a simulated World hands out, in
+generated types that keep each handle's exact method set
+([How leak detection works](https://go-dst-kit.prince776.dev/internals/leaks.md#the-wrappers)). Race
+detection uses the same layer. Under the switch every handle is wrapped,
+even with tracking off, and each call does what a syscall does in Go:
+
+- **Writes** (`Write`, `WriteAt`): release-merge the run's I/O object,
+  call the device inside `devmark.Call`, then record a read of `p[:n]` on
+  the caller's goroutine.
+- **Reads** (`Read`, `ReadAt`): call the device, record a write of
+  `p[:n]`, and acquire the I/O object when the read succeeded (no error,
+  `io.EOF`, or bytes before an error).
+- **No copy.** The device sees the program's own buffer, as without race
+  detection. A device that keeps the buffer, or hands out a slice of its
+  own state, races with the program's later use of it, and that is
+  reported.
+- **Shims.** A device's `ReadFrom` or `WriteTo` gets a reader or writer
+  whose calls run in `devmark.Prog`, so the program's reader runs as the
+  program's. The shim keeps the methods a device may look for
+  (`*io.LimitedReader`, `io.WriterTo`, `io.ReaderFrom`,
+  `io.StringWriter`).
+- **Callbacks.** `WalkDir` and `Walk` visitors run in `devmark.Prog`.
+- **Helpers.** The `dst` helpers that reach a capability through
+  `dst.As` (`LockFile`, `Link`, the socket setters, `Fdatasync`, ...) run
+  it in `devmark.Call`.
+
+Datagram buffers are recorded too, where Go records nothing (the kernel's
+copy is invisible to TSan). So a race on a UDP buffer against a
+concurrent receive is reported here and not by plain `-race`. It is a
+real race of the program's.
+
+## The filter
+
+After a seed's race pass, its worker reads the reports TSan wrote to its
+log and judges each, in order:
+
+| Rule | A report whose | Verdict | Why |
+|---|---|---|---|
+| 1 | two accesses are both device code | dropped | a device's internals, serialized by the baton |
+| 2 | two accesses are on two different goroutines that the scheduler's `Run` made | kept | two runs' loops, truly concurrent in one process |
+| 3 | one access is beside the baton (the stall watcher, the sampler) and the other under it | kept | truly concurrent |
+| 4 | non-device access is on a kit goroutine, or its first frame outside the standard library is the kit's; or whose two accesses are both in `_test.go` files | dropped | the kit's own memory, or the harness's |
+| 5 | none of the above | kept | the program's race |
+
+- **A device side is never dropped by rule 4.** It is placed at the
+  program's call (the first frame below its marker that is neither the
+  kit's nor the standard library's) and named by its own top frame.
+- **The standard library and the kit's adapters are passed over.** An
+  access in `net/http` or in `dsthttp` is owned by the program frame
+  below it, so a handler's late write to its `ResponseWriter` is kept, as
+  Go keeps it.
+- **A frame is the standard library's** only when its package is in no
+  module of the binary's build information, its path has no dot, and its
+  file is under the standard library's source directory (as the binary
+  names it). With `-trimpath`, where files carry no directory, its first
+  element decides. A module named without a dot stays the program's, and
+  with full paths also one named like a standard package (`go/...`,
+  `internal/...`).
+- **A lost stack.** TSan can fail to restore a stack from its history. A
+  report with one is dropped only when its restored side alone decides it
+  (rule 4); otherwise it is kept and marked lost.
+- **A report the parser can't read** is kept, never guessed at.
+
+## Two passes, the workers, and why the run is unchanged
+
+A check between steps reads program memory on another goroutine. TSan
+keeps a few cells of history per word, so those reads can push out the
+program's write, and the program's later race on the word goes
+unreported. So each seed runs twice in its worker. The **race pass** runs
+no `Always`, `State` or `Progress` callbacks and no heap check, and its
+reports are judged. The **invariant pass** runs everything as without
+race detection, and its reports are skipped. The seed's result is the
+invariant pass's. A race finding joins it after any other detector's,
+and a race pass that failed when the invariant pass didn't is reported
+as such. `Final` checks run in both passes, after an edge that orders
+every task before them. So a `Final` check racing with a goroutine that
+is still running is not reported ([limits](https://go-dst-kit.prince776.dev/limits.md#race-detection)).
+
+The workers run with a `GORACE` of their own:
+
+- **`history_size=0`** by default, which costs least. A lost stack says
+  to raise it.
+- **`halt_on_error=0`**, because most reports are the simulation's own.
+- **`suppress_equal_addresses=0`**, so a race on an address an earlier
+  seed used is still reported.
+- **`suppress_equal_stacks=1`.** TSan reports a pair of access stacks
+  once per process, the creating `go` statement included. A dropped pair
+  is dropped again, since its stacks decide its verdict. A kept one would
+  hide the same race in a later seed. So a worker that kept a race
+  **retires** after that seed. Reporting every repeat instead costs about
+  4x, almost all of it device-against-device reports.
+
+The worker also pins `GOMAXPROCS` to 1 and fires one timer at start-up
+with its sync seen, so the runtime's per-P timer context is made from an
+ordered goroutine. And it stops the testing package from failing the test
+on reports the filter drops.
+
+None of this moves the run. The hiding and the edges are TSan
+annotations, which draw no randomness and take no step. The fire
+goroutines are scheduled exactly where the loop ran their callbacks. A
+seed takes the same steps, with the same trace, with race detection on or
+off. Without `-race`, the switch is a constant false and the race code
+compiles away, and the types it touches keep main's sizes.
+
+## What it costs
+
+| On real systems' seeds | Two passes vs a `-race` run without race detection |
+|---|---|
+| a consensus library, a membership seed | about 1.8x |
+| a gossip library | about 9x |
+| a small key-value system, eight seeds | about 6x |
+
+Most of the cost is TSan building reports on device code between two
+tasks' calls, which the filter then drops. A device-heavy or timer-heavy
+program pays the most. Nothing measured orders those device reports
+without also hiding the program's real races, so the cost stays, and is
+paid only with race detection on.
+
+---
+
 <!-- page: reference/api.md -->
 
 # API at a glance
@@ -9861,6 +10541,11 @@ cleaned, without making it absolute.
 registers a resource a fake or device hands out; the `Tracker` it
 returns has `Use(op)` and `Close()`. The zero `Tracker` does nothing
 ([Leak detection](https://go-dst-kit.prince776.dev/guides/leaks.md#your-own-resources-fakes-and-devices)).
+
+**Race detection for fakes:** `Callback(ctx, fn)` runs a function of the
+program's that a fake calls inside its `Call` operation, so race
+detection judges it as the program's code. In the real World it calls
+`fn` ([Race detection](https://go-dst-kit.prince776.dev/guides/fakes.md#under-race-detection)).
 
 **Named devices:** `Device[T](w, name)`, `LookupDevice[T]`, `Devices[T]`, `OnlyDevice[T]`.
 `As[T]` finds a capability through a wrapper's `Unwrap`.
@@ -9946,8 +10631,9 @@ overrides).
 (with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
-`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`,
-`LeakError`, `LockOrderError` (both from the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)),
+`PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
+(also from [race detection](https://go-dst-kit.prince776.dev/guides/race.md)), `LeakError`, `LockOrderError`
+(both from the [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)),
 classified by `IsDeadlock` and `Signature`.
 
 ## `fault` and `faults`
@@ -10136,6 +10822,7 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.useafterclose` | off | report use after close and double `Close`, never failing a seed; counts and sites in the sweep summary and `-dst.json` (`Options.UseAfterClose`, experimental; [Use after close](https://go-dst-kit.prince776.dev/guides/leaks.md#use-after-close)) |
 | `-dst.lockdep` | off | fail a seed whose goroutines took locks in a cycle of orders, a deadlock another schedule could reach; the run is unchanged (`Options.Lockdep`, experimental; [Lock-order detection](https://go-dst-kit.prince776.dev/guides/lockdep.md)) |
 | `-dst.lockdepmax=N` | `0` | the per-run cap on recorded lock orders; `0` is the default, 32768 (`Options.LockdepMaxOrders`, experimental; [the knobs](https://go-dst-kit.prince776.dev/guides/lockdep.md#the-knobs)) |
+| `-dst.race` | off | under `go test -race`, fail a seed whose program made a data race, as Go's race detector reports it on the real program; the simulation's own races aren't reported, and the run is unchanged. Each seed runs twice in a worker; without `-race`, or with seeds in the test's process, it is off and the test logs why; a replay line asks for `-race` (`Options.Race`, experimental; [Race detection](https://go-dst-kit.prince776.dev/guides/race.md)) |
 | `-dst.bundle=DIR` | `$TEST_UNDECLARED_OUTPUTS_DIR/dst-bundles/` under Bazel, else the temp dir's `dst-bundles/` | where a failing seed's bundle goes; `off` writes none |
 | `-dst.json=FILE` or `-` | | write one JSON line per seed run and a summary line per `Run`, `Sweep`, `Explore` or `Plants` call, appending to FILE, or to stdout with `-` ([the records](#json-records)) |
 
@@ -11192,7 +11879,7 @@ From v1.0.0, each package promises this:
 | `dstlint` (module `.../dstlint`) | stable from its v1.0.0 | its rules' names (`escape`, `dst-current`, `context-watcher`, `real-clock`, `global-primitive`, `pooled-world-value`, `now-sub`, `unset-world`, `global-mutable`, `exit`, `iter-pull`, `cgo`, `gc-timing`, `process-state`, `map-order`, `hidden-order`, `setup-state`, `run-order`, `atomic`, `step-result`, `real-world`, `root-context`, `from-context`: the names reports end with, `//dst:ok rule: why` excuses and `-disable` takes), the `//dst:ok` syntax and the analyzer API; a new rule may flag code an older release passed |
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
-| `dsttest.Options`' detectors (`Leaks`, `LeaksAtExit`, `UseAfterClose`, `Lockdep`, `LockdepExcuse`, `LockdepMaxOrders`) and their `-dst.` flags ([Detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)) | experimental | may change in any release |
+| `dsttest.Options`' detectors (`Leaks`, `LeaksAtExit`, `UseAfterClose`, `Lockdep`, `LockdepExcuse`, `LockdepMaxOrders`, `Race`) and their `-dst.` flags, and `dst.Callback` ([Detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)) | experimental | may change in any release |
 | `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
@@ -11505,6 +12192,35 @@ over workers.
 ## Unreleased
 
 ### Features
+
+- Race detection, experimental and off by default (`Options.Race`,
+  `-dst.race`, under `go test -race`): a simulated run's data races are
+  reported as Go's race detector reports them on the real program, and
+  the simulation's own (scheduler, devices, harness) aren't. The
+  scheduler's hand-offs are hidden from the race detector and Go's own
+  happens-before edges are added back (channels, select, locks,
+  `WaitGroup`, `Once`, `Cond`, `Pool`, timers and their channels,
+  contexts, goroutine starts, I/O through the World). Each worker judges
+  its reports by whose code made each access: device code (the built-in
+  devices, user-written ones, named devices and fakes behind `dst.Call`,
+  all alike), the kit's, the test files', or the program's. A kept race
+  fails the seed with a `RaceError`, kind `race`, joined after the seed's
+  own failure and the other detectors' findings. Each seed runs twice in
+  its worker: a race pass without the checks between steps, whose races
+  fail the seed, and an invariant pass as without race detection. The
+  run is unchanged: same seed, same steps, on or off. A replay line asks
+  for `-race`; a sweep prints one summary line. Without `-race`, or with
+  seeds in the test's own process, it is off and the test logs why. The
+  device contract (guide: Bringing your own filesystem or network) lists
+  what a device or fake must do; `devicetest.FS` and `devicetest.Net`
+  check in a `-race` build that a device hides no race between two
+  callers (`fs/race-between-calls`, `net/race-between-calls`). Guides:
+  Race detection, How race detection works.
+- `dst.Callback(ctx, fn)`: a fake runs a function of the program's (a
+  visitor, a writer, a watch callback) inside its `dst.Call` operation
+  through it, so race detection judges it as the program's code. In the
+  real World, and without race detection, it calls `fn` and does nothing
+  else.
 
 - Leak tracking for fakes and user-written devices: `dst.Opened(w, kind,
   name, v)` registers a resource a fake hands out, and the `dst.Tracker`
@@ -14221,7 +14937,58 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
     the caller's host doesn't (the reply is dropped, the effect still lands).
     For a call with no service host (callSim), op gets the caller's ctx.
 
+    Race detection (dsttest's Options.Race) treats a fake as a device:
+    op is device code, with the same rules as a device's call, wherever it runs
+    (the caller's goroutine, or a service host's), and goroutines and timers
+    op starts are device goroutines. A fake that keeps a caller's slice is the
+    fake's own semantics, as a device that doesn't copy.
+
     In the real World Call just returns op(ctx).
+
+    Verified:
+      - [race-fake-is-device] With race detection on, a fake's op run by Call,
+        with or without a service host, is device code: two calls' ops racing
+        on the fake's own state are a device pair (the filter drops it, as a
+        device's internals), the program reading the fake's state unsynchronised
+        is reported against the op, and the caller's writes before the call and
+        reads after it are ordered with the op (the request and the reply);
+        the same logic as a fake and as a user-written device gets the same
+        verdicts (internal/racecorpus).
+
+func Callback(ctx context.Context, fn func())
+    Callback runs fn, a function of the program's that a fake calls back from
+    inside an operation it runs for Call (a walk's visitor, an io.Writer it
+    copies into, a watcher): for race detection, fn is the program's code,
+    not the fake's. ctx is the operation's context.
+
+    Race detection (dsttest's Options.Race) treats a fake's operation as
+    device code, a device's internals, whose races with each other it drops.
+    A program callback the operation calls would be judged the same, and a race
+    between two of the program's callbacks, or a goroutine one starts, would go
+    unreported. Callback marks fn as the program's again, as the World's own
+    FS does for a callback the program passes to a device (WalkDir's visitor,
+    the writer of a WriteTo): goroutines fn starts are the program's, and a Call
+    fn makes is a fake's operation again.
+
+        func (f *fakeStore) Walk(ctx context.Context, fn func(key string)) {
+        	for _, k := range f.keys() {
+        		dst.Callback(ctx, func() { fn(k) })
+        	}
+        }
+
+    Use it in test code (a fake), never in production code. In the real World,
+    and in a simulated one without race detection, it calls fn and does nothing
+    else: no allocation, no yield, no random draw.
+
+    Verified:
+      - [callback-program-code] With race detection on, a program callback a
+        fake's operation runs through Callback is the program's code: a race
+        between two such callbacks, or goroutines one started, is reported as
+        the same program's race through a device's World-layer callback is (the
+        corpus's fake twins of copy-fanin and walk-spawn get their device twins'
+        verdicts), with or without a service host.
+      - [callback-off-free] In the real World, and in a simulated one with race
+        detection off, Callback calls fn once and allocates nothing.
 
 func Chdir(fsys FS, dir string) error
     Chdir is os.Chdir on fsys: os's own, process-wide, on the real World's
@@ -15228,6 +15995,17 @@ type Pool struct {
       - [pools-reuse] Inside a simulation, Get returns an object Put earlier in
         the same process on some seeds and New's on others, and which one is a
         function of the seed: a seed replays its choices.
+      - [race-pool-edge] With race detection on (Options.Race in a -race build),
+        a Put happens before the Get that returns the object, as sync.Pool's
+        race annotations make it in Go (a release-merge on Put, an acquire
+        on Get, on the same hashed address, sync/pool.go's poolRaceAddr):
+        code that writes an object, puts it and gets it on another goroutine
+        isn't reported, and a write after Put is.
+
+    Under -race, sync.Pool also drops one Put in four; the simulation's pool
+    doesn't (it would draw from the run's randomness only with race detection
+    on, and move the seed): its Get already returns New's object one time in
+    four.
 
 func (p *Pool) Get() any
     Get is (*sync.Pool).Get.
@@ -15458,6 +16236,10 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker
         behind dst.Call with and without a service host.
       - [opened-parity] The same scenario through a file and through Opened
         gives reports of the same shape.
+      - [opened-race] With race detection on as well (a -race build), a resource
+        a service host's fake hands out behind dst.Call is tracked as without
+        it: dropped, a leak at the program's line and no race reported; closed,
+        nothing; a program race in the same seed is reported beside the leak.
       - [opened-off-free] In the real World and in a simulated World with no
         leak detector on, Opened, Use and Close allocate nothing, and a dst.Call
         allocates no more than it does without Opened.
@@ -16260,11 +17042,12 @@ Verified:
   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or -test.cpu is
     given), each of a sweep's workers runs with GOMAXPROCS 1, however many there
     are.
-  - [worker-races-reported] In a -race build, a data race the race detector
-    reports in a worker process during a seed's run fails that seed, and no
-    other seed of that worker, with a RaceError carrying the detector's report.
-    A seed that also failed on its own keeps both: the RaceError wraps the
-    seed's own failure, so errors.As finds each and the message shows each;
+  - [worker-races-reported] In a -race build without race detection
+    (Options.Race, -dst.race: then [race-verdict] judges), a data race the race
+    detector reports in a worker process during a seed's run fails that seed,
+    and no other seed of that worker, with a RaceError carrying the detector's
+    report. A seed that also failed on its own keeps both: the RaceError wraps
+    the seed's own failure, so errors.As finds each and the message shows each;
     the race decides the Kind, its report poisoning the whole worker process.
   - [path-roundtrip] A path parses back from its string as itself.
   - [breakat-stops-there] With -dst.breakat=N (one seed), the task taking step N
@@ -16311,10 +17094,12 @@ Verified:
     never an obscure parse error. The entries every earlier release saved
     (internal/compat/testdata/vX.Y.Z/corpus) load.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
-    is a command that replays it: the test binary's build tags, -run for the
-    top-level test, -v, the package, the seed or path, -dst.v, and the detection
-    flags the run had by flag (-dst.lockdep when detection was on by it,
-    -dst.lockdepmax=N when the cap was set by it): a replay is a fresh process,
+    is a command that replays it: -race when the run had race detection
+    (Options.Race or -dst.race in a -race build; Bazel's race setting under
+    Bazel), the test binary's build tags, -run for the top-level test, -v,
+    the package, the seed or path, -dst.v, and the detection flags the run
+    had by flag (-dst.lockdep when detection was on by it, -dst.lockdepmax=N
+    when the cap was set by it, -dst.race): a replay is a fresh process,
     and without them a lockorder seed's replay passes; Options' own Lockdep and
     LockdepMaxOrders the test sets itself. The run's record carries those flags
     (the run's record), and every replay line -- go test, Bazel, the corpus,
@@ -16553,6 +17338,67 @@ Verified:
     recorded events keeps its fingerprint, steps, Kind and Signature, the record
     (counts per kind, the groups with the closing and using sites) crosses the
     worker pipe, and shows in the sweep's lines and -dst.json.
+  - [race-switch] Race detection is opt-in: in a -race build, the seeds of a
+    sweep with Options.Race (or any sweep with -dst.race), and a replay of one
+    (-dst.seed, -dst.path), run in worker processes with it on, and every other
+    run with it off. Seeds a sweep runs in the test's process run with it off,
+    and the test logs a line saying so; in a build without -race it is off,
+    and the test logs a line saying so.
+  - [race-verdict] With race detection on, each worker's race detector writes
+    its own log, and after each seed the worker classifies what the seed's race
+    pass added (internal/racereport's rules): a race the filter keeps (two of
+    the program's goroutines; the program against a device's code) fails the
+    seed with a RaceError naming both sides (a device side by its own frame,
+    at the program's call) with their stacks, and ending with the verdict line
+    (the pass's reports, those kept, those dropped by class, stacks the detector
+    lost with how to keep them); its safe twin passes; a seed whose reports
+    the filter all drops (device code on both sides, test-file pairs) passes,
+    its numbers counting them. The sweep's race-detection line sums them,
+    and a failing seed's replay line asks for a -race build and -dst.race.
+  - [race-two-pass] With race detection on, each seed runs twice in its worker:
+    a race pass with no callbacks between steps (Always, State, Progress,
+    the heap check), whose races the verdict judges, then an invariant pass as
+    without race detection, whose own failures, checks and exploration signals
+    are the seed's and whose race reports are skipped. A check reading a word
+    the program races on doesn't hide the race. A seed that fails both ways
+    reports its own failure first, deciding the Kind and the Signature, with the
+    races joined after it, across the worker pipe too; a seed whose two passes
+    differ (the race pass alone failing) says so. A determinism rerun isn't
+    nondeterministic for its race findings alone (the race detector's verdict on
+    a race depends on what its process ran before).
+  - [race-history-zero] With race detection on, a worker runs with GORACE's
+    history_size=0 ahead of the user's own GORACE (which may raise it) and its
+    race log in the worker's own TMPDIR.
+  - [race-bundle-failure] A failing seed's bundle records the failure race
+    detection alone gave it (kind "race", its report): the bundle's recording
+    rerun judges no races, so it carries the sweep's.
+  - [race-mark-bookkeeping] The harness's marker bookkeeping (Harness.Mark and
+    Count, the scheduler's marks) touched by a device marking a behaviour and
+    by the program's code marking one, with nothing ordering them, is the kit's
+    race, not the program's: a kit frame stays in each side's stack on every
+    supported toolchain (Go 1.27 included), so the filter drops it.
+  - [race-log-offset] A race-detection worker's log reader keeps its offset
+    across the truncation of what it read: a read that finds nothing new doesn't
+    send the next one back to the file's start.
+  - [race-gorace-pinned] A race-detection worker sets, over the user's GORACE,
+    halt_on_error=0 (no report ends it), suppress_equal_addresses=0 (a reused
+    address doesn't hide a later seed's race) and suppress_equal_stacks=1
+    (a pair of stacks once per process: see [race-retire-kept]), drops
+    strip_path_prefix (the filter reads full paths) and sets log_path last;
+    the user's other keys (history_size among them) are kept.
+  - [race-retire-kept] A race-detection worker retires (is replaced) after any
+    seed whose race pass, or any run it skipped, has a race the filter keeps:
+    the race runtime reports a pair of access stacks once per process,
+    so the next seed's same race would otherwise pass. A dropped pair needs
+    no retirement: the same stacks get the same verdict. Every seed of a racy
+    program fails, in one worker.
+  - [race-testing-field] Race detection's verdict reaches into the testing
+    package (testing.common's unexported lastRaceErrors and parent, so testing
+    doesn't fail a worker's T for the reports the filter drops). This Go's
+    testing package has them; one without them fails a sweep asking for race
+    detection once, before any seed or worker starts, with "race detection
+    (-dst.race) isn't supported with this Go version's testing package" and the
+    reason, never a panic.
   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep), a seed
     whose goroutines took two locks in opposite orders (or a cycle of three or
     more) fails at the seed's end with a *LockOrderError, kind "lockorder",
@@ -17002,6 +17848,8 @@ func (h *Harness) Count(name string) int
     Count is how many times the behaviour name (a Sometimes marker called, or a
     fault, point or event the runner recorded) has happened so far in this run.
 
+    Never inlined, as Mark.
+
 func (h *Harness) Elapsed() time.Duration
     Elapsed is the simulated time since the run started. Unlike the World's
     clock it may be read between steps (in Always, State and Progress).
@@ -17094,6 +17942,16 @@ func (h *Harness) Mark(name string)
     a behaviour required only in some sweeps. It may be called from anywhere at
     any time, as a component's sim.Env.Mark can. A behaviour that must happen is
     declared with Sometimes, whose marker is a Mark of its name.
+
+    Never inlined, and its bookkeeping in calls of its own (coverAdd,
+    the scheduler's Mark), race-instrumented: under race detection the
+    kit's frame must stay in a report's stack. A report shows a frame
+    through its callee's instrumented entry, or as the access's caller pc,
+    which Go 1.27's single-result map read (runtime.mapaccess1_faststr calling
+    mapaccess2_faststr, internal/runtime/maps/runtime_faststr.go) replaces by
+    the runtime function itself; with neither, the kit's bookkeeping touched
+    by the program's code read as the program's ([race-mark-bookkeeping]:
+    wal-g's log hook marking a message vs a disk marking an error).
 
 func (h *Harness) Note(key string, value any)
     Note records an observation of this run under key, for the test to read
@@ -17733,6 +18591,27 @@ type Options struct {
 	// through the unrecorded orders would be missed). A negative value
 	// fails the sweep before a seed runs.
 	LockdepMaxOrders int
+	// Race turns race detection on for the sweep (experimental;
+	// -dst.race): under go test -race, the race detector reports the
+	// program's data races in a simulated run as it would in the real
+	// program, and none of the simulation's own. It needs a -race build:
+	// without one the option is accepted, race detection is off, and the
+	// test logs a line saying so. Seeds run in worker processes, where it
+	// is on for the whole process; a sweep whose seeds run in the test's
+	// own process (-dst.inprocess, a platform without workers) runs
+	// without it, the sweep saying so; RunSeed and RunPath run without it
+	// silently (they have no test to log to). A replay
+	// (-dst.seed, -dst.path) runs in a worker too, and its replay line
+	// asks for -race. The run itself is the same run, on or off.
+	// Each seed runs twice in its worker: a race pass with no callbacks
+	// between steps (Always, State, Progress, the heap check), whose
+	// races fail the seed, and an invariant pass as without race
+	// detection, whose failures and signals are the seed's. Measured at
+	// GORACE's history_size=0, the two passes cost 1.03x to 3.1x the race
+	// pass alone, and about 1.8x to 9x a -race run without race detection (a
+	// program whose checks run often costs the most: the invariant pass's
+	// checks are run, and reported, under the race detector).
+	Race bool
 	// DeterminismChecks is how many seeds (the first ones) are run twice to
 	// check that the system is deterministic; failing seeds always are.
 	// Default 5; -1 checks none.
@@ -17954,6 +18833,7 @@ type ProcessOption interface {
 type RaceError struct {
 	Seed   uint64
 	Report string
+
 	// Has unexported fields.
 }
     RaceError is a data race the race detector found in a seed run in a worker
@@ -20578,14 +21458,30 @@ FUNCTIONS
 
 func FS(t testing.TB, newDisk func(env sim.Env) device.Disk)
     FS runs the file checks against a simulated disk: each check on the root
-    disk newDisk makes for a fresh host, in a dsttest run with no faults, for
-    5 seeds. Each failure is reported with t.Errorf (the suite never stops t),
-    naming the check and the seed.
+    disk newDisk makes for a fresh host, in a dsttest run with no faults,
+    for 5 seeds. Each failure is reported with t.Errorf (the suite never
+    stops t), naming the check and the seed. In a -race build it also checks
+    fs/race-between-calls, with race detection on (dsttest.Options.Race):
+    that the disk hides no program race between two tasks' calls, as a lock of
+    its own held across calls would.
+
+    Verified:
+      - [fs-race-between-calls] In a -race build, FS fails a disk that orders
+        its callers with a lock of its own (a sync.Mutex or a dst.Mutex around
+        every call), naming fs/race-between-calls, and passes the built-in disk
+        and a user-written one that doesn't.
 
 func Net(t testing.TB, newNet func(env sim.Env) device.Network)
     Net runs the network checks against a simulated network: each check on a
     host of a run whose network newNet makes, with no faults, for 20 seeds.
-    Failures are reported as FS's are.
+    Failures are reported as FS's are. In a -race build it also checks
+    net/race-between-calls, as FS checks fs/race-between-calls.
+
+    Verified:
+      - [net-race-between-calls] In a -race build, Net fails a network that
+        orders its callers with a lock of its own (around every Dial and
+        connection Write), naming net/race-between-calls, and passes the
+        built-in network and a user-written one that doesn't.
 
 func NetLifecycle(t testing.TB, newNet func(env sim.Env) device.Network)
     NetLifecycle runs the lifecycle checks against a simulated network,

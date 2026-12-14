@@ -1,0 +1,102 @@
+STACK timer: goroutine a timer callback at t=1.000021ms panicked: device timer panics
+(*stDisk).OpenFile.func
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop
+  @sched.go
+(*Scheduler).Run.func
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run in goroutine N
+  @sched.go
+STACK fault: goroutine test/main#0 panicked: fault act panics
+TestStacksProbe.func
+  @stacks_test.go
+Scheduled[...].func
+  @declare.go
+github.com/prince776/go-dst-kit/fault.(*scheduledRun).Inject
+  @declare.go
+(*Loop).inject.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+STACK hook: goroutine test/main#0 panicked: device Crash hook panics
+github.com/prince776/go-dst-kit/internal/modelprobe.(*stDisk).Crash
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/simworld.(*Machine).Crash
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.(*Host).PowerOff
+  @host.go
+github.com/prince776/go-dst-kit/dsttest.PowerOff
+  @system.go
+TestStacksProbe.func
+  @stacks_test.go
+Scheduled[...].func
+  @declare.go
+github.com/prince776/go-dst-kit/fault.(*scheduledRun).Inject
+  @declare.go
+(*Loop).inject.func
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).As
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).inject
+  @injector.go
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run
+  @injector.go
+runPathRec.func
+  @run.go
+(*Sim).RunOn.func
+  @simworld.go
+PARKED
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).ParkOnLock
+  @sched.go
+github.com/prince776/go-dst-kit/dst.(*Mutex).Lock
+  @sync.go
+stacksParked.func
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PARKED
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Chan[...]).Recv
+  @chan.go
+github.com/prince776/go-dst-kit/dst.Recv
+  @chan.go
+stacksParked.func
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PARKED
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park
+  @sched.go
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Sleep
+  @sched.go
+github.com/prince776/go-dst-kit/dst.(*World).Sleep
+  @world.go
+stacksParked.func
+  @stacks_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go

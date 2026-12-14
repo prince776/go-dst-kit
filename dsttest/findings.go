@@ -2,7 +2,8 @@ package dsttest
 
 import "errors"
 
-// The end-of-seed detectors (leaks, lock order) share one shape for the
+// The end-of-seed detectors (leaks, lock order, race detection's verdict)
+// share one shape for the
 // failure they give a seed: the findings' error type (*LeakError,
 // *LockOrderError) wraps the seed's own failure, if it had one, so that
 // the seed's own failure decides the Kind and the Signature, errors.As
@@ -15,7 +16,7 @@ import "errors"
 
 // findingPart is one detector's findings in a joined failure.
 type findingPart struct {
-	Kind    string // "leak" or "lockorder": the Result.Kind the findings alone give
+	Kind    string // "leak", "lockorder" or "race": the Result.Kind the findings alone give
 	Message string
 }
 
@@ -29,6 +30,8 @@ var findingKinds = []struct {
 }{
 	{"lockorder", lockdepJoins, func(msg string, inner error) error { return &LockOrderError{Message: msg, err: inner} }},
 	{"leak", leakJoins, func(msg string, inner error) error { return &LeakError{Message: msg, err: inner} }},
+	// Race detection's verdict comes after the whole seed: both passes.
+	{"race", raceJoins, func(msg string, inner error) error { return &RaceError{Report: msg, err: inner, filtered: true} }},
 }
 
 // joinFinding joins one detector's findings to the seed's failure so far
@@ -58,6 +61,12 @@ func peelFindings(err error) (parts []findingPart, own error) {
 			parts = append(parts, findingPart{"lockorder", e.Message})
 			own = e.err
 			continue
+		case *RaceError:
+			if e.filtered {
+				parts = append(parts, findingPart{"race", e.Report})
+				own = e.err
+				continue
+			}
 		}
 		break
 	}

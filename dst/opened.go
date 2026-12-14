@@ -103,6 +103,11 @@ type Tracker struct{ c *trackClose }
 //     fake behind dst.Call with and without a service host.
 //   - [opened-parity] The same scenario through a file and through Opened
 //     gives reports of the same shape.
+//   - [opened-race] With race detection on as well (a -race build), a
+//     resource a service host's fake hands out behind dst.Call is
+//     tracked as without it: dropped, a leak at the program's line and no
+//     race reported; closed, nothing; a program race in the same seed is
+//     reported beside the leak.
 //   - [opened-off-free] In the real World and in a simulated World with
 //     no leak detector on, Opened, Use and Close allocate nothing, and a
 //     dst.Call allocates no more than it does without Opened.
@@ -113,11 +118,23 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker {
 	if v == nil || w.s == nil {
 		return Tracker{}
 	}
+	if sched.RaceSim() {
+		// A fake's resource, behind dst.Call: its methods are the fake's
+		// (device) code to race detection ([race-device-package]).
+		if t := sched.CurrentTask(); t != nil {
+			if _, ok := t.Call().(*stepping); ok {
+				w.s.RaceNoteDevice(v)
+			}
+		}
+	}
 	reg := w.registry()
 	if reg == nil {
 		return Tracker{}
 	}
-	if tinyValue(v) {
+	sched.RaceOff() // trackSync: tinyTypes' sync.Map is the kit's bookkeeping
+	tiny := tinyValue(v)
+	sched.RaceOn()
+	if tiny {
 		w.s.Misuse("dst.Opened: " + reflect.TypeFor[T]().String() + " is too small to be tracked (zero size, or under 16 bytes with no pointers): Go allocates such values together with others, so one dropped never reads as unreachable. Keep the Tracker in the resource (it holds a pointer), or use a larger type")
 		return Tracker{}
 	}
@@ -155,7 +172,9 @@ func Opened[T any](w *World, kind, name string, v *T) Tracker {
 	if trk != nil {
 		trk.add(tc)
 	} else {
+		sched.RaceOff() // trackSync
 		reg.Register(tc.entry)
+		sched.RaceOn()
 	}
 	return Tracker{tc}
 }
@@ -335,6 +354,8 @@ func (k *callTrack) deliver() {
 // register puts a delivered resource in the registry, unless it was
 // closed meanwhile or the process it was delivered to has ended.
 func (t *trackClose) register(k *callTrack) {
+	sched.RaceOff() // trackSync
+	defer sched.RaceOn()
 	t.mu.Lock()
 	closed := t.closed
 	t.mu.Unlock()

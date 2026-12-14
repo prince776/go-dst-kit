@@ -245,6 +245,7 @@ var dstWhyNot = map[string]string{
 	"dst.seeds":     "use dstbench's -seeds",
 	"dst.first":     "use dstbench's -first",
 	"dst.explore":   "use dstbench's -explore (and -seeds for the runs)",
+	"dst.race":      "race detection needs a -race build, which dstbench's cells aren't: run a race sweep with go test -race -dst.race in the target",
 	"dst.seed":      "a cell is a sweep; replay one seed with go test in the target",
 	"dst.path":      "a cell is a sweep; replay one path with go test in the target",
 	"dst.v":         "the event log is for one seed or path: replay it with go test in the target",

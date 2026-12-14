@@ -11,6 +11,7 @@ import (
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -134,6 +135,15 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 		env := devenv.NewEnv(s.S, dev, m.DevWorld, comp, name, label, "config/"+label+"/", s.hooks)
 		o.Dir = dir
 		env.Defaults = o
+		if sched.RaceSim() {
+			// Race detection: a disk's construction is device code (a
+			// host added during the run makes its disks on the adding
+			// task).
+			if opts.NewDisk != nil {
+				return devmark.Ret2(s.S, opts.NewDisk, env, dir)
+			}
+			return devmark.Ret2(s.S, simdisk.New, sim.Env(env), o)
+		}
 		if opts.NewDisk != nil {
 			return opts.NewDisk(env, dir)
 		}
@@ -157,7 +167,12 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 			o.Dir = path.Clean(d.Mount)
 		}
 		env.Defaults = o
-		v := d.Make(env)
+		var v any
+		if sched.RaceSim() && d.Mount != "" {
+			v = devmark.Ret1(s.S, d.Make, env) // race detection: a mounted disk's construction is device code (a named device's is the program's)
+		} else {
+			v = d.Make(env)
+		}
 		m.devices[d.Name] = v
 		if d.Mount == "" {
 			m.Comps = append(m.Comps, Comp{Name: d.Name, Value: v})
@@ -184,7 +199,7 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 			dirs = append(dirs, dir)
 		}
 		m.Dirs = append(m.Dirs, dirs...)
-		m.fs = newMux(m.Disks[0], dirs, m.Disks[1:])
+		m.fs = newMux(s.S, m.Disks[0], dirs, m.Disks[1:])
 	}
 	// Every World of the host finds its root disk and the network by
 	// name, as it finds the devices the test named ([devices-by-name]).
@@ -197,7 +212,12 @@ func (s *Sim) AddMachine(name string, opts MachineOptions) *Machine {
 	slices.SortStableFunc(m.parts, func(a, b Comp) int { return strings.Compare(a.Name, b.Name) })
 	// The host's attachment to the network is its last component: it
 	// hears each event after the others ([lifecycle-order]).
-	att := s.Net.Attach(hostView{m})
+	var att device.HostNet
+	if sched.RaceSim() {
+		att = devmark.Ret1(s.S, s.Net.Attach, sim.Host(hostView{m})) // race detection: device code
+	} else {
+		att = s.Net.Attach(hostView{m})
+	}
 	m.Net = att
 	m.parts = append(m.parts, Comp{Name: "net", Value: att})
 	p := m.newProcess(sm, name, opts.StartDir)
@@ -260,7 +280,11 @@ func (m *Machine) Crash() {
 	}
 	for _, c := range m.parts {
 		if cr, ok := dst.As[sim.Crasher](c.Value); ok {
-			cr.Crash()
+			if sched.RaceSim() && m.isDevice(c) {
+				devmark.Call(s, cr.Crash) // race detection: device code
+			} else {
+				cr.Crash()
+			}
 		}
 	}
 	if self != nil {
@@ -304,7 +328,11 @@ func (m *Machine) PowerOn() []*Process {
 		s.Restart(m.Dev)
 		for _, c := range m.parts {
 			if r, ok := dst.As[sim.Restarter](c.Value); ok {
-				r.Restart()
+				if sched.RaceSim() && m.isDevice(c) {
+					devmark.Call(s, r.Restart) // race detection: device code
+				} else {
+					r.Restart()
+				}
 			}
 		}
 	}
@@ -344,7 +372,11 @@ func (m *Machine) Freeze() {
 	m.Frozen = true
 	for _, c := range m.parts {
 		if p, ok := dst.As[sim.Pauser](c.Value); ok {
-			p.Pause()
+			if sched.RaceSim() && m.isDevice(c) {
+				devmark.Call(m.sim.S, p.Pause) // race detection: device code
+			} else {
+				p.Pause()
+			}
 		}
 	}
 }
@@ -356,7 +388,11 @@ func (m *Machine) Unfreeze() {
 	m.Frozen = false
 	for _, c := range m.parts {
 		if p, ok := dst.As[sim.Pauser](c.Value); ok {
-			p.Resume()
+			if sched.RaceSim() && m.isDevice(c) {
+				devmark.Call(m.sim.S, p.Resume) // race detection: device code
+			} else {
+				p.Resume()
+			}
 		}
 	}
 }
@@ -375,4 +411,21 @@ func (m *Machine) Down() bool { return m.down }
 func (m *Machine) SimDisk(i int) *simdisk.Disk {
 	d, _ := m.Disks[i].(*simdisk.Disk)
 	return d
+}
+
+// isDevice reports whether the host's component c is a device: its
+// disks and its network attachment, not a device the test named
+// (dst.Device: the program's code, by rule). Race detection runs a
+// device's lifecycle hooks (Crash, Restart, Pause, Resume, ProcessGone)
+// as device code, a named device's as the program's (DESIGN-RACE §4.6,
+// §9.5). The caller asks it only with race detection on, and calls the
+// hook itself otherwise: main's path, with no frame of a helper below
+// the hook.
+func (m *Machine) isDevice(c Comp) bool {
+	for _, n := range m.Comps {
+		if n.Name == c.Name {
+			return false
+		}
+	}
+	return true
 }

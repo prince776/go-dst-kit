@@ -73,6 +73,7 @@ func (c Chan[T]) Send(v T) {
 	switch {
 	case c.sim != nil:
 		c.sendable("send on")
+		raceReadWord(c.sim.RaceAddr()) // race detection: chansend's read of the channel ([race-chan-close-send])
 		c.sim.Send(v)
 	case c.rw != nil:
 		c.rw <- v
@@ -102,6 +103,7 @@ func (c Chan[T]) Close() {
 	switch {
 	case c.sim != nil:
 		c.sendable("close of")
+		raceWriteWord(c.sim.RaceAddr()) // race detection: closechan's write of the channel ([race-chan-close-send])
 		c.sim.Close()
 	case c.rw != nil:
 		close(c.rw)
@@ -121,6 +123,7 @@ func (c Chan[T]) TrySend(v T) bool {
 		if !c.sim.Sched().YieldOn("chan", c.sim.ObjID()) {
 			return false // a goroutine of no run ([foreign-caller-survives])
 		}
+		raceReadWord(c.sim.RaceAddr())
 		return c.sim.TrySend(v)
 	case c.rw != nil:
 		select {

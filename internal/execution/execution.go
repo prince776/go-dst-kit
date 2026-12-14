@@ -25,7 +25,8 @@
 //   - [worker-races-reported] In a -race build, a data race the race
 //     detector finds in a worker during a job is that job's
 //     (Outcome.Race, with the report), as the race fails a test that runs
-//     in this process.
+//     in this process; with Spawn.RaceLog the worker judges its own
+//     ([race-verdict]), and Outcome.Race stays empty.
 //   - [process-end-is-one-seed] A job that ends its worker is one crashed
 //     job, with its output; the rest run.
 //   - [worker-recycle] A worker past its budget is replaced, and so is
@@ -126,7 +127,8 @@ type Outcome struct {
 	Crash  *Crash
 	Worker int
 	// Race is the race detector's report of data races the job made (a
-	// -race build): what the worker printed during the job.
+	// -race build): what the worker printed during the job. Empty for a
+	// worker with a race log (Spawn.RaceLog), which judges its own.
 	Race string
 }
 
@@ -285,6 +287,33 @@ type Spawn struct {
 	// Tag is what the worker must say it serves (Serve's tag): a worker
 	// that reached something else is refused, and Do fails.
 	Tag string
+	// RaceLog (race detection, in a -race build): each worker's race
+	// detector writes its reports to a log of its own in the worker's
+	// TMPDIR (GORACE log_path, named to the worker by RaceLogEnv), with
+	// history_size=0, and the worker judges its jobs' races itself (its
+	// handler reads what each job added): the coordinator doesn't count
+	// them (Outcome.Race stays empty).
+	//
+	// Verified:
+	//   - [race-log-required] A worker started with Spawn.RaceLog whose
+	//     directory (and so its race log) can't be made isn't started: the
+	//     Executor's Do fails, naming the race log, rather than the worker's
+	//     races going uncounted.
+	RaceLog bool
+}
+
+// RaceLogEnv names, in a worker started with Spawn.RaceLog, its race
+// log's base path: the race runtime appends ".<pid>".
+const RaceLogEnv = "DST_EXECUTION_RACELOG"
+
+// RaceLogFile is this worker's race log (Spawn.RaceLog), "" if it has
+// none.
+func RaceLogFile() string {
+	base := os.Getenv(RaceLogEnv)
+	if base == "" || !IsWorker() {
+		return ""
+	}
+	return base + "." + strconv.Itoa(os.Getpid())
 }
 
 // Workers runs jobs in up to n worker processes (n+1 for a moment, when
@@ -363,8 +392,22 @@ func (e *workers) start() (*worker, error) {
 	// os.Exit, so its t.TempDir() directories would leak.
 	if d, err := os.MkdirTemp("", "dst-worker"); err == nil {
 		w.tmpDir = d
+	} else if e.spawn.RaceLog {
+		// Race detection's verdict needs the worker's own log: without it
+		// the worker's races would go uncounted, silently (REVIEW-B N5).
+		jobsR.Close()
+		jobsW.Close()
+		resR.Close()
+		resW.Close()
+		return nil, fmt.Errorf("race detection: making the worker's directory for its race log: %w", err)
 	}
-	w.cmd = command(e.spawn, workerEnv+"=1")
+	if e.spawn.RaceLog {
+		base := w.tmpDir + string(os.PathSeparator) + "race"
+		w.cmd = command(e.spawn, workerEnv+"=1", RaceLogEnv+"="+base)
+		w.cmd.Env = append(w.cmd.Env, raceLogGORACE(base))
+	} else {
+		w.cmd = command(e.spawn, workerEnv+"=1")
+	}
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
 	if w.tmpDir != "" {
 		w.cmd.Env = append(w.cmd.Env, "TMPDIR="+w.tmpDir)
@@ -540,7 +583,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 				}
 			}
 			o := Outcome{ID: j.ID, Body: ev.m.Body, Worker: w.id}
-			if ev.m.Usage != nil && ev.m.Usage.Races > w.races { // [worker-races-reported]
+			if ev.m.Usage != nil && ev.m.Usage.Races > w.races && !e.spawn.RaceLog { // [worker-races-reported]
 				w.races = ev.m.Usage.Races
 				o.Race = raceReport(w.out)
 			}
@@ -781,6 +824,49 @@ func command(sp Spawn, env ...string) *exec.Cmd {
 	cmd.Env = append(append(os.Environ(), sp.Env...), env...)
 	cmd.Env = append(cmd.Env, "GORACE="+strings.TrimSpace("atexit_sleep_ms=50 "+os.Getenv("GORACE")))
 	return cmd
+}
+
+// raceLogGORACE is the GORACE of a worker with a race log
+// (Spawn.RaceLog), replacing command's (os/exec uses the last of a
+// duplicated key): history_size=0, which the user's GORACE may raise
+// (it comes after, and wins); then the settings the worker's verdict
+// relies on, which override the user's ([race-gorace-pinned]):
+//
+//   - halt_on_error=0: the first report of any kind (most are the
+//     simulation's own, which the filter drops) must not end the worker;
+//   - suppress_equal_stacks=1 and suppress_equal_addresses=0: the race
+//     runtime (TSan) reports an address once per process unless told
+//     not to, so a later seed racing on a reused address would pass. It
+//     reports a pair of access stacks (the creating go statement's pc
+//     included) once per process too; that stays on: a seed's verdict is
+//     a function of those stacks, so a pair the filter dropped once is
+//     dropped again, and the worker retires after any seed with a race
+//     the filter keeps (dsttest's raceRetire), so a kept race never
+//     hides a later seed's. Turning it off costs 4.25x on a raft seed
+//     (153k reports, the device's own races, every one written and
+//     read);
+//   - strip_path_prefix is dropped: the filter reads full file paths;
+//   - log_path=base, last: the worker reads its reports there.
+func raceLogGORACE(base string) string {
+	return "GORACE=" + strings.TrimSpace("atexit_sleep_ms=50 history_size=0 "+userGORACE()) +
+		" halt_on_error=0 suppress_equal_stacks=1 suppress_equal_addresses=0 log_path=" + base
+}
+
+// racePinned are the GORACE keys a race-detection worker sets itself
+// (raceLogGORACE): the user's are dropped.
+var racePinned = []string{"halt_on_error", "suppress_equal_stacks", "suppress_equal_addresses", "strip_path_prefix", "log_path"}
+
+// userGORACE is the environment's GORACE without the keys race detection
+// pins.
+func userGORACE() string {
+	var keep []string
+	for _, f := range strings.Fields(os.Getenv("GORACE")) {
+		k, _, _ := strings.Cut(f, "=")
+		if !slices.Contains(racePinned, k) {
+			keep = append(keep, f)
+		}
+	}
+	return strings.Join(keep, " ")
 }
 
 // started is when this process began (near enough: the package's init).

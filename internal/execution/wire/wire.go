@@ -56,8 +56,10 @@ type Usage struct {
 	// worker (a -race build), counting the job's.
 	Races int `json:"races,omitempty"`
 	// Poisoned: the worker can't serve another job soundly (a job failed
-	// the test's own *testing.T, which stays failed in it), so it is
-	// replaced whatever its budget.
+	// the test's own *testing.T, which stays failed in it; race
+	// detection reported a race it keeps, whose stacks the race runtime
+	// won't report again in the process), so it is replaced whatever its
+	// budget.
 	Poisoned bool `json:"poisoned,omitempty"`
 }
 

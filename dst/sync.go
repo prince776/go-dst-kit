@@ -6,6 +6,7 @@ package dst
 import (
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -86,15 +87,18 @@ func loopLock(s *sched.Scheduler, what string, ok bool, holder *sched.Task) {
 // Lock is (*sync.Mutex).Lock.
 func (m *Mutex) Lock() {
 	if sched.Active() { // inlined: the real World's whole cost
+		sched.RaceOff() // race detection: the bookkeeping's sync hidden, the lock's own seen
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
 			if s.OnLoop() {
 				loopLock(s, "dst.Mutex", m.mu.TryLock(), m.holder.Load())
+				m.loopAcquired(s)
 				m.holder.Store(nil)
+				sched.RaceOn()
 				return
 			}
 			s.YieldOn("dst.Mutex", &m.obj) // another goroutine may get here first, as in real Go
-			for !m.mu.TryLock() {
+			for !m.tryLockSeen() {
 				checkShared(s, "dst.Mutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.Mutex", m.holder.Load())
 				m.waiters.Add(1)
@@ -103,10 +107,21 @@ func (m *Mutex) Lock() {
 			}
 			m.holder.Store(s.Running())
 			s.ObserveLock(&m.lock, sched.LockPlain, false) // lock-order detection: bookkeeping, no schedule change
+			sched.RaceOn()
 			return
 		}
+		sched.RaceOn()
 	}
 	m.mu.Lock()
+}
+
+// tryLockSeen is m.mu.TryLock with its sync seen, from a hidden region
+// (race detection).
+func (m *Mutex) tryLockSeen() bool {
+	sched.RaceOn()
+	ok := m.mu.TryLock()
+	sched.RaceOff()
+	return ok
 }
 
 // checkShared is called by a goroutine of s about to wait on a primitive
@@ -208,20 +223,30 @@ func simSchedSlow(cache *atomic.Pointer[sched.Scheduler], what string) *sched.Sc
 // records the run it was taken under, as Lock does.
 func (m *Mutex) TryLock() bool {
 	if sched.Active() {
+		sched.RaceOff()
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.Mutex", &m.obj)
 			}
-			if !m.mu.TryLock() {
+			if loop {
+				if !m.mu.TryLock() { // hidden: the loop's acquire is loopAcquired's
+					sched.RaceOn()
+					return false
+				}
+				m.loopAcquired(s)
+			} else if !m.tryLockSeen() {
+				sched.RaceOn()
 				return false
 			}
 			m.holder.Store(s.Running())
 			if !loop {
 				s.ObserveLock(&m.lock, sched.LockPlain, true) // no edge into it: it could not have blocked
 			}
+			sched.RaceOn()
 			return true
 		}
+		sched.RaceOn()
 	}
 	return m.mu.TryLock()
 }
@@ -235,10 +260,13 @@ func (m *Mutex) TryLock() bool {
 func (m *Mutex) Unlock() {
 	var s *sched.Scheduler
 	quiet := false // a callback's own lock: waking would change the schedule
+	wake := false
 	if sched.Active() {
+		sched.RaceOff()
 		if s = simSchedSlow(&m.s, "dst.Mutex"); s != nil {
 			if m.mu.TryLock() { // it wasn't locked ([double-unlock-panics])
 				m.mu.Unlock()
+				sched.RaceOn()
 				panic("sync: unlock of unlocked mutex")
 			}
 			quiet = m.holder.Load() == nil && s.OnLoop()
@@ -250,12 +278,52 @@ func (m *Mutex) Unlock() {
 				// clear a goroutine's hold of the lock ([lockdep-callback-releases]).
 				s.ObserveUnlock(&m.lock)
 			}
+			wake = !quiet && m.waiters.Load() > 0 // the real World reads nothing here
 		}
+		sched.RaceOn()
 	}
-	wake := s != nil && !quiet && m.waiters.Load() > 0 // the real World reads nothing here
 	m.mu.Unlock()
 	if wake {
 		s.WakeOne(m) // m as a key only
+	}
+}
+
+// Race detection on a primitive's loop path (DESIGN-RACE §4.2, rule L).
+// A callback between steps takes a lock's loop path (Scheduler.OnLoop).
+// Under race detection every callback that runs the program's code (an
+// AfterStep check, a device's timer, a context's deadline) runs on a fire
+// goroutine, which passes for the loop for scheduling only (§4.7), never
+// on the run's loop ([race-loop-no-task-clock]). A fire goroutine's sync
+// is Go's: after the hidden try-lock it acquires the lock, as Go's Lock
+// does (internal/sync/mutex.go: race.Acquire(unsafe.Pointer(m)) in Lock,
+// TryLock, lockSlow), and its Unlock is Go's.
+//
+// The run's loop itself taking a program's lock under race detection is a
+// bug of the kit's (sched.RaceLoop): it would either acquire a task's
+// clock or, hidden, let its Unlock's release STORE erase the previous
+// holder's release (internal/sync/mutex.go: Unlock's race.Release;
+// $GOROOT/src/runtime/race.go, RaceRelease: "equivalent to
+// atomic_store(memory_order_release)"). It fails the run (loopRaceBug).
+//
+// The address is the sync.Mutex's: its first field is internal/sync's
+// Mutex (after a zero-size noCopy), whose methods annotate their own
+// address, so &m.mu is the address Go's runtime uses.
+
+// loopAcquired is the acquire of a lock taken on the loop path (hidden):
+// Go's on a fire goroutine; on the run's loop under race detection, a
+// kit bug. Called with the caller's sync hidden.
+func (m *Mutex) loopAcquired(s *sched.Scheduler) {
+	loopRaceBug(s, "dst.Mutex")
+	sched.RaceAcquire(unsafe.Pointer(&m.mu))
+}
+
+// loopRaceBug fails the run if the run's loop itself (not a fire
+// goroutine) takes a program's lock under race detection
+// ([race-loop-locks]): every callback that runs the program's code runs on
+// a fire goroutine, so only a bug of the kit's gets here.
+func loopRaceBug(s *sched.Scheduler, what string) {
+	if sched.RaceLoop() {
+		s.KitBug("under race detection the run's loop took a " + what + ": every callback that runs the program's code must run on a fire goroutine (sched.AtGo; [race-loop-no-task-clock]), or the loop carries one goroutine's history to every other")
 	}
 }
 
@@ -275,16 +343,19 @@ type RWMutex struct {
 // Lock is (*sync.RWMutex).Lock.
 func (m *RWMutex) Lock() {
 	if sched.Active() { // inlined: the real World's whole cost
+		sched.RaceOff()
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
 				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.writer.Load())
+				m.loopAcquired(s, true)
 				m.writer.Store(nil)
+				sched.RaceOn()
 				return
 			}
 			s.YieldOn("dst.RWMutex", &m.obj)
 			m.writersWaiting.Add(1)
-			for !m.mu.TryLock() {
+			for !m.seen(m.mu.TryLock) {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.RWMutex", m.writer.Load())
 				m.waiters.Add(1)
@@ -294,18 +365,79 @@ func (m *RWMutex) Lock() {
 			m.writersWaiting.Add(-1)
 			m.writer.Store(s.Running())
 			s.ObserveLock(&m.lock, sched.LockWrite, false) // lock-order detection: bookkeeping, no schedule change
+			sched.RaceOn()
 			return
 		}
+		sched.RaceOn()
 	}
 	m.mu.Lock()
+}
+
+// seen runs a lock operation with its sync seen, from a hidden region
+// (race detection).
+func (m *RWMutex) seen(op func() bool) bool {
+	sched.RaceOn()
+	ok := op()
+	sched.RaceOff()
+	return ok
+}
+
+// The loop path's race detection for an RWMutex, as for a Mutex
+// (Mutex.loopAcquired), on the addresses Go's
+// sync.RWMutex annotates ($GOROOT/src/sync/rwmutex.go: Unlock releases
+// (a store) readerSem; RUnlock release-merges writerSem; Lock acquires
+// readerSem and writerSem; RLock acquires readerSem).
+
+// rwLayout mirrors sync.RWMutex's fields ($GOROOT/src/sync/rwmutex.go,
+// type RWMutex) for the addresses of its semaphores. Its size is pinned
+// against sync's in TestRWMutexRaceLayout, and the loop-path race test
+// (TestRaceLoopLocks) fails if an address is wrong.
+type rwLayout struct {
+	w           sync.Mutex
+	writerSem   uint32
+	readerSem   uint32
+	readerCount atomic.Int32
+	readerWait  atomic.Int32
+}
+
+func (m *RWMutex) sems() (readerSem, writerSem unsafe.Pointer) {
+	l := (*rwLayout)(unsafe.Pointer(&m.mu))
+	return unsafe.Pointer(&l.readerSem), unsafe.Pointer(&l.writerSem)
+}
+
+// loopAcquired is the acquire of a lock (write: Lock) or read lock taken
+// on the loop path, hidden: Go's on a fire goroutine; on the run's loop
+// under race detection, a kit bug.
+func (m *RWMutex) loopAcquired(s *sched.Scheduler, write bool) {
+	loopRaceBug(s, "dst.RWMutex")
+	r, w := m.sems()
+	sched.RaceAcquire(r)
+	if write {
+		sched.RaceAcquire(w)
+	}
+}
+
+// tryOnLoop is a try-lock: seen off the loop path; on it, hidden with
+// loopAcquired's acquire.
+func (m *RWMutex) tryOnLoop(s *sched.Scheduler, loop bool, op func() bool, write bool) bool {
+	if !loop {
+		return m.seen(op)
+	}
+	if !op() {
+		return false
+	}
+	m.loopAcquired(s, write)
+	return true
 }
 
 // Unlock is (*sync.RWMutex).Unlock.
 func (m *RWMutex) Unlock() {
 	s, wake := m.beforeRelease()
 	if s != nil {
+		sched.RaceOff()
 		if m.mu.TryLock() { // it wasn't locked ([double-unlock-panics])
 			m.mu.Unlock()
+			sched.RaceOn()
 			panic("sync: Unlock of unlocked RWMutex")
 		}
 		own := m.writer.Load() == nil && s.OnLoop()
@@ -320,6 +452,7 @@ func (m *RWMutex) Unlock() {
 			// goroutine's hold of the lock ([lockdep-callback-releases]).
 			s.ObserveUnlock(&m.lock)
 		}
+		sched.RaceOn()
 	}
 	m.mu.Unlock()
 	if wake {
@@ -330,15 +463,18 @@ func (m *RWMutex) Unlock() {
 // RLock is (*sync.RWMutex).RLock.
 func (m *RWMutex) RLock() {
 	if sched.Active() { // inlined: the real World's whole cost
+		sched.RaceOff()
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
 				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.writer.Load())
+				m.loopAcquired(s, false)
 				m.loopReaders.Add(1)
+				sched.RaceOn()
 				return
 			}
 			s.YieldOn("dst.RWMutex", &m.obj)
-			for m.writersWaiting.Load() > 0 || !m.mu.TryRLock() {
+			for m.writersWaiting.Load() > 0 || !m.seen(m.mu.TryRLock) {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
 				checkHolder(s, "dst.RWMutex", m.writer.Load())
 				m.waiters.Add(1)
@@ -346,8 +482,10 @@ func (m *RWMutex) RLock() {
 				m.waiters.Add(-1)
 			}
 			s.ObserveLock(&m.lock, sched.LockRead, false) // a read lock counts as a lock: read-read cycles can deadlock once a writer queues
+			sched.RaceOn()
 			return
 		}
+		sched.RaceOn()
 	}
 	m.mu.RLock()
 }
@@ -355,23 +493,28 @@ func (m *RWMutex) RLock() {
 // RUnlock is (*sync.RWMutex).RUnlock.
 func (m *RWMutex) RUnlock() {
 	s, wake := m.beforeRelease()
-	if s != nil && m.mu.TryLock() { // nobody held it ([double-unlock-panics])
-		m.mu.Unlock()
-		panic("sync: RUnlock of unlocked RWMutex")
-	}
-	own := false
-	if s != nil && m.loopReaders.Load() > 0 && s.OnLoop() {
-		m.loopReaders.Add(-1)
-		wake = false // a callback's own read lock
-		own = true
-	}
-	if s != nil && !own {
-		// A callback releasing what a goroutine took is reported
-		// ([in-step-wakes]); a callback's own read lock never was taken to
-		// the detector, and a release reported for it would clear a
-		// goroutine's hold -- a check that read-locks and unlocks would
-		// hide the goroutines' real cycles ([lockdep-callback-releases]).
-		s.ObserveUnlock(&m.lock)
+	if s != nil {
+		sched.RaceOff()
+		if m.mu.TryLock() { // nobody held it ([double-unlock-panics])
+			m.mu.Unlock()
+			sched.RaceOn()
+			panic("sync: RUnlock of unlocked RWMutex")
+		}
+		own := false
+		if m.loopReaders.Load() > 0 && s.OnLoop() {
+			m.loopReaders.Add(-1)
+			wake = false // a callback's own read lock
+			own = true
+		}
+		if !own {
+			// A callback releasing what a goroutine took is reported
+			// ([in-step-wakes]); a callback's own read lock never was taken to
+			// the detector, and a release reported for it would clear a
+			// goroutine's hold -- a check that read-locks and unlocks would
+			// hide the goroutines' real cycles ([lockdep-callback-releases]).
+			s.ObserveUnlock(&m.lock)
+		}
+		sched.RaceOn()
 	}
 	m.mu.RUnlock()
 	if wake {
@@ -384,23 +527,28 @@ func (m *RWMutex) RUnlock() {
 // point, as Lock is.
 func (m *RWMutex) TryLock() bool {
 	if sched.Active() {
+		sched.RaceOff()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.RWMutex", &m.obj)
 			}
 			if m.writersWaiting.Load() > 0 {
+				sched.RaceOn()
 				return false // a parked writer: sync's would hold the lock's writer half
 			}
-			if !m.mu.TryLock() {
+			if !m.tryOnLoop(s, loop, m.mu.TryLock, true) {
+				sched.RaceOn()
 				return false
 			}
 			m.writer.Store(s.Running())
 			if !loop {
 				s.ObserveLock(&m.lock, sched.LockWrite, true) // no edge into it: it could not have blocked
 			}
+			sched.RaceOn()
 			return true
 		}
+		sched.RaceOn()
 	}
 	return m.mu.TryLock()
 }
@@ -410,15 +558,18 @@ func (m *RWMutex) TryLock() bool {
 // RLock is.
 func (m *RWMutex) TryRLock() bool {
 	if sched.Active() {
+		sched.RaceOff()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.RWMutex", &m.obj)
 			}
 			if m.writersWaiting.Load() > 0 {
+				sched.RaceOn()
 				return false // a parked writer, which sync's would see
 			}
-			if !m.mu.TryRLock() {
+			if !m.tryOnLoop(s, loop, m.mu.TryRLock, false) {
+				sched.RaceOn()
 				return false
 			}
 			if loop {
@@ -426,8 +577,10 @@ func (m *RWMutex) TryRLock() bool {
 			} else {
 				s.ObserveLock(&m.lock, sched.LockRead, true) // no edge into it: it could not have blocked
 			}
+			sched.RaceOn()
 			return true
 		}
+		sched.RaceOn()
 	}
 	return m.mu.TryRLock()
 }
@@ -446,9 +599,12 @@ func (r *rlocker) Unlock() { (*RWMutex)(r).RUnlock() }
 // wait.
 func (m *RWMutex) beforeRelease() (s *sched.Scheduler, wake bool) {
 	if sched.Active() {
+		sched.RaceOff()
 		s = simSchedSlow(&m.s, "dst.RWMutex")
+		wake = s != nil && m.waiters.Load() > 0
+		sched.RaceOn()
 	}
-	return s, s != nil && m.waiters.Load() > 0
+	return s, wake
 }
 
 // WaitGroup is sync.WaitGroup for code that runs in a World. Outside a
@@ -480,13 +636,24 @@ type WaitGroup struct {
 // Add is (*sync.WaitGroup).Add.
 func (g *WaitGroup) Add(delta int) {
 	if sched.Active() {
+		sched.RaceOff() // race detection: the bookkeeping's sync hidden
 		if s := g.simSched(); s != nil {
+			if delta < 0 {
+				sched.RaceReleaseMerge(unsafe.Pointer(g)) // Done happens before Wait returns
+			}
 			n := g.n.Add(int64(delta))
 			if n < 0 {
+				sched.RaceOn()
 				panic("sync: negative WaitGroup counter")
 			}
 			if n == 0 && g.waiters.Load() > 0 {
 				s.WakeAll(g) // g as a key only
+			}
+			sched.RaceOn()
+			if sched.RaceSim() && delta > 0 && n == int64(delta) {
+				// Race detection: the first Add from 0 reads the sema word,
+				// as sync's does ([race-wg-add-wait]).
+				raceReadWord(g.semaWord())
 			}
 			return
 		}
@@ -497,10 +664,12 @@ func (g *WaitGroup) Add(delta int) {
 				// reports the misuse; to a goroutine of no run it returns,
 				// and the Done is dropped ([foreign-caller-survives]).
 				if s.Current() == nil {
+					sched.RaceOn()
 					return
 				}
 			}
 		}
+		sched.RaceOn()
 	}
 	g.wg.Add(delta)
 }
@@ -544,8 +713,11 @@ func (g *WaitGroup) Go(w *World, fn func()) {
 // Wait is (*sync.WaitGroup).Wait.
 func (g *WaitGroup) Wait() {
 	if sched.Active() {
+		sched.RaceOff()
 		if s := g.s.Load(); s != nil && s.OnLoop() {
 			if g.n.Load() == 0 {
+				sched.RaceAcquire(unsafe.Pointer(g)) // none on the run's loop (rule L); Go's on a fire goroutine
+				sched.RaceOn()
 				return // nothing to wait for
 			}
 			s.Current() // a callback can't wait: misuse ([in-step-wakes])
@@ -555,18 +727,33 @@ func (g *WaitGroup) Wait() {
 			prev := g.s.Swap(s)
 			for g.n.Load() != 0 {
 				checkShared(s, "dst.WaitGroup", false, prev, g.s.Load())
+				if sched.RaceSim() && g.waiters.Load() == 0 {
+					// Race detection: the first waiter to block writes the
+					// sema word, as sync's Wait does ([race-wg-add-wait]).
+					sched.RaceOn()
+					raceWriteWord(g.semaWord())
+					sched.RaceOff()
+				}
 				g.park(s)
 				if g.n.Load() != 0 {
 					// Woken at zero, and an Add came before this Wait
 					// returned: sync.WaitGroup's panic ([wg-reuse-panics]).
+					sched.RaceOn()
 					panic("sync: WaitGroup is reused before previous Wait has returned")
 				}
 			}
+			sched.RaceAcquire(unsafe.Pointer(g))
+			sched.RaceOn()
 			return
 		}
+		sched.RaceOn()
 	}
 	g.wg.Wait()
 }
+
+// semaWord is the word race detection records sync.WaitGroup's sema
+// accesses on: g.wg's, which a simulation never touches otherwise.
+func (g *WaitGroup) semaWord() unsafe.Pointer { return unsafe.Pointer(&g.wg) }
 
 // park waits for a wake-up, counted as a waiter until it returns. A
 // killed goroutine stays parked for good and counted (it runs no defers).

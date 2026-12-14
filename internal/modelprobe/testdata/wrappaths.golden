@@ -1,0 +1,1628 @@
+TRACKING false: err=<nil>
+PATH conn Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn CloseWrite
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).CloseWrite
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.CloseWrite
+  @net.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn LocalAddr
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).LocalAddr
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn Read
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).Read
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn SetDeadline
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).SetDeadline
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn SetNoDelay
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).SetNoDelay
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.SetNoDelay
+  @net.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn Write
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).Write
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Chmod
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Chmod
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Chmod
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Chmod
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.Chmod
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk CreateTemp
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).CreateTemp
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.CreateTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).CreateTemp
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.CreateTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Link
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Link
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Link
+  @lock.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Link
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.Link
+  @lock.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk LockFile
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).LockFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.LockFile
+  @lock.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).LockFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.LockFile
+  @lock.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Mkdir
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Mkdir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Mkdir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk MkdirTemp
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).MkdirTemp
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.MkdirTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).MkdirTemp
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.MkdirTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile .
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile ./b
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Open
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.ReadFile
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.ReadFile
+  @fs_funcs.go
+io/fs.ReadFile
+  @readfile.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile a
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile g
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk ReadDir .
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk ReadDir d
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).ReadDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk ReadDir td2
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Remove
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Remove
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Remove
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Rename
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Rename
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Rename
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Stat .
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Stat
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Stat a
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Stat
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Stat
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk unlock
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+(*wpDisk).LockFile.func
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Fdatasync
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Fdatasync
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Fdatasync
+  @fscaps.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Name
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Name
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Read
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Read
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file ReadAt
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadAt
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file ReadDir
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file ReadFrom
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadFrom
+  @wrappaths_test.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Seek
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Seek
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Stat
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Stat
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Sync
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Sync
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Truncate
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Truncate
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Write
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Write
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file WriteAt
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).WriteAt
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file WriteTo
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).WriteTo
+  @wrappaths_test.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH listener Accept
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpListener).Accept
+  @wrappaths_test.go
+wpProg.func
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH listener Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpListener).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Dial
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpHostNet).Dial
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Listen
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpHostNet).Listen
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net ListenPacket
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpHostNet).ListenPacket
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc ReadFrom
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).ReadFrom
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc ReadFromUDP
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).ReadFromUDP
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.ReadFromUDP
+  @net.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc WriteTo
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).WriteTo
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program WalkDir callback
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+wpProg.func
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program reader in ReadFrom
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpReader).Read
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadFrom
+  @wrappaths_test.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program writer in WriteTo
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.Write
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).WriteTo
+  @wrappaths_test.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+TRACKING true: err=<nil>
+PATH conn Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackConnV8).Close
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn CloseWrite
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).CloseWrite
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackConnV8).CloseWrite
+  @trackvar.go
+github.com/prince776/go-dst-kit/dst.CloseWrite
+  @net.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn LocalAddr
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).LocalAddr
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackConnV8).LocalAddr
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn Read
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).Read
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackConnV8).Read
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn SetDeadline
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).SetDeadline
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackConnV8).SetDeadline
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn SetNoDelay
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).SetNoDelay
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.SetNoDelay
+  @net.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH conn Write
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpConn).Write
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackConnV8).Write
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Chmod
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Chmod
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Chmod
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Chmod
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.Chmod
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk CreateTemp
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).CreateTemp
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.CreateTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).CreateTemp
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.(*trackFS).CreateTemp
+  @trackfs.go
+github.com/prince776/go-dst-kit/dst.CreateTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Link
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Link
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Link
+  @lock.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Link
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.Link
+  @lock.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk LockFile
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).LockFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.LockFile
+  @lock.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).LockFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.(*trackFS).LockFile
+  @trackfs.go
+github.com/prince776/go-dst-kit/dst.LockFile
+  @lock.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Mkdir
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Mkdir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Mkdir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk MkdirTemp
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).MkdirTemp
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.MkdirTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).MkdirTemp
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.(*trackFS).MkdirTemp
+  @trackfs.go
+github.com/prince776/go-dst-kit/dst.MkdirTemp
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile .
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.(*trackFS).OpenFile
+  @trackfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile ./b
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Open
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.ReadFile
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.ReadFile
+  @fs_funcs.go
+io/fs.ReadFile
+  @readfile.go
+github.com/prince776/go-dst-kit/dst.ReadFile
+  @trackfs.go
+io/fs.ReadFile
+  @readfile.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile a
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.(*trackFS).OpenFile
+  @trackfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk OpenFile g
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).OpenFile
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).OpenFile
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.(*trackFS).OpenFile
+  @trackfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk ReadDir .
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk ReadDir d
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).ReadDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk ReadDir td2
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Remove
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Remove
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Remove
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Rename
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Rename
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Rename
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Stat .
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Stat
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk Stat a
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpDisk).Stat
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).Stat
+  @cwdfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH disk unlock
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+(*wpDisk).LockFile.func
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*lockHandle).close
+  @trackfs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Close
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Fdatasync
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Fdatasync
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.Fdatasync
+  @fscaps.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Name
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Name
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Name
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Read
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Read
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Read
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file ReadAt
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadAt
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).ReadAt
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file ReadDir
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadDir
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).ReadDir
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file ReadFrom
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadFrom
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).ReadFrom
+  @trackvar.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Seek
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Seek
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Seek
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Stat
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Stat
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Stat
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Sync
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Sync
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Sync
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Truncate
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Truncate
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Truncate
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file Write
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).Write
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).Write
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file WriteAt
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).WriteAt
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).WriteAt
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH file WriteTo
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).WriteTo
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).WriteTo
+  @trackvar.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH listener Accept
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpListener).Accept
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackListenerV0).Accept
+  @trackvar.go
+wpProg.func
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH listener Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpListener).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackListenerV0).Close
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Dial
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpHostNet).Dial
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackNet).Dial
+  @tracknet.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net Listen
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpHostNet).Listen
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackNet).Listen
+  @tracknet.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH net ListenPacket
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpHostNet).ListenPacket
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackNet).ListenPacket
+  @tracknet.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc Close
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).Close
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackPacketConnV0).Close
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc ReadFrom
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).ReadFrom
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackPacketConnV0).ReadFrom
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc ReadFromUDP
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).ReadFromUDP
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.ReadFromUDP
+  @net.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH pc WriteTo
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpPC).WriteTo
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackPacketConnV0).WriteTo
+  @trackvar.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program WalkDir callback
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+wpProg.func
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.walkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/dst.(*cwdFS).WalkDir
+  @cwdfs.go
+github.com/prince776/go-dst-kit/dst.WalkDir
+  @fs_funcs.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program reader in ReadFrom
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpReader).Read
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).ReadFrom
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).ReadFrom
+  @trackvar.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go
+PATH program writer in WriteTo
+github.com/prince776/go-dst-kit/internal/modelprobe.dpCapture
+  @devpaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.Write
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/internal/modelprobe.(*wpFile).WriteTo
+  @wrappaths_test.go
+github.com/prince776/go-dst-kit/dst.(*trackFileV3).WriteTo
+  @trackvar.go
+io.copyBuffer
+  @io.go
+io.Copy
+  @io.go
+github.com/prince776/go-dst-kit/internal/modelprobe.wpProg
+  @wrappaths_test.go
+(*Process).Boot.func
+  @process.go
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main
+  @sched.go
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine N
+  @sched.go

@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/netip"
 	"time"
+
+	"github.com/prince776/go-dst-kit/internal/devmark"
 )
 
 // Net is a network between hosts, with the net package's interfaces.
@@ -34,7 +36,10 @@ func CloseWrite(c net.Conn) error {
 	if x, ok := c.(interface{ CloseWrite() error }); ok {
 		return x.CloseWrite()
 	}
-	if x, ok := As[interface{ CloseWrite() error }](c); ok {
+	if x, s, ok := asDev[interface{ CloseWrite() error }](c); ok {
+		if s != nil {
+			return devmark.Ret0(s, x.CloseWrite) // race detection (trackrace.go)
+		}
 		return x.CloseWrite()
 	}
 	return errors.ErrUnsupported
@@ -48,7 +53,10 @@ func CloseRead(c net.Conn) error {
 	if x, ok := c.(interface{ CloseRead() error }); ok {
 		return x.CloseRead()
 	}
-	if x, ok := As[interface{ CloseRead() error }](c); ok {
+	if x, s, ok := asDev[interface{ CloseRead() error }](c); ok {
+		if s != nil {
+			return devmark.Ret0(s, x.CloseRead)
+		}
 		return x.CloseRead()
 	}
 	return errors.ErrUnsupported
@@ -91,9 +99,15 @@ func ReadFromUDP(pc net.PacketConn, b []byte) (int, *net.UDPAddr, error) {
 	}); ok {
 		return x.ReadFromUDP(b)
 	}
-	if x, ok := As[interface {
+	if x, s, ok := asDev[interface {
 		ReadFromUDP([]byte) (int, *net.UDPAddr, error)
 	}](pc); ok {
+		if s != nil {
+			// A datagram: the buffer's write, no ioSync (trackrace.go).
+			n, u, err := devmark.Ret1x3(s, x.ReadFromUDP, b)
+			raceReadDone(s, b, n, err, false)
+			return n, u, err
+		}
 		return x.ReadFromUDP(b)
 	}
 	n, from, err := pc.ReadFrom(b)
@@ -112,9 +126,14 @@ func WriteToUDP(pc net.PacketConn, b []byte, addr *net.UDPAddr) (int, error) {
 	}); ok {
 		return x.WriteToUDP(b, addr)
 	}
-	if x, ok := As[interface {
+	if x, s, ok := asDev[interface {
 		WriteToUDP([]byte, *net.UDPAddr) (int, error)
 	}](pc); ok {
+		if s != nil {
+			n, err := devmark.Ret2x2(s, x.WriteToUDP, b, addr)
+			raceWriteDone(b, n)
+			return n, err
+		}
 		return x.WriteToUDP(b, addr)
 	}
 	return pc.WriteTo(b, addr)
@@ -128,9 +147,14 @@ func ReadFromUDPAddrPort(pc net.PacketConn, b []byte) (int, netip.AddrPort, erro
 	}); ok {
 		return x.ReadFromUDPAddrPort(b)
 	}
-	if x, ok := As[interface {
+	if x, s, ok := asDev[interface {
 		ReadFromUDPAddrPort([]byte) (int, netip.AddrPort, error)
 	}](pc); ok {
+		if s != nil {
+			n, a, err := devmark.Ret1x3(s, x.ReadFromUDPAddrPort, b)
+			raceReadDone(s, b, n, err, false)
+			return n, a, err
+		}
 		return x.ReadFromUDPAddrPort(b)
 	}
 	n, u, err := ReadFromUDP(pc, b)
@@ -148,9 +172,14 @@ func WriteToUDPAddrPort(pc net.PacketConn, b []byte, addr netip.AddrPort) (int, 
 	}); ok {
 		return x.WriteToUDPAddrPort(b, addr)
 	}
-	if x, ok := As[interface {
+	if x, s, ok := asDev[interface {
 		WriteToUDPAddrPort([]byte, netip.AddrPort) (int, error)
 	}](pc); ok {
+		if s != nil {
+			n, err := devmark.Ret2x2(s, x.WriteToUDPAddrPort, b, addr)
+			raceWriteDone(b, n)
+			return n, err
+		}
 		return x.WriteToUDPAddrPort(b, addr)
 	}
 	return pc.WriteTo(b, net.UDPAddrFromAddrPort(addr))
@@ -163,7 +192,10 @@ func SetAcceptDeadline(ln net.Listener, t time.Time) error {
 	if x, ok := ln.(interface{ SetDeadline(time.Time) error }); ok {
 		return x.SetDeadline(t)
 	}
-	if x, ok := As[interface{ SetDeadline(time.Time) error }](ln); ok {
+	if x, s, ok := asDev[interface{ SetDeadline(time.Time) error }](ln); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetDeadline, t)
+		}
 		return x.SetDeadline(t)
 	}
 	return errors.ErrUnsupported
@@ -176,7 +208,10 @@ func SetLinger(c net.Conn, sec int) error {
 	if x, ok := c.(interface{ SetLinger(int) error }); ok {
 		return x.SetLinger(sec)
 	}
-	if x, ok := As[interface{ SetLinger(int) error }](c); ok {
+	if x, s, ok := asDev[interface{ SetLinger(int) error }](c); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetLinger, sec)
+		}
 		return x.SetLinger(sec)
 	}
 	return errors.ErrUnsupported
@@ -187,7 +222,10 @@ func SetNoDelay(c net.Conn, noDelay bool) error {
 	if x, ok := c.(interface{ SetNoDelay(bool) error }); ok {
 		return x.SetNoDelay(noDelay)
 	}
-	if x, ok := As[interface{ SetNoDelay(bool) error }](c); ok {
+	if x, s, ok := asDev[interface{ SetNoDelay(bool) error }](c); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetNoDelay, noDelay)
+		}
 		return x.SetNoDelay(noDelay)
 	}
 	return errors.ErrUnsupported
@@ -198,7 +236,10 @@ func SetKeepAlive(c net.Conn, keepalive bool) error {
 	if x, ok := c.(interface{ SetKeepAlive(bool) error }); ok {
 		return x.SetKeepAlive(keepalive)
 	}
-	if x, ok := As[interface{ SetKeepAlive(bool) error }](c); ok {
+	if x, s, ok := asDev[interface{ SetKeepAlive(bool) error }](c); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetKeepAlive, keepalive)
+		}
 		return x.SetKeepAlive(keepalive)
 	}
 	return errors.ErrUnsupported
@@ -209,7 +250,10 @@ func SetKeepAlivePeriod(c net.Conn, d time.Duration) error {
 	if x, ok := c.(interface{ SetKeepAlivePeriod(time.Duration) error }); ok {
 		return x.SetKeepAlivePeriod(d)
 	}
-	if x, ok := As[interface{ SetKeepAlivePeriod(time.Duration) error }](c); ok {
+	if x, s, ok := asDev[interface{ SetKeepAlivePeriod(time.Duration) error }](c); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetKeepAlivePeriod, d)
+		}
 		return x.SetKeepAlivePeriod(d)
 	}
 	return errors.ErrUnsupported
@@ -222,9 +266,12 @@ func SetKeepAliveConfig(c net.Conn, config net.KeepAliveConfig) error {
 	}); ok {
 		return x.SetKeepAliveConfig(config)
 	}
-	if x, ok := As[interface {
+	if x, s, ok := asDev[interface {
 		SetKeepAliveConfig(net.KeepAliveConfig) error
 	}](c); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetKeepAliveConfig, config)
+		}
 		return x.SetKeepAliveConfig(config)
 	}
 	return errors.ErrUnsupported
@@ -237,7 +284,10 @@ func SetReadBuffer(sock any, bytes int) error {
 	if x, ok := sock.(interface{ SetReadBuffer(int) error }); ok {
 		return x.SetReadBuffer(bytes)
 	}
-	if x, ok := As[interface{ SetReadBuffer(int) error }](sock); ok {
+	if x, s, ok := asDev[interface{ SetReadBuffer(int) error }](sock); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetReadBuffer, bytes)
+		}
 		return x.SetReadBuffer(bytes)
 	}
 	return errors.ErrUnsupported
@@ -248,7 +298,10 @@ func SetWriteBuffer(sock any, bytes int) error {
 	if x, ok := sock.(interface{ SetWriteBuffer(int) error }); ok {
 		return x.SetWriteBuffer(bytes)
 	}
-	if x, ok := As[interface{ SetWriteBuffer(int) error }](sock); ok {
+	if x, s, ok := asDev[interface{ SetWriteBuffer(int) error }](sock); ok {
+		if s != nil {
+			return devmark.Ret1(s, x.SetWriteBuffer, bytes)
+		}
 		return x.SetWriteBuffer(bytes)
 	}
 	return errors.ErrUnsupported

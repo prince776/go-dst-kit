@@ -407,9 +407,10 @@
 //   - [worker-gomaxprocs] Unless the environment sets GOMAXPROCS (or
 //     -test.cpu is given), each of a sweep's workers runs with
 //     GOMAXPROCS 1, however many there are.
-//   - [worker-races-reported] In a -race build, a data race the race
-//     detector reports in a worker process during a seed's run fails
-//     that seed, and no other seed of that worker, with a RaceError
+//   - [worker-races-reported] In a -race build without race detection
+//     (Options.Race, -dst.race: then [race-verdict] judges), a data race
+//     the race detector reports in a worker process during a seed's run
+//     fails that seed, and no other seed of that worker, with a RaceError
 //     carrying the detector's report. A seed that also failed on its own
 //     keeps both: the RaceError wraps the seed's own failure, so errors.As
 //     finds each and the message shows each; the race decides the Kind,
@@ -464,11 +465,13 @@
 //     every earlier release saved (internal/compat/testdata/vX.Y.Z/corpus)
 //     load.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
-//     entry's, is a command that replays it: the test binary's build tags,
+//     entry's, is a command that replays it: -race when the run had race
+//     detection (Options.Race or -dst.race in a -race build; Bazel's race
+//     setting under Bazel), the test binary's build tags,
 //     -run for the top-level test, -v, the package, the seed or path,
 //     -dst.v, and the detection flags the run had by flag (-dst.lockdep
 //     when detection was on by it, -dst.lockdepmax=N when the cap was
-//     set by it): a replay is a fresh process, and without them a
+//     set by it, -dst.race): a replay is a fresh process, and without them a
 //     lockorder seed's replay passes; Options' own Lockdep and
 //     LockdepMaxOrders the test sets itself. The run's record carries
 //     those flags (the run's record), and every replay line -- go test,
@@ -736,6 +739,75 @@
 //     Signature, the record (counts per kind, the groups with the
 //     closing and using sites) crosses the worker pipe, and shows in the
 //     sweep's lines and -dst.json.
+//   - [race-switch] Race detection is opt-in: in a -race build, the
+//     seeds of a sweep with Options.Race (or any sweep with -dst.race),
+//     and a replay of one (-dst.seed, -dst.path), run in worker processes
+//     with it on, and every other run with it off. Seeds a sweep runs in
+//     the test's process run with it off, and the test logs a line
+//     saying so; in a build without -race it is off, and the test logs a
+//     line saying so.
+//   - [race-verdict] With race detection on, each worker's race detector
+//     writes its own log, and after each seed the worker classifies what
+//     the seed's race pass added (internal/racereport's rules): a race
+//     the filter keeps (two of the program's goroutines; the program
+//     against a device's code) fails the seed with a RaceError naming
+//     both sides (a device side by its own frame, at the program's call)
+//     with their stacks, and ending with the verdict line (the pass's
+//     reports, those kept, those dropped by class, stacks the detector
+//     lost with how to keep them); its safe twin passes; a seed whose
+//     reports the filter all drops (device code on both sides, test-file
+//     pairs) passes, its numbers counting them. The sweep's race-detection
+//     line sums them, and a failing seed's replay line asks for a -race
+//     build and -dst.race.
+//   - [race-two-pass] With race detection on, each seed runs twice in its
+//     worker: a race pass with no callbacks between steps (Always, State,
+//     Progress, the heap check), whose races the verdict judges, then an
+//     invariant pass as without race detection, whose own failures,
+//     checks and exploration signals are the seed's and whose race
+//     reports are skipped. A check reading a word the program races on
+//     doesn't hide the race. A seed that fails both ways reports its own
+//     failure first, deciding the Kind and the Signature, with the races
+//     joined after it, across the worker pipe too; a seed whose two passes
+//     differ (the race pass alone failing) says so. A determinism rerun
+//     isn't nondeterministic for its race findings alone (the race
+//     detector's verdict on a race depends on what its process ran
+//     before).
+//   - [race-history-zero] With race detection on, a worker runs with
+//     GORACE's history_size=0 ahead of the user's own GORACE (which may
+//     raise it) and its race log in the worker's own TMPDIR.
+//   - [race-bundle-failure] A failing seed's bundle records the failure
+//     race detection alone gave it (kind "race", its report): the
+//     bundle's recording rerun judges no races, so it carries the sweep's.
+//   - [race-mark-bookkeeping] The harness's marker bookkeeping
+//     (Harness.Mark and Count, the scheduler's marks) touched by a device
+//     marking a behaviour and by the program's code marking one, with
+//     nothing ordering them, is the kit's race, not the program's: a
+//     kit frame stays in each side's stack on every supported toolchain
+//     (Go 1.27 included), so the filter drops it.
+//   - [race-log-offset] A race-detection worker's log reader keeps its
+//     offset across the truncation of what it read: a read that finds
+//     nothing new doesn't send the next one back to the file's start.
+//   - [race-gorace-pinned] A race-detection worker sets, over the
+//     user's GORACE, halt_on_error=0 (no report ends it),
+//     suppress_equal_addresses=0 (a reused address doesn't hide a later
+//     seed's race) and suppress_equal_stacks=1 (a pair of stacks once per
+//     process: see [race-retire-kept]), drops
+//     strip_path_prefix (the filter reads full paths) and sets log_path
+//     last; the user's other keys (history_size among them) are kept.
+//   - [race-retire-kept] A race-detection worker retires (is replaced)
+//     after any seed whose race pass, or any run it skipped, has a race
+//     the filter keeps: the race runtime reports a pair of access stacks
+//     once per process, so the next seed's same race would otherwise
+//     pass. A dropped pair needs no retirement: the same stacks get the
+//     same verdict. Every seed of a racy program fails, in one worker.
+//   - [race-testing-field] Race detection's verdict reaches into the
+//     testing package (testing.common's unexported lastRaceErrors and
+//     parent, so testing doesn't fail a worker's T for the reports the
+//     filter drops). This Go's testing package has them; one without them
+//     fails a sweep asking for race detection once, before any seed or
+//     worker starts, with "race detection (-dst.race) isn't supported
+//     with this Go version's testing package" and the reason, never a
+//     panic.
 //   - [lockdep-reports-inversions] With Options.Lockdep (or -dst.lockdep),
 //     a seed whose goroutines took two locks in opposite orders (or a
 //     cycle of three or more) fails at the seed's end with a
@@ -901,6 +973,7 @@ var (
 	flagUseAfterClose = flag.Bool("dst.useafterclose", false, "report use after close, never failing a seed (experimental; Options.UseAfterClose): a call that starts on a handle another goroutine already closed, a double Close, and same-goroutine uses counted apart; counts and sites in the sweep summary and -dst.json")
 	flagLockdep       = flag.Bool("dst.lockdep", false, "turn lock-order-inversion detection on for the sweep (experimental; Options.Lockdep): a seed that took two locks in opposite orders fails at its end with a LockOrderError")
 	flagLockdepMax    = flag.Int("dst.lockdepmax", 0, "the per-run cap on recorded lock orders for the sweep (experimental; Options.LockdepMaxOrders): 0 is the default (32768); raise it when a sweep's note says a seed reached the cap")
+	flagRace          = flag.Bool("dst.race", false, "turn race detection on for the sweep (experimental; Options.Race): under go test -race, the program's data races in a simulated run are reported, the simulation's own aren't; without -race it is off, and the test says so")
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)

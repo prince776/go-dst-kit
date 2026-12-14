@@ -12,7 +12,23 @@
 // every injection that acted (Env); the targets report into the current
 // injection (Acted, Refused).
 //
-// Depends on: fault, internal/sched
+// With race detection on, every Injector method the kit calls (Wait,
+// Choose, Inject, an Undo's Do and Next, and dsttest's Summary and
+// Settings) runs as device code (devmark): a fault is the kit's
+// machinery, built-in or the test's own, and may read a device's state.
+// A fake service's op on dst.Call's serve goroutine stays the program's.
+//
+// Verified:
+//   - [race-kit-callbacks] With race detection on, a test's own fault,
+//     next to a built-in one, whose methods share state or read a user
+//     device's state while the program uses it, is never reported as a
+//     race with a side that isn't device code; the program reading the
+//     fault's state unsynced is reported; a fake service's ops on
+//     dst.Call's serve goroutines are reported when they race and not
+//     when a dst.Mutex orders them (the request and the reply order a
+//     caller and its op).
+//
+// Depends on: fault, internal/devmark, internal/sched
 package injector
 
 import (
@@ -22,6 +38,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -198,10 +215,18 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 		l.As(c, func() {
 			if u.Do != nil {
 				l.env.Logf("inject: %s ends", c.Fault)
-				u.Do()
+				if sched.RaceSim() {
+					devmark.Call(l.s, u.Do) // race detection: a fault acts as device code
+				} else {
+					u.Do()
+				}
 			}
 			if u.Next != nil {
-				l.undo(c, u.Next())
+				if sched.RaceSim() {
+					l.undo(c, devmark.Ret0(l.s, u.Next))
+				} else {
+					l.undo(c, u.Next())
+				}
 			}
 		})
 	}})
@@ -213,7 +238,12 @@ func (l *Loop) undo(c Cause, u fault.Undo) {
 // power-on) has its own outcome and cause; the outer one's resume after
 // it ([nested-injection]). It reports whether anything was injected.
 func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, class string) bool {
-	on := f.inj.Choose(sys, r)
+	var on []fault.Target
+	if sched.RaceSim() {
+		on = devmark.Ret2(l.s, f.inj.Choose, sys, r) // race detection: a fault acts as device code
+	} else {
+		on = f.inj.Choose(sys, r)
+	}
 	if drop || len(on) == 0 {
 		return false
 	}
@@ -222,7 +252,13 @@ func (l *Loop) inject(sys fault.System, f *scheduled, r *rand.Rand, drop bool, c
 	prevOut := l.out
 	l.out = out
 	var u fault.Undo
-	l.As(c, func() { u = f.inj.Inject(on, r) })
+	l.As(c, func() {
+		if sched.RaceSim() {
+			u = devmark.Ret2(l.s, f.inj.Inject, on, r)
+		} else {
+			u = f.inj.Inject(on, r)
+		}
+	})
 	l.out = prevOut
 	if out.refused && !out.acted {
 		if out.by != "" {
@@ -303,7 +339,17 @@ func (l *Loop) Run(sleep func(time.Duration)) {
 			continue
 		}
 		all = append(all, f)
-		if d, ok := f.inj.Wait(f.loop); ok {
+		var d time.Duration
+		var ok bool
+		if sched.RaceSim() {
+			// Race detection: a fault's Wait is device code, as its Choose
+			// and Inject are (it may read a device's state, as they may:
+			// a built-in fault and a test's own judged alike).
+			d, ok = devmark.Ret1x2(l.s, f.inj.Wait, f.loop)
+		} else {
+			d, ok = f.inj.Wait(f.loop)
+		}
+		if ok {
 			l.plan(turn{at: d, f: f})
 		}
 	}
@@ -391,7 +437,14 @@ func (l *Loop) Run(sleep func(time.Duration)) {
 		f := t.f
 		drop := l.number(f.name)
 		l.inject(sys, f, l.stream(f), drop, f.name)
-		if d, ok := f.inj.Wait(f.loop); ok {
+		var d time.Duration
+		var ok bool
+		if sched.RaceSim() {
+			d, ok = devmark.Ret1x2(l.s, f.inj.Wait, f.loop) // race detection: device code
+		} else {
+			d, ok = f.inj.Wait(f.loop)
+		}
+		if ok {
 			l.plan(turn{at: t.at + d, f: f})
 		}
 	}

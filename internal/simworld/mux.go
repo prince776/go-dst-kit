@@ -13,6 +13,8 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
+	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
 // mux is one host's tree over several disks: a root disk, and disks
@@ -39,8 +41,9 @@ type mount struct {
 
 // newMux mounts each disk at its directory (dirs[i] for mounts[i]) in
 // root's tree, creating the mount point there (durably: it exists before
-// the run starts, PrepareMount).
-func newMux(root device.Disk, dirs []string, mounts []device.Disk) *mux {
+// the run starts, PrepareMount: device code under race detection, s the
+// run's scheduler).
+func newMux(s *sched.Scheduler, root device.Disk, dirs []string, mounts []device.Disk) *mux {
 	pm, ok := root.(device.Mounter)
 	if !ok {
 		panic("simworld: a host's root disk must be a device.Mounter to have mounts")
@@ -52,7 +55,11 @@ func newMux(root device.Disk, dirs []string, mounts []device.Disk) *mux {
 	}
 	slices.SortFunc(m.mounts, func(a, b mount) int { return len(b.dir) - len(a.dir) })
 	for _, mt := range m.mounts {
-		pm.PrepareMount(mt.dir)
+		if sched.RaceSim() {
+			devmark.Call1(s, pm.PrepareMount, mt.dir)
+		} else {
+			pm.PrepareMount(mt.dir)
+		}
 	}
 	return m
 }

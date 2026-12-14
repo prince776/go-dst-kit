@@ -178,7 +178,7 @@ func failureOf(err error) bundle.Failure {
 	var race *RaceError
 	parts, own := peelFindings(err)
 	switch {
-	case errors.As(err, &race):
+	case errors.As(err, &race) && !race.filtered: // race detection's joins as findings do: below
 		f.Kind = "race"
 	case errors.As(err, &inv):
 		f.Kind, f.Check = "always", inv.Name
@@ -247,7 +247,7 @@ func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (s
 	if dir == "" {
 		return "", nil
 	}
-	if _, err := bundleAt(test, opts, setup, r.Path, r.Fingerprint, dir); err != nil {
+	if _, err := bundleAt(test, opts, setup, r.Path, r.Fingerprint, dir, nil); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -257,12 +257,15 @@ func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (s
 // run whose fingerprint was fp (any run, with fp 0: a nondeterministic
 // seed's), writes its bundle in dir. It returns the rerun's Result, and
 // why there is no bundle.
-func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string) (Result, error) {
+func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string, raceErr error) (Result, error) {
 	rec := newRecorder()
 	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
 	rr := runPathRec(path, opts, setup, nil, rec)
 	if fp != 0 && rr.Fingerprint != fp {
 		return rr, fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", path, rr.Fingerprint, fp)
+	}
+	if rr.Err == nil && raceErr != nil {
+		rr.Err = raceErr // the sweep's race detection failed it, at the run's end ([race-bundle-failure])
 	}
 	b := buildBundle(test, rr, rec)
 	if err := os.RemoveAll(dir); err != nil {

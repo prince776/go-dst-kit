@@ -136,8 +136,12 @@ func (o Op[T]) fire(v T, ok bool) {
 func (o Op[T]) isNil() bool     { return o.c.sim == nil }
 func (o Op[T]) isDefault() bool { return false }
 
+// ready polls the case, as selectgo's first pass: for a send, with
+// selectgo's read of the channel under race detection
+// ([race-chan-close-send]).
 func (o Op[T]) ready() bool {
 	if o.send {
+		raceReadWord(o.c.sim.RaceAddr())
 		return o.c.sim.SendReady()
 	}
 	return o.c.sim.RecvReady()
@@ -162,6 +166,7 @@ func (o Op[T]) enqueue(sel *sched.SelState, idx int) any {
 
 func (o Op[T]) complete(waiter any) {
 	w := waiter.(*sched.Waiter[T])
+	o.c.sim.RaceWoke(w, !o.send) // race detection: what completed this arm
 	if o.send {
 		if w.ClosedPanic {
 			panic(sched.RuntimeError("send on closed channel")) // a runtime.Error, as Go's ([chan-panics-match-go])

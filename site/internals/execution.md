@@ -265,7 +265,11 @@ outside the World for 10 seconds is caught sooner, by the
 
 **Races.** Under `-race`, a data race the detector reports in a worker
 fails the seed that ran then, and no other, with a `RaceError`
-([worker-races-reported]).
+([worker-races-reported]). With [race detection](/guides/race) on, the
+worker judges the reports itself instead: each worker logs its reports
+to a file of its own, reads what each seed added, and retires after a
+seed with a race it kept ([How race detection
+works](/internals/race#two-passes-the-workers-and-why-the-run-is-unchanged)).
 
 **The test's own `t`, failed by simulated code.** A worker runs the test
 function again, so a `t` the setup captured is the worker's own

@@ -2,6 +2,7 @@ package simworld
 
 import (
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 	"github.com/prince776/go-dst-kit/sim"
@@ -41,7 +42,11 @@ func (m *Machine) newProcess(sm *sched.Machine, name, startDir string) *Process 
 		}
 		for _, c := range m.parts {
 			if w, ok := dst.As[sim.ProcessWatcher](c.Value); ok {
-				w.ProcessGone(name)
+				if sched.RaceSim() && m.isDevice(c) {
+					devmark.Call1(s.S, w.ProcessGone, name) // race detection: device code
+				} else {
+					w.ProcessGone(name)
+				}
 			}
 		}
 	})

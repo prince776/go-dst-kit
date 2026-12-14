@@ -29,3 +29,10 @@ var New func(t testing.TB, opts, setup any) Runner
 // contract checks), behind their test-only hooks: the shipped code paths
 // keep their runs in worker processes.
 var InProcess func(opts any) any
+
+// RaceOffWhy says why a sweep of test t would run its seeds in the test's
+// own process, where race detection (which runs in worker processes) is
+// off: "-dst.inprocess", no worker processes on this platform, a TB with
+// no name; "" when its seeds run in workers. Set by dsttest's init; for
+// device/devicetest's race check, which can't judge a device without it.
+var RaceOffWhy func(t testing.TB) string

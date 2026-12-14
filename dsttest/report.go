@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/sim"
 )
@@ -51,12 +52,20 @@ func nilWorldWarnings(rep Report) []string {
 func (h *Harness) describe() []string {
 	var out []string
 	if d, ok := dst.As[sim.Describer](h.sim.Net); ok {
-		out = append(out, "network: "+d.Describe())
+		if sched.RaceSim() {
+			out = append(out, "network: "+devmark.Ret0(h.sim.S, d.Describe)) // race detection: device code
+		} else {
+			out = append(out, "network: "+d.Describe())
+		}
 	}
 	for _, m := range h.hosts {
 		for i, disk := range m.m.Disks {
 			if d, ok := dst.As[sim.Describer](disk); ok {
-				out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
+				if sched.RaceSim() {
+					out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+devmark.Ret0(h.sim.S, d.Describe))
+				} else {
+					out = append(out, m.Name()+" disk"+mountNote(m.m.Dirs[i])+": "+d.Describe())
+				}
 			}
 		}
 		for _, c := range m.m.Comps {
