@@ -26,9 +26,9 @@
 //     addresses links to its own writes, and a late drain of the dead
 //     one still links to the dead one's.
 //   - [links-datagrams] A datagram receive is linked by its sender's
-//     address, its size and its payload's hash: certain when one
-//     unreceived send matches, "probably" when identical ones are in
-//     flight, and a second delivery of one send is recognised.
+//     address, its size and its payload's hash: certain when exactly one
+//     send matches (a second delivery of it is recognised), "probably"
+//     when the sender sent identical ones.
 //
 // Depends on: internal/bundle
 package links
@@ -538,23 +538,24 @@ func (l *Log) recv(task string, wk Wake, from, at string, p []byte) {
 	switch {
 	case len(cands) == 0:
 		c = unknown(c, fmt.Sprintf("a datagram from %s (%d bytes)", from, len(p)), "no send from that address with that payload was seen")
-	case len(fresh) == 1:
+	case len(cands) == 1 && len(fresh) == 1:
 		pick, c.Sure = fresh[0], "certain"
-	case len(fresh) > 1:
-		pick, c.Sure = fresh[0], "probably"
+	case len(cands) == 1: // its one send was received already: a second delivery
+		pick, c.Sure, c.Why = cands[0], "certain", "a second delivery of it"
+	default:
+		// Identical datagrams from one sender: which of them this is can't
+		// be told from the bytes (a dropped one stays unreceived, a
+		// duplicate of an old one may arrive after a newer is sent).
 		var at []string
-		for _, s := range fresh {
+		for _, s := range cands {
 			at = append(at, fmt.Sprint(s.step))
 		}
-		c.Why = fmt.Sprintf("one of %d identical datagrams from %s, sent at steps %s", len(fresh), from, strings.Join(at, ", "))
-	default: // every candidate was received already: a second delivery
 		pick = cands[len(cands)-1]
-		c.Sure = "certain"
-		c.Why = "a second delivery of it"
-		if len(cands) > 1 {
-			c.Sure = "probably"
-			c.Why = fmt.Sprintf("a second delivery of one of %d identical datagrams from %s", len(cands), from)
+		if len(fresh) > 0 {
+			pick = fresh[0]
 		}
+		c.Sure = "probably"
+		c.Why = fmt.Sprintf("one of %d identical datagrams from %s, sent at steps %s", len(cands), from, strings.Join(at, ", "))
 	}
 	if pick != nil {
 		pick.got++

@@ -301,6 +301,54 @@ func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp u
 	return rr, nil
 }
 
+// callFaultRe finds a call fault's log line: "inject: call fault N at T: NAME on COMPONENT".
+var callFaultRe = regexp.MustCompile(`^inject: call fault (\d+) at [^:]*: (.*)$`)
+
+// annotateLinks adds what the run's event log knows to the links: the
+// call fault that fired inside the call a link names (a reset's failing
+// Write, a disk call's own end), and, for a reset whose peer has no failing
+// call (a keep-alive probe after a reboot, a heal), the network's own log
+// line for it, as "probably".
+func annotateLinks(links []bundle.Link, events []bundle.Event) {
+	faultIn := func(task string, from, to uint64) string {
+		host, name := bundle.SplitTask(task)
+		for _, e := range events {
+			if e.Step < from || e.Step > to || e.Kind != "fault" || e.Goroutine != name || (host != "" && e.Host != host && e.Process != host) {
+				continue
+			}
+			if g := callFaultRe.FindStringSubmatch(e.Msg); g != nil && !strings.HasSuffix(g[2], ", dropped") {
+				return fmt.Sprintf("call fault c%s (%s) fired in it", g[1], g[2])
+			}
+		}
+		return ""
+	}
+	for i := range links {
+		l := &links[i]
+		switch {
+		case l.Kind == "io":
+			if f := faultIn(l.Task, l.Step, l.Ret); f != "" {
+				l.Why = f
+			}
+		case l.Kind == "reset" && l.Sure == "certain" && l.By != "":
+			if f := faultIn(l.By, l.Step, l.Step); f != "" {
+				l.Why = f
+			}
+		case l.Kind == "reset" && l.Sure == "unknown":
+			ends := strings.Split(strings.TrimPrefix(l.What, "a reset of "), " -> ")
+			for _, e := range events {
+				if e.Step < l.Wake || e.Step > l.Ret || e.Kind != "net" || !strings.Contains(e.Msg, "reset") {
+					continue
+				}
+				if len(ends) == 2 && strings.Contains(e.Msg, ends[0]) && strings.Contains(e.Msg, ends[1]) {
+					l.Step, l.Sure = e.Step, "probably"
+					l.Why = "the network logged at step " + fmt.Sprint(e.Step) + ": " + e.Text()
+					break
+				}
+			}
+		}
+	}
+}
+
 // buildBundle is a recorded run's bundle.
 func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	m := bundle.Manifest{
@@ -360,6 +408,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	default:
 		stacks = "the run failed outside a check (the runner's own report):\n" + errString(r.Err) + "\n"
 	}
+	annotateLinks(r.links, events)
 	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks, Steps: bundleSteps(r.stepLog, nil), Links: r.links}
 }
 

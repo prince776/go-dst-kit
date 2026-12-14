@@ -231,6 +231,7 @@ func lastTask(b *bundle.Bundle, name, where string, step uint64) (string, uint64
 func causeOf(b *bundle.Bundle, task string, wake, from uint64) *bundle.Cause {
 	if l := bundle.LinkFor(b.Links, task, wake, from); l != nil {
 		c := l.Cause
+		c.Line = c.Sentence()
 		return &c
 	}
 	return nil

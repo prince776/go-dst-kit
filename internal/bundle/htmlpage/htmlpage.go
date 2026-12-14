@@ -211,7 +211,8 @@ function showX(x){
   if(g.where!==cur){cur=g.where;put('div',cur+':').className='mut'}
   const d=put('div','  '+(g.task||g.name)+(g.state&&g.state!=='next'?' ['+g.state+']':'')+' '+(g.state==='next'?'runs this step':(g.waits||g.why||'')+(g.on?' on '+g.on:'')));
   const w=g.waker;
-  if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>go(String(w.step));d.append('\n    ',a)}
+  if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>go(String(c.step));d.append('\n    ',a)}
+  else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>go(String(w.step));d.append('\n    ',a)}
   for(const s of (g.stack||[]).slice(0,3))d.append('\n    '+s);
  }
  for(const k of ['components'])if((x[k]||[]).length){put('h2',k);for(const c of x[k])put('div',c)}

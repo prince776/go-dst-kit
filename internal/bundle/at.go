@@ -95,6 +95,9 @@ func (w AtWake) text() string {
 	case "step":
 		return fmt.Sprintf("last woken by the step %d of %s%s (or a timer or callback right after it)", w.Step, w.By, via)
 	case "task":
+		if call := serviceCall(w.By); call != "" {
+			return fmt.Sprintf("last woken at step %d by %s%s: the reply to its call %s", w.Step, w.By, via, call)
+		}
 		return fmt.Sprintf("last woken at step %d by %s%s", w.Step, w.By, via)
 	case "spawn":
 		if w.By == "" {
@@ -117,6 +120,17 @@ func (w AtWake) text() string {
 		from = " from its wait on " + w.Via
 	}
 	return fmt.Sprintf("last woken%s by %s (a timer or a device's delivery or completion) after step %d", from, by, w.Step)
+}
+
+// serviceCall is the call a service host's goroutine ("host/serve NAME#id",
+// the goroutine dst.Call to a service host starts) works for, "" for any
+// other task.
+func serviceCall(task string) string {
+	_, name := SplitTask(task)
+	if call, ok := strings.CutPrefix(name, "serve "); ok && call != "" && !strings.ContainsAny(call, " ") {
+		return call
+	}
+	return ""
 }
 
 // ShortSites is a stack's frames ("function (file:line)", as the kit's

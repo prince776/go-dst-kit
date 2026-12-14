@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/runhook"
 )
 
 // netChecks run against w.Net() of a fresh World.
@@ -28,6 +29,8 @@ var netChecks = []Check{
 	{"net/past-deadline-wins", netPastDeadline},
 	{"net/write-deadline-wakes", netWriteDeadlineWakes},
 	{"net/close", netClose},
+	{"net/addrs-pair", netAddrsPair},
+	{"net/addr-getters-quiet", netAddrGettersQuiet},
 	{"udp/echo", udpEcho},
 	{"udp/typed", udpTyped},
 	{"udp/boundaries", udpBoundaries},
@@ -369,6 +372,71 @@ func netClose(w *dst.World) {
 	must(c.Close())
 	if _, err := c.Write([]byte("x")); err == nil {
 		failf("write after Close succeeded")
+	}
+}
+
+// pairedConns dials a fresh listener and returns both ends.
+func pairedConns(w *dst.World) (dialed, accepted net.Conn, closeAll func()) {
+	ln := listen(w)
+	got := dst.MakeChan[net.Conn](w, 1)
+	w.Go(func() {
+		c, err := ln.Accept()
+		if err != nil {
+			got.Send(nil)
+			return
+		}
+		got.Send(c)
+	})
+	c, err := w.Net().Dial("tcp", ln.Addr().String())
+	must(err)
+	s, _ := got.Recv()
+	if s == nil {
+		failf("Accept failed after a Dial")
+	}
+	return c, s, func() { c.Close(); s.Close(); ln.Close() }
+}
+
+// netAddrsPair: an accepted connection's addresses are its dialer's,
+// swapped, as on the real network: its RemoteAddr is the dialer's
+// LocalAddr and its LocalAddr the dialer's RemoteAddr. The kit names the
+// write that woke a read by pairing the two ends this way; a network whose
+// accepted connections report other addresses (a wildcard "[::]:7000" for
+// "kv:7000") is paired by nothing, and its reads are "unknown".
+func netAddrsPair(w *dst.World) {
+	c, s, done := pairedConns(w)
+	defer done()
+	if c.LocalAddr().String() != s.RemoteAddr().String() {
+		failf("the dialer's LocalAddr is %s, the accepted connection's RemoteAddr %s: they should be equal", c.LocalAddr(), s.RemoteAddr())
+	}
+	if c.RemoteAddr().String() != s.LocalAddr().String() {
+		failf("the dialer's RemoteAddr is %s, the accepted connection's LocalAddr %s: they should be equal", c.RemoteAddr(), s.LocalAddr())
+	}
+	if c.LocalAddr().String() == c.RemoteAddr().String() {
+		failf("both ends of a connection have the address %s: they should differ", c.LocalAddr())
+	}
+}
+
+// netAddrGettersQuiet: asking a connection, a listener or a packet
+// connection for its addresses takes no scheduling step and no simulated
+// time: the kit asks each connection once, in the runs that record their
+// steps, a call the program never made, and a getter that waited would
+// make the recording run differ from the sweep's.
+func netAddrGettersQuiet(w *dst.World) {
+	c, s, done := pairedConns(w)
+	defer done()
+	t0 := w.Now()
+	n0, simulated := runhook.StepsOf(w)
+	for range 3 {
+		for _, x := range []net.Conn{c, s} {
+			_ = x.LocalAddr().String()
+			_ = x.RemoteAddr().String()
+		}
+	}
+	if n1, _ := runhook.StepsOf(w); simulated && n1 != n0 {
+		failf("a connection's address getters took %d scheduling steps: they must not wait or yield", n1-n0)
+	}
+	if d := w.Since(t0); d > 50*time.Millisecond {
+		failf("a connection's address getters took %v: they must not wait", d)
 	}
 }
 

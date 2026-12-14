@@ -170,6 +170,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/internal/links"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
+	"github.com/prince776/go-dst-kit/internal/runhook"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
 )
@@ -212,6 +213,12 @@ func init() {
 	worldhook.OSNetwork = func() any { return osNetwork{} }
 	worldhook.OSNet = func(w any) bool { return w.(*World).osNet }
 	worldhook.NewWorld = func(sp worldhook.Spec) any { return newWorld(sp) }
+	runhook.StepsOf = func(w any) (uint64, bool) {
+		if x, ok := w.(*World); ok && x.s != nil {
+			return x.s.Steps(), true
+		}
+		return 0, false
+	}
 	worldhook.CwdFS = func(fsys any, start string) any {
 		c := newCwdFS(fsys.(FS), start)
 		c.sim = true

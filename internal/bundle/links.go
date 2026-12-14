@@ -41,6 +41,18 @@ type Cause struct {
 	Sure string `json:"sure"`
 	// Why says what keeps it from certain, or the call fault the call hit.
 	Why string `json:"why,omitempty"`
+	// Line is the cause as one line (Sentence), for a page that can't
+	// word it: set where a cause is attached to an explanation.
+	Line string `json:"text,omitempty"`
+}
+
+// Sentence is the cause as one line: "woken by ..." when the call is
+// named, "its call returned ..." when it isn't.
+func (c Cause) Sentence() string {
+	if c.Sure == "unknown" {
+		return c.unknownText()
+	}
+	return c.Text()
 }
 
 // Link is a cause of one goroutine's wake: Task's call returned in step
@@ -107,6 +119,9 @@ func (c Cause) Text() string {
 		s = fmt.Sprintf("the end of %s: %s closed it at step %d", c.What, c.By, c.Step)
 	case "reset":
 		s = fmt.Sprintf("a reset of %s: its peer's call at step %d%s failed with it", c.What, c.Step, by)
+		if c.By == "" {
+			s = fmt.Sprintf("a reset of %s, logged by the network at step %d", c.What, c.Step)
+		}
 	case "datagram":
 		s = fmt.Sprintf("a datagram %s, sent at step %d%s", c.What, c.Step, by)
 	case "accept":

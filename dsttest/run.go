@@ -262,7 +262,7 @@ type Result struct {
 	lockdepUsed []string
 	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
 	links       []bundle.Link      // what woke each goroutine whose I/O call waited, in a recording run with links on (the bundle's)
-	vlog       string             // a replay's -dst.v event log, from the worker it ran in (race detection)
+	vlog        string             // a replay's -dst.v event log, from the worker it ran in (race detection)
 	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
