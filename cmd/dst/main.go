@@ -101,9 +101,13 @@
 //     (explain's cached one) with -dst.why, which forks the seed's run
 //     through the test's worker pool, and reports when the failure became
 //     certain (the curve, the verdict, the window with the bundle's events
-//     and steps in it) and what it needs (the numbered faults, each with
-//     the step it fired in and its moment); -when-only skips the second,
-//     -json gives it all.
+//     and steps in it), what it needs (the numbered faults, each with
+//     the step it fired in and its moment) and what single change avoids
+//     it (each change that avoids it with where its goroutines were, the
+//     luck check's futures and the path that replays it; the passes on
+//     this path only; the changes that fail another way; how many were
+//     tried of how many); -when-only skips the last two, -trials 0 the
+//     last, -json gives it all.
 //   - [dst-reads-released-bundles] Every bundle an earlier release wrote
 //     (internal/compat/testdata/vX.Y.Z/bundle, one directory per release)
 //     opens: explain names its failure, trace lists its events, timeline
@@ -142,7 +146,7 @@ var commands = []struct {
 	{"replay", "dst replay BUNDLE [-dir DIR] [-n]", replayCmd},
 	{"debug", "dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]", debugCmd},
 	{"timeline", "dst timeline BUNDLE [-serve] [-dir DIR]", timelineCmd},
-	{"why", "dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-same sig] [-json] [-dir DIR]", whyCmd},
+	{"why", "dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-trials N] [-same sig] [-json] [-dir DIR]", whyCmd},
 }
 
 func usage() string {

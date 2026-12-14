@@ -37,6 +37,10 @@ type WhyOutput struct {
 	// NeededAt is the step each needed fault fired in, by "event N" or
 	// "call N".
 	NeededAt map[string]uint64 `json:"needed_at,omitempty"`
+	// RanTo is, for each step a tried swap was at, where the goroutine the
+	// run picked there handed off (what it ran in that step: from its
+	// resume site to this), from the bundle's step list.
+	RanTo map[uint64]string `json:"ran_to,omitempty"`
 }
 
 // StepRun is consecutive steps one goroutine took.
@@ -57,8 +61,9 @@ func whyCmd(args []string, out io.Writer) error {
 	grid := fs.Int("grid", 16, "evenly spaced steps measured first")
 	window := fs.Uint64("window", 32, "halve the rise's biggest jump down to this many steps")
 	budget := fs.Int("budget", 12, "halvings at most")
-	whenOnly := fs.Bool("when-only", false, "only when it became certain, not what it needs")
+	whenOnly := fs.Bool("when-only", false, "only when it became certain: not what it needs, nor what single change avoids it")
 	needs := fs.Int("needs", 100, "runs \"what it needs\" may make")
+	trials := fs.Int("trials", why.DefaultTrials, "single changes to try at most (0: none)")
 	same := fs.String("same", "", `"sig": the same way means the same Signature, even for a check's failure`)
 	dir := fs.String("dir", ".", "build and run the test from here (in the module that has the test)")
 	pos, err := parseN(fs, args, 1, 1)
@@ -75,7 +80,10 @@ func whyCmd(args []string, out io.Writer) error {
 	if err := checkEnv(b.Manifest, "dst why "+filepath.Clean(pos[0])); err != nil {
 		return err
 	}
-	q := why.Request{Path: b.Manifest.Path, K: *k, Grid: *grid, Window: *window, Budget: *budget, WhenOnly: *whenOnly, Needs: *needs, Same: *same}
+	if *trials < 0 {
+		return usageError{fs, fmt.Errorf("-trials is 0 or more, not %d", *trials)}
+	}
+	q := why.Request{Path: b.Manifest.Path, K: *k, Grid: *grid, Window: *window, Budget: *budget, WhenOnly: *whenOnly, Needs: *needs, Same: *same, Trials: *trials, NoChanges: *trials == 0}
 	a, err := askWhy(context.Background(), b, pos[0], *dir, q, os.Stderr)
 	if err != nil {
 		return err
@@ -217,6 +225,16 @@ func annotate(b *bundle.Bundle, dir string, a why.Answer) WhyOutput {
 					o.NeededAt[fmt.Sprintf("%s %d", f.Kind, f.N)] = e.Step
 					break
 				}
+			}
+		}
+	}
+	if a.Changes != nil {
+		for _, ch := range a.Changes.Changes {
+			if ch.Kind == why.Swap && ch.Step < uint64(len(b.Steps)) {
+				if o.RanTo == nil {
+					o.RanTo = map[uint64]string{}
+				}
+				o.RanTo[ch.Step] = b.Steps[ch.Step].Handoff // the next step's record: where step s's goroutine handed off
 			}
 		}
 	}
@@ -364,7 +382,110 @@ func writeWhy(w io.Writer, o WhyOutput) {
 			}
 		}
 	}
+	if cs := a.Changes; cs != nil {
+		writeChanges(w, o, cs)
+	}
 	fmt.Fprintf(w, "\n%d runs in %v\n", a.Runs, time.Duration(a.WallNS).Round(10*time.Millisecond))
+}
+
+// writeChanges prints part 2: what single change avoids it.
+func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
+	fmt.Fprintf(w, "\nWhat single change avoids it")
+	if cs.Range == "" {
+		fmt.Fprintf(w, ": nothing to try (%s)\n", cs.Verdict)
+		return
+	}
+	fmt.Fprintf(w, " (steps %d-%d, %s: ", cs.From+1, cs.To, cs.Range)
+	if cs.Tried < cs.InRange {
+		fmt.Fprintf(w, "%d single changes in them, tried the first %d: drops, then swaps where the curve rose most; -trials %d for all", cs.InRange, cs.Tried, cs.InRange)
+	} else {
+		fmt.Fprintf(w, "%d single changes, all tried", cs.InRange)
+	}
+	fmt.Fprintf(w, "; %d runs):\n", cs.Runs)
+	if cs.Error != "" {
+		fmt.Fprintf(w, "  %s\n", cs.Error)
+		return
+	}
+	name := func(ch why.Change) string {
+		if ch.Kind == why.Swap {
+			return fmt.Sprintf("at step %d %s runs instead of %s", ch.Step, ch.Goroutine, ch.Instead)
+		}
+		f := ch.Fault
+		if f.Kind == "call" {
+			return fmt.Sprintf("without call fault %d (%s, step %d)", f.N, f.Class, ch.Step)
+		}
+		return fmt.Sprintf("without fault event %d (%s, step %d)", f.N, f.Class, ch.Step)
+	}
+	detail := func(ch why.Change) {
+		if ch.Kind == why.Swap {
+			fmt.Fprintf(w, "      %s was at %s\n", ch.Goroutine, shortFunc(ch.GoroutineAt))
+			ran := ""
+			if to := o.RanTo[ch.Step]; to != "" {
+				ran = " and ran to " + shortFunc(to)
+			}
+			fmt.Fprintf(w, "      %s was at %s%s\n", ch.Instead, shortFunc(ch.InsteadAt), ran)
+		}
+		fmt.Fprintf(w, "      futures: %s fail this way after the change, %s without it\n", ofK(ch.After, ch.K), ofK(ch.Without, ch.K))
+		fmt.Fprintf(w, "      replay: -dst.path=%s\n", quoteIf(ch.Path))
+	}
+	var avoids, path, other []why.Change
+	var sameDrops []string
+	same, broken := 0, 0
+	for _, ch := range cs.Changes {
+		switch {
+		case ch.Label == why.AvoidsIt:
+			avoids = append(avoids, ch)
+		case ch.Outcome == why.Passes:
+			path = append(path, ch)
+		case ch.Outcome == why.AnotherWay:
+			other = append(other, ch)
+		case ch.Outcome == why.Broken:
+			broken++
+		case ch.Kind == why.Drop:
+			sameDrops = append(sameDrops, name(ch))
+		default:
+			same++
+		}
+	}
+	for _, ch := range avoids {
+		fmt.Fprintf(w, "  avoids it: %s\n", name(ch))
+		detail(ch)
+	}
+	if len(path) > 0 {
+		fmt.Fprintf(w, "  passes on this path only (%d: futures fail about as often with the change as without it):\n", len(path))
+		for i, ch := range path {
+			if i == 3 && len(avoids) > 0 || i == 5 {
+				fmt.Fprintf(w, "    ... and %d more (-json)\n", len(path)-i)
+				break
+			}
+			fmt.Fprintf(w, "    %s (futures: %s with it, %s without; -dst.path=%s)\n", name(ch), ofK(ch.After, ch.K), ofK(ch.Without, ch.K), quoteIf(ch.Path))
+		}
+	}
+	if len(other) > 0 {
+		fmt.Fprintf(w, "  avoids this failure but fails another way (%d):\n", len(other))
+		for i, ch := range other {
+			if i == 3 {
+				fmt.Fprintf(w, "    ... and %d more (-json)\n", len(other)-i)
+				break
+			}
+			fmt.Fprintf(w, "    %s: %s\n", name(ch), ch.Signature)
+		}
+	}
+	for _, d := range sameDrops {
+		fmt.Fprintf(w, "  fails the same way %s\n", d)
+	}
+	if same > 0 {
+		fmt.Fprintf(w, "  %d swaps fail the same way\n", same)
+	}
+	if broken > 0 {
+		fmt.Fprintf(w, "  %d couldn't run (a kit bug: report it)\n", broken)
+	}
+	switch cs.Verdict {
+	case why.NeedsMore:
+		fmt.Fprintf(w, "  needs more than one change: no single change in steps %d-%d avoids it\n", cs.From+1, cs.To)
+	case why.ThisPathOnly:
+		fmt.Fprintf(w, "  no single change avoids it in random futures: each pass is on this path only\n")
+	}
 }
 
 // topOthers is the Signatures by count, most first.

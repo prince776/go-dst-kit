@@ -638,6 +638,20 @@
 //     still fails the same way; the faults left are each needed (dropping
 //     one more doesn't fail the same way), and each per-call class that
 //     fired is also switched off once, its outcome reported apart.
+//   - [why-changes-avoid] dst why's part 2 tries single changes in the
+//     range part 1 gives (internal/why's [why-changes-range]): each drop
+//     of a numbered fault fired there and each swap of a goroutine that
+//     could have taken a step there (its path's @S="G"), every other draw
+//     kept; and labels each that passes by the luck check
+//     ([why-luck-check]). For a failure planted at a fault (as in
+//     [why-window-holds-the-plant]), dropping that fault avoids it; when
+//     later firings of the fault would poison the run too, no single
+//     drop does, and it says it needs more than one change.
+//   - [why-change-names-the-pair] For a planted ordering bug (a worker
+//     that calls wg.Add itself, and a closer that may Wait first), part 2
+//     names the swap that runs the worker, about to start, instead of the
+//     closer as avoiding it, under uniform scheduling and under PCT, and
+//     its path replays as a pass.
 //   - [why-certain-from-the-start] A failure every run under the setup
 //     has (a configuration bug) is "certain from the start", with no
 //     bisection.

@@ -141,14 +141,17 @@ func whyFixture(t *testing.T, plant string) (Result, uint64, why.Answer) {
 	return Result{}, 0, why.Answer{}
 }
 
-// Verifies: [why-window-holds-the-plant] [why-needs]
+// Verifies: [why-window-holds-the-plant] [why-needs] [why-changes-avoid]
 // A bug planted at a fault: a user-written device's per-call fault on
 // host a, and a user scheduled fault that hits any of 8 hosts, poison the
 // run when they fire (on a). Fails if: the verdict isn't "certain after
 // the window", the window doesn't hold the step the poisoning fault
 // fired in, or "what it needs" doesn't name exactly that fault (the call
 // fault, or the fault event, by number), or the class probe doesn't say
-// that switching the per-call class off passes.
+// that switching the per-call class off passes, or part 2 doesn't try
+// dropping that fault, finding for the event plant that it avoids it and
+// for the call plant, when later firings poison the run too, that no
+// single change does.
 func TestWhyWindowHoldsThePlant(t *testing.T) {
 	if testing.Short() {
 		t.Skip("about 700 runs")
@@ -165,6 +168,30 @@ func TestWhyWindowHoldsThePlant(t *testing.T) {
 			t.Fatalf("plant %s: needs %+v", plant, n)
 		}
 		f := n.Needed[0]
+		// Part 2: the drop of the needed fault is tried; for the event plant
+		// (one poisoning) it avoids it; the call plant's later firings
+		// poison the run too, so no single drop does.
+		cs := a.Changes
+		var drop *why.Change
+		for i, ch := range cs.Changes {
+			if ch.Kind == why.Drop && *ch.Fault == f {
+				drop = &cs.Changes[i]
+			}
+		}
+		poisons := 0
+		for _, e := range r.CallLog {
+			if e.Class == "why.poison" {
+				poisons++
+			}
+		}
+		switch {
+		case drop == nil:
+			t.Errorf("plant %s: part 2 (%d, %d] didn't try dropping %+v: %+v", plant, cs.From, cs.To, f, cs.Changes)
+		case plant == "event" && (drop.Label != why.AvoidsIt || cs.Verdict != why.AvoidsIt):
+			t.Errorf("plant event: dropping %+v: %+v; verdict %q", f, *drop, cs.Verdict)
+		case plant == "call" && poisons > 1 && (drop.Outcome != why.SameWay || cs.Verdict != why.NeedsMore):
+			t.Errorf("plant call, %d poisonings: dropping the first: %+v; verdict %q", poisons, *drop, cs.Verdict)
+		}
 		switch plant {
 		case "call":
 			if f.Kind != "call" || f.Class != "why.poison" || len(r.CallLog) == 0 || f.N != r.CallLog[0].N {

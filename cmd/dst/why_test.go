@@ -17,9 +17,11 @@ import (
 // "certain after the window" with a window holding the step the first
 // poison call fault fired in (as the bundle's event log has it), whose
 // events include that call fault's line; doesn't name that call fault as
-// all the failure needs, at that step; reports runs or time of zero; or
-// the text form with -when-only doesn't show the verdict, the curve and
-// the call fault in the window, or shows "what it needs".
+// all the failure needs, at that step; reports runs or time of zero;
+// part 2 didn't try dropping that call fault at that step, or counts
+// more tried than were in its range, or its text doesn't name the drop;
+// or the text form with -when-only doesn't show the verdict, the curve
+// and the call fault in the window, or shows "what it needs" or part 2.
 func TestWhyExplainsTheSeed(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a test binary, about 400 runs")
@@ -66,19 +68,41 @@ func TestWhyExplainsTheSeed(t *testing.T) {
 	if o.Runs == 0 || o.WallNS == 0 {
 		t.Errorf("runs %d, wall %d", o.Runs, o.WallNS)
 	}
+	cs := o.Changes
+	tried := false
+	if cs != nil {
+		for _, ch := range cs.Changes {
+			tried = tried || ch.Kind == why.Drop && ch.Fault.Kind == "call" && fmt.Sprint(ch.Fault.N) == n && ch.Step == step && strings.HasSuffix(ch.Path, "~c"+n)
+		}
+	}
+	if cs == nil || !tried || cs.Tried == 0 || cs.Tried > cs.InRange || cs.Runs == 0 || cs.Verdict == "" {
+		t.Errorf("part 2 %+v: dropping call fault %s (step %d) not tried", cs, n, step)
+	}
+	// The text form of part 2.
+	out.Reset()
+	errw.Reset()
+	if code := run([]string{"why", dir, "-k", "4", "-trials", "6", "-dir", "."}, &out, &errw); code != 0 {
+		t.Fatalf("why -trials 6: exit %d\n%s", code, errw.String())
+	}
+	txt := out.String()
+	for _, want := range []string{"What single change avoids it (steps ", fmt.Sprintf("without call fault %s (fixture.poison, step %d)", n, step)} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("the text lacks %q:\n%s", want, txt)
+		}
+	}
 	// The text form.
 	out.Reset()
 	errw.Reset()
 	if code := run([]string{"why", dir, "-when-only", "-dir", "."}, &out, &errw); code != 0 {
 		t.Fatalf("why -when-only: exit %d\n%s", code, errw.String())
 	}
-	txt := out.String()
+	txt = out.String()
 	for _, want := range []string{"certain after steps", fmt.Sprintf("call fault %s at", n), "same way", "from the start (step 0"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("the text lacks %q:\n%s", want, txt)
 		}
 	}
-	if strings.Contains(txt, "What it needs") {
-		t.Errorf("-when-only printed what it needs")
+	if strings.Contains(txt, "What it needs") || strings.Contains(txt, "What single change") {
+		t.Errorf("-when-only printed what it needs or what single change avoids it")
 	}
 }

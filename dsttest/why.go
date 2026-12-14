@@ -45,9 +45,29 @@ func whyRun(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	return Report{}
 }
 
-// whyRunner runs paths (one variant for all of them).
+// whyRunner runs paths (one variant for all of them); RunSteps records
+// their steps too (Result.stepLog).
 type whyRunner interface {
 	Run(paths []Path, v variant) []Result
+	RunSteps(paths []Path, v variant) []Result
+}
+
+// RunSteps runs paths under variant v recording their steps, and returns
+// their Results, in order.
+func (r *runner) RunSteps(paths []Path, v variant) []Result {
+	out := make([]Result, len(paths))
+	if r.skip {
+		return out
+	}
+	reqs := make([]request, len(paths))
+	for i, p := range paths {
+		reqs[i] = request{Path: p.String(), Variant: v, Want: wantSteps}
+	}
+	r.run(reqs, func(i int, rr resultRecord, _ int) ([]followUp, bool) {
+		out[i] = rr.R
+		return nil, false
+	})
+	return out
 }
 
 // sameWay reports whether r fails the way o does: the same Kind and, when
@@ -68,13 +88,18 @@ func sameWay(o, r Result, bySig bool) bool {
 }
 
 // futurePath is p forked at step n with seed: p's forks applied before n
-// are kept (applied at steps), later ones replaced by the fresh
-// randomness from n on.
+// are kept (applied at steps), and its swaps up to n; later ones are
+// replaced by the fresh randomness from n on.
 func futurePath(p Path, applied []uint64, n, seed uint64) Path {
 	q := Path{Seed: p.Seed, Drop: p.Drop, DropCalls: p.DropCalls}
 	for i, f := range p.Forks {
 		if i < len(applied) && applied[i] <= n {
 			q.Forks = append(q.Forks, f)
+		}
+	}
+	for _, w := range p.Swaps {
+		if w.Step <= n {
+			q.Swaps = append(q.Swaps, w)
 		}
 	}
 	q.Forks = append(q.Forks, Fork{Step: n, Seed: seed})
@@ -104,6 +129,9 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 	}
 	if q.Needs <= 0 {
 		q.Needs = 100
+	}
+	if q.Trials <= 0 {
+		q.Trials = why.DefaultTrials
 	}
 	bySig := q.Same == "sig"
 	o := run.Run([]Path{p}, variant{})[0]
@@ -179,6 +207,11 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 		a.Needs = whyNeeds(run, p, o, bySig, q.Needs)
 		a.Runs += a.Needs.Runs
 		progress("what it needs: %d runs in %v", a.Needs.Runs, time.Since(tn).Round(time.Millisecond))
+		if !q.NoChanges {
+			a.Changes = whyChanges(run, p, o, c, q, bySig)
+			a.Runs += a.Changes.Runs
+			progress("what single change avoids it: %d of %d changes tried, %d runs in %v", a.Changes.Tried, a.Changes.InRange, a.Changes.Runs, time.Duration(a.Changes.WallNS).Round(time.Millisecond))
+		}
 	}
 	a.WallNS = int64(time.Since(t0))
 	return a
@@ -300,4 +333,180 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		n.Classes = append(n.Classes, why.ClassOff{Class: cl, Outcome: out})
 	}
 	return n
+}
+
+// whyChanges is part 2, what single change avoids the failure
+// ([why-changes-avoid]): in the range part 1's curve gives
+// (why.ChangeRange), the seed's run is recorded with each step's
+// runnable goroutines; each swap (another of them takes the step) and
+// each drop of a numbered fault fired there is a trial path, tried in
+// why.Order's order up to q.Trials; and each trial that passes is checked
+// against luck (why.Label): q.K futures forked at its step with the
+// change, against q.K without it, forked where the change's own choice is
+// redrawn or not yet made (why.Baseline; part 1's point at that step if
+// it measured it: the same futures).
+func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, bySig bool) *why.Changes {
+	t0 := time.Now()
+	cs := &why.Changes{Budget: q.Trials}
+	defer func() { cs.WallNS = int64(time.Since(t0)) }()
+	from, to, how, ok := why.ChangeRange(c, q.Window, drawSettings(p.Seed, 0).PCTDepth > 0)
+	if !ok {
+		cs.Verdict = why.NotSearched
+		return cs
+	}
+	cs.From, cs.To, cs.Range = from, to, how
+	rec := run.RunSteps([]Path{p}, variant{RunnableFrom: from + 1, RunnableTo: to})[0]
+	cs.Runs++
+	if rec.Fingerprint != o.Fingerprint || uint64(len(rec.stepLog)) < to {
+		cs.Error = fmt.Sprintf("the recording run of %v isn't the seed's run (fingerprint %016x, %d steps; the seed's %016x, %d)", p, rec.Fingerprint, len(rec.stepLog), o.Fingerprint, o.Steps)
+		cs.Verdict = why.NeedsMore
+		return cs
+	}
+	var all []why.Change
+	var paths []Path
+	var cands []why.Candidate
+	add := func(ch why.Change, pp Path) {
+		ch.Path = pp.String()
+		cands = append(cands, why.Candidate{Kind: ch.Kind, Step: ch.Step, Index: len(all)})
+		all = append(all, ch)
+		paths = append(paths, pp)
+	}
+	drops := func(log []FaultEvent, kind string) {
+		for _, e := range log {
+			if e.Step < from || e.Step > to {
+				continue
+			}
+			pp := p
+			if kind == "event" {
+				pp.Drop = append(slices.Clone(p.Drop), e.N)
+				slices.Sort(pp.Drop)
+			} else {
+				pp.DropCalls = append(slices.Clone(p.DropCalls), e.N)
+				slices.Sort(pp.DropCalls)
+			}
+			add(why.Change{Kind: why.Drop, Step: e.Step, Fault: &why.Fault{Kind: kind, N: e.N, Class: e.Class, At: int64(e.At)}}, pp)
+		}
+	}
+	drops(rec.FaultLog, "event")
+	drops(rec.CallLog, "call")
+	for s := from + 1; s <= to; s++ {
+		r := rec.stepLog[s-1]
+		if slices.ContainsFunc(p.Swaps, func(w Swap) bool { return w.Step == s }) {
+			continue // the path swaps here already
+		}
+		insteadAt := ""
+		for _, g := range r.Runnable {
+			if g.Task == r.Task {
+				insteadAt = g.At
+			}
+		}
+		for _, g := range r.Runnable {
+			if g.Task == r.Task {
+				continue
+			}
+			pp := p
+			pp.Swaps = append(slices.Clone(p.Swaps), Swap{Step: s, Goroutine: g.Task})
+			slices.SortFunc(pp.Swaps, func(x, y Swap) int { return cmp.Compare(x.Step, y.Step) })
+			add(why.Change{Kind: why.Swap, Step: s, Goroutine: g.Task, GoroutineAt: g.At, Instead: r.Task, InsteadAt: insteadAt}, pp)
+		}
+	}
+	cs.InRange = len(cands)
+	order := why.Order(cands, c, from, to, q.Trials)
+	cs.Tried = len(order)
+	tp := make([]Path, len(order))
+	for i, x := range order {
+		tp[i] = paths[x.Index]
+	}
+	rs := run.Run(tp, variant{})
+	cs.Runs += len(rs)
+	for i, r := range rs {
+		ch := all[order[i].Index]
+		switch {
+		case r.Err == nil:
+			ch.Outcome = why.Passes
+		case r.Kind == "misuse" && strings.Contains(r.Err.Error(), "the path's swap at step"):
+			ch.Outcome, ch.Signature = why.Broken, strings.SplitN(r.Err.Error(), "\n", 2)[0]
+		case sameWay(o, r, bySig):
+			ch.Outcome = why.SameWay
+		default:
+			ch.Outcome, ch.Signature = why.AnotherWay, Signature(r.Err)
+		}
+		cs.Changes = append(cs.Changes, ch)
+	}
+	// The luck check: K futures at each passing change's step with it, and
+	// K at its baseline without it (part 1's point there, if it measured
+	// it: the same futures); then K more of each for every change those
+	// label "avoids it", judged on all 2K (a lucky K is likelier among
+	// many changes than one).
+	without := map[uint64][2]int{} // baseline step -> same way, of n
+	for _, pt := range c.Points {
+		if pt.K == q.K {
+			without[pt.Step] = [2]int{pt.Same, pt.K}
+		}
+	}
+	round := func(which []int, first int) {
+		var fp []Path
+		type job struct {
+			change int // -1: the seed's own futures at step
+			step   uint64
+		}
+		var jobs []job
+		for _, i := range which {
+			ch := cs.Changes[i]
+			cp, _ := ParsePath(ch.Path)
+			b := why.Baseline(ch)
+			if w := without[b]; w[1] < first+q.K && !slices.ContainsFunc(jobs, func(j job) bool { return j.change < 0 && j.step == b }) {
+				for k := range q.K {
+					fp = append(fp, futurePath(p, o.forkSteps, b, why.ForkSeed(b, first+k)))
+				}
+				jobs = append(jobs, job{-1, b})
+			}
+			for k := range q.K {
+				fp = append(fp, futurePath(cp, o.forkSteps, ch.Step, why.ForkSeed(ch.Step, first+k)))
+			}
+			jobs = append(jobs, job{i, ch.Step})
+		}
+		frs := run.Run(fp, variant{})
+		cs.Runs += len(frs)
+		for j, jb := range jobs {
+			same := 0
+			for _, r := range frs[j*q.K : (j+1)*q.K] {
+				if sameWay(o, r, bySig) {
+					same++
+				}
+			}
+			if jb.change < 0 {
+				w := without[jb.step]
+				without[jb.step] = [2]int{w[0] + same, w[1] + q.K}
+				continue
+			}
+			ch := &cs.Changes[jb.change]
+			ch.K, ch.After = ch.K+q.K, ch.After+same
+		}
+		for _, i := range which {
+			ch := &cs.Changes[i]
+			w := without[why.Baseline(*ch)]
+			ch.Without = w[0] * ch.K / w[1] // of as many futures as After's
+			ch.Label = why.Label(ch.After, ch.Without, ch.K)
+		}
+	}
+	var passed, avoided []int
+	for i, ch := range cs.Changes {
+		if ch.Outcome == why.Passes {
+			passed = append(passed, i)
+		}
+	}
+	if len(passed) > 0 {
+		round(passed, 0)
+	}
+	for _, i := range passed {
+		if cs.Changes[i].Label == why.AvoidsIt {
+			avoided = append(avoided, i)
+		}
+	}
+	if len(avoided) > 0 {
+		round(avoided, q.K)
+	}
+	cs.SetVerdict()
+	return cs
 }

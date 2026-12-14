@@ -34,6 +34,28 @@
 //     below 0.9.
 //   - [why-dips] A fall between measured neighbours of at least
 //     DipDelta is reported as a dip, with its two steps.
+//
+// Part 2, what single change avoids it (changes.go):
+//
+// Verified:
+//   - [why-changes-range] The changes are tried in the rise (from its
+//     last low point to its first certain one, as part 1 found it), not
+//     only its largest jump; under PCT, from the rise on to the failing
+//     step (a fork keeps the priorities drawn at each goroutine's start,
+//     so the curve rises there and the order plays out later); for a
+//     "never certain" failure in the last Window steps before it; for
+//     "certain from the start", nowhere.
+//   - [why-changes-order] Drops come first, in step order; then swaps,
+//     gap by gap of the measured curve inside the range, the largest
+//     rise first (gaps with an unmeasured end after, the later first),
+//     each gap's steps from its last; at most the budget.
+//   - [why-luck-check] A change that passes "avoids it" only if at most
+//     a quarter of the futures forked right after it fail the same way
+//     and at least DipDelta of them fewer than of as many forked without
+//     it (Baseline), on K futures and again on 2K (dst why confirms each
+//     with K more); any other pass is "passes on this path only". The
+//     verdict is "avoids it" if one does, else "passes on this path
+//     only" if one passes, else "needs more than one change".
 package why
 
 import (
@@ -55,10 +77,14 @@ type Request struct {
 	Grid     int    `json:"grid"`      // grid points (G)
 	Window   uint64 `json:"window"`    // bisect down to this many steps
 	Budget   int    `json:"budget"`    // bisection batches at most
-	WhenOnly bool   `json:"when_only"` // no "what it needs"
+	WhenOnly bool   `json:"when_only"` // only when: no "what it needs", no single changes
 	Needs    int    `json:"needs"`     // runs "what it needs" may make
 	Same     string `json:"same"`      // "" (check, else Signature) or "sig"
 	Out      string `json:"out"`       // the answer's file
+	// Trials is how many single changes part 2 may try (0: DefaultTrials);
+	// NoChanges skips part 2.
+	Trials    int  `json:"trials"`
+	NoChanges bool `json:"no_changes"`
 }
 
 // Other is a failure of another kind, by its Signature, and how many
@@ -265,17 +291,18 @@ type Needs struct {
 
 // Answer is the test binary's answer to a Request.
 type Answer struct {
-	Path      string  `json:"path"`
-	Kind      string  `json:"kind"`
-	Check     string  `json:"check,omitempty"`
-	Signature string  `json:"signature"`
-	Message   string  `json:"message"`
-	Key       string  `json:"key"` // "check" or "signature": what "the same way" compared
-	Faults    []Fault `json:"faults"`
-	Curve     Curve   `json:"curve"`
-	Needs     *Needs  `json:"needs,omitempty"`
-	Runs      int     `json:"runs"`
-	WallNS    int64   `json:"wall_ns"`
-	Workers   int     `json:"workers,omitempty"`
-	Error     string  `json:"error,omitempty"` // the seed doesn't fail, or a run broke
+	Path      string   `json:"path"`
+	Kind      string   `json:"kind"`
+	Check     string   `json:"check,omitempty"`
+	Signature string   `json:"signature"`
+	Message   string   `json:"message"`
+	Key       string   `json:"key"` // "check" or "signature": what "the same way" compared
+	Faults    []Fault  `json:"faults"`
+	Curve     Curve    `json:"curve"`
+	Needs     *Needs   `json:"needs,omitempty"`
+	Changes   *Changes `json:"changes,omitempty"` // part 2: what single change avoids it
+	Runs      int      `json:"runs"`
+	WallNS    int64    `json:"wall_ns"`
+	Workers   int      `json:"workers,omitempty"`
+	Error     string   `json:"error,omitempty"` // the seed doesn't fail, or a run broke
 }

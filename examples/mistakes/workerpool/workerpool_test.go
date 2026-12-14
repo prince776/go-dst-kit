@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -96,6 +98,23 @@ func TestPlantedBugs(t *testing.T) {
 			t.Logf("caught at seed %d: %v", rep.Failed[0].Seed, firstLines(err, 3))
 		})
 	}
+}
+
+// TestPlanted runs the test with the bug WP_PLANT names planted, to watch
+// it fail and ask dst why about it: WP_PLANT=AddInWorker go test -run
+// TestPlanted -v
+func TestPlanted(t *testing.T) {
+	name := os.Getenv("WP_PLANT")
+	if name == "" {
+		t.Skip("WP_PLANT names a bug to plant (a field of workerpool.Bugs)")
+	}
+	var bugs workerpool.Bugs
+	f := reflect.ValueOf(&bugs).Elem().FieldByName(name)
+	if !f.IsValid() || f.Kind() != reflect.Bool {
+		t.Fatalf("workerpool.Bugs has no bug %q", name)
+	}
+	f.SetBool(true)
+	dsttest.Run(t, opts, harness(bugs))
 }
 
 func firstLines(err error, n int) string {
