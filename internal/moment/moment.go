@@ -14,7 +14,11 @@
 //	mark "elected"       just after the first time the marker was reached (#2...)
 //	watch total          just after the first change of a watch (#2...)
 //	prev G, next G       just before the step before (after) the current one that G took
-//	waker                just before the step that woke the current one's goroutine
+//	waker                just before the call that woke the current one's goroutine: the
+//	                     other side's Write, Close, send or Dial when the bundle's links
+//	                     name it (on another host), else the step that woke it
+//	woken                just before the step that woke the current one's goroutine
+//	                     (a callback or goroutine), whatever the links say
 //	-1, +3               steps before and after the current one
 //
 // and any of them may be followed by an offset after a space ("fault 4
@@ -178,9 +182,11 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 	case verb == "prev" || verb == "next":
 		return goroutineMoment(b, verb, arg, here, fail)
 	case m == "waker":
-		return wakerMoment(b, here, fail)
+		return wakerMoment(b, here, fail, true)
+	case m == "woken":
+		return wakerMoment(b, here, fail, false)
 	}
-	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, and +N or -N")
+	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, woken, and +N or -N")
 }
 
 var (
@@ -505,7 +511,38 @@ func LastWake(steps []bundle.Step, task string, here uint64) (step uint64, ok bo
 	return 0, false
 }
 
-func wakerMoment(b *bundle.Bundle, here uint64, fail failFn) (Resolved, error) {
+// causeVerb is what the cause's call did to the goroutine it woke.
+func causeVerb(c bundle.Cause) string {
+	switch c.Kind {
+	case "bytes":
+		return "wrote the bytes that woke"
+	case "eof":
+		return "closed the connection, which woke"
+	case "reset":
+		return "failed with the reset that woke"
+	case "datagram":
+		return "sent the datagram that woke"
+	case "accept":
+		return "dialed the connection that woke"
+	}
+	return "answered the dial that woke"
+}
+
+// crossesHosts are the kinds of cause whose step is another goroutine's
+// call on the other side: `waker` goes there.
+func crossesHosts(c bundle.Cause) bool {
+	switch c.Kind {
+	case "bytes", "eof", "reset", "datagram", "accept", "dial":
+		return c.Step > 0 && c.By != "" && c.Sure != "unknown"
+	}
+	return false
+}
+
+// wakerMoment is "waker" (the cause the World layer named, when the bundle
+// has one: just before the other side's call runs, on another host) or,
+// with cause false ("woken") and for a wake with no named cause, the step
+// after which the callback or the goroutine woke this one.
+func wakerMoment(b *bundle.Bundle, here uint64, fail failFn, cause bool) (Resolved, error) {
 	if len(b.Steps) == 0 {
 		return fail("the bundle has no step list (written before dst-bundle/2.1): rewrite it with this kit")
 	}
@@ -513,6 +550,17 @@ func wakerMoment(b *bundle.Bundle, here uint64, fail failFn) (Resolved, error) {
 		return fail(fmt.Sprintf("step %d is outside the run", here))
 	}
 	task := b.Steps[here-1].Goroutine
+	if l := bundle.LinkReturning(b.Links, task, here); cause && l != nil && crossesHosts(l.Cause) {
+		host, _ := bundle.SplitTask(l.By)
+		if host != "" {
+			host = " (on " + host + ")"
+		}
+		how := fmt.Sprintf("just before %s runs step %d%s: its call %s the goroutine %s, which takes step %d", l.By, l.Step, host, causeVerb(l.Cause), task, here)
+		if l.Sure == "probably" {
+			how += " (probably: " + l.Why + ")"
+		}
+		return before(l.Step, how), nil
+	}
 	step, why, ok := Waker(b.Steps, task, here)
 	if !ok {
 		return fail(fmt.Sprintf("%s, which takes step %d: %s", task, here, why))

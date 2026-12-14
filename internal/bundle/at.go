@@ -62,11 +62,29 @@ type AtWake struct {
 	// Owner is the machine ("host", "host/process") whose timer or
 	// callback it was: all the scheduler knows of a callback.
 	Owner string `json:"owner,omitempty"`
+	// Cause is what the World layer saw wake it: the other side's write,
+	// close, datagram or dial, or its own disk call's end. nil when the
+	// bundle has no I/O links or the wake was none of those.
+	Cause *Cause `json:"cause,omitempty"`
 }
 
 // Text says how the goroutine last became runnable (dst explain and the
-// debugger session word it alike).
+// debugger session word it alike). A cause the World layer named
+// replaces the scheduler's "a callback of X"; one it couldn't pair is
+// added to it.
 func (w AtWake) Text() string {
+	c := w.Cause
+	switch {
+	case c == nil:
+	case c.Sure == "unknown":
+		return w.text() + "; " + c.unknownText()
+	case c.Kind == "io" || w.How == "callback" || w.How == "timer" || w.How == "task" || w.How == "step":
+		return "last " + c.Text()
+	}
+	return w.text()
+}
+
+func (w AtWake) text() string {
 	via := ""
 	if w.Via != "" {
 		via = " on " + w.Via

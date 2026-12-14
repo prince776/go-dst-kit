@@ -261,7 +261,8 @@ type Result struct {
 	// any seed used is not stale.
 	lockdepUsed []string
 	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
-	vlog        string             // a replay's -dst.v event log, from the worker it ran in (race detection)
+	links       []bundle.Link      // what woke each goroutine whose I/O call waited, in a recording run with links on (the bundle's)
+	vlog       string             // a replay's -dst.v event log, from the worker it ran in (race detection)
 	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
 	// from its own code, not a fault's), for the faults line.
@@ -412,6 +413,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		LeaksAtExit:      leaksAtExit,
 		UseAfterClose:    opts.UseAfterClose || *flagUseAfterClose,
 		Lockdep:          opts.Lockdep || *flagLockdep,
+		Links:            opts.links,
 		LockdepExcuse:    opts.LockdepExcuse,
 		LockdepMaxOrders: lockdepMaxOrders(opts),
 		Net:              settings.net(),
@@ -620,6 +622,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
 		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, CallLog: h.callsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+	if lg := h.sim.Links(); lg != nil {
+		res.links = lg.Rows()
+	}
 	// Lock-order detection (Options.Lockdep): the run's numbers go into
 	// the seed's record (the sweep's summary line and the edge cap's note
 	// are built from them), and the findings the run collected fail the

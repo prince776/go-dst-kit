@@ -39,6 +39,21 @@ type trackConnV0 struct {
 
 func (v *trackConnV0) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV0) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -49,6 +64,22 @@ func (v *trackConnV0) Read(p []byte) (int, error) {
 
 func (v *trackConnV0) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV0) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -60,6 +91,18 @@ func (v *trackConnV0) Write(p []byte) (int, error) {
 
 func (v *trackConnV0) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV0) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -68,6 +111,18 @@ func (v *trackConnV0) SetDeadline(t time.Time) error {
 
 func (v *trackConnV0) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV0) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -76,6 +131,18 @@ func (v *trackConnV0) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV0) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV0) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -98,6 +165,18 @@ func (v *trackConnV0) RemoteAddr() net.Addr {
 
 func (v *trackConnV0) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV0) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -110,6 +189,8 @@ func (v *trackConnV0) Unwrap() any { return v.inner }
 
 func (v *trackConnV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV0) closeState() *trackClose { return &v.tc }
+
 // trackConnV1 wraps a connection whose inner also implements io.ReaderFrom;
 // every method forwards to the inner and Close unregisters first.
 type trackConnV1 struct {
@@ -120,6 +201,21 @@ type trackConnV1 struct {
 
 func (v *trackConnV1) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV1) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -130,6 +226,22 @@ func (v *trackConnV1) Read(p []byte) (int, error) {
 
 func (v *trackConnV1) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV1) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -141,6 +253,18 @@ func (v *trackConnV1) Write(p []byte) (int, error) {
 
 func (v *trackConnV1) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV1) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -149,6 +273,18 @@ func (v *trackConnV1) SetDeadline(t time.Time) error {
 
 func (v *trackConnV1) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV1) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -157,6 +293,18 @@ func (v *trackConnV1) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV1) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV1) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -179,6 +327,18 @@ func (v *trackConnV1) RemoteAddr() net.Addr {
 
 func (v *trackConnV1) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV1) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -187,6 +347,20 @@ func (v *trackConnV1) Close() error {
 
 func (v *trackConnV1) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV1) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -200,6 +374,8 @@ func (v *trackConnV1) Unwrap() any { return v.inner }
 
 func (v *trackConnV1) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV1) closeState() *trackClose { return &v.tc }
+
 // trackConnV2 wraps a connection whose inner also implements io.WriterTo; every
 // method forwards to the inner and Close unregisters first.
 type trackConnV2 struct {
@@ -210,6 +386,21 @@ type trackConnV2 struct {
 
 func (v *trackConnV2) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV2) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -220,6 +411,22 @@ func (v *trackConnV2) Read(p []byte) (int, error) {
 
 func (v *trackConnV2) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV2) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -231,6 +438,18 @@ func (v *trackConnV2) Write(p []byte) (int, error) {
 
 func (v *trackConnV2) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV2) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -239,6 +458,18 @@ func (v *trackConnV2) SetDeadline(t time.Time) error {
 
 func (v *trackConnV2) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV2) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -247,6 +478,18 @@ func (v *trackConnV2) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV2) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV2) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -269,6 +512,18 @@ func (v *trackConnV2) RemoteAddr() net.Addr {
 
 func (v *trackConnV2) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV2) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -277,6 +532,23 @@ func (v *trackConnV2) Close() error {
 
 func (v *trackConnV2) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV2) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -293,6 +565,8 @@ func (v *trackConnV2) Unwrap() any { return v.inner }
 
 func (v *trackConnV2) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV2) closeState() *trackClose { return &v.tc }
+
 // trackConnV3 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo; every method forwards to the inner and Close unregisters first.
 type trackConnV3 struct {
@@ -304,6 +578,21 @@ type trackConnV3 struct {
 
 func (v *trackConnV3) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV3) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -314,6 +603,22 @@ func (v *trackConnV3) Read(p []byte) (int, error) {
 
 func (v *trackConnV3) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV3) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -325,6 +630,18 @@ func (v *trackConnV3) Write(p []byte) (int, error) {
 
 func (v *trackConnV3) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV3) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -333,6 +650,18 @@ func (v *trackConnV3) SetDeadline(t time.Time) error {
 
 func (v *trackConnV3) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV3) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -341,6 +670,18 @@ func (v *trackConnV3) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV3) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV3) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -363,6 +704,18 @@ func (v *trackConnV3) RemoteAddr() net.Addr {
 
 func (v *trackConnV3) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV3) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -371,6 +724,20 @@ func (v *trackConnV3) Close() error {
 
 func (v *trackConnV3) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV3) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -380,6 +747,23 @@ func (v *trackConnV3) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV3) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV3) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -396,6 +780,8 @@ func (v *trackConnV3) Unwrap() any { return v.inner }
 
 func (v *trackConnV3) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV3) closeState() *trackClose { return &v.tc }
+
 // trackConnV4 wraps a connection whose inner also implements io.StringWriter;
 // every method forwards to the inner and Close unregisters first.
 type trackConnV4 struct {
@@ -406,6 +792,21 @@ type trackConnV4 struct {
 
 func (v *trackConnV4) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV4) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -416,6 +817,22 @@ func (v *trackConnV4) Read(p []byte) (int, error) {
 
 func (v *trackConnV4) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV4) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -427,6 +844,18 @@ func (v *trackConnV4) Write(p []byte) (int, error) {
 
 func (v *trackConnV4) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV4) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -435,6 +864,18 @@ func (v *trackConnV4) SetDeadline(t time.Time) error {
 
 func (v *trackConnV4) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV4) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -443,6 +884,18 @@ func (v *trackConnV4) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV4) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV4) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -465,6 +918,18 @@ func (v *trackConnV4) RemoteAddr() net.Addr {
 
 func (v *trackConnV4) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV4) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -473,6 +938,20 @@ func (v *trackConnV4) Close() error {
 
 func (v *trackConnV4) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV4) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -486,6 +965,8 @@ func (v *trackConnV4) Unwrap() any { return v.inner }
 
 func (v *trackConnV4) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV4) closeState() *trackClose { return &v.tc }
+
 // trackConnV5 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter; every method forwards to the inner and Close unregisters
 // first.
@@ -498,6 +979,21 @@ type trackConnV5 struct {
 
 func (v *trackConnV5) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV5) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -508,6 +1004,22 @@ func (v *trackConnV5) Read(p []byte) (int, error) {
 
 func (v *trackConnV5) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV5) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -519,6 +1031,18 @@ func (v *trackConnV5) Write(p []byte) (int, error) {
 
 func (v *trackConnV5) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV5) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -527,6 +1051,18 @@ func (v *trackConnV5) SetDeadline(t time.Time) error {
 
 func (v *trackConnV5) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV5) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -535,6 +1071,18 @@ func (v *trackConnV5) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV5) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV5) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -557,6 +1105,18 @@ func (v *trackConnV5) RemoteAddr() net.Addr {
 
 func (v *trackConnV5) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV5) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -565,6 +1125,20 @@ func (v *trackConnV5) Close() error {
 
 func (v *trackConnV5) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV5) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -574,6 +1148,20 @@ func (v *trackConnV5) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV5) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV5) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -587,6 +1175,8 @@ func (v *trackConnV5) Unwrap() any { return v.inner }
 
 func (v *trackConnV5) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV5) closeState() *trackClose { return &v.tc }
+
 // trackConnV6 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter; every method forwards to the inner and Close unregisters
 // first.
@@ -599,6 +1189,21 @@ type trackConnV6 struct {
 
 func (v *trackConnV6) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV6) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -609,6 +1214,22 @@ func (v *trackConnV6) Read(p []byte) (int, error) {
 
 func (v *trackConnV6) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV6) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -620,6 +1241,18 @@ func (v *trackConnV6) Write(p []byte) (int, error) {
 
 func (v *trackConnV6) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV6) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -628,6 +1261,18 @@ func (v *trackConnV6) SetDeadline(t time.Time) error {
 
 func (v *trackConnV6) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV6) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -636,6 +1281,18 @@ func (v *trackConnV6) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV6) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV6) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -658,6 +1315,18 @@ func (v *trackConnV6) RemoteAddr() net.Addr {
 
 func (v *trackConnV6) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV6) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -666,6 +1335,23 @@ func (v *trackConnV6) Close() error {
 
 func (v *trackConnV6) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV6) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -678,6 +1364,20 @@ func (v *trackConnV6) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV6) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV6) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -690,6 +1390,8 @@ func (v *trackConnV6) WriteString(s string) (int, error) {
 func (v *trackConnV6) Unwrap() any { return v.inner }
 
 func (v *trackConnV6) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackConnV6) closeState() *trackClose { return &v.tc }
 
 // trackConnV7 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter; every method forwards to the inner and Close
@@ -704,6 +1406,21 @@ type trackConnV7 struct {
 
 func (v *trackConnV7) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV7) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -714,6 +1431,22 @@ func (v *trackConnV7) Read(p []byte) (int, error) {
 
 func (v *trackConnV7) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV7) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -725,6 +1458,18 @@ func (v *trackConnV7) Write(p []byte) (int, error) {
 
 func (v *trackConnV7) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV7) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -733,6 +1478,18 @@ func (v *trackConnV7) SetDeadline(t time.Time) error {
 
 func (v *trackConnV7) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV7) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -741,6 +1498,18 @@ func (v *trackConnV7) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV7) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV7) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -763,6 +1532,18 @@ func (v *trackConnV7) RemoteAddr() net.Addr {
 
 func (v *trackConnV7) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV7) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -771,6 +1552,20 @@ func (v *trackConnV7) Close() error {
 
 func (v *trackConnV7) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV7) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -780,6 +1575,23 @@ func (v *trackConnV7) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV7) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV7) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -792,6 +1604,20 @@ func (v *trackConnV7) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV7) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV7) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -805,6 +1631,8 @@ func (v *trackConnV7) Unwrap() any { return v.inner }
 
 func (v *trackConnV7) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV7) closeState() *trackClose { return &v.tc }
+
 // trackConnV8 wraps a connection whose inner also implements closeWriter; every
 // method forwards to the inner and Close unregisters first.
 type trackConnV8 struct {
@@ -815,6 +1643,21 @@ type trackConnV8 struct {
 
 func (v *trackConnV8) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV8) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -825,6 +1668,22 @@ func (v *trackConnV8) Read(p []byte) (int, error) {
 
 func (v *trackConnV8) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV8) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -836,6 +1695,18 @@ func (v *trackConnV8) Write(p []byte) (int, error) {
 
 func (v *trackConnV8) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV8) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -844,6 +1715,18 @@ func (v *trackConnV8) SetDeadline(t time.Time) error {
 
 func (v *trackConnV8) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV8) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -852,6 +1735,18 @@ func (v *trackConnV8) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV8) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV8) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -874,6 +1769,18 @@ func (v *trackConnV8) RemoteAddr() net.Addr {
 
 func (v *trackConnV8) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV8) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -882,6 +1789,18 @@ func (v *trackConnV8) Close() error {
 
 func (v *trackConnV8) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV8) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -894,6 +1813,8 @@ func (v *trackConnV8) Unwrap() any { return v.inner }
 
 func (v *trackConnV8) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV8) closeState() *trackClose { return &v.tc }
+
 // trackConnV9 wraps a connection whose inner also implements io.ReaderFrom,
 // closeWriter; every method forwards to the inner and Close unregisters first.
 type trackConnV9 struct {
@@ -905,6 +1826,21 @@ type trackConnV9 struct {
 
 func (v *trackConnV9) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV9) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -915,6 +1851,22 @@ func (v *trackConnV9) Read(p []byte) (int, error) {
 
 func (v *trackConnV9) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV9) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -926,6 +1878,18 @@ func (v *trackConnV9) Write(p []byte) (int, error) {
 
 func (v *trackConnV9) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV9) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -934,6 +1898,18 @@ func (v *trackConnV9) SetDeadline(t time.Time) error {
 
 func (v *trackConnV9) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV9) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -942,6 +1918,18 @@ func (v *trackConnV9) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV9) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV9) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -964,6 +1952,18 @@ func (v *trackConnV9) RemoteAddr() net.Addr {
 
 func (v *trackConnV9) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV9) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -972,6 +1972,20 @@ func (v *trackConnV9) Close() error {
 
 func (v *trackConnV9) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV9) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -981,6 +1995,18 @@ func (v *trackConnV9) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV9) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV9) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -993,6 +2019,8 @@ func (v *trackConnV9) Unwrap() any { return v.inner }
 
 func (v *trackConnV9) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV9) closeState() *trackClose { return &v.tc }
+
 // trackConnV10 wraps a connection whose inner also implements io.WriterTo,
 // closeWriter; every method forwards to the inner and Close unregisters first.
 type trackConnV10 struct {
@@ -1004,6 +2032,21 @@ type trackConnV10 struct {
 
 func (v *trackConnV10) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV10) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1014,6 +2057,22 @@ func (v *trackConnV10) Read(p []byte) (int, error) {
 
 func (v *trackConnV10) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV10) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1025,6 +2084,18 @@ func (v *trackConnV10) Write(p []byte) (int, error) {
 
 func (v *trackConnV10) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV10) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1033,6 +2104,18 @@ func (v *trackConnV10) SetDeadline(t time.Time) error {
 
 func (v *trackConnV10) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV10) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1041,6 +2124,18 @@ func (v *trackConnV10) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV10) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV10) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1063,6 +2158,18 @@ func (v *trackConnV10) RemoteAddr() net.Addr {
 
 func (v *trackConnV10) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV10) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1071,6 +2178,23 @@ func (v *trackConnV10) Close() error {
 
 func (v *trackConnV10) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV10) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -1083,6 +2207,18 @@ func (v *trackConnV10) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV10) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV10) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -1094,6 +2230,8 @@ func (v *trackConnV10) CloseWrite() error {
 func (v *trackConnV10) Unwrap() any { return v.inner }
 
 func (v *trackConnV10) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackConnV10) closeState() *trackClose { return &v.tc }
 
 // trackConnV11 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, closeWriter; every method forwards to the inner and Close
@@ -1108,6 +2246,21 @@ type trackConnV11 struct {
 
 func (v *trackConnV11) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV11) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1118,6 +2271,22 @@ func (v *trackConnV11) Read(p []byte) (int, error) {
 
 func (v *trackConnV11) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV11) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1129,6 +2298,18 @@ func (v *trackConnV11) Write(p []byte) (int, error) {
 
 func (v *trackConnV11) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV11) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1137,6 +2318,18 @@ func (v *trackConnV11) SetDeadline(t time.Time) error {
 
 func (v *trackConnV11) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV11) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1145,6 +2338,18 @@ func (v *trackConnV11) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV11) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV11) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1167,6 +2372,18 @@ func (v *trackConnV11) RemoteAddr() net.Addr {
 
 func (v *trackConnV11) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV11) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1175,6 +2392,20 @@ func (v *trackConnV11) Close() error {
 
 func (v *trackConnV11) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV11) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -1184,6 +2415,23 @@ func (v *trackConnV11) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV11) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV11) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -1196,6 +2444,18 @@ func (v *trackConnV11) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV11) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV11) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -1208,6 +2468,8 @@ func (v *trackConnV11) Unwrap() any { return v.inner }
 
 func (v *trackConnV11) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV11) closeState() *trackClose { return &v.tc }
+
 // trackConnV12 wraps a connection whose inner also implements io.StringWriter,
 // closeWriter; every method forwards to the inner and Close unregisters first.
 type trackConnV12 struct {
@@ -1219,6 +2481,21 @@ type trackConnV12 struct {
 
 func (v *trackConnV12) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV12) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1229,6 +2506,22 @@ func (v *trackConnV12) Read(p []byte) (int, error) {
 
 func (v *trackConnV12) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV12) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1240,6 +2533,18 @@ func (v *trackConnV12) Write(p []byte) (int, error) {
 
 func (v *trackConnV12) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV12) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1248,6 +2553,18 @@ func (v *trackConnV12) SetDeadline(t time.Time) error {
 
 func (v *trackConnV12) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV12) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1256,6 +2573,18 @@ func (v *trackConnV12) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV12) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV12) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1278,6 +2607,18 @@ func (v *trackConnV12) RemoteAddr() net.Addr {
 
 func (v *trackConnV12) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV12) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1286,6 +2627,20 @@ func (v *trackConnV12) Close() error {
 
 func (v *trackConnV12) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV12) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -1295,6 +2650,18 @@ func (v *trackConnV12) WriteString(s string) (int, error) {
 
 func (v *trackConnV12) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV12) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -1306,6 +2673,8 @@ func (v *trackConnV12) CloseWrite() error {
 func (v *trackConnV12) Unwrap() any { return v.inner }
 
 func (v *trackConnV12) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackConnV12) closeState() *trackClose { return &v.tc }
 
 // trackConnV13 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter, closeWriter; every method forwards to the inner and Close
@@ -1320,6 +2689,21 @@ type trackConnV13 struct {
 
 func (v *trackConnV13) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV13) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1330,6 +2714,22 @@ func (v *trackConnV13) Read(p []byte) (int, error) {
 
 func (v *trackConnV13) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV13) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1341,6 +2741,18 @@ func (v *trackConnV13) Write(p []byte) (int, error) {
 
 func (v *trackConnV13) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV13) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1349,6 +2761,18 @@ func (v *trackConnV13) SetDeadline(t time.Time) error {
 
 func (v *trackConnV13) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV13) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1357,6 +2781,18 @@ func (v *trackConnV13) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV13) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV13) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1379,6 +2815,18 @@ func (v *trackConnV13) RemoteAddr() net.Addr {
 
 func (v *trackConnV13) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV13) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1387,6 +2835,20 @@ func (v *trackConnV13) Close() error {
 
 func (v *trackConnV13) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV13) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -1396,6 +2858,20 @@ func (v *trackConnV13) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV13) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV13) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -1405,6 +2881,18 @@ func (v *trackConnV13) WriteString(s string) (int, error) {
 
 func (v *trackConnV13) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV13) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -1416,6 +2904,8 @@ func (v *trackConnV13) CloseWrite() error {
 func (v *trackConnV13) Unwrap() any { return v.inner }
 
 func (v *trackConnV13) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackConnV13) closeState() *trackClose { return &v.tc }
 
 // trackConnV14 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter, closeWriter; every method forwards to the inner and Close
@@ -1430,6 +2920,21 @@ type trackConnV14 struct {
 
 func (v *trackConnV14) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV14) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1440,6 +2945,22 @@ func (v *trackConnV14) Read(p []byte) (int, error) {
 
 func (v *trackConnV14) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV14) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1451,6 +2972,18 @@ func (v *trackConnV14) Write(p []byte) (int, error) {
 
 func (v *trackConnV14) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV14) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1459,6 +2992,18 @@ func (v *trackConnV14) SetDeadline(t time.Time) error {
 
 func (v *trackConnV14) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV14) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1467,6 +3012,18 @@ func (v *trackConnV14) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV14) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV14) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1489,6 +3046,18 @@ func (v *trackConnV14) RemoteAddr() net.Addr {
 
 func (v *trackConnV14) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV14) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1497,6 +3066,23 @@ func (v *trackConnV14) Close() error {
 
 func (v *trackConnV14) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV14) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -1509,6 +3095,20 @@ func (v *trackConnV14) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV14) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV14) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -1518,6 +3118,18 @@ func (v *trackConnV14) WriteString(s string) (int, error) {
 
 func (v *trackConnV14) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV14) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -1529,6 +3141,8 @@ func (v *trackConnV14) CloseWrite() error {
 func (v *trackConnV14) Unwrap() any { return v.inner }
 
 func (v *trackConnV14) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackConnV14) closeState() *trackClose { return &v.tc }
 
 // trackConnV15 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter, closeWriter; every method forwards to the inner
@@ -1544,6 +3158,21 @@ type trackConnV15 struct {
 
 func (v *trackConnV15) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV15) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1554,6 +3183,22 @@ func (v *trackConnV15) Read(p []byte) (int, error) {
 
 func (v *trackConnV15) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV15) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1565,6 +3210,18 @@ func (v *trackConnV15) Write(p []byte) (int, error) {
 
 func (v *trackConnV15) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV15) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1573,6 +3230,18 @@ func (v *trackConnV15) SetDeadline(t time.Time) error {
 
 func (v *trackConnV15) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV15) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1581,6 +3250,18 @@ func (v *trackConnV15) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV15) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV15) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1603,6 +3284,18 @@ func (v *trackConnV15) RemoteAddr() net.Addr {
 
 func (v *trackConnV15) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV15) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1611,6 +3304,20 @@ func (v *trackConnV15) Close() error {
 
 func (v *trackConnV15) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV15) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -1620,6 +3327,23 @@ func (v *trackConnV15) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV15) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV15) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -1632,6 +3356,20 @@ func (v *trackConnV15) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV15) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV15) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -1641,6 +3379,18 @@ func (v *trackConnV15) WriteString(s string) (int, error) {
 
 func (v *trackConnV15) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV15) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -1653,6 +3403,8 @@ func (v *trackConnV15) Unwrap() any { return v.inner }
 
 func (v *trackConnV15) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV15) closeState() *trackClose { return &v.tc }
+
 // trackConnV16 wraps a connection whose inner also implements closeReader; every
 // method forwards to the inner and Close unregisters first.
 type trackConnV16 struct {
@@ -1663,6 +3415,21 @@ type trackConnV16 struct {
 
 func (v *trackConnV16) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV16) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1673,6 +3440,22 @@ func (v *trackConnV16) Read(p []byte) (int, error) {
 
 func (v *trackConnV16) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV16) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1684,6 +3467,18 @@ func (v *trackConnV16) Write(p []byte) (int, error) {
 
 func (v *trackConnV16) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV16) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1692,6 +3487,18 @@ func (v *trackConnV16) SetDeadline(t time.Time) error {
 
 func (v *trackConnV16) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV16) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1700,6 +3507,18 @@ func (v *trackConnV16) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV16) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV16) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1722,6 +3541,18 @@ func (v *trackConnV16) RemoteAddr() net.Addr {
 
 func (v *trackConnV16) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV16) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1742,6 +3573,8 @@ func (v *trackConnV16) Unwrap() any { return v.inner }
 
 func (v *trackConnV16) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV16) closeState() *trackClose { return &v.tc }
+
 // trackConnV17 wraps a connection whose inner also implements io.ReaderFrom,
 // closeReader; every method forwards to the inner and Close unregisters first.
 type trackConnV17 struct {
@@ -1753,6 +3586,21 @@ type trackConnV17 struct {
 
 func (v *trackConnV17) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV17) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1763,6 +3611,22 @@ func (v *trackConnV17) Read(p []byte) (int, error) {
 
 func (v *trackConnV17) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV17) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1774,6 +3638,18 @@ func (v *trackConnV17) Write(p []byte) (int, error) {
 
 func (v *trackConnV17) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV17) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1782,6 +3658,18 @@ func (v *trackConnV17) SetDeadline(t time.Time) error {
 
 func (v *trackConnV17) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV17) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1790,6 +3678,18 @@ func (v *trackConnV17) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV17) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV17) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1812,6 +3712,18 @@ func (v *trackConnV17) RemoteAddr() net.Addr {
 
 func (v *trackConnV17) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV17) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1820,6 +3732,20 @@ func (v *trackConnV17) Close() error {
 
 func (v *trackConnV17) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV17) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -1841,6 +3767,8 @@ func (v *trackConnV17) Unwrap() any { return v.inner }
 
 func (v *trackConnV17) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV17) closeState() *trackClose { return &v.tc }
+
 // trackConnV18 wraps a connection whose inner also implements io.WriterTo,
 // closeReader; every method forwards to the inner and Close unregisters first.
 type trackConnV18 struct {
@@ -1852,6 +3780,21 @@ type trackConnV18 struct {
 
 func (v *trackConnV18) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV18) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1862,6 +3805,22 @@ func (v *trackConnV18) Read(p []byte) (int, error) {
 
 func (v *trackConnV18) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV18) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1873,6 +3832,18 @@ func (v *trackConnV18) Write(p []byte) (int, error) {
 
 func (v *trackConnV18) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV18) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1881,6 +3852,18 @@ func (v *trackConnV18) SetDeadline(t time.Time) error {
 
 func (v *trackConnV18) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV18) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1889,6 +3872,18 @@ func (v *trackConnV18) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV18) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV18) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -1911,6 +3906,18 @@ func (v *trackConnV18) RemoteAddr() net.Addr {
 
 func (v *trackConnV18) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV18) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -1919,6 +3926,23 @@ func (v *trackConnV18) Close() error {
 
 func (v *trackConnV18) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV18) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -1943,6 +3967,8 @@ func (v *trackConnV18) Unwrap() any { return v.inner }
 
 func (v *trackConnV18) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV18) closeState() *trackClose { return &v.tc }
+
 // trackConnV19 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, closeReader; every method forwards to the inner and Close
 // unregisters first.
@@ -1956,6 +3982,21 @@ type trackConnV19 struct {
 
 func (v *trackConnV19) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV19) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -1966,6 +4007,22 @@ func (v *trackConnV19) Read(p []byte) (int, error) {
 
 func (v *trackConnV19) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV19) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -1977,6 +4034,18 @@ func (v *trackConnV19) Write(p []byte) (int, error) {
 
 func (v *trackConnV19) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV19) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -1985,6 +4054,18 @@ func (v *trackConnV19) SetDeadline(t time.Time) error {
 
 func (v *trackConnV19) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV19) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -1993,6 +4074,18 @@ func (v *trackConnV19) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV19) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV19) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2015,6 +4108,18 @@ func (v *trackConnV19) RemoteAddr() net.Addr {
 
 func (v *trackConnV19) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV19) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2023,6 +4128,20 @@ func (v *trackConnV19) Close() error {
 
 func (v *trackConnV19) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV19) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -2032,6 +4151,23 @@ func (v *trackConnV19) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV19) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV19) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -2056,6 +4192,8 @@ func (v *trackConnV19) Unwrap() any { return v.inner }
 
 func (v *trackConnV19) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV19) closeState() *trackClose { return &v.tc }
+
 // trackConnV20 wraps a connection whose inner also implements io.StringWriter,
 // closeReader; every method forwards to the inner and Close unregisters first.
 type trackConnV20 struct {
@@ -2067,6 +4205,21 @@ type trackConnV20 struct {
 
 func (v *trackConnV20) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV20) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2077,6 +4230,22 @@ func (v *trackConnV20) Read(p []byte) (int, error) {
 
 func (v *trackConnV20) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV20) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2088,6 +4257,18 @@ func (v *trackConnV20) Write(p []byte) (int, error) {
 
 func (v *trackConnV20) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV20) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2096,6 +4277,18 @@ func (v *trackConnV20) SetDeadline(t time.Time) error {
 
 func (v *trackConnV20) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV20) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2104,6 +4297,18 @@ func (v *trackConnV20) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV20) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV20) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2126,6 +4331,18 @@ func (v *trackConnV20) RemoteAddr() net.Addr {
 
 func (v *trackConnV20) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV20) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2134,6 +4351,20 @@ func (v *trackConnV20) Close() error {
 
 func (v *trackConnV20) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV20) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -2155,6 +4386,8 @@ func (v *trackConnV20) Unwrap() any { return v.inner }
 
 func (v *trackConnV20) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV20) closeState() *trackClose { return &v.tc }
+
 // trackConnV21 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter, closeReader; every method forwards to the inner and Close
 // unregisters first.
@@ -2168,6 +4401,21 @@ type trackConnV21 struct {
 
 func (v *trackConnV21) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV21) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2178,6 +4426,22 @@ func (v *trackConnV21) Read(p []byte) (int, error) {
 
 func (v *trackConnV21) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV21) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2189,6 +4453,18 @@ func (v *trackConnV21) Write(p []byte) (int, error) {
 
 func (v *trackConnV21) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV21) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2197,6 +4473,18 @@ func (v *trackConnV21) SetDeadline(t time.Time) error {
 
 func (v *trackConnV21) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV21) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2205,6 +4493,18 @@ func (v *trackConnV21) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV21) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV21) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2227,6 +4527,18 @@ func (v *trackConnV21) RemoteAddr() net.Addr {
 
 func (v *trackConnV21) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV21) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2235,6 +4547,20 @@ func (v *trackConnV21) Close() error {
 
 func (v *trackConnV21) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV21) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -2244,6 +4570,20 @@ func (v *trackConnV21) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV21) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV21) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -2265,6 +4605,8 @@ func (v *trackConnV21) Unwrap() any { return v.inner }
 
 func (v *trackConnV21) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV21) closeState() *trackClose { return &v.tc }
+
 // trackConnV22 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter, closeReader; every method forwards to the inner and Close
 // unregisters first.
@@ -2278,6 +4620,21 @@ type trackConnV22 struct {
 
 func (v *trackConnV22) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV22) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2288,6 +4645,22 @@ func (v *trackConnV22) Read(p []byte) (int, error) {
 
 func (v *trackConnV22) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV22) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2299,6 +4672,18 @@ func (v *trackConnV22) Write(p []byte) (int, error) {
 
 func (v *trackConnV22) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV22) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2307,6 +4692,18 @@ func (v *trackConnV22) SetDeadline(t time.Time) error {
 
 func (v *trackConnV22) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV22) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2315,6 +4712,18 @@ func (v *trackConnV22) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV22) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV22) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2337,6 +4746,18 @@ func (v *trackConnV22) RemoteAddr() net.Addr {
 
 func (v *trackConnV22) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV22) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2345,6 +4766,23 @@ func (v *trackConnV22) Close() error {
 
 func (v *trackConnV22) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV22) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -2357,6 +4795,20 @@ func (v *trackConnV22) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV22) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV22) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -2378,6 +4830,8 @@ func (v *trackConnV22) Unwrap() any { return v.inner }
 
 func (v *trackConnV22) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV22) closeState() *trackClose { return &v.tc }
+
 // trackConnV23 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter, closeReader; every method forwards to the inner
 // and Close unregisters first.
@@ -2392,6 +4846,21 @@ type trackConnV23 struct {
 
 func (v *trackConnV23) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV23) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2402,6 +4871,22 @@ func (v *trackConnV23) Read(p []byte) (int, error) {
 
 func (v *trackConnV23) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV23) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2413,6 +4898,18 @@ func (v *trackConnV23) Write(p []byte) (int, error) {
 
 func (v *trackConnV23) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV23) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2421,6 +4918,18 @@ func (v *trackConnV23) SetDeadline(t time.Time) error {
 
 func (v *trackConnV23) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV23) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2429,6 +4938,18 @@ func (v *trackConnV23) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV23) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV23) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2451,6 +4972,18 @@ func (v *trackConnV23) RemoteAddr() net.Addr {
 
 func (v *trackConnV23) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV23) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2459,6 +4992,20 @@ func (v *trackConnV23) Close() error {
 
 func (v *trackConnV23) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV23) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -2468,6 +5015,23 @@ func (v *trackConnV23) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV23) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV23) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -2480,6 +5044,20 @@ func (v *trackConnV23) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV23) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV23) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -2501,6 +5079,8 @@ func (v *trackConnV23) Unwrap() any { return v.inner }
 
 func (v *trackConnV23) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV23) closeState() *trackClose { return &v.tc }
+
 // trackConnV24 wraps a connection whose inner also implements closeWriter,
 // closeReader; every method forwards to the inner and Close unregisters first.
 type trackConnV24 struct {
@@ -2512,6 +5092,21 @@ type trackConnV24 struct {
 
 func (v *trackConnV24) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV24) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2522,6 +5117,22 @@ func (v *trackConnV24) Read(p []byte) (int, error) {
 
 func (v *trackConnV24) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV24) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2533,6 +5144,18 @@ func (v *trackConnV24) Write(p []byte) (int, error) {
 
 func (v *trackConnV24) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV24) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2541,6 +5164,18 @@ func (v *trackConnV24) SetDeadline(t time.Time) error {
 
 func (v *trackConnV24) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV24) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2549,6 +5184,18 @@ func (v *trackConnV24) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV24) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV24) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2571,6 +5218,18 @@ func (v *trackConnV24) RemoteAddr() net.Addr {
 
 func (v *trackConnV24) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV24) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2579,6 +5238,18 @@ func (v *trackConnV24) Close() error {
 
 func (v *trackConnV24) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV24) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -2599,6 +5270,8 @@ func (v *trackConnV24) Unwrap() any { return v.inner }
 
 func (v *trackConnV24) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV24) closeState() *trackClose { return &v.tc }
+
 // trackConnV25 wraps a connection whose inner also implements io.ReaderFrom,
 // closeWriter, closeReader; every method forwards to the inner and Close
 // unregisters first.
@@ -2612,6 +5285,21 @@ type trackConnV25 struct {
 
 func (v *trackConnV25) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV25) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2622,6 +5310,22 @@ func (v *trackConnV25) Read(p []byte) (int, error) {
 
 func (v *trackConnV25) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV25) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2633,6 +5337,18 @@ func (v *trackConnV25) Write(p []byte) (int, error) {
 
 func (v *trackConnV25) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV25) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2641,6 +5357,18 @@ func (v *trackConnV25) SetDeadline(t time.Time) error {
 
 func (v *trackConnV25) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV25) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2649,6 +5377,18 @@ func (v *trackConnV25) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV25) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV25) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2671,6 +5411,18 @@ func (v *trackConnV25) RemoteAddr() net.Addr {
 
 func (v *trackConnV25) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV25) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2679,6 +5431,20 @@ func (v *trackConnV25) Close() error {
 
 func (v *trackConnV25) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV25) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -2688,6 +5454,18 @@ func (v *trackConnV25) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV25) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV25) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -2708,6 +5486,8 @@ func (v *trackConnV25) Unwrap() any { return v.inner }
 
 func (v *trackConnV25) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV25) closeState() *trackClose { return &v.tc }
+
 // trackConnV26 wraps a connection whose inner also implements io.WriterTo,
 // closeWriter, closeReader; every method forwards to the inner and Close
 // unregisters first.
@@ -2721,6 +5501,21 @@ type trackConnV26 struct {
 
 func (v *trackConnV26) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV26) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2731,6 +5526,22 @@ func (v *trackConnV26) Read(p []byte) (int, error) {
 
 func (v *trackConnV26) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV26) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2742,6 +5553,18 @@ func (v *trackConnV26) Write(p []byte) (int, error) {
 
 func (v *trackConnV26) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV26) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2750,6 +5573,18 @@ func (v *trackConnV26) SetDeadline(t time.Time) error {
 
 func (v *trackConnV26) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV26) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2758,6 +5593,18 @@ func (v *trackConnV26) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV26) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV26) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2780,6 +5627,18 @@ func (v *trackConnV26) RemoteAddr() net.Addr {
 
 func (v *trackConnV26) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV26) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2788,6 +5647,23 @@ func (v *trackConnV26) Close() error {
 
 func (v *trackConnV26) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV26) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -2800,6 +5676,18 @@ func (v *trackConnV26) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV26) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV26) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -2820,6 +5708,8 @@ func (v *trackConnV26) Unwrap() any { return v.inner }
 
 func (v *trackConnV26) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV26) closeState() *trackClose { return &v.tc }
+
 // trackConnV27 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, closeWriter, closeReader; every method forwards to the inner and
 // Close unregisters first.
@@ -2834,6 +5724,21 @@ type trackConnV27 struct {
 
 func (v *trackConnV27) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV27) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2844,6 +5749,22 @@ func (v *trackConnV27) Read(p []byte) (int, error) {
 
 func (v *trackConnV27) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV27) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2855,6 +5776,18 @@ func (v *trackConnV27) Write(p []byte) (int, error) {
 
 func (v *trackConnV27) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV27) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2863,6 +5796,18 @@ func (v *trackConnV27) SetDeadline(t time.Time) error {
 
 func (v *trackConnV27) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV27) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2871,6 +5816,18 @@ func (v *trackConnV27) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV27) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV27) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -2893,6 +5850,18 @@ func (v *trackConnV27) RemoteAddr() net.Addr {
 
 func (v *trackConnV27) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV27) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -2901,6 +5870,20 @@ func (v *trackConnV27) Close() error {
 
 func (v *trackConnV27) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV27) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -2910,6 +5893,23 @@ func (v *trackConnV27) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV27) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV27) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -2922,6 +5922,18 @@ func (v *trackConnV27) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV27) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV27) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -2942,6 +5954,8 @@ func (v *trackConnV27) Unwrap() any { return v.inner }
 
 func (v *trackConnV27) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV27) closeState() *trackClose { return &v.tc }
+
 // trackConnV28 wraps a connection whose inner also implements io.StringWriter,
 // closeWriter, closeReader; every method forwards to the inner and Close
 // unregisters first.
@@ -2955,6 +5969,21 @@ type trackConnV28 struct {
 
 func (v *trackConnV28) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV28) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -2965,6 +5994,22 @@ func (v *trackConnV28) Read(p []byte) (int, error) {
 
 func (v *trackConnV28) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV28) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -2976,6 +6021,18 @@ func (v *trackConnV28) Write(p []byte) (int, error) {
 
 func (v *trackConnV28) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV28) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -2984,6 +6041,18 @@ func (v *trackConnV28) SetDeadline(t time.Time) error {
 
 func (v *trackConnV28) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV28) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -2992,6 +6061,18 @@ func (v *trackConnV28) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV28) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV28) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -3014,6 +6095,18 @@ func (v *trackConnV28) RemoteAddr() net.Addr {
 
 func (v *trackConnV28) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV28) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -3022,6 +6115,20 @@ func (v *trackConnV28) Close() error {
 
 func (v *trackConnV28) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV28) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -3031,6 +6138,18 @@ func (v *trackConnV28) WriteString(s string) (int, error) {
 
 func (v *trackConnV28) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV28) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -3051,6 +6170,8 @@ func (v *trackConnV28) Unwrap() any { return v.inner }
 
 func (v *trackConnV28) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV28) closeState() *trackClose { return &v.tc }
+
 // trackConnV29 wraps a connection whose inner also implements io.ReaderFrom,
 // io.StringWriter, closeWriter, closeReader; every method forwards to the inner
 // and Close unregisters first.
@@ -3065,6 +6186,21 @@ type trackConnV29 struct {
 
 func (v *trackConnV29) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV29) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -3075,6 +6211,22 @@ func (v *trackConnV29) Read(p []byte) (int, error) {
 
 func (v *trackConnV29) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV29) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -3086,6 +6238,18 @@ func (v *trackConnV29) Write(p []byte) (int, error) {
 
 func (v *trackConnV29) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV29) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -3094,6 +6258,18 @@ func (v *trackConnV29) SetDeadline(t time.Time) error {
 
 func (v *trackConnV29) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV29) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -3102,6 +6278,18 @@ func (v *trackConnV29) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV29) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV29) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -3124,6 +6312,18 @@ func (v *trackConnV29) RemoteAddr() net.Addr {
 
 func (v *trackConnV29) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV29) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -3132,6 +6332,20 @@ func (v *trackConnV29) Close() error {
 
 func (v *trackConnV29) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV29) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -3141,6 +6355,20 @@ func (v *trackConnV29) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV29) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV29) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -3150,6 +6378,18 @@ func (v *trackConnV29) WriteString(s string) (int, error) {
 
 func (v *trackConnV29) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV29) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -3170,6 +6410,8 @@ func (v *trackConnV29) Unwrap() any { return v.inner }
 
 func (v *trackConnV29) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV29) closeState() *trackClose { return &v.tc }
+
 // trackConnV30 wraps a connection whose inner also implements io.WriterTo,
 // io.StringWriter, closeWriter, closeReader; every method forwards to the inner
 // and Close unregisters first.
@@ -3184,6 +6426,21 @@ type trackConnV30 struct {
 
 func (v *trackConnV30) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV30) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -3194,6 +6451,22 @@ func (v *trackConnV30) Read(p []byte) (int, error) {
 
 func (v *trackConnV30) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV30) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -3205,6 +6478,18 @@ func (v *trackConnV30) Write(p []byte) (int, error) {
 
 func (v *trackConnV30) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV30) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -3213,6 +6498,18 @@ func (v *trackConnV30) SetDeadline(t time.Time) error {
 
 func (v *trackConnV30) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV30) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -3221,6 +6518,18 @@ func (v *trackConnV30) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV30) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV30) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -3243,6 +6552,18 @@ func (v *trackConnV30) RemoteAddr() net.Addr {
 
 func (v *trackConnV30) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV30) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -3251,6 +6572,23 @@ func (v *trackConnV30) Close() error {
 
 func (v *trackConnV30) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV30) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -3263,6 +6601,20 @@ func (v *trackConnV30) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV30) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV30) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -3272,6 +6624,18 @@ func (v *trackConnV30) WriteString(s string) (int, error) {
 
 func (v *trackConnV30) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV30) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -3292,6 +6656,8 @@ func (v *trackConnV30) Unwrap() any { return v.inner }
 
 func (v *trackConnV30) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackConnV30) closeState() *trackClose { return &v.tc }
+
 // trackConnV31 wraps a connection whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter, closeWriter, closeReader; every method forwards
 // to the inner and Close unregisters first.
@@ -3307,6 +6673,21 @@ type trackConnV31 struct {
 
 func (v *trackConnV31) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.readEnd(tok, p, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackConnV31) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -3317,6 +6698,22 @@ func (v *trackConnV31) Read(p []byte) (int, error) {
 
 func (v *trackConnV31) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeBegin(p)
+		r0, r1 := v.write0(p)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackConnV31) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -3328,6 +6725,18 @@ func (v *trackConnV31) Write(p []byte) (int, error) {
 
 func (v *trackConnV31) SetDeadline(t time.Time) error {
 	v.tc.use("SetDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, true)
+		r0 := v.setDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetDeadline, t)
+	}
+	return v.inner.SetDeadline(t)
+}
+
+func (v *trackConnV31) setDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetDeadline, t)
 	}
@@ -3336,6 +6745,18 @@ func (v *trackConnV31) SetDeadline(t time.Time) error {
 
 func (v *trackConnV31) SetReadDeadline(t time.Time) error {
 	v.tc.use("SetReadDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(true, false)
+		r0 := v.setReadDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
+	}
+	return v.inner.SetReadDeadline(t)
+}
+
+func (v *trackConnV31) setReadDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetReadDeadline, t)
 	}
@@ -3344,6 +6765,18 @@ func (v *trackConnV31) SetReadDeadline(t time.Time) error {
 
 func (v *trackConnV31) SetWriteDeadline(t time.Time) error {
 	v.tc.use("SetWriteDeadline")
+	if lk := v.tc.cl; lk != nil {
+		lk.deadline(false, true)
+		r0 := v.setWriteDeadline0(t)
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
+	}
+	return v.inner.SetWriteDeadline(t)
+}
+
+func (v *trackConnV31) setWriteDeadline0(t time.Time) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.SetWriteDeadline, t)
 	}
@@ -3366,6 +6799,18 @@ func (v *trackConnV31) RemoteAddr() net.Addr {
 
 func (v *trackConnV31) Close() error {
 	v.tc.close()
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(false)
+		r0 := v.close0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Close)
+	}
+	return v.inner.Close()
+}
+
+func (v *trackConnV31) close0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Close)
 	}
@@ -3374,6 +6819,20 @@ func (v *trackConnV31) Close() error {
 
 func (v *trackConnV31) ReadFrom(r io.Reader) (int64, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readFrom0(r)
+		lk.readFromEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
+	}
+	return v.rf.ReadFrom(r)
+}
+
+func (v *trackConnV31) readFrom0(r io.Reader) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.rf.ReadFrom, newProgReader(rs, r))
@@ -3383,6 +6842,23 @@ func (v *trackConnV31) ReadFrom(r io.Reader) (int64, error) {
 
 func (v *trackConnV31) WriteTo(w io.Writer) (int64, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(w)
+		lk.writeToEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
+		if err == nil {
+			rs.RaceIORead()
+		}
+		return n, err
+	}
+	return v.wt.WriteTo(w)
+}
+
+func (v *trackConnV31) writeTo0(w io.Writer) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.wt.WriteTo, newProgWriter(rs, w))
 		if err == nil {
@@ -3395,6 +6871,20 @@ func (v *trackConnV31) WriteTo(w io.Writer) (int64, error) {
 
 func (v *trackConnV31) WriteString(s string) (int, error) {
 	v.tc.use("WriteString")
+	if lk := v.tc.cl; lk != nil {
+		tok := lk.writeStringBegin(s)
+		r0, r1 := v.writeString0(s)
+		lk.writeEnd(tok, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		return devmark.Ret1x2(rs, v.sw.WriteString, s)
+	}
+	return v.sw.WriteString(s)
+}
+
+func (v *trackConnV31) writeString0(s string) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		return devmark.Ret1x2(rs, v.sw.WriteString, s)
@@ -3404,6 +6894,18 @@ func (v *trackConnV31) WriteString(s string) (int, error) {
 
 func (v *trackConnV31) CloseWrite() error {
 	v.tc.use("CloseWrite")
+	if lk := v.tc.cl; lk != nil {
+		lk.closeCall(true)
+		r0 := v.closeWrite0()
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.cw.CloseWrite)
+	}
+	return v.cw.CloseWrite()
+}
+
+func (v *trackConnV31) closeWrite0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.cw.CloseWrite)
 	}
@@ -3423,6 +6925,8 @@ func (v *trackConnV31) CloseRead() error {
 func (v *trackConnV31) Unwrap() any { return v.inner }
 
 func (v *trackConnV31) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackConnV31) closeState() *trackClose { return &v.tc }
 
 var (
 	_ net.Conn        = (*trackConnV0)(nil)
@@ -3742,6 +7246,21 @@ type trackFileV0 struct {
 
 func (v *trackFileV0) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV0) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -3752,6 +7271,22 @@ func (v *trackFileV0) Read(p []byte) (int, error) {
 
 func (v *trackFileV0) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV0) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -3763,6 +7298,21 @@ func (v *trackFileV0) Write(p []byte) (int, error) {
 
 func (v *trackFileV0) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV0) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -3773,6 +7323,22 @@ func (v *trackFileV0) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV0) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV0) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -3784,6 +7350,19 @@ func (v *trackFileV0) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV0) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV0) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -3807,6 +7386,19 @@ func (v *trackFileV0) Name() string {
 
 func (v *trackFileV0) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV0) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -3815,6 +7407,19 @@ func (v *trackFileV0) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV0) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV0) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -3823,6 +7428,19 @@ func (v *trackFileV0) Sync() error {
 
 func (v *trackFileV0) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV0) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -3831,6 +7449,19 @@ func (v *trackFileV0) Truncate(size int64) error {
 
 func (v *trackFileV0) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV0) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -3843,6 +7474,8 @@ func (v *trackFileV0) Unwrap() any { return v.inner }
 
 func (v *trackFileV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV0) closeState() *trackClose { return &v.tc }
+
 // trackFileV1 wraps an opened file whose inner also implements io.ReaderFrom;
 // every method forwards to the inner and Close unregisters first.
 type trackFileV1 struct {
@@ -3853,6 +7486,21 @@ type trackFileV1 struct {
 
 func (v *trackFileV1) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV1) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -3863,6 +7511,22 @@ func (v *trackFileV1) Read(p []byte) (int, error) {
 
 func (v *trackFileV1) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV1) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -3874,6 +7538,21 @@ func (v *trackFileV1) Write(p []byte) (int, error) {
 
 func (v *trackFileV1) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV1) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -3884,6 +7563,22 @@ func (v *trackFileV1) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV1) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV1) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -3895,6 +7590,19 @@ func (v *trackFileV1) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV1) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV1) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -3918,6 +7626,19 @@ func (v *trackFileV1) Name() string {
 
 func (v *trackFileV1) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV1) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -3926,6 +7647,19 @@ func (v *trackFileV1) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV1) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV1) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -3934,6 +7668,19 @@ func (v *trackFileV1) Sync() error {
 
 func (v *trackFileV1) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV1) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -3942,6 +7689,19 @@ func (v *trackFileV1) Truncate(size int64) error {
 
 func (v *trackFileV1) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV1) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -3963,6 +7723,8 @@ func (v *trackFileV1) Unwrap() any { return v.inner }
 
 func (v *trackFileV1) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV1) closeState() *trackClose { return &v.tc }
+
 // trackFileV2 wraps an opened file whose inner also implements io.WriterTo;
 // every method forwards to the inner and Close unregisters first.
 type trackFileV2 struct {
@@ -3973,6 +7735,21 @@ type trackFileV2 struct {
 
 func (v *trackFileV2) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV2) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -3983,6 +7760,22 @@ func (v *trackFileV2) Read(p []byte) (int, error) {
 
 func (v *trackFileV2) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV2) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -3994,6 +7787,21 @@ func (v *trackFileV2) Write(p []byte) (int, error) {
 
 func (v *trackFileV2) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV2) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -4004,6 +7812,22 @@ func (v *trackFileV2) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV2) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV2) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -4015,6 +7839,19 @@ func (v *trackFileV2) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV2) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV2) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -4038,6 +7875,19 @@ func (v *trackFileV2) Name() string {
 
 func (v *trackFileV2) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV2) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -4046,6 +7896,19 @@ func (v *trackFileV2) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV2) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV2) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -4054,6 +7917,19 @@ func (v *trackFileV2) Sync() error {
 
 func (v *trackFileV2) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV2) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -4062,6 +7938,19 @@ func (v *trackFileV2) Truncate(size int64) error {
 
 func (v *trackFileV2) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV2) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -4086,6 +7975,8 @@ func (v *trackFileV2) Unwrap() any { return v.inner }
 
 func (v *trackFileV2) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV2) closeState() *trackClose { return &v.tc }
+
 // trackFileV3 wraps an opened file whose inner also implements io.ReaderFrom,
 // io.WriterTo; every method forwards to the inner and Close unregisters first.
 type trackFileV3 struct {
@@ -4097,6 +7988,21 @@ type trackFileV3 struct {
 
 func (v *trackFileV3) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV3) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -4107,6 +8013,22 @@ func (v *trackFileV3) Read(p []byte) (int, error) {
 
 func (v *trackFileV3) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV3) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -4118,6 +8040,21 @@ func (v *trackFileV3) Write(p []byte) (int, error) {
 
 func (v *trackFileV3) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV3) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -4128,6 +8065,22 @@ func (v *trackFileV3) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV3) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV3) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -4139,6 +8092,19 @@ func (v *trackFileV3) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV3) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV3) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -4162,6 +8128,19 @@ func (v *trackFileV3) Name() string {
 
 func (v *trackFileV3) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV3) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -4170,6 +8149,19 @@ func (v *trackFileV3) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV3) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV3) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -4178,6 +8170,19 @@ func (v *trackFileV3) Sync() error {
 
 func (v *trackFileV3) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV3) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -4186,6 +8191,19 @@ func (v *trackFileV3) Truncate(size int64) error {
 
 func (v *trackFileV3) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV3) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -4219,6 +8237,8 @@ func (v *trackFileV3) Unwrap() any { return v.inner }
 
 func (v *trackFileV3) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV3) closeState() *trackClose { return &v.tc }
+
 // trackFileV4 wraps an opened file whose inner also implements io.StringWriter;
 // every method forwards to the inner and Close unregisters first.
 type trackFileV4 struct {
@@ -4229,6 +8249,21 @@ type trackFileV4 struct {
 
 func (v *trackFileV4) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV4) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -4239,6 +8274,22 @@ func (v *trackFileV4) Read(p []byte) (int, error) {
 
 func (v *trackFileV4) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV4) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -4250,6 +8301,21 @@ func (v *trackFileV4) Write(p []byte) (int, error) {
 
 func (v *trackFileV4) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV4) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -4260,6 +8326,22 @@ func (v *trackFileV4) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV4) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV4) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -4271,6 +8353,19 @@ func (v *trackFileV4) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV4) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV4) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -4294,6 +8389,19 @@ func (v *trackFileV4) Name() string {
 
 func (v *trackFileV4) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV4) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -4302,6 +8410,19 @@ func (v *trackFileV4) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV4) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV4) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -4310,6 +8431,19 @@ func (v *trackFileV4) Sync() error {
 
 func (v *trackFileV4) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV4) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -4318,6 +8452,19 @@ func (v *trackFileV4) Truncate(size int64) error {
 
 func (v *trackFileV4) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV4) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -4339,6 +8486,8 @@ func (v *trackFileV4) Unwrap() any { return v.inner }
 
 func (v *trackFileV4) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV4) closeState() *trackClose { return &v.tc }
+
 // trackFileV5 wraps an opened file whose inner also implements io.ReaderFrom,
 // io.StringWriter; every method forwards to the inner and Close unregisters
 // first.
@@ -4351,6 +8500,21 @@ type trackFileV5 struct {
 
 func (v *trackFileV5) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV5) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -4361,6 +8525,22 @@ func (v *trackFileV5) Read(p []byte) (int, error) {
 
 func (v *trackFileV5) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV5) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -4372,6 +8552,21 @@ func (v *trackFileV5) Write(p []byte) (int, error) {
 
 func (v *trackFileV5) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV5) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -4382,6 +8577,22 @@ func (v *trackFileV5) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV5) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV5) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -4393,6 +8604,19 @@ func (v *trackFileV5) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV5) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV5) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -4416,6 +8640,19 @@ func (v *trackFileV5) Name() string {
 
 func (v *trackFileV5) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV5) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -4424,6 +8661,19 @@ func (v *trackFileV5) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV5) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV5) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -4432,6 +8682,19 @@ func (v *trackFileV5) Sync() error {
 
 func (v *trackFileV5) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV5) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -4440,6 +8703,19 @@ func (v *trackFileV5) Truncate(size int64) error {
 
 func (v *trackFileV5) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV5) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -4470,6 +8746,8 @@ func (v *trackFileV5) Unwrap() any { return v.inner }
 
 func (v *trackFileV5) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV5) closeState() *trackClose { return &v.tc }
+
 // trackFileV6 wraps an opened file whose inner also implements io.WriterTo,
 // io.StringWriter; every method forwards to the inner and Close unregisters
 // first.
@@ -4482,6 +8760,21 @@ type trackFileV6 struct {
 
 func (v *trackFileV6) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV6) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -4492,6 +8785,22 @@ func (v *trackFileV6) Read(p []byte) (int, error) {
 
 func (v *trackFileV6) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV6) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -4503,6 +8812,21 @@ func (v *trackFileV6) Write(p []byte) (int, error) {
 
 func (v *trackFileV6) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV6) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -4513,6 +8837,22 @@ func (v *trackFileV6) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV6) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV6) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -4524,6 +8864,19 @@ func (v *trackFileV6) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV6) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV6) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -4547,6 +8900,19 @@ func (v *trackFileV6) Name() string {
 
 func (v *trackFileV6) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV6) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -4555,6 +8921,19 @@ func (v *trackFileV6) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV6) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV6) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -4563,6 +8942,19 @@ func (v *trackFileV6) Sync() error {
 
 func (v *trackFileV6) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV6) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -4571,6 +8963,19 @@ func (v *trackFileV6) Truncate(size int64) error {
 
 func (v *trackFileV6) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV6) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -4604,6 +9009,8 @@ func (v *trackFileV6) Unwrap() any { return v.inner }
 
 func (v *trackFileV6) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackFileV6) closeState() *trackClose { return &v.tc }
+
 // trackFileV7 wraps an opened file whose inner also implements io.ReaderFrom,
 // io.WriterTo, io.StringWriter; every method forwards to the inner and Close
 // unregisters first.
@@ -4617,6 +9024,21 @@ type trackFileV7 struct {
 
 func (v *trackFileV7) Read(p []byte) (int, error) {
 	v.tc.use("Read")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.read0(p)
+		lk.end(tok, "Read")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.Read(p)
+}
+
+func (v *trackFileV7) read0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret1x2(rs, v.inner.Read, p)
 		raceReadDone(rs, p, n, err, true)
@@ -4627,6 +9049,22 @@ func (v *trackFileV7) Read(p []byte) (int, error) {
 
 func (v *trackFileV7) Write(p []byte) (int, error) {
 	v.tc.use("Write")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.write0(p)
+		lk.end(tok, "Write")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.Write(p)
+}
+
+func (v *trackFileV7) write0(p []byte) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret1x2(rs, v.inner.Write, p)
@@ -4638,6 +9076,21 @@ func (v *trackFileV7) Write(p []byte) (int, error) {
 
 func (v *trackFileV7) ReadAt(p []byte, off int64) (int, error) {
 	v.tc.use("ReadAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readAt0(p, off)
+		lk.end(tok, "ReadAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
+		raceReadDone(rs, p, n, err, true)
+		return n, err
+	}
+	return v.inner.ReadAt(p, off)
+}
+
+func (v *trackFileV7) readAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.ReadAt, p, off)
 		raceReadDone(rs, p, n, err, true)
@@ -4648,6 +9101,22 @@ func (v *trackFileV7) ReadAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV7) WriteAt(p []byte, off int64) (int, error) {
 	v.tc.use("WriteAt")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeAt0(p, off)
+		lk.end(tok, "WriteAt")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		rs.RaceIOWrite()
+		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteAt(p, off)
+}
+
+func (v *trackFileV7) writeAt0(p []byte, off int64) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		rs.RaceIOWrite()
 		n, err := devmark.Ret2x2(rs, v.inner.WriteAt, p, off)
@@ -4659,6 +9128,19 @@ func (v *trackFileV7) WriteAt(p []byte, off int64) (int, error) {
 
 func (v *trackFileV7) Seek(offset int64, whence int) (int64, error) {
 	v.tc.use("Seek")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.seek0(offset, whence)
+		lk.end(tok, "Seek")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
+	}
+	return v.inner.Seek(offset, whence)
+}
+
+func (v *trackFileV7) seek0(offset int64, whence int) (int64, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret2x2(rs, v.inner.Seek, offset, whence)
 	}
@@ -4682,6 +9164,19 @@ func (v *trackFileV7) Name() string {
 
 func (v *trackFileV7) Stat() (fs.FileInfo, error) {
 	v.tc.use("Stat")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.stat0()
+		lk.end(tok, "Stat")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0x2(rs, v.inner.Stat)
+	}
+	return v.inner.Stat()
+}
+
+func (v *trackFileV7) stat0() (fs.FileInfo, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0x2(rs, v.inner.Stat)
 	}
@@ -4690,6 +9185,19 @@ func (v *trackFileV7) Stat() (fs.FileInfo, error) {
 
 func (v *trackFileV7) Sync() error {
 	v.tc.use("Sync")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.sync0()
+		lk.end(tok, "Sync")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret0(rs, v.inner.Sync)
+	}
+	return v.inner.Sync()
+}
+
+func (v *trackFileV7) sync0() error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret0(rs, v.inner.Sync)
 	}
@@ -4698,6 +9206,19 @@ func (v *trackFileV7) Sync() error {
 
 func (v *trackFileV7) Truncate(size int64) error {
 	v.tc.use("Truncate")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0 := v.truncate0(size)
+		lk.end(tok, "Truncate")
+		return r0
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1(rs, v.inner.Truncate, size)
+	}
+	return v.inner.Truncate(size)
+}
+
+func (v *trackFileV7) truncate0(size int64) error {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1(rs, v.inner.Truncate, size)
 	}
@@ -4706,6 +9227,19 @@ func (v *trackFileV7) Truncate(size int64) error {
 
 func (v *trackFileV7) ReadDir(n int) ([]fs.DirEntry, error) {
 	v.tc.use("ReadDir")
+	if lk := v.tc.fl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.readDir0(n)
+		lk.end(tok, "ReadDir")
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
+	}
+	return v.inner.ReadDir(n)
+}
+
+func (v *trackFileV7) readDir0(n int) ([]fs.DirEntry, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		return devmark.Ret1x2(rs, v.inner.ReadDir, n)
 	}
@@ -4747,6 +9281,8 @@ func (v *trackFileV7) WriteString(s string) (int, error) {
 func (v *trackFileV7) Unwrap() any { return v.inner }
 
 func (v *trackFileV7) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackFileV7) closeState() *trackClose { return &v.tc }
 
 var (
 	_ File            = (*trackFileV0)(nil)
@@ -4803,34 +9339,58 @@ func newTrackedFile(th trackHandle, name string, f File) File {
 	case 0:
 		v := &trackFileV0{inner: f, tc: trackClose{th: th}}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 1:
 		v := &trackFileV1{inner: f, tc: trackClose{th: th}, rf: rf}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 2:
 		v := &trackFileV2{inner: f, tc: trackClose{th: th}, wt: wt}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 3:
 		v := &trackFileV3{inner: f, tc: trackClose{th: th}, rf: rf, wt: wt}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 4:
 		v := &trackFileV4{inner: f, tc: trackClose{th: th}, sw: sw}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 5:
 		v := &trackFileV5{inner: f, tc: trackClose{th: th}, rf: rf, sw: sw}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 6:
 		v := &trackFileV6{inner: f, tc: trackClose{th: th}, wt: wt, sw: sw}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	case 7:
 		v := &trackFileV7{inner: f, tc: trackClose{th: th}, rf: rf, wt: wt, sw: sw}
 		v.tc.entry = newTracked(th, resourcetrack.KindFile, name, v)
+		if th.lg != nil {
+			v.tc.fl = newFileLink(th, name)
+		}
 		return v
 	}
 	panic("genvariants: unreachable mask")
@@ -4845,6 +9405,21 @@ type trackPacketConnV0 struct {
 
 func (v *trackPacketConnV0) ReadFrom(p []byte) (int, net.Addr, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.pl; lk != nil {
+		tok := lk.begin()
+		r0, r1, r2 := v.readFrom0(p)
+		lk.readFromEnd(tok, p, r0, r1, r2)
+		return r0, r1, r2
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, addr, err := devmark.Ret1x3(rs, v.inner.ReadFrom, p)
+		raceReadDone(rs, p, n, err, false)
+		return n, addr, err
+	}
+	return v.inner.ReadFrom(p)
+}
+
+func (v *trackPacketConnV0) readFrom0(p []byte) (int, net.Addr, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, addr, err := devmark.Ret1x3(rs, v.inner.ReadFrom, p)
 		raceReadDone(rs, p, n, err, false)
@@ -4855,6 +9430,21 @@ func (v *trackPacketConnV0) ReadFrom(p []byte) (int, net.Addr, error) {
 
 func (v *trackPacketConnV0) WriteTo(p []byte, addr net.Addr) (int, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.pl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(p, addr)
+		lk.writeToEnd(tok, p, addr, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.WriteTo, p, addr)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteTo(p, addr)
+}
+
+func (v *trackPacketConnV0) writeTo0(p []byte, addr net.Addr) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.WriteTo, p, addr)
 		raceWriteDone(p, n)
@@ -4908,6 +9498,8 @@ func (v *trackPacketConnV0) Unwrap() any { return v.inner }
 
 func (v *trackPacketConnV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackPacketConnV0) closeState() *trackClose { return &v.tc }
+
 // trackPacketConnV1 wraps a packet connection whose inner also implements
 // io.StringWriter; every method forwards to the inner and Close unregisters
 // first.
@@ -4919,6 +9511,21 @@ type trackPacketConnV1 struct {
 
 func (v *trackPacketConnV1) ReadFrom(p []byte) (int, net.Addr, error) {
 	v.tc.use("ReadFrom")
+	if lk := v.tc.pl; lk != nil {
+		tok := lk.begin()
+		r0, r1, r2 := v.readFrom0(p)
+		lk.readFromEnd(tok, p, r0, r1, r2)
+		return r0, r1, r2
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, addr, err := devmark.Ret1x3(rs, v.inner.ReadFrom, p)
+		raceReadDone(rs, p, n, err, false)
+		return n, addr, err
+	}
+	return v.inner.ReadFrom(p)
+}
+
+func (v *trackPacketConnV1) readFrom0(p []byte) (int, net.Addr, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, addr, err := devmark.Ret1x3(rs, v.inner.ReadFrom, p)
 		raceReadDone(rs, p, n, err, false)
@@ -4929,6 +9536,21 @@ func (v *trackPacketConnV1) ReadFrom(p []byte) (int, net.Addr, error) {
 
 func (v *trackPacketConnV1) WriteTo(p []byte, addr net.Addr) (int, error) {
 	v.tc.use("WriteTo")
+	if lk := v.tc.pl; lk != nil {
+		tok := lk.begin()
+		r0, r1 := v.writeTo0(p, addr)
+		lk.writeToEnd(tok, p, addr, r0, r1)
+		return r0, r1
+	}
+	if rs := v.tc.th.race(); rs != nil {
+		n, err := devmark.Ret2x2(rs, v.inner.WriteTo, p, addr)
+		raceWriteDone(p, n)
+		return n, err
+	}
+	return v.inner.WriteTo(p, addr)
+}
+
+func (v *trackPacketConnV1) writeTo0(p []byte, addr net.Addr) (int, error) {
 	if rs := v.tc.th.race(); rs != nil {
 		n, err := devmark.Ret2x2(rs, v.inner.WriteTo, p, addr)
 		raceWriteDone(p, n)
@@ -4990,6 +9612,8 @@ func (v *trackPacketConnV1) Unwrap() any { return v.inner }
 
 func (v *trackPacketConnV1) raceSched() *sched.Scheduler { return v.tc.th.race() }
 
+func (v *trackPacketConnV1) closeState() *trackClose { return &v.tc }
+
 var (
 	_ net.PacketConn  = (*trackPacketConnV0)(nil)
 	_ Unwrapper       = (*trackPacketConnV0)(nil)
@@ -5038,6 +9662,7 @@ func (v *trackListenerV0) Accept() (net.Conn, error) {
 	v.tc.use("Accept")
 	var c net.Conn
 	var err error
+	k := v.tc.th.linkBegin()
 	if rs := v.tc.th.race(); rs != nil {
 		c, err = devmark.Ret0x2(rs, v.inner.Accept)
 	} else {
@@ -5057,7 +9682,7 @@ func (v *trackListenerV0) Accept() (net.Conn, error) {
 	ordinal := v.accepts
 	v.tc.mu.Unlock()
 	sched.RaceOn()
-	return newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), nil
+	return v.tc.th.linkAccepted(newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), v.tc.ll, k), nil
 }
 
 func (v *trackListenerV0) Close() error {
@@ -5080,6 +9705,8 @@ func (v *trackListenerV0) Addr() net.Addr {
 func (v *trackListenerV0) Unwrap() any { return v.inner }
 
 func (v *trackListenerV0) raceSched() *sched.Scheduler { return v.tc.th.race() }
+
+func (v *trackListenerV0) closeState() *trackClose { return &v.tc }
 
 var (
 	_ net.Listener = (*trackListenerV0)(nil)

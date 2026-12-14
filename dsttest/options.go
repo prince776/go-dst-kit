@@ -254,6 +254,13 @@ type Options struct {
 	// recordSteps makes runs record every step (Result.stepLog), to locate
 	// a divergence (pinpoint).
 	recordSteps bool
+	// links makes a recording run keep the I/O links (Result.links): the
+	// bundle rerun's, which writes links.tsv.gz. It changes no decision
+	// ([links-no-schedule-change]); a run that records no steps ignores it.
+	links bool
+	// noLinks turns the links off in the bundle rerun (a test's check that
+	// they move nothing, and the retry when a rerun with them differs).
+	noLinks bool
 	// breakAt stops the run at the start of that step, calling onBreak
 	// (default runtime.Breakpoint) on the task taking it, with the
 	// watchdog and stall warnings off: a debugger's pause isn't an escape

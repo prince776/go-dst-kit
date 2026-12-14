@@ -266,7 +266,19 @@ func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (s
 func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string, raceErr error) (Result, error) {
 	rec := newRecorder()
 	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
+	opts.links = !opts.noLinks
 	rr := runPathRec(path, opts, setup, nil, rec)
+	linksNote := ""
+	if fp != 0 && rr.Fingerprint != fp && opts.links {
+		// The link layer's wrappers ask each connection for its addresses
+		// once, a device call the program never made: a device whose
+		// getter schedules would move the run. Keep the bundle, without
+		// links, and say so.
+		linksNote = fmt.Sprintf("off: the rerun with links didn't reproduce the sweep's fingerprint (%016x, the sweep's %016x): a device's address getter may take a step, or a wrapper moved the run; rerun without them", rr.Fingerprint, fp)
+		opts.links = false
+		rec = newRecorder()
+		rr = runPathRec(path, opts, setup, nil, rec)
+	}
 	if fp != 0 && rr.Fingerprint != fp {
 		return rr, fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", path, rr.Fingerprint, fp)
 	}
@@ -274,6 +286,12 @@ func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp u
 		rr.Err = raceErr // the sweep's race detection failed it, at the run's end ([race-bundle-failure])
 	}
 	b := buildBundle(test, rr, rec)
+	if linksNote != "" {
+		if b.Manifest.Extra == nil {
+			b.Manifest.Extra = map[string]string{}
+		}
+		b.Manifest.Extra["links"] = linksNote
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return rr, err
 	}
@@ -342,7 +360,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	default:
 		stacks = "the run failed outside a check (the runner's own report):\n" + errString(r.Err) + "\n"
 	}
-	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks, Steps: bundleSteps(r.stepLog, nil)}
+	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks, Steps: bundleSteps(r.stepLog, nil), Links: r.links}
 }
 
 func errString(err error) string {

@@ -168,6 +168,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/prince776/go-dst-kit/internal/links"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/worldhook"
@@ -257,14 +258,20 @@ func newWorld(sp worldhook.Spec) *World {
 		if sched.RaceSim() {
 			rs = w.s
 		}
-		if reg != nil || rs != nil {
-			if w.fs != nil && rs != nil {
-				w.fs = &trackRaceFS{newTrackFS(w.fs, reg, w.m, rs)}
-			} else if w.fs != nil {
-				w.fs = newTrackFS(w.fs, reg, w.m, rs)
+		lg, _ := sp.Links.(*links.Log) // the run's I/O links (a run that records its steps)
+		if reg != nil || rs != nil || lg != nil {
+			if w.fs != nil {
+				tf := newTrackFS(w.fs, reg, w.m, rs)
+				tf.th.lg = lg
+				w.fs = tf
+				if rs != nil {
+					w.fs = &trackRaceFS{tf}
+				}
 			}
 			if w.net != nil {
-				w.net = newTrackNet(w.net, reg, w.m, rs)
+				tn := newTrackNet(w.net, reg, w.m, rs)
+				tn.th.lg = lg
+				w.net = tn
 			}
 		}
 	}
