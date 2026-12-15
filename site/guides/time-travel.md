@@ -97,10 +97,12 @@ with a named cause has it as `waker.cause`.
 Without a moment, `dst explain DIR` shows the failure itself: the check
 that failed, the faults active in the last second before it, and the
 goroutines involved with their last events and wakers. It doesn't replay
-the run, so it reads each waker from the bundle's step list, which can't
-tell a goroutine's wake from a timer's or a callback's right after the same
-step; it says so under the list. `dst explain DIR STEP` replays to a step
-and names which.
+the run, so it reads each waker from the bundle's step list, which records
+whether a goroutine, a timer or a callback made it runnable, in the same
+words the replay uses. (A bundle written before that record can't tell a
+goroutine's wake from a timer's right after the same step; explain says so
+under the list.) `dst explain DIR STEP` replays to a step and also names
+the network or disk cause.
 
 ### When it refuses
 
@@ -755,10 +757,11 @@ Two moments go to a wake, and they answer different questions:
   no cause for the wake, it is the same as `wake-step`.
 - **`wake-step`** goes to the step after which the scheduler made the
   goroutine runnable. Either the goroutine that took that step woke it, or
-  a timer or a device's callback that ran right after it did, and the step
-  list can't say which. If the goroutine of that step did nothing to it, the
-  waker was a timer or a callback; the cluster at that step, with its
-  "last woken by" lines, shows which.
+  a timer or a device's callback that ran right after it did. The step
+  list records which, and the moment's text says it ("the goroutine that
+  took step N woke it", "its own Sleep timer did", "a timer or callback
+  did"). A bundle written before the step list recorded it can't say; the
+  cluster at that step, with its "last woken by" lines, shows which.
 
 In `where` and in the timeline's panel the cause is the same line, and the
 panel's "step N" is a link to the writer's step.
@@ -789,7 +792,7 @@ number. Every command that takes a moment takes the same forms:
 | `watch total` | after the first change of the watch named `total` (`#2`, and so on) |
 | `prev G`, `next G` | before the step before (or after) the current one that goroutine G took |
 | `waker` | before what woke the goroutine that runs here: the other side's call, on another host, when the bundle's links name it; else the same as `wake-step` ([above](#waker-and-wake-step)) |
-| `wake-step` | before the step after which the scheduler made the goroutine that runs here runnable: that step's goroutine, or a timer or callback right after it, woke it |
+| `wake-step` | before the step after which the scheduler made the goroutine that runs here runnable: that step's goroutine, or a timer or callback right after it, woke it (the text says which) |
 | `-1`, `+3` | steps before and after the current one |
 
 Any of them can be followed by an offset after a space, such as
