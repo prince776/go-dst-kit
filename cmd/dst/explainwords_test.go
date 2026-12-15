@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -361,5 +362,25 @@ func TestTraceHelpSaysWhereDatagramsAre(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "datagrams' sends and deliveries are not events here: a goroutine woken by one says so in dst explain") {
 		t.Errorf("trace -h:\n%s", out.String())
+	}
+}
+
+// Verifies: [explain-condenses-truthfully]
+// Fails if a goroutine's events A1 (watch a), B1 (watch b), A2 (watch a:
+// old is A1's new) are listed in any order but the one they happened in:
+// a chain shorter than three changes stays at its events' own positions.
+func TestRecentEventsKeepShortChainsInOrder(t *testing.T) {
+	w := func(step uint64, name, old, new string) bundle.Event {
+		return bundle.Event{Step: step, Kind: "watch", Goroutine: "g", Msg: fmt.Sprintf("watch: %s: %s -> %s", name, old, new),
+			Attrs: map[string]string{"name": name, "old": old, "new": new}}
+	}
+	evs := []bundle.Event{w(1, "a", "0", "1"), w(2, "b", "0", "1"), w(3, "a", "1", "2")}
+	got := lastEvents(evs, allIdx(evs), 10)
+	var steps []uint64
+	for _, e := range got {
+		steps = append(steps, e.Step)
+	}
+	if !slices.Equal(steps, []uint64{1, 2, 3}) {
+		t.Errorf("events listed at steps %v, want [1 2 3] (as they happened)", steps)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -159,7 +160,8 @@ func lastEvents(all []bundle.Event, idx []int, n int) []bundle.Event {
 	}
 	type run struct {
 		evs  []bundle.Event
-		last int // index in all of the run's last change
+		ix   []int // each event's index in all
+		last int   // index in all of the run's last change
 	}
 	var runs []*run
 	open := map[string]*run{}
@@ -167,23 +169,33 @@ func lastEvents(all []bundle.Event, idx []int, n int) []bundle.Event {
 		e := all[i]
 		name := e.Attrs["name"]
 		if e.Kind != "watch" || name == "" {
-			runs = append(runs, &run{evs: []bundle.Event{e}, last: -2})
+			runs = append(runs, &run{evs: []bundle.Event{e}, ix: []int{i}, last: -2})
 			clear(open)
 			continue
 		}
 		if r := open[name]; r != nil && prev[i] == r.last && r.evs[len(r.evs)-1].Attrs["new"] == e.Attrs["old"] {
 			r.evs = append(r.evs, e)
+			r.ix = append(r.ix, i)
 			r.last = i
 			continue
 		}
-		r := &run{evs: []bundle.Event{e}, last: i}
+		r := &run{evs: []bundle.Event{e}, ix: []int{i}, last: i}
 		open[name] = r
 		runs = append(runs, r)
 	}
-	var out []bundle.Event
+	// Each item is placed where its event happened (a chain, where its
+	// first change did): a short chain's events stay at their own
+	// positions, between the events of other watches that came in turn.
+	type item struct {
+		at int
+		ev bundle.Event
+	}
+	var items []item
 	for _, r := range runs {
 		if len(r.evs) < 3 {
-			out = append(out, r.evs...)
+			for j, e := range r.evs {
+				items = append(items, item{r.ix[j], e})
+			}
 			continue
 		}
 		first, end := r.evs[0], r.evs[len(r.evs)-1]
@@ -196,7 +208,12 @@ func lastEvents(all []bundle.Event, idx []int, n int) []bundle.Event {
 		m := first
 		m.Attrs = attrs
 		m.Msg = fmt.Sprintf("watch: %s: %s -> %s over %d changes, steps %d-%d", name, cut(attrs["old"]), cut(attrs["new"]), len(r.evs), first.Step, end.Step)
-		out = append(out, m)
+		items = append(items, item{r.ix[0], m})
+	}
+	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(a.at, b.at) })
+	var out []bundle.Event
+	for _, it := range items {
+		out = append(out, it.ev)
 	}
 	if len(out) > n {
 		out = out[len(out)-n:]
