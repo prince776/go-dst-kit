@@ -233,30 +233,112 @@ const kc=document.getElementById('kinds');
 for(const k of kinds){on[k]=k!=='sched';const l=document.createElement('label');l.className='pill'+(on[k]?' on':'');l.style.setProperty('--c','var(--k-'+k+',var(--k-user))');const c=document.createElement('input');c.type='checkbox';c.checked=on[k];c.onchange=()=>{on[k]=c.checked;l.classList.toggle('on',c.checked);draw()};const d=document.createElement('i');l.append(c,d,k);kc.append(l)}
 const colors={};for(const k of ['fault','disk','net','mark','watch','check','user','point','sched'])colors[k]='var(--k-'+k+')';
 const bandColor={down:'var(--b-down)',paused:'var(--b-pause)',cut:'var(--b-cut)'};
-const lanes=D.lanes, LH=22, LW=140, TOP=22;
-const laneOf={};lanes.forEach((l,i)=>laneOf[l.name]=i);
-function laneFor(e){if(e.process&&laneOf[e.process]!==undefined)return laneOf[e.process];if(e.host&&laneOf[e.host]!==undefined)return laneOf[e.host];return -1}
+const lanes=D.lanes, LW=156, TOP=28, HH=30, LKH=22;
+// Rows: the hosts (and their processes) first; the links ("a>b") are one
+// "network" row until its name is clicked, then one row each.
+const hostLanes=lanes.filter(l=>l.name.indexOf('>')<0), linkLanes=lanes.filter(l=>l.name.indexOf('>')>=0);
+let netOpen=false, rows=[], rowOf={}, RH=0;
+function buildRows(){
+ rows=[];rowOf={};
+ for(const l of hostLanes){rowOf[l.name]=rows.length;rows.push({name:l.name,h:HH,sub:!!l.host&&l.host!==l.name,host:l.host===l.name})}
+ if(linkLanes.length){
+  const n=rows.length;rows.push({name:'network',h:HH,net:true});
+  for(const l of linkLanes)rowOf[l.name]=netOpen?rows.length:n,netOpen&&rows.push({name:l.name,h:LKH,link:true});
+ }
+ let y=0;for(const r of rows){r.y=y;y+=r.h}RH=y;
+}
+function laneFor(e){const n=e.process&&rowOf[e.process]!==undefined?e.process:(e.host&&rowOf[e.host]!==undefined?e.host:null);return n===null?-1:rowOf[n]}
+const tip=document.getElementById('tip');
+function tipOn(node,text){
+ node.addEventListener('mouseenter',e=>{tip.textContent=text;tip.style.display='block'});
+ node.addEventListener('mousemove',e=>{const w=tip.offsetWidth,h=tip.offsetHeight;tip.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-w-8))+'px';tip.style.top=(e.clientY+18+h>innerHeight?e.clientY-h-12:e.clientY+18)+'px'});
+ node.addEventListener('mouseleave',()=>{tip.style.display='none'});
+}
+function stepTime(n){const t=timeOf(n);return 'step '+n+(t===null?'':' · '+fmtT(t))}
+// "kv power loss", "link cut": the fault's name, said short.
+function bandLabel(e){
+ const f=e.fault||'', nm=f.replace(/^[^.]*\./,'').replace(/-/g,' ');
+ if(e.target.indexOf('>')>=0)return (f?f.split('.')[0]+' '+nm:'link '+e.what);
+ return e.target+' '+(nm||e.what);
+}
+function bandTip(e){
+ const to=e.to_ns<0?'the end':fmtT(e.to_ns);
+ return bandLabel(e)+(e.fault?'  ('+e.fault+(e.call?', call fault c'+e.call:e.n?', fault '+e.n:'')+')':'')+'\n'+e.what+' on '+e.target+'\nfrom '+fmtT(e.from_ns)+' to '+to+(e.n||e.call?'\nclick: the cluster just after it':'');
+}
+function eventTip(e){
+ return '['+e.kind+'] '+(e.msg||'')+'\n'+stepTime(e.step)+' · '+fmtT(e.sim_ns)+(e.host||e.process||e.goroutine?'\n'+[e.host,e.process&&e.process!==e.host?e.process:'',e.goroutine].filter(Boolean).join(' · '):'')+'\nclick: the cluster just after it';
+}
 const svg=document.getElementById('svg'), wrap=document.getElementById('wrap'), NS='http://www.w3.org/2000/svg';
 function el(n,a){const x=document.createElementNS(NS,n);for(const k in a)x.setAttribute(k,a[k]);return x}
 // The playhead: the selected step's time, across all lanes.
 let cur=Math.max(1,Math.min(M.failure.step||NSTEP,NSTEP)), geo={W:900,H:0}, ph=null;
 const X=t=>LW+(t/end)*geo.W;
+function niceStep(span){const p=Math.pow(10,Math.floor(Math.log10(span))),f=span/p;return (f<=1?1:f<=2?2:f<=5?5:10)*p}
 function draw(){
- const z=+document.getElementById('zoom').value, W=Math.max(300,(wrap.clientWidth-LW-8)*z), H=(lanes.length+1)*LH+20;
+ buildRows();
+ const z=+document.getElementById('zoom').value, W=Math.max(300,(wrap.clientWidth-LW-8)*z), AX=24, FR=22, H=RH+AX+FR;
  geo={W,H};
  svg.setAttribute('width',W+LW+8);svg.setAttribute('height',H+TOP);svg.textContent='';
  const root=el('g',{transform:'translate(0,'+TOP+')'});svg.append(root);
  const x=X;
  const bg=el('rect',{x:LW,y:0,width:W,height:H,fill:'transparent'});
  bg.onclick=e=>{const px=e.clientX-svg.getBoundingClientRect().left-LW;step(stepAt(px/W*end))};root.append(bg);
- lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)','pointer-events':'none'}));root.append(g)});
- for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--b-slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+(e.call?' call fault c'+e.call:' #'+e.n)+')':'');r.append(tt);if(e.call)r.onclick=()=>go('fault c'+e.call);else if(e.n)r.onclick=()=>go('fault '+e.n);root.append(r)}
- D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>{show(j);go(momentFor(D.events[j]))};root.append(c)});
- if(M.failure.message){const fx=x(M.failure.sim_ns);root.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2,'pointer-events':'none'}))}
- const tk=W<900?5:10;for(let k=0;k<=tk;k++){const t=el('text',{x:x(end*k/tk)+(k===tk?-2:2),y:H-4,'font-size':10,'text-anchor':k===tk?'end':'start',fill:'var(--mut)'});t.textContent=(end*k/tk/ns).toFixed(3)+'s';root.append(t)}
- // the lane names stay at the left edge of what is visible, however far it is scrolled
- labels=el('g',{});labels.append(el('rect',{x:0,y:0,width:LW-4,height:H,fill:'var(--bg)'}));
- lanes.forEach((l,i)=>{const t=el('text',{x:4,y:i*LH+15,'font-size':11,fill:'var(--fg)'});t.textContent=l.name;labels.append(t)});
+ // rows: a faint tint under the network, a line under each row
+ for(const r of rows){
+  if(r.net||r.link)root.append(el('rect',{x:LW,y:r.y,width:W+8,height:r.h,fill:'var(--panel)','pointer-events':'none'}));
+  root.append(el('line',{x1:0,x2:W+LW+8,y1:r.y+r.h,y2:r.y+r.h,stroke:'var(--line)','pointer-events':'none'}));
+ }
+ // the time axis: ticks with units, light gridlines down through the rows
+ const secs=end/ns, st=niceStep(secs/Math.max(2,Math.floor(W/130))), dec=st>=1?0:Math.min(3,Math.ceil(-Math.log10(st)));
+ for(let k=0;k*st<=secs+1e-9;k++){
+  const px=x(k*st*ns);
+  root.append(el('line',{x1:px,x2:px,y1:0,y2:RH,stroke:'var(--line)','stroke-width':1,opacity:.7,'pointer-events':'none'}));
+  const t=el('text',{x:px+3,y:RH+16,'font-size':12,fill:'var(--mut)','pointer-events':'none'});t.textContent=(k*st).toFixed(dec)+' s';root.append(t);
+ }
+ // bands: a fault's bands, tinted, with a solid edge and a short label when it fits; the collapsed
+ // network draws each distinct band once
+ const drawn=new Set();
+ for(const e of D.timeline){
+  const i=rowOf[e.target];if(i===undefined)continue;
+  const r=rows[i], to=e.to_ns<0?end:e.to_ns;
+  if(r.net){const k=e.what+'|'+e.from_ns+'|'+e.to_ns+'|'+(e.n||'')+'|'+(e.call||'');if(drawn.has(k))continue;drawn.add(k)}
+  const c=({down:'var(--b-down)',paused:'var(--b-pause)',cut:'var(--b-cut)'})[e.what]||'var(--b-slow)';
+  const bx=x(e.from_ns), bw=Math.max(2,x(to)-bx), by=r.y+4, bh=r.h-8;
+  const g=el('g',{style:(e.call||e.n)?'cursor:pointer':''});
+  g.append(el('rect',{x:bx,y:by,width:bw,height:bh,rx:3,fill:c,'fill-opacity':.25,stroke:c,'stroke-width':1.5}));
+  const lab=r.net&&!netOpen?(e.fault?e.fault.split('.')[0]+' '+e.fault.replace(/^[^.]*\./,'').replace(/-/g,' '):'link '+e.what):bandLabel(e);
+  const fit=Math.floor((bw-10)/7);
+  if(fit>=4){const t=el('text',{x:bx+6,y:by+bh/2+4.5,'font-size':12.5,fill:'var(--fg)','pointer-events':'none'});t.textContent=lab.length<=fit?lab:lab.slice(0,fit-1)+'\u2026';g.append(t)}
+  tipOn(g,bandTip(e));
+  if(e.call)g.onclick=()=>go('fault c'+e.call);else if(e.n)g.onclick=()=>go('fault '+e.n);
+  root.append(g);
+ }
+ // event ticks: tall, coloured by kind
+ D.events.forEach((e,j)=>{
+  if(!on[e.kind])return;
+  const i=laneFor(e), r=i<0?null:rows[i];if(!r)return;
+  const th=r.h*.7, c=el('rect',{x:x(e.sim_ns)-1.25,y:r.y+(r.h-th)/2,width:2.5,height:th,fill:colors[e.kind]||'var(--k-user)',style:'cursor:pointer'});
+  c.onclick=()=>{show(j);go(momentFor(D.events[j]))};tipOn(c,eventTip(e));root.append(c);
+ });
+ // the failure: a red marker at its time, labelled
+ if(M.failure.message){
+  const fx=x(M.failure.sim_ns), lab='failure', w=lab.length*7+14, right=fx+w>W+LW;
+  root.append(el('line',{x1:fx,x2:fx,y1:0,y2:RH+AX+4,stroke:'var(--k-fault)','stroke-width':2,'pointer-events':'none'}));
+  const fg=el('g',{style:'cursor:pointer'});
+  fg.append(el('rect',{x:right?fx-w:fx,y:RH+AX+2,width:w,height:18,rx:4,fill:'var(--k-fault)'}));
+  const t=el('text',{x:right?fx-7:fx+7,y:RH+AX+15,'text-anchor':right?'end':'start','font-size':12,fill:'#fff','font-weight':600});t.textContent=lab;fg.append(t);
+  fg.onclick=()=>toFailure();tipOn(fg,'the failure: '+stepTime(M.failure.step||NSTEP)+'\nclick: go there');root.append(fg);
+ }
+ // the row names stay at the left edge of what is visible, however far it is scrolled
+ labels=el('g',{});labels.append(el('rect',{x:0,y:0,width:LW-4,height:RH,fill:'var(--bg)'}));labels.append(el('line',{x1:LW-4,x2:LW-4,y1:0,y2:RH,stroke:'var(--line)'}));
+ for(const r of rows){
+  const t=el('text',{x:(r.sub||r.link?22:10),y:r.y+r.h/2+5,'font-size':r.link?12.5:14,'font-weight':r.host||r.net?650:400,fill:r.link||r.sub?'var(--mut)':'var(--fg)'});
+  if(r.net){
+   t.textContent=(netOpen?'▾ ':'▸ ')+'network';t.style.cursor='pointer';t.onclick=()=>{netOpen=!netOpen;draw()};
+   tipOn(t,netOpen?'click: collapse the links into one lane':'the network: '+linkLanes.length+' links in one lane\nclick: one lane per link');
+  }else t.textContent=r.name;
+  labels.append(t);
+ }
  root.append(labels);placeLabels();
  ph=el('g',{'pointer-events':'none'});svg.append(ph);placePlayhead();
 }
@@ -268,10 +350,10 @@ let fitW=0;if(window.ResizeObserver)new ResizeObserver(()=>{if(wrap.clientWidth!
 function placePlayhead(){
  if(!ph)return;ph.textContent='';
  const t=timeOf(cur);if(t===null)return;
- const px=X(t), label='step '+cur+' · '+fmtT(t), w=label.length*6.6+12, right=px+w>geo.W+LW;
+ const px=X(t), label='step '+cur+' · '+fmtT(t), w=label.length*7.4+14, right=px+w>geo.W+LW;
  ph.append(el('line',{x1:px,x2:px,y1:TOP-5,y2:TOP+geo.H,stroke:'var(--acc)','stroke-width':2}));
- ph.append(el('rect',{x:right?px-w:px,y:2,width:w,height:17,rx:3,fill:'var(--acc)'}));
- const tx=el('text',{x:right?px-6:px+6,y:14.5,'text-anchor':right?'end':'start','font-size':11,'font-family':'ui-monospace,monospace',fill:'var(--onacc)'});tx.textContent=label;ph.append(tx);
+ ph.append(el('rect',{x:right?px-w:px,y:3,width:w,height:20,rx:4,fill:'var(--acc)'}));
+ const tx=el('text',{x:right?px-7:px+7,y:17.5,'text-anchor':right?'end':'start','font-size':12,'font-family':'ui-monospace,monospace','font-weight':600,fill:'var(--onacc)'});tx.textContent=label;ph.append(tx);
  if(px<wrap.scrollLeft+LW+4||px>wrap.scrollLeft+wrap.clientWidth-20)wrap.scrollLeft=Math.max(0,px-wrap.clientWidth/2);
 }
 // Moves the playhead and the slider now, before any replay answers.
