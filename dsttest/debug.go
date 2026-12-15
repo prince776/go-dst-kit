@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
@@ -200,6 +201,22 @@ func (h *Harness) debugHook(a *debugAsk) func() {
 
 // debugTrapped says the run reached its trap (else the run ended first).
 var debugTrapped bool
+
+// debugMu makes -dst.breakat runs one at a time in a process (tests run
+// with t.Parallel share debugWhere, which the debugger reads by name).
+var debugMu sync.Mutex
+
+// debugBegin starts a -dst.breakat run's state afresh: nothing of an
+// earlier run's (its trap, its where, its scheduler) is left
+// ([breakat-state-per-run]).
+func debugBegin() {
+	debugWhere, debugSched, debugTrapped = debugState{}, nil, false
+}
+
+// debugEnd lets the run's scheduler go: the session's
+// dsttest.debugSched is for the run that is stopped, not one that ended.
+// debugTrapped stays, for the report that the run ended before its step.
+func debugEnd() { debugSched = nil }
 
 // integrity compares the run's decisions up to this step with the bundle's
 // (the check -dst.at makes with -dst.athash): "same", or "differs" with the

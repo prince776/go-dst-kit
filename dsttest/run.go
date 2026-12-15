@@ -394,6 +394,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			return true
 		},
 	}
+	if opts.breakAt != 0 && opts.onBreak == nil { // a debugger's run: its state afresh
+		debugBegin()
+		defer debugEnd()
+	}
 	if opts.envBudget > 0 && (opts.watchdog == 0 || opts.watchdog > opts.envBudget) {
 		opts.watchdog = opts.envBudget // a hung step ends the capture at its budget too
 	}
@@ -855,6 +859,10 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		opts.testName = t.Name()
 		opts.envBudget = *flagEnvBudget
+		if opts.breakAt != 0 { // one debugger's run at a time ([breakat-state-per-run])
+			debugMu.Lock()
+			defer debugMu.Unlock()
+		}
 		t0 := time.Now()
 		if *flagAt != 0 {
 			chk, err := parseAtHash(*flagAtHash)

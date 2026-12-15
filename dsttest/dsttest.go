@@ -448,6 +448,10 @@
 //     takes the baton, before running any of the step; the run is
 //     otherwise the same (its fingerprint), a pause there is no stall, and
 //     a sweep refuses the flag.
+//   - [breakat-state-per-run] A -dst.breakat run starts with no state of
+//     an earlier one in the process (its trap, debugWhere, its
+//     scheduler), lets its scheduler go when it ends, and such runs go
+//     one at a time.
 //   - [breakat-takes-moments] -dst.breakat takes a moment as well as a
 //     step, with -dst.momentsfrom=BUNDLE (and -dst.from=STEP for the
 //     relative ones): the trap springs once, at the step the resolver dst

@@ -120,6 +120,34 @@ func TestBreakAtFlag(t *testing.T) {
 	}
 }
 
+// Verifies: [breakat-state-per-run]
+// Fails if a -dst.breakat run that traps leaves its state to the next one
+// in the process: after a second run whose step is past its end, the trap
+// still says it was reached (which hides "the run ended before step N"),
+// debugWhere still holds the first run's step, or a scheduler is kept
+// after the run ended.
+func TestBreakAtStatePerRun(t *testing.T) {
+	prev := trap
+	defer func() { trap = prev }()
+	trapped := 0
+	trap = func() { trapped++ }
+	opts := Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond}
+	o := opts
+	o.breakAt = 5
+	RunPath(Path{Seed: 7}, o, breakSetup, nil)
+	if trapped != 1 || !debugTrapped || debugWhere.Step != 5 {
+		t.Fatalf("the first run: trapped %d, debugTrapped %v, where %d (want its trap at 5)", trapped, debugTrapped, debugWhere.Step)
+	}
+	if debugSched != nil {
+		t.Errorf("the first run's scheduler is kept after it ended")
+	}
+	o.breakAt = 1 << 40 // past the run's end
+	RunPath(Path{Seed: 7}, o, breakSetup, nil)
+	if trapped != 1 || debugTrapped || debugWhere.Step != 0 || debugSched != nil {
+		t.Errorf("after a run that never reached its step: trapped %d, debugTrapped %v, where %d, scheduler kept %v", trapped, debugTrapped, debugWhere.Step, debugSched != nil)
+	}
+}
+
 func tail(s string, n int) string {
 	if len(s) > n {
 		return s[len(s)-n:]
