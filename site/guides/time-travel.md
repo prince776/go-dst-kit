@@ -146,6 +146,8 @@ A replay takes under a second once the test binary is built (chapter 6's
 (the failure by default). The first run builds a test binary without
 optimisations (`-gcflags=all=-N`; inlining stays on, so functions keep
 their names), so a variable isn't `<optimized out>`, and keeps it in `DIR/.dst-at`. A later session starts at once.
+Delve prints "Warning: debugging optimized function" for this build
+because inlining is on; variables and stepping work as usual.
 
 Install Delve first (`go install github.com/go-delve/delve/cmd/dlv@latest`,
 version 1.27.2 or newer). `dst` finds it in `DST_DLV`, on your `PATH`, or
