@@ -58,6 +58,7 @@ type request struct {
 	Want      want
 	BundleDir string // wantBundle: where
 	Test      string // wantBundle: the test's name, for the bundle
+	Call      int    // wantBundle: which Run call of the test it is (calls.go)
 	// Fingerprint is the run being bundled's: a rerun that doesn't
 	// reproduce it writes no bundle.
 	Fingerprint uint64

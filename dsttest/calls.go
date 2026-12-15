@@ -65,3 +65,11 @@ func callSuffix(k int) string {
 	}
 	return fmt.Sprintf("#%d", k)
 }
+
+// withCall is o for call k of the test, when the request says (0: o's own).
+func (o Options) withCall(k int) Options {
+	if k > 0 {
+		o.call = k
+	}
+	return o
+}

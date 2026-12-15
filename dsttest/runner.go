@@ -602,7 +602,7 @@ func (r *runner) handle(body []byte) []byte {
 	case wantSteps:
 		o.recordSteps = true
 		if q.BundleDir != "" { // a nondeterministic seed's run: its bundle, whatever it did
-			res, err := bundleAt(q.Test, o, r.setup, p, 0, q.BundleDir, nil)
+			res, err := bundleAt(q.Test, o.withCall(q.Call), r.setup, p, 0, q.BundleDir, nil)
 			rr.R = res
 			if err != nil {
 				rr.Bundle = err.Error()
@@ -615,7 +615,7 @@ func (r *runner) handle(body []byte) []byte {
 		if q.Race != "" {
 			raceErr = &RaceError{Seed: p.Seed, Report: q.Race, filtered: true}
 		}
-		res, err := bundleAt(q.Test, o, r.setup, p, q.Fingerprint, q.BundleDir, raceErr)
+		res, err := bundleAt(q.Test, o.withCall(q.Call), r.setup, p, q.Fingerprint, q.BundleDir, raceErr)
 		rr.R = res
 		if err != nil {
 			rr.Bundle = err.Error()
@@ -719,7 +719,7 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 				n++
 				q := request{Path: p.String(), Pairs: pairs, Want: wantSteps}
 				if base != "" { // each pin writes its bundle ([nondeterministic-bundles])
-					q.BundleDir, q.Test = filepath.Join(base, fmt.Sprintf("run%d", n)), r.t.Name()
+					q.BundleDir, q.Test, q.Call = filepath.Join(base, fmt.Sprintf("run%d", n)), r.t.Name(), r.opts.call
 				}
 				add(followUp{request: q}, "pin")
 			}
@@ -780,7 +780,7 @@ func (r *runner) bundle(res Result) (string, error) {
 	}
 	var why string
 	var crashed error
-	q := request{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Fingerprint: res.Fingerprint}
+	q := request{Path: res.Path.String(), Want: wantBundle, BundleDir: dir, Test: r.t.Name(), Call: r.opts.call, Fingerprint: res.Fingerprint}
 	if re := (*RaceError)(nil); errors.As(res.Err, &re) && re.err == nil {
 		q.Race = re.Report // race detection alone failed it ([race-bundle-failure])
 	}
@@ -971,7 +971,7 @@ func parseSize(s string) (uint64, error) {
 // process's GOMAXPROCS (a worker's is its share): only the test's process
 // uses them).
 func optionsTag(o Options) string {
-	o.FirstSeed, o.Corpus, o.Parallel = 0, "", 0
+	o.FirstSeed, o.Corpus, o.Parallel, o.call = 0, "", 0, 0
 	var b strings.Builder
 	describe(&b, reflect.ValueOf(o), 0)
 	h := fnv.New64a()
