@@ -73,7 +73,7 @@ func (s *timelineServer) ok(r *http.Request) bool {
 
 func (s *timelineServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.ok(r) {
-		http.Error(w, "dst timeline serves 127.0.0.1 only", http.StatusForbidden)
+		http.Error(w, "dst timeline answers only requests made on this machine to its own address, not ones another site or page started: open http://"+s.host+"/ by typing or pasting it", http.StatusForbidden)
 		return
 	}
 	if r.Method != http.MethodGet {
