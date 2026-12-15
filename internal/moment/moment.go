@@ -76,7 +76,11 @@ type Error struct {
 func (e *Error) Error() string {
 	s := fmt.Sprintf("moment %q: %s", e.Moment, e.Msg)
 	if len(e.Candidates) > 0 {
-		s += "; close:\n  " + strings.Join(e.Candidates, "\n  ")
+		if strings.HasSuffix(e.Msg, ":") { // the message introduces the list itself
+			s += "\n  " + strings.Join(e.Candidates, "\n  ")
+		} else {
+			s += "; close:\n  " + strings.Join(e.Candidates, "\n  ")
+		}
 	}
 	return s
 }
@@ -328,7 +332,11 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 	k := 0
 	var user []string
 	for _, e := range b.Events {
-		if e.Kind != "user" {
+		// The program's lines (dst.Logf, h.Logf: kind "user") and the kit's
+		// own (kind "fault": "inject: restart kv", the faults' lines), the
+		// ones trace prints. Other kinds (scheduler, net, disk) are not log
+		// lines.
+		if e.Kind != "user" && e.Kind != "fault" {
 			continue
 		}
 		if strings.Contains(e.Msg, text) {
@@ -346,7 +354,7 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 	if len(user) == 0 {
 		return fail("the run logged no lines (dst.Logf, h.Logf)")
 	}
-	return fail(fmt.Sprintf("no log line contains %q; the first ones are", text), user...)
+	return fail(fmt.Sprintf("no log line contains %q; the first ones are:", text), user...)
 }
 
 // namedMoment is the moment just after the nth event of kind kind (the
@@ -386,7 +394,7 @@ func namedMoment(b *bundle.Bundle, kind, what, arg string, fail failFn) (Resolve
 	if len(names) == 0 {
 		return fail(fmt.Sprintf("the bundle holds no %s events (a bundle written before this kit recorded them: rewrite it)", what))
 	}
-	return fail(fmt.Sprintf("no %s is named %q; this run's are", what, name), firstN(names, 8)...)
+	return fail(fmt.Sprintf("no %s is named %q; this run's are:", what, name), firstN(names, 8)...)
 }
 
 // matches reports whether a task ("host/name#id") is what g names: all of

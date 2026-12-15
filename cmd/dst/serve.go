@@ -35,7 +35,7 @@ type timelineServer struct {
 }
 
 func newTimelineServer(b *bundle.Bundle, dir, modDir string, note io.Writer) *timelineServer {
-	s := &timelineServer{b: b, dir: dir, page: htmlpage.Render(b), last: 5, sem: make(chan struct{}, 1)}
+	s := &timelineServer{b: b, dir: dir, page: servedPage(htmlpage.Render(b), b), last: 5, sem: make(chan struct{}, 1)}
 	s.explain = func(ctx context.Context, m string) (Explanation, error) {
 		if m == "" || m == "fail" {
 			return explain(b, time.Second, s.last), nil
@@ -164,4 +164,32 @@ func listenLoopback() (net.Listener, error) {
 		return nil, fmt.Errorf("listening on 127.0.0.1: %v", err)
 	}
 	return ln, nil
+}
+
+// servedPage is the timeline page with call-fault bands made clickable.
+// The page's data (the bundle's timeline) numbers a band by its fault
+// event; a band a per-call fault made has no such number, so the click did
+// nothing and the tooltip said "#undefined". The server knows the call
+// fault's number (callFaultNumber, from the events) and gives it to the
+// page as a table keyed by the band, which the click then uses
+// ("fault cN"). A page that doesn't have the two lines this replaces is
+// served as it is.
+func servedPage(page []byte, b *bundle.Bundle) []byte {
+	const tip = `tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+' #'+e.n+')':'');r.append(tt);if(e.n)r.onclick=()=>go('fault '+e.n);`
+	const newTip = `const cn=e.n?0:CALLS[e.from_ns+'|'+e.fault+'|'+e.target]||0;tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+(e.n?' event '+e.n:cn?' call fault '+cn:'')+')':'');r.append(tt);if(e.n)r.onclick=()=>go('fault '+e.n);else if(cn)r.onclick=()=>go('fault c'+cn);`
+	s := string(page)
+	if !strings.Contains(s, tip) || !strings.Contains(s, "const D=") {
+		return page
+	}
+	calls := map[string]int{}
+	for _, e := range b.Timeline {
+		if e.N == 0 && e.Fault != "" {
+			if n := callFaultNumber(b.Events, e.Fault, e.Target, e.From); n > 0 {
+				calls[fmt.Sprintf("%d|%s|%s", e.From, e.Fault, e.Target)] = n
+			}
+		}
+	}
+	data, _ := json.Marshal(calls)
+	s = strings.Replace(s, "const D=", "const CALLS="+string(data)+";\nconst D=", 1)
+	return []byte(strings.Replace(s, tip, newTip, 1))
 }

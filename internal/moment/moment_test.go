@@ -166,3 +166,22 @@ func TestMomentNeverGuesses(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [moment-names-its-step]
+// Fails if: log "TEXT" doesn't find the kit's own lines (a fault's
+// "inject: ..." line, the ones trace prints) as well as the program's, or
+// matches a line of another kind (a scheduler event); or its not-found
+// error reads "the first ones are; close:" (two lead-ins for one list).
+func TestLogMomentMatchesTheKitsLines(t *testing.T) {
+	b := run()
+	if got := step(t, b, `log "link.cut"`, 0); got != 5 {
+		t.Errorf(`log "link.cut" is step %d, want 5 (just after the fault line of step 4)`, got)
+	}
+	if _, err := Resolve(b, `log "spawn"`, 0); err == nil {
+		t.Errorf(`log "spawn" matched a scheduler event`)
+	}
+	_, err := Resolve(b, `log "zzz"`, 0)
+	if err == nil || strings.Contains(err.Error(), "are; close:") || !strings.Contains(err.Error(), "the first ones are:\n") {
+		t.Errorf("the not-found error: %v", err)
+	}
+}

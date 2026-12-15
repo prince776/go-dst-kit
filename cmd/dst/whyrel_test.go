@@ -122,3 +122,20 @@ func TestDriftNamesTheEnvAndLabelsRuns(t *testing.T) {
 		t.Errorf("no variables read, yet:\n%s", m)
 	}
 }
+
+// Verifies: [trace-takes-moments]
+// Fails if: trace -kind log (the name moments use) prints nothing where
+// -kind user prints the program's lines.
+func TestTraceKindLogIsUser(t *testing.T) {
+	dir := bundleFor(t, "TestFixtureLedger", ledger)
+	get := func(k string) string {
+		var out bytes.Buffer
+		if code := run([]string{"trace", dir, "-kind", k}, &out, &out); code != 0 {
+			t.Fatalf("trace -kind %s: exit %d", k, code)
+		}
+		return out.String()
+	}
+	if u, l := get("user"), get("log"); u == "" || u != l {
+		t.Errorf("-kind log printed %d bytes, -kind user %d", len(l), len(u))
+	}
+}

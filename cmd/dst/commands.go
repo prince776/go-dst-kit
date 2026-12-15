@@ -127,7 +127,7 @@ func traceCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	host := fs.String("host", "", "only this host's (or process's) events")
 	g := fs.String("goroutine", "", "only this goroutine's events (a substring)")
-	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user)")
+	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user; log is user)")
 	from := fs.String("from", "", "from this simulated time (a duration) or moment (fault 4, log \"applied\", a step)")
 	to := fs.String("to", "", "until this simulated time (a duration) or moment (default: the end)")
 	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step (all of them), with -around N more before and after (default 10); the filters pick the events first; not with -from/-to")
@@ -166,6 +166,9 @@ func traceCmd(args []string, out io.Writer) error {
 	}
 	kinds := map[string]bool{}
 	for _, k := range strings.Split(*kind, ",") {
+		if k == "log" { // the moment kind's name for the program's own lines
+			k = "user"
+		}
 		if k != "" {
 			kinds[k] = true
 		}
