@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
@@ -126,5 +127,58 @@ func TestDstRunCountsSweep(t *testing.T) {
 	}
 	if r := Run(&b, countingOpts, counting); r.Runs == 0 {
 		t.Errorf("the Run after the Sweep, with -dst.run=2, was skipped")
+	}
+}
+
+// holdTB is a callsTB whose first log line (a Run logs its summary before
+// it reports a failing seed) waits until release is closed, after saying
+// on started that it got there: the call is held between its sweep and its
+// report.
+type holdTB struct {
+	callsTB
+	started, release chan struct{}
+	once             sync.Once
+}
+
+func (h *holdTB) Logf(format string, args ...any) {
+	h.once.Do(func() { close(h.started); <-h.release })
+	h.callsTB.Logf(format, args...)
+}
+
+// Verifies: [one-replay-one-run]
+// Two Run calls made at once on one test (goroutines): the call that
+// began first is call 1 and the one that began second is 2, whichever
+// ends first. Here the first is held after its sweep until the second has
+// finished, so the latest call on the test is 2 while the first reports.
+// Fails if the first call's report or bundle carries the second's number
+// (a -dst.run=2 in its replay line, a bundle under TEST#2, a manifest run
+// of 2), or the second's lacks its own.
+func TestConcurrentRunsKeepTheirOwnNumbers(t *testing.T) {
+	withBundleDir(t)
+	o := countingOpts
+	o.inProcess = true
+	first := &holdTB{started: make(chan struct{}), release: make(chan struct{})}
+	var second callsTB
+	first.TB, second.TB = t, t
+	done := make(chan Report)
+	go func() { done <- Run(first, o, counting) }()
+	<-first.started // the first call began (number 1) and has swept
+	r2 := Run(&second, o, counting)
+	close(first.release)
+	r1 := <-done
+	if len(r1.Failed) == 0 || len(r2.Failed) == 0 {
+		t.Fatal("the sweeps didn't both fail")
+	}
+	d1, d2 := firstBundleDir(t, first.errs), firstBundleDir(t, second.errs)
+	b1, err1 := bundle.Read(d1)
+	b2, err2 := bundle.Read(d2)
+	if err1 != nil || err2 != nil {
+		t.Fatalf("%v %v", err1, err2)
+	}
+	if b1.Manifest.Run != 1 || b2.Manifest.Run != 2 || strings.Contains(filepath.Base(filepath.Dir(d1)), "#") {
+		t.Errorf("manifests' run = %d and %d, bundles %s and %s; want 1 and 2, the first not under a TEST#k", b1.Manifest.Run, b2.Manifest.Run, d1, d2)
+	}
+	if strings.Contains(first.errs[0], "-dst.run") || !strings.Contains(second.errs[0], "-dst.run=2") {
+		t.Errorf("replay lines:\n%s\n%s", first.errs[0], second.errs[0])
 	}
 }

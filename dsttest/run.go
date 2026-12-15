@@ -731,9 +731,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 // ([worker-replays-earlier]).
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
-	if _, skip := beginCall(t, "Sweep"); skip {
+	k, skip := beginCall(t, "Sweep")
+	if skip {
 		return Report{}
 	}
+	opts.call = k
 	keptOwnSeeds(t, "Sweep", opts)
 	if opts.Explore.Runs > 0 || *flagExplore > 0 {
 		o := opts
@@ -768,7 +770,7 @@ func (r *runner) surface(rep Report, stale bool) {
 		r.t.Logf("%s", line)
 	}
 	if *flagJSON != "" {
-		if err := writeJSON(*flagJSON, r.t.Name(), runCall(r.t), rep, nil); err != nil {
+		if err := writeJSON(*flagJSON, r.t.Name(), r.opts.call-1, rep, nil); err != nil {
 			r.t.Errorf("dsttest: -dst.json: %v", err)
 		}
 	}
@@ -820,11 +822,6 @@ func (r *runner) sweep() Report {
 	return rep
 }
 
-// runCall numbers the calls of Run, Sweep, Explore and Plants within one
-// execution of a test (a rerun with -count starts again at 0), for
-// -dst.json's records: the call that was begun last (calls.go).
-func runCall(test testing.TB) int { return callOf(test) - 1 }
-
 // Run sweeps seeds as a test, failing t for failing seeds, nondeterminism
 // and behaviours that never happened, and returns the report. It is the
 // test's sweep: -dst.seeds, -dst.first and -dst.keepgoing override its
@@ -833,9 +830,11 @@ func runCall(test testing.TB) int { return callOf(test) - 1 }
 // event log).
 func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	t.Helper()
-	if _, skip := beginCall(t, "Run"); skip {
+	k, skip := beginCall(t, "Run")
+	if skip {
 		return Report{}
 	}
+	opts.call = k
 	if *flagWhy != "" { // dst why: the request names the path
 		return whyRun(t, opts, setup)
 	}
@@ -927,7 +926,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			if r.Err != nil {
 				one.Failed = []Result{r}
 			}
-			if err := writeJSON(*flagJSON, t.Name(), runCall(t), one, nil); err != nil {
+			if err := writeJSON(*flagJSON, t.Name(), k-1, one, nil); err != nil {
 				t.Errorf("dsttest: -dst.json: %v", err)
 			}
 		}
@@ -975,7 +974,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	}
 	defer run.Close()
 	defer func() { run.done(rep) }()
-	call := runCall(t)
+	call := k - 1
 	if *flagCorpus {
 		replayCorpus(t, t.Name(), run, *flagSave)
 	}
@@ -1030,7 +1029,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			// replays of one path, in processes of their own, at once
 			// ([env-capture-bounded]).
 			envc := make(chan testEnv, 1)
-			go func() { envc <- recordEnv(t.Name(), callOf(t), r) }()
+			go func() { envc <- recordEnv(t.Name(), k, r) }()
 			dir, err := run.bundle(r)
 			env = <-envc
 			where = env.note
@@ -1045,7 +1044,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.EnvPrefix(env.vars)+replayCommand(t.Name(), callOf(t), r.Path, r.detection), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.EnvPrefix(env.vars)+replayCommand(t.Name(), k, r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

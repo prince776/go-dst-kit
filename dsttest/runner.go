@@ -147,7 +147,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	t.Helper()
 	opts.defaults()
 	opts.testName = t.Name()
-	opts.call = callOf(t)
+	if opts.call == 0 { // the caller's own number (beginCall's), not the latest call on t
+		opts.call = callOf(t)
+	}
 	if err := lockdepConfigErr(opts); err != nil {
 		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
 	}
