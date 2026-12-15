@@ -26,7 +26,10 @@
 //   - [steps-locate-difference] Two step logs that differ anywhere
 //     (the scheduler's decisions, the code that ran, the random draws or
 //     the time at a step, or their lengths) are reported as differing
-//     at the first such step, never as the same.
+//     at the first such step, never as the same. The goroutines woken
+//     are compared as the names WokeNames reads, so a bundle of an
+//     earlier release (space-separated) and one of this release (quoted)
+//     of the same run are the same.
 //   - [woke-names-read-back] WokeNames reads WokeText's field back as
 //     the names written, whatever they hold (spaces, quotes, "+", "#"),
 //     through a bundle's write and read; and reads an earlier release's
@@ -48,6 +51,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -415,6 +419,21 @@ func readSteps(data []byte) ([]Step, error) {
 	return steps, nil
 }
 
+// sameStep reports whether a and b are the same step: every field equal,
+// the woken goroutines as names (sameWoke).
+func sameStep(a, b Step) bool {
+	wa, wb := a.Woke, b.Woke
+	a.Woke, b.Woke = "", ""
+	return a == b && sameWoke(wa, wb)
+}
+
+// sameWoke reports whether two Woke fields list the same names in the
+// same order, whichever form each was written in (WokeText's quoted one,
+// or an earlier release's space-separated one).
+func sameWoke(a, b string) bool {
+	return a == b || slices.Equal(WokeNames(a), WokeNames(b))
+}
+
 // FirstDifference describes the first step at which step logs a and b
 // differ, as the runner reports a nondeterministic seed: the step, what
 // differs there (the scheduler's decisions, the code that ran, the
@@ -422,11 +441,12 @@ func readSteps(data []byte) ([]Step, error) {
 // run the goroutine that took it and the code that ran just before it
 // (the goroutine before, from the site it resumed at to the site it
 // handed off at, and what it woke). same is true, and the text empty,
-// only if the logs are equal ([steps-locate-difference]).
+// only if the logs are equal ([steps-locate-difference]): equal field by
+// field, the woken goroutines as the names they list (sameWoke).
 func FirstDifference(a, b []Step) (text string, same bool) {
 	n := min(len(a), len(b))
 	i := 0
-	for i < n && a[i] == b[i] {
+	for i < n && sameStep(a[i], b[i]) {
 		i++
 	}
 	if i == n {
@@ -459,7 +479,7 @@ func FirstDifference(a, b []Step) (text string, same bool) {
 	if a[i].On != b[i].On {
 		what = append(what, "the object it waited at (another lock or channel at the same code: a map's order?)")
 	}
-	if a[i].Woke != b[i].Woke {
+	if !sameWoke(a[i].Woke, b[i].Woke) {
 		what = append(what, "the goroutines woken before it (or their order)")
 	}
 	if a[i].Streams != b[i].Streams {

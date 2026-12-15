@@ -217,10 +217,12 @@ func (h *Harness) integrity(b *bundle.Bundle, step uint64) (string, string) {
 	if got := mine[step-1]; got.Hash == want.Hash && got.Streams == want.Streams {
 		return "same", ""
 	}
-	// The debug binary is built without optimisation, so a function may
-	// have another name there (inlined or not) at steps whose decisions
-	// are the bundle's. Only a step whose hash or random draws differ is a
-	// difference: the steps before it are taken as equal.
+	// The debug binary is built without optimisation (inlining kept, so
+	// its functions have the bundle's names: [debug-binary-keeps-names]);
+	// a binary built otherwise (dlv test's own -N -l) may name a function
+	// otherwise at steps whose decisions are the bundle's. Only a step
+	// whose hash or random draws differ is a difference: the steps before
+	// it are taken as equal.
 	a := slices.Clone(b.Steps[:step])
 	j := 0
 	for j < len(a) && a[j].Hash == mine[j].Hash && a[j].Streams == mine[j].Streams {

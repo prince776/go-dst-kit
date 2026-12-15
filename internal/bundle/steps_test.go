@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -51,8 +52,10 @@ func TestWokeNamesReadBack(t *testing.T) {
 // step (the decisions' hash, the goroutine, either site, the draws, the
 // time) isn't reported as differing at that step, naming what differs;
 // one that is a prefix of the other is called the same; equal logs are
-// called different; or a bundle's steps don't write and read back as
-// themselves.
+// called different; the v0.3.0 bundle's steps and the same steps with
+// Woke in this release's quoted form are called different (or a real
+// difference after them isn't found); or a bundle's steps don't write and
+// read back as themselves.
 func TestStepsLocateDifference(t *testing.T) {
 	base := make([]Step, 20)
 	for i := range base {
@@ -83,6 +86,32 @@ func TestStepsLocateDifference(t *testing.T) {
 	}
 	if text, same := FirstDifference(base, base[:15]); same || !strings.Contains(text, "agree for 15 steps") {
 		t.Errorf("a prefix: same %v, %q", same, text)
+	}
+	// The v0.3.0 bundle (Woke space-separated) against the same steps as
+	// this release writes them (quoted): the same run. A real difference
+	// after them is still found, at its step.
+	old, err := Read(filepath.Join("..", "compat", "testdata", "v0.3.0", "bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := append([]Step(nil), old.Steps...)
+	quoted := 0
+	for i := range mine {
+		if w := WokeText(WokeNames(mine[i].Woke)); w != mine[i].Woke {
+			mine[i].Woke = w
+			quoted++
+		}
+	}
+	if quoted == 0 {
+		t.Fatalf("the v0.3.0 bundle's steps have no woken goroutines to tell the forms apart")
+	}
+	if text, same := FirstDifference(old.Steps, mine); !same {
+		t.Errorf("a v0.3.0 bundle and this release's text of the same steps differ:\n%s", text)
+	}
+	k := len(mine) - 1
+	mine[k].Hash++
+	if text, same := FirstDifference(old.Steps, mine); same || !strings.Contains(text, fmt.Sprintf("first difference at step %d, in the scheduling decisions", k+1)) {
+		t.Errorf("a v0.3.0 bundle and a run that drifts at its last step: same %v, %q", same, text)
 	}
 	dir := filepath.Join(t.TempDir(), "b")
 	if err := Write(dir, &Bundle{Steps: base}, nil); err != nil {
