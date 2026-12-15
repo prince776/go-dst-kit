@@ -5,70 +5,52 @@
 ### Features
 
 - Time-travel debugging, experimental. A run is its own recording, so a
-  failing seed can be stopped at any moment. A moment names a point by
-  what happened (`fail`, a step, `t=12ms`, `fault 4`, `log "text"`,
-  `mark "name"`, `watch name`, `prev G`, `next G`, `waker`, `+3`).
-  `dst explain DIR MOMENT` prints the cluster there: each goroutine's
-  wait, its waker (the step and goroutine, the timer or the callback that
-  made it runnable), the faults, each component's `Describe()` and the
-  watches. `dst trace` takes `-at`, and moments in `-from` and `-to`.
-  `dst debug DIR [MOMENT]` starts Delve on a debug build of the test
-  at the moment, in your code, with `where`, `goto MOMENT`, `into` and
-  `watches`, goroutine labels (`goroutines -l`), and `-vscode`. A replay
-  that no longer plays the bundle's run (an edited program) is refused,
-  naming the first step that differs, in `dst explain` and at every stop
-  of a session. `Harness.Watch(name, fn)` follows a value, and logs each
-  change in a run that records events (never in a sweep). New test flags:
-  `-dst.at`, `-dst.athash`, `-dst.momentsfrom`, `-dst.from`, and
-  `-dst.breakat` takes a moment. Guide: Time-travel debugging; internals:
-  How time-travel debugging works. A failing seed's bundle also names the
-  environment variables its test read (never their values), the seed's
-  `replay:` line starts with `NAME=…` for each that was set, and `dst
-  explain` and `dst debug` stop with a plain message when one differs
-  from the environment at the failure. A debug stop is in your code, on
-  its topmost frame (`next` needs no `into`), and `dst trace` prints each
-  event's kind once. `dst timeline DIR -serve` serves the timeline page on
-  127.0.0.1 with a step slider and a panel that shows `dst explain` at each
-  step (click an event, a fault or a waker to go there; "debug here" copies
-  the `dst debug` command).
-- Wakers across hosts: a goroutine woken by the network or a disk now has
-  a causal waker, "woken by bytes 120–183 of kv:7000 -> test:40064,
-  written at step 18190 by kv/…#1126", also for an EOF (the peer's `Close`),
-  a reset (the peer's failing call, with the call fault that fired in it),
-  a datagram (its send), an `Accept` (the `Dial`), a `Dial` (the listener),
-  a deadline, and a file call ("the end of its own Sync of data/wal, began
-  at step S, took X", for the old "its own Sleep timer"). The kit compares
-  the bytes a `Read` got with what was written, in the bundle's rerun, and
-  says "probably" or "unknown", with the reason, wherever it can't be
-  sure: a device that changes a stream, addresses that don't pair,
-  identical datagrams. The bundle gets `links.tsv.gz`; `dst explain -json`
-  has `waker.cause`; `where` and the timeline's panel show it; the moment
-  `waker` goes to the other side's step, on another host, and `woken` is
-  the scheduler's old answer. `devicetest`'s Net suite has `net/addrs-pair`
-  and `net/addr-getters-quiet`. Sweeps record nothing, and no seed's run
-  changes (the link hooks are in the tracking layer's generated
-  variants and keep each wrapper's methods exactly the inner's).
-- `dst why DIR`, experimental: when a failing seed's failure became
-  certain, and the faults it needs. It forks the run at steps (16 futures
-  each, fresh randomness from the step on) through the test's worker
-  processes, finds the window where the share failing the same way rose
-  to certain, and prints the curve, the verdict ("certain after the
-  window", "certain from the start", "never certain"), the window's
-  events, and the numbered faults the failure needs (with the others
-  dropped it still fails; dropping one of these too, it doesn't). "The
-  same way" is the same kind and check, or the same Signature for a
-  failure that names no check. Flags `-k`, `-grid`, `-window`, `-budget`,
-  `-when-only`, `-needs`, `-same sig`, `-json`; test flag `-dst.why`.
-  Then what single change avoids it: in the rise of the curve (on to the
-  failure under PCT; the last 32 steps when never certain) each drop of a
-  numbered fault and each swap of a goroutine that could take a step is
-  tried with every other draw kept, drops first then swaps where the curve
-  rose most, up to `-trials` (64). A change after which the seed passes is
-  checked against luck (16 futures forked with it against 16 without it,
-  confirmed on 32): "avoids it", or "passes on this path only". "Needs
-  more than one change" when none passes; changes after which it fails
-  another way are listed apart. Each change prints the path that replays
-  it.
+  failing seed can be stopped at any moment, in a sweep that records
+  nothing. You get four tools and a way to name a point:
+  - **Moments** name a point by what happened: `fail`, a step, `t=12ms`,
+    `fault 4`, `fault c4` (a per-call fault), `log "text"`, `mark "name"`,
+    `watch name`, `prev G`, `next G`, `waker`, `wake-step`, `+3`, `-1`.
+    `Harness.Watch(name, fn)` follows a value and logs each change in a run
+    that records events.
+  - **`dst explain DIR MOMENT`** prints the cluster there: each goroutine's
+    wait and what woke it, the faults in effect, each component's
+    `Describe()` and the watches (`-json` for an agent). A goroutine woken
+    by the network or a disk is told the causal waker, "last woken by bytes
+    120-183 of kv:7000 -> test:40064, written at step 18190 by kv/...#1126",
+    also for an EOF, a reset (with the call fault that fired in it), a
+    datagram, an `Accept`, a `Dial`, a deadline and a file call, and says
+    "probably" or "unknown", with the reason, wherever it can't be sure.
+    `dst trace` takes `-at`, and moments in `-from` and `-to`.
+  - **`dst debug DIR [MOMENT]`** starts Delve on a debug build of the test
+    at the moment, in your code, with `where`, `goto MOMENT` and `watches`,
+    goroutine labels (`goroutines -l`), and `-print`, `-script` and
+    `-vscode` (the variables the test read are named in each).
+  - **`dst timeline DIR -serve`** serves the timeline page on 127.0.0.1
+    with a step slider and a panel that shows `dst explain` at each step;
+    click an event, a fault (a call fault's too) or a waker to go there.
+  - **`dst why DIR`** forks the run at steps (16 futures each, fresh
+    randomness from the step on) and prints when the failure became certain
+    (a curve and a window of steps, with its events), which numbered faults
+    it needs, and what single change avoids it: each drop of a fault and
+    each swap of the goroutine that takes a step, tried with every other
+    draw kept, checked against luck ("avoids it", or "passes on this path
+    only"; "needs more than one change" when it tried them all and none
+    passes, else how many it tried of how many). Each prints the path that
+    replays it.
+  - A failing seed's bundle names the environment variables its test read
+    (never their values); the seed's `replay:` line starts with `NAME=…`
+    for each that was set; `dst explain`, `dst debug` and `dst why` stop
+    with a plain message when one differs. A replay that no longer plays
+    the bundle's run (an edited program, or a variable of another value) is
+    refused, naming the first step that differs. The test binary is cached
+    in the bundle by a hash of everything it is built from (cgo and C
+    sources, embeds, `GOEXPERIMENT` and the toolchain settings included).
+  - New test flags: `-dst.at`, `-dst.athash`, `-dst.momentsfrom`,
+    `-dst.from`, `-dst.why`, and `-dst.breakat` takes a moment. The bundle
+    gets `links.tsv.gz`, which holds the wakers across hosts. `devicetest`'s
+    Net suite has `net/addrs-pair` and `net/addr-getters-quiet`. Sweeps
+    record nothing and no seed's run changes. Guide: Time-travel debugging;
+    internals: How time-travel debugging works.
 - Swap forks, experimental: a path's `@S="G"` (`Path.Swaps`, `Swap`)
   runs goroutine G (named as the timeline names it) at step S instead of
   the one the run picks, and changes nothing else: the scheduler's draw
