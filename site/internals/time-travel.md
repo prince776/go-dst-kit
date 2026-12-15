@@ -434,8 +434,18 @@ endpoint, `/api/explain?moment=M`, which runs what `dst explain DIR M -json`
 runs (the same cached binary, the same drift and environment checks) and
 returns the same JSON. `/api/info` names the bundle's directory and step
 count. The page opened from disk never calls either: it asks only when its
-address isn't `file:`, and shows the slider and panel only if `/api/info`
-answers.
+address isn't `file:`, and shows the panel only if `/api/info` answers.
+The page carries each step's simulated time in its data, delta-encoded, so
+the playhead and the slider work from disk; a bundle written before the step
+log has none and the playhead then has no time.
+
+- **Source.** `/api/source?file=F&line=N` returns the lines around line N of
+  F (two each side), for the panel's code snippets. It serves only a `.go`
+  file named, byte for byte, by a frame of a capture this server has
+  answered: the server records the files of every `/api/explain` answer's
+  frames. A path no capture named, a `../` path, a relative path, a non-`.go`
+  file: 403. It never sends the file, only the lines, and the Host, Origin
+  and loopback checks below apply to it as to every endpoint.
 
 - **Loopback only.** It listens on `127.0.0.1` and a free port. A request
   must come from a loopback address, name `127.0.0.1` or `localhost` with

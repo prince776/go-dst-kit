@@ -378,3 +378,33 @@ func TestTimelineServeSource(t *testing.T) {
 	}
 	_ = s
 }
+
+// Verifies: [timeline-serves-explain]
+// Fails if: the page lacks the playhead (its drawing, its label, the step
+// times it needs, delta-encoded), the step controls (start, step back and
+// forward, previous and next fault, failure), their keys (arrows, shift
+// for 100, f, [ and ]), the panel's sticky header and its "replaying to"
+// line, the goroutine cards with the code snippet from /api/source, "copy
+// explain command" with its selectable fallback box, or sends step times
+// that don't add up to the steps' own.
+func TestTimelinePageHasTheDebuggerControls(t *testing.T) {
+	steps := []bundle.Step{{Time: 1000}, {Time: 1500}, {Time: 1500}, {Time: 9000}}
+	page := string(newTimelineServer(&bundle.Bundle{Steps: steps}, "/x", ".", io.Discard).page)
+	for _, want := range []string{
+		`"step_dt":[1000,500,0,7500]`, // the times, delta-encoded
+		"function placePlayhead()", "'step '+cur+' · '+fmtT(t)", "function stepAt(t)", "function zoomed()",
+		`id="b-start"`, `id="b-back"`, `id="b-fwd"`, `id="b-pf"`, `id="b-nf"`, `id="b-fail"`,
+		"k==='ArrowLeft'", "k==='ArrowRight'", "e.shiftKey?-100:-1", "k==='f'", "k==='['", "k===']'",
+		`id="phead"`, "position:sticky", "'replaying to '", "pbody.classList.add('busy')",
+		"function goroutineCard(g)", "'api/source?file='", "(q.state==='next')-(p.state==='next')",
+		"copy explain command", "function explainCmd(m)", "function copyCmd(cmd)", "'cmdbox'", "debug here",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// Every control goes through go(): none fetches on its own.
+	if n := strings.Count(page, "fetch('api/explain"); n != 1 {
+		t.Errorf("%d places fetch api/explain, want go() alone", n)
+	}
+}

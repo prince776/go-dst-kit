@@ -346,8 +346,8 @@ function goroutineCard(g){
  const fr=document.createElement('span');fr.className='fr';fr.textContent=short.length?short[0]:'no frame of the program (it is inside the kit)';sum.append(fr);det.append(sum);
  const body=document.createElement('div');body.className='gb';det.append(body);
  const w=g.waker;
- if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>step(c.step,true);body.append(a,'\n')}
- else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>step(w.step,true);body.append(a,'\n')}
+ if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>go(String(c.step));body.append(a,'\n')}
+ else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>go(String(w.step));body.append(a,'\n')}
  short.slice(0,8).forEach((f,i)=>{
   const row=document.createElement('div');row.className='frm';row.textContent=f;
   const box=document.createElement('div');box.className='snip';box.style.display='none';
