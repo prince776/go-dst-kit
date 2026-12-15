@@ -34,7 +34,12 @@ const (
 	AvoidsIt     = "avoids it"
 	ThisPathOnly = "passes on this path only"
 	NeedsMore    = "needs more than one change"
+	Unsettled    = "not settled: stopped at the wall budget"
 	NotSearched  = "certain from the start: no single moment to change"
+	// Scripted: every future fails from step 0; Unstable: the curve has no
+	// window to search.
+	NotSearchedScripted = "every future fails from step 0: the failure doesn't depend on scheduling or faults; look at the setup and the code"
+	NotSearchedUnstable = "the curve is not stable across futures, so there is no window to search"
 )
 
 // Change is one single change part 2 tried.
@@ -81,6 +86,20 @@ type Changes struct {
 	Runs    int      `json:"runs"`
 	WallNS  int64    `json:"wall_ns"`
 	Error   string   `json:"error,omitempty"` // the seed's run couldn't be recorded again
+	// Wall: the wall budget ended the search before every change was tried
+	// or checked against luck.
+	Wall bool `json:"wall_spent,omitempty"`
+}
+
+// Scripted reports whether every future forked at every measured step
+// failed the same way: the failure doesn't depend on scheduling or faults.
+func (c Curve) Scripted() bool {
+	for _, p := range c.Points {
+		if p.Same != p.K {
+			return false
+		}
+	}
+	return len(c.Points) > 0
 }
 
 // ChangeRange is where part 2 looks, (from, to], for a curve whose
@@ -206,6 +225,18 @@ func Label(after, without, k int) string {
 // SetVerdict sets part 2's verdict over the changes tried.
 func (cs *Changes) SetVerdict() {
 	cs.Verdict = NeedsMore
+	if cs.Wall {
+		// Stopped at the wall budget: a pass not yet checked against luck
+		// settles nothing, and "needs more than one change" needs them all
+		// tried.
+		cs.Verdict = Unsettled
+		for _, c := range cs.Changes {
+			if c.Label == AvoidsIt {
+				cs.Verdict = AvoidsIt
+			}
+		}
+		return
+	}
 	for _, c := range cs.Changes {
 		switch c.Label {
 		case AvoidsIt:

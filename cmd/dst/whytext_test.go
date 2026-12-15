@@ -171,3 +171,201 @@ func TestWhyPrintedCommandsResolve(t *testing.T) {
 	}
 	check(b, "faults in the last step")
 }
+
+// whyOf is dst why's output for a hand-made bundle and answer: annotate
+// and writeWhy, as the command runs them.
+func whyOf(b *bundle.Bundle, a why.Answer) (WhyOutput, string) {
+	o := annotate(b, "B", a)
+	var out bytes.Buffer
+	writeWhy(&out, o)
+	return o, out.String()
+}
+
+func windowAnswer(from, to uint64, needed ...why.Fault) why.Answer {
+	pt := func(step uint64, same int) why.Point {
+		return why.Point{Step: step, K: 16, Same: same, Pass: 16 - same}
+	}
+	return why.Answer{
+		Path: "8", Kind: "fail", Message: "boom", Key: "signature", Signature: "boom",
+		Curve: why.Curve{F: 500, Verdict: why.CertainAfter, Points: []why.Point{pt(from, 5), pt(to, 16)},
+			Window: &why.Gap{From: from, To: to, PFrom: 5.0 / 16, PTo: 1}},
+		Needs: &why.Needs{Of: 1, Dropped: 1 - len(needed), Needed: needed, Rounds: 1, Path: "8~1"},
+	}
+}
+
+// Verifies: [why-window-names-what-matters]
+// Fails if: the window holds a numbered fault that "what it needs" shows
+// isn't needed (it still fails with it dropped) and the text doesn't say
+// so, still prints the "look there" line for the window or the "next
+// fault" line for another fault that isn't needed; or (negative) says so
+// for a needed fault (or drops its "look there"), or when "what it needs"
+// wasn't asked for.
+func TestWhyWindowFaultNotNeeded(t *testing.T) {
+	b := &bundle.Bundle{Manifest: bundle.Manifest{Steps: 500, Failure: bundle.Failure{Step: 500}}}
+	for i := range 500 {
+		b.Steps = append(b.Steps, bundle.Step{Goroutine: fmt.Sprintf("h/g#%d", i%3)})
+	}
+	b.Events = []bundle.Event{
+		{Step: 120, Kind: "fault", Msg: "inject: fault event 1 at 1s: host.power-loss on a"},
+		{Step: 300, Kind: "fault", Msg: "inject: fault event 2 at 2s: link.cut a|b"},
+	}
+	// The window (100, 150] holds fault event 1; event 2 follows it. Nothing needed.
+	o, txt := whyOf(b, windowAnswer(100, 150))
+	if !strings.Contains(txt, "not the cause: fault event 1 fired in this window") || strings.Contains(txt, "look there") || strings.Contains(txt, "next fault after it") {
+		t.Errorf("an unneeded fault in the window (%v):\n%s", o.WindowFaultsUnneeded, txt)
+	}
+	// The window's fault is needed: nothing changes.
+	_, txt = whyOf(b, windowAnswer(100, 150, why.Fault{Kind: "event", N: 1, Class: "host.power-loss"}))
+	if strings.Contains(txt, "not the cause") || !strings.Contains(txt, "look there") {
+		t.Errorf("a needed fault in the window:\n%s", txt)
+	}
+	// No "what it needs" (-when-only): nothing to say about it.
+	a := windowAnswer(100, 150)
+	a.Needs = nil
+	if _, txt = whyOf(b, a); strings.Contains(txt, "not the cause") || !strings.Contains(txt, "look there") {
+		t.Errorf("-when-only:\n%s", txt)
+	}
+}
+
+// Verifies: [why-window-names-what-matters]
+// Fails if: a window that starts at the run's first step prints the spawn
+// and clock events instead of the seed's configuration (faults, settings,
+// devices) and its user lines, doesn't say the setup's draws decide it,
+// or prints a "look there" line into the spawns; or (negative) a window
+// later in the run is called setup.
+func TestWhySetupWindow(t *testing.T) {
+	b := &bundle.Bundle{Manifest: bundle.Manifest{Steps: 500, Failure: bundle.Failure{Step: 500},
+		Settings: "sched uniform, probe 100ms", Devices: []string{"network: latency 3ms"},
+		Faults: []bundle.Fault{{Name: "link.cut", On: true, Settings: "every 2s"}, {Name: "host.pause"}}}}
+	for i := range 500 {
+		b.Steps = append(b.Steps, bundle.Step{Goroutine: fmt.Sprintf("h/g#%d", i%3)})
+	}
+	b.Events = []bundle.Event{
+		{Step: 1, Kind: "sched", Msg: "spawn h/g#1"},
+		{Step: 2, Kind: "sched", Msg: "spawn h/g#2"},
+		{Step: 4, Kind: "user", Msg: "spec {ProbeTimeout:1ms ProbeInterval:2ms}"},
+		{Step: 5, Kind: "sched", Msg: "clock offset 3ms"},
+	}
+	o, txt := whyOf(b, windowAnswer(0, 30))
+	for _, want := range []string{"are the run's setup", "decided by the setup's draws", "link.cut (every 2s); 1 off", "settings: sched uniform, probe 100ms", "device: network: latency 3ms", "spec {ProbeTimeout", "3 setup events left out"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("setup window lacks %q:\n%s", want, txt)
+		}
+	}
+	if strings.Contains(txt, "spawn h/g#1") || strings.Contains(txt, "look there") || !o.WindowSetup {
+		t.Errorf("setup window lists spawns or sends the reader to them:\n%s", txt)
+	}
+	if o, txt = whyOf(b, windowAnswer(100, 130)); o.WindowSetup || strings.Contains(txt, "setup's draws") {
+		t.Errorf("a later window is called setup:\n%s", txt)
+	}
+}
+
+// Verifies: [why-not-stable]
+// Fails if: "certain from the start" is said for a curve where only some
+// futures failed at step 0 without saying how many of the futures forked
+// at step 0 did and that it concerns this seed's configuration (not other
+// seeds'); a scripted run (every future fails at every measured step) isn't
+// told "every future fails from step 0: ... look at the setup and the
+// code" and part 2 says "nothing to try"; a curve that fell and rose again
+// names a window or lacks the "not stable across futures" line with both
+// steps; a window after a later fall isn't called weak evidence; a run
+// under race detection lacks the note about the detector's reports; or
+// (negative) a stable curve, or a run without race detection, gets any of
+// those lines.
+func TestWhyVerdictWording(t *testing.T) {
+	b := &bundle.Bundle{Manifest: bundle.Manifest{Steps: 500, Failure: bundle.Failure{Step: 500}, Replay: "go test -run ^TestX$ -dst.seed=8 ."}}
+	for range 500 {
+		b.Steps = append(b.Steps, bundle.Step{Goroutine: "h/g#1"})
+	}
+	curve := func(verdict string, pts ...why.Point) why.Answer {
+		a := why.Answer{Path: "8", Kind: "fail", Message: "boom", Key: "signature", Signature: "boom"}
+		a.Curve = why.Curve{F: 500, Verdict: verdict, Points: pts}
+		return a
+	}
+	pt := func(step uint64, same int) why.Point {
+		return why.Point{Step: step, K: 16, Same: same, Pass: 16 - same}
+	}
+	// 15 of 16 at the start: certain from the start, said about this seed's configuration.
+	_, txt := whyOf(b, curve(why.CertainFromStart, pt(0, 15), pt(100, 16)))
+	for _, want := range []string{"certain from the start: 15 of 16 futures forked at step 0", "this seed's configuration", "says nothing about them"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("certain from the start lacks %q:\n%s", want, txt)
+		}
+	}
+	// Scripted.
+	a := curve(why.CertainFromStart, pt(0, 16), pt(100, 16))
+	a.Changes = &why.Changes{Verdict: why.NotSearchedScripted}
+	_, txt = whyOf(b, a)
+	if !strings.Contains(txt, "every future fails from step 0: the failure doesn't depend on scheduling or faults; look at the setup and the code") || strings.Contains(txt, "nothing to try") || strings.Contains(txt, "certain from the start:") {
+		t.Errorf("a scripted run:\n%s", txt)
+	}
+	// A fall and a recovery: no window.
+	a = curve(why.NotStable, pt(0, 14), pt(100, 6), pt(300, 16))
+	a.Curve.Unstable = &why.Gap{From: 0, To: 100, PFrom: 0.875, PTo: 0.375}
+	_, txt = whyOf(b, a)
+	if !strings.Contains(txt, "not stable across futures: the share of futures that fail this way fell from 14 of 16 at step 0 to 6 of 16 at step 100") || strings.Contains(txt, "certain after") || strings.Contains(txt, "look there") {
+		t.Errorf("a fall and a recovery:\n%s", txt)
+	}
+	// A window, then a fall: weak evidence.
+	a = curve(why.CertainAfter, pt(0, 0), pt(100, 16), pt(300, 6))
+	a.Curve.Window = &why.Gap{From: 0, To: 100, PFrom: 0, PTo: 1}
+	a.Curve.Unstable = &why.Gap{From: 100, To: 300, PFrom: 1, PTo: 0.375}
+	_, txt = whyOf(b, a)
+	if !strings.Contains(txt, "so the window is weak evidence") {
+		t.Errorf("a window before a fall:\n%s", txt)
+	}
+	// Negative: stable, no race.
+	a = curve(why.CertainAfter, pt(0, 0), pt(100, 16))
+	a.Curve.Window = &why.Gap{From: 0, To: 100, PFrom: 0, PTo: 1}
+	if _, txt = whyOf(b, a); strings.Contains(txt, "weak evidence") || strings.Contains(txt, "not stable") || strings.Contains(txt, "race detection") {
+		t.Errorf("a stable curve:\n%s", txt)
+	}
+	// Race detection, by the replay line's flag or the failure kind.
+	for _, replay := range []string{"go test -race -run ^TestX$ -dst.seed=8 .", "go test -run ^TestX$ -dst.seed=8 -dst.race ."} {
+		rb := *b
+		rb.Manifest.Replay = replay
+		o, txt := whyOf(&rb, a)
+		if !o.Race || strings.Count(txt, "race detection") != 1 || !strings.Contains(txt, "vary between runs") {
+			t.Errorf("%q: race note missing or repeated:\n%s", replay, txt)
+		}
+	}
+}
+
+// Verifies: [why-wall-budget]
+// Fails if: dst why with a wall budget that ends the search at once (-wall
+// 1ns on a small fixture) prints an answer without saying it stopped,
+// which part is not complete, and the command that continues with a bigger
+// budget (the bundle, the flags given, -wall); marks a part complete that
+// didn't run; gives that command for a search that finished; or accepts a
+// negative -wall.
+func TestWhyWallFlag(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	var out, errw bytes.Buffer
+	if code := run([]string{"why", dir, "-wall", "1ns", "-k", "2", "-grid", "2", "-dir", "."}, &out, &errw); code != 0 {
+		t.Fatalf("exit %d\n%s", code, errw.String())
+	}
+	txt := out.String()
+	for _, want := range []string{"Stopped at the wall budget: this answer is partial.", "what it needs: NOT complete: not run", "to continue with a bigger budget: dst why", "-k=2", "-grid=2", "-wall 3ns"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("lacks %q:\n%s", want, txt)
+		}
+	}
+	// A search that finishes says nothing about a budget.
+	out.Reset()
+	errw.Reset()
+	if code := run([]string{"why", dir, "-wall", "10m", "-k", "2", "-grid", "2", "-when-only", "-dir", "."}, &out, &errw); code != 0 {
+		t.Fatalf("exit %d\n%s", code, errw.String())
+	}
+	if strings.Contains(out.String(), "wall budget") || strings.Contains(out.String(), "NOT complete") {
+		t.Errorf("a finished search mentions the budget:\n%s", out.String())
+	}
+	out.Reset()
+	errw.Reset()
+	if code := run([]string{"why", dir, "-wall", "-1s"}, &out, &errw); code == 0 || !strings.Contains(errw.String(), "-wall") {
+		t.Errorf("a negative -wall: exit %d %s", code, errw.String())
+	}
+}

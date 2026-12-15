@@ -452,7 +452,6 @@ in steps 18199-18220:
 ...
      18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 ...
-next fault after it: step 18376: inject: fault event 2 at 7.603128462s: link.cut
 look there: KV_PLANT=… dst explain … 18220; KV_PLANT=… dst debug … 18199
 
 What it needs (11 runs):
@@ -485,7 +484,8 @@ How to read it:
 - **The window's events.** Here step 18211 is a power loss of `kv`
   inside a disk call, while clients wait on `kv` with no deadline (the
   bug chapter 6 plants). The goroutines that took the window's steps
-  follow, and the first fault after it. The `look there` line has the
+  follow, and the first fault after it when that fault is one the failure
+  needs (here it isn't, so it isn't printed). The `look there` line has the
   commands for the window's two ends, with the variables the test read.
 - **What it needs.** Of the 8 numbered faults it considered (the run's 7,
   and call fault 5, which fired once the others were dropped), only call
@@ -494,6 +494,16 @@ How to read it:
   replays that smaller run. The line about fault points counts the times
   `dst.Inject` and `Buggify` points fired; they have no numbers, so
   they were not tried.
+- **A window that isn't the cause.** When "what it needs" is settled and
+  none of the numbered faults that fired in the window is needed, the
+  output says so ("not the cause: fault event 2 fired in this window, but
+  ... the failure doesn't need it"), and prints neither the `look there`
+  line nor a later fault that isn't needed. A window that starts at the
+  run's first step is the setup: the output says the setup's draws decide
+  it, prints the seed's configuration (the faults and their settings, the
+  run's settings, the devices' draws), the program's own lines and the
+  faults, and leaves out the spawns and clock offsets of the setup (their
+  count and the `dst trace` command that lists them stay).
 - **When it can't say.** If dropping faults lets other faults take effect,
   the answer names them (`fault event 9`), and a fault that only the
   reduced run has is marked as such: it has no moment in the bundle, only
@@ -534,13 +544,17 @@ test fails anyway from there, by something else.
 
 ### What the verdict says
 
-There are three verdicts. **Certain after a window** is the one above.
+There are four verdicts. **Certain after a window** is the one above.
 
 **Certain from the start** means that 9 in 10 futures forked at step 0,
-where only the configuration is kept, already fail this way. Almost every
-run under this setup fails, so no single moment decides it: the cause is
-in the setup, or in a bug that any run hits. Chapter 2's double apply is
-like that:
+where only this seed's configuration is kept (the faults and settings it
+drew), already fail this way. Almost every run with that configuration
+fails, so no single moment decides it: the cause is in the setup, or in a
+bug that any run hits. It says nothing about other seeds, which draw other
+configurations. If every future fails at every measured step, the output
+says so ("every future fails from step 0: the failure doesn't depend on
+scheduling or faults; look at the setup and the code") and tries no change.
+Chapter 2's double apply is like that:
 
 <!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -->
 ```text
@@ -550,8 +564,9 @@ $ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
 ...
 7922  9 of 16      7     0  ###########
 ...
-certain from the start: almost every run under this setup fails this way, so no single moment decides it
+certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
 less likely after steps 7203-7922: 1.00 -> 0.56
+not stable across futures: the share of futures that fail this way fell from 16 of 16 at step 0 to 9 of 16 at step 7922, so "certain from the start" holds for a fresh future, not for one that keeps part of this run: a later draw matters too
 
 What it needs (8 runs):
   1 of its 10 numbered faults (some only took effect once others were dropped); with the other 9 dropped it still fails the same way, and dropping one of these too doesn't:
@@ -565,8 +580,18 @@ seed's own five fault events and four call faults are not what it needs,
 but a link cut that only takes effect once they are dropped is. The dip ("less likely after") is a stretch of the run
 after which the failure was less likely for a while.
 
+**Not stable across futures** is said when the share of futures that fail
+falls later (by 6 of 16 or more, from a step where at least half failed).
+Then a later draw decides part of the failure, and a window is weak
+evidence. If the only rise is the recovery from such a fall, no window is
+named; the same goes for a curve that reaches 9 in 10 and ends below it
+(it is never called "never certain" then). A window whose own jump is
+under a quarter is called a gradual or noisy rise. Under race detection
+(`-race`, `-dst.race`) the detector's own reports vary between runs, so
+the futures are noisy; the output says so once.
+
 **Never certain** means that no step had 9 in 10 of its futures fail this
-way. The failing step's own draws decided it: a rare, lucky seed. The
+way (it is not said when some step did and the curve fell again). The failing step's own draws decided it: a rare, lucky seed. The
 "from the start" line says how rare.
 
 ### What single change avoids it
@@ -675,7 +700,17 @@ a default `dst why` take minutes. Fewer futures (`-k 8`), a coarser grid
 (`-grid 8`), fewer single changes (`-trials 16`, or `-trials 0` for none)
 or `-when-only` (neither "what it needs" nor single changes) trade
 precision for time. The output says how many runs it made and how long
-they took. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
+they took. While it works it prints, about every 5 seconds, the stage it
+is in, the runs done of the runs expected, the time elapsed and an
+estimate for the stage. It also stops at a wall budget, 3 minutes unless
+`-wall` says otherwise (`-wall 0`: none): it starts no run after that,
+finishes the few in flight, and prints what it knows. The output lists
+each part (when it became certain, what it needs, what single change avoids
+it) as complete or not, says what it had done in the part it stopped in
+("after the grid and 3 bisections: the window is 125 steps wide, not the 32
+asked for"), and gives the command with a bigger budget that starts again.
+A part that finished is the same as an unbudgeted search gives, and runs
+that fit in the budget answer exactly as before. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
 `-window`) is 1 or more; `dst why` refuses 0 rather than use the default.
 
 | Flag | Meaning |
@@ -687,6 +722,7 @@ they took. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
 | `-when-only` | only when it became certain |
 | `-needs N` | runs "what it needs" may make (100) |
 | `-trials N` | single changes to try at most (64; 0: none) |
+| `-wall D` | stop starting runs after this much wall time (3m; 0: none) |
 | `-same sig` | compare by Signature, even a check's failures |
 | `-json` | the answer as one object, for an agent |
 | `-dir DIR` | build and run the test from this directory |

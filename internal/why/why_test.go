@@ -136,3 +136,128 @@ func TestDips(t *testing.T) {
 		t.Errorf("dips %+v", c.Dips)
 	}
 }
+
+// Verifies: [why-not-stable]
+// Fails if: a curve at 14 of 16 from the start that falls to 6 of 16 and
+// then rises to 16 of 16 gets a window at the rise (it is the recovery
+// from the fall) or isn't "not stable across futures" with the fall
+// recorded; a curve that rises once, then falls later, loses its window or
+// doesn't record the later fall; "certain from the start" is claimed for
+// 14 of 16 (below 0.9), or isn't for 15 of 16; a curve that is 16 of 16
+// from the start and falls later isn't flagged; or (negative) a curve that
+// only rises, or has a small wobble, is flagged.
+func TestNotStable(t *testing.T) {
+	// A9: 14/16 at the start, a dip to 6/16 over 4000-9000, certain after 12000.
+	c, _ := search(20000, func(s uint64) float64 {
+		switch {
+		case s >= 12000:
+			return 1
+		case s >= 4000 && s < 9000:
+			return 0.375
+		}
+		return 0.875
+	}, 32, 12)
+	if c.Verdict != NotStable || c.Window != nil || c.Rise != nil || c.Unstable == nil || c.Unstable.PFrom != 0.875 || c.Unstable.PTo > 0.5 {
+		t.Errorf("recovery from a fall: %q window %+v unstable %+v", c.Verdict, c.Window, c.Unstable)
+	}
+	// A rise at 5000, a fall at 12000 (to 0.375, after having been 1): some
+	// step was certain, so "never certain" would be false.
+	c, _ = search(20000, func(s uint64) float64 {
+		switch {
+		case s >= 12000:
+			return 0.375
+		case s >= 5000:
+			return 1
+		}
+		return 0
+	}, 32, 12)
+	if c.Verdict != NotStable || c.Window != nil || c.Unstable == nil || c.Unstable.PFrom != 1 || c.Unstable.PTo != 0.375 {
+		t.Errorf("a later fall: %q window %+v unstable %+v", c.Verdict, c.Window, c.Unstable)
+	}
+	// A fall after the window: the curve rises, falls, rises again; the window
+	// stays, flagged.
+	c, _ = search(20000, func(s uint64) float64 {
+		switch {
+		case s >= 15000:
+			return 1
+		case s >= 12000:
+			return 0.5625
+		case s >= 5000:
+			return 1
+		}
+		return 0
+	}, 32, 12)
+	if c.Verdict != CertainAfter || c.Window == nil || !(c.Window.From < 5000 && 5000 <= c.Window.To) || c.Unstable == nil || c.Unstable.PFrom != 1 {
+		t.Errorf("rise, fall, rise: %q window %+v unstable %+v", c.Verdict, c.Window, c.Unstable)
+	}
+	// The threshold: 14 of 16 is not certain from the start, 15 of 16 is.
+	for _, c := range []struct {
+		same int
+		want string
+	}{{14, CertainAfter}, {15, CertainFromStart}, {16, CertainFromStart}} {
+		cv, _ := search(10000, func(s uint64) float64 {
+			if s >= 6000 {
+				return 1
+			}
+			return float64(c.same) / 16
+		}, 32, 12)
+		if cv.Verdict != c.want {
+			t.Errorf("%d of 16 at the start: %q, want %q", c.same, cv.Verdict, c.want)
+		}
+	}
+	// D10: 16 of 16 at the start, 4 of 16 late.
+	c, _ = search(10000, func(s uint64) float64 {
+		if s > 7000 {
+			return 0.25
+		}
+		return 1
+	}, 32, 12)
+	if c.Verdict != CertainFromStart || c.Unstable == nil || c.Unstable.PTo != 0.25 {
+		t.Errorf("1 -> 0.25 late: %q unstable %+v", c.Verdict, c.Unstable)
+	}
+	// Negative: a clean rise and a wobble of 2 of 16 aren't unstable.
+	c, _ = search(10000, func(s uint64) float64 {
+		switch {
+		case s >= 6000:
+			return 1
+		case s >= 3000 && s < 4000:
+			return 0.0625
+		}
+		return 0.1875
+	}, 32, 12)
+	if c.Verdict != CertainAfter || c.Unstable != nil || c.Window == nil {
+		t.Errorf("a clean rise: %q unstable %+v window %+v", c.Verdict, c.Unstable, c.Window)
+	}
+}
+
+// Verifies: [why-not-stable]
+// Fails if: a rise whose biggest jump is under JumpMin (0.55 -> 0.75 ->
+// 0.95 in steps of 0.2) isn't marked a weak window, or a jump of 0.5 is;
+// or Scripted is true for a curve that has a future passing, or false when
+// every measured step has all futures failing.
+func TestWeakWindowAndScripted(t *testing.T) {
+	c, _ := search(10000, func(s uint64) float64 {
+		switch {
+		case s >= 7000:
+			return 0.9375
+		case s >= 4000:
+			return 0.75
+		}
+		return 0.5625
+	}, 32, 12)
+	if c.Verdict != CertainAfter || !c.WeakWindow {
+		t.Errorf("a gradual rise: %q weak %v window %+v", c.Verdict, c.WeakWindow, c.Window)
+	}
+	c, _ = search(10000, func(s uint64) float64 { return map[bool]float64{true: 1, false: 0.25}[s >= 6000] }, 32, 12)
+	if c.WeakWindow {
+		t.Errorf("a jump of 0.75 is weak: %+v", c.Window)
+	}
+	all, _ := search(10000, func(uint64) float64 { return 1 }, 32, 12)
+	if !all.Scripted() {
+		t.Error("every future fails at every step, and Scripted is false")
+	}
+	some, _ := search(10000, func(s uint64) float64 { return map[bool]float64{true: 0.9375, false: 1}[s > 5000] }, 32, 12)
+	if some.Scripted() {
+		t.Error("some futures pass, and Scripted is true")
+	}
+}
