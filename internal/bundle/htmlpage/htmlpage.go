@@ -127,10 +127,19 @@ svg{display:block}
 label{user-select:none}
 #main{display:flex;align-items:flex-start}
 #left{flex:1;min-width:0}
-#panel{display:none;width:420px;flex:none;border-left:1px solid var(--line);padding:8px 12px;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word}
-#panel h2{font:600 12px system-ui,sans-serif;margin:10px 0 2px}
-#panel .bad{color:var(--fail)}
-#panel a{color:var(--link);cursor:pointer;text-decoration:underline}
+#panel{display:none;width:500px;flex:none;border-left:1px solid var(--line);font-size:13px;position:sticky;top:0;max-height:100vh;overflow-y:auto}
+#phead{position:sticky;top:0;z-index:2;background:var(--bg);padding:10px 14px 8px;border-bottom:1px solid var(--line)}
+#ph-title{font:600 20px system-ui,sans-serif;color:var(--acc)}
+#ph-sub{font-size:13.5px;margin-top:2px}
+#ph-stat{font-size:12.5px;color:var(--acc);min-height:16px}
+#ph-acts{margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+#ph-acts button{font:inherit;font-size:12px;cursor:pointer}
+.cmdbox{display:block;margin-top:6px;padding:4px 6px;background:var(--card);border:1px solid var(--line);font:12.5px ui-monospace,monospace;user-select:all;word-break:break-all}
+#pbody{padding:6px 14px 20px;font-family:ui-monospace,monospace;font-size:13px;white-space:pre-wrap;word-break:break-word;transition:opacity .15s}
+#pbody.busy{opacity:.45}
+#pbody h2{font:600 13px system-ui,sans-serif;margin:12px 0 3px}
+#pbody .bad{color:var(--fail)}
+#pbody a{color:var(--link);cursor:pointer;text-decoration:underline}
 .row{display:flex;gap:8px;align-items:flex-start}
 .row button{flex:none;font-size:11px}
 .row .dbg{color:var(--mut);font-size:11px}
@@ -146,7 +155,7 @@ label{user-select:none}
 <div id="main"><div id="left">
 <div id="wrap"><svg id="svg"></svg></div>
 <div id="detail" class="mut">click an event</div></div>
-<div id="panel"></div></div>
+<div id="panel"><div id="phead"><div id="ph-title"></div><div id="ph-sub"></div><div id="ph-stat"></div><div id="ph-acts"></div></div><div id="pbody"></div></div></div>
 <script>
 const D={{.Data}};
 const M=D.manifest, ns=1e9;
@@ -204,6 +213,7 @@ function setStep(n){
  cur=Math.max(1,Math.min(Math.round(n)||1,NSTEP));slider.value=cur;
  const t=timeOf(cur);stepno.textContent='step '+cur+(t===null?'':' · '+fmtT(t));
  placePlayhead();
+ if(live)headTitle();
 }
 // The moment just after an event: the start of the step after its.
 function momentFor(e){return String(Math.max(1,Math.min(e.step+1,M.steps||1)))}
@@ -227,7 +237,7 @@ function show(j){
 }
 const slider=document.getElementById('slider'), stepno=document.getElementById('stepno');
 let timer=null, seq=0, ctl=null;
-const panel=document.getElementById('panel');
+
 // Moves to step n: the playhead at once, the replay a moment later (a
 // run of key presses or a drag asks for one replay, not one each).
 function step(n,now){
@@ -275,27 +285,41 @@ addEventListener('keydown',e=>{
 });
 // Live mode: only when the page is served by dst timeline -serve. Opened
 // from disk, fetch finds no server and none of this shows.
+const phTitle=document.getElementById('ph-title'), phSub=document.getElementById('ph-sub'), phStat=document.getElementById('ph-stat'), phActs=document.getElementById('ph-acts'), pbody=document.getElementById('pbody');
+// The header says where the playhead is at once, whatever the replay is doing.
+function headTitle(){const t=timeOf(cur);phTitle.textContent='Step '+cur+(t===null?'':' · '+fmtT(t))}
 function go(m){
  if(!live)return;
  if(ctl)ctl.abort();
  ctl=new AbortController();const my=++seq;
  history.replaceState(null,'','#m='+encodeURIComponent(m));
- panel.className='';panel.textContent='replaying to '+m+' ...';
+ // what was shown stays, dimmed, until the answer comes
+ pbody.classList.add('busy');phStat.textContent='replaying to '+m+' ...';
  fetch('api/explain?moment='+encodeURIComponent(m),{signal:ctl.signal})
   .then(r=>r.json().then(j=>({ok:r.ok,j})))
   .then(({ok,j})=>{if(my!==seq)return;if(!ok){if(!j.superseded)showErr(m,j.error);return}showX(j)})
   .catch(e=>{if(e.name!=='AbortError'&&my===seq)showErr(m,String(e))});
 }
-function put(tag,text){const n=document.createElement(tag);n.textContent=text;panel.append(n);return n}
-function showErr(m,msg){panel.textContent='';put('h2','moment '+m);put('div',msg).className='bad'}
+function put(tag,text){const n=document.createElement(tag);n.textContent=text;pbody.append(n);return n}
+function showErr(m,msg){
+ phStat.textContent='';pbody.classList.remove('busy');
+ phSub.textContent='moment '+m+' did not resolve';pbody.textContent='';put('div',msg).className='bad';
+}
 function showX(x){
- panel.textContent='';
+ pbody.classList.remove('busy');phStat.textContent='';pbody.textContent='';phActs.textContent='';
  if(x.step)setStep(x.step);
- put('h2',(x.moment?'moment '+x.moment+': ':'the failure: ')+'step '+x.step+', '+x.time+' simulated');
- if(x.moment){put('div',x.moment_after?'just after '+x.moment_is:'just before '+x.next+' runs ('+x.moment_is+')')}
+ headTitle();
+ const nextG=(x.goroutines||[]).find(g=>g.state==='next');
+ let sub='';
+ if(x.moment)sub+='from moment '+x.moment+' ('+x.moment_is+')\n';
+ else sub+='the failure\n';
+ if(x.moment_after)sub+='just after '+x.moment_is;
+ else sub+='just before '+(x.next||(nextG&&nextG.task)||'the failing step')+' runs'+(nextG&&nextG.where?' (on '+nextG.where+')':'');
+ phSub.textContent=sub;phSub.style.whiteSpace='pre-line';
+ const m=x.moment||'fail';
+ const b=document.createElement('button');b.textContent='debug here';b.onclick=()=>copyCmd(debugCmd(m));
+ phActs.append(b);
  put('div',x.message||'').className='mut';
- const b=document.createElement('button');b.textContent='debug here';
- b.onclick=()=>{const c=debugCmd(x.moment||'fail');navigator.clipboard&&navigator.clipboard.writeText(c).catch(()=>{});b.textContent=c};panel.append(b);
  put('h2','faults active');
  if(!(x.faults_active||[]).length)put('div','none');
  for(const f of x.faults_active||[])put('div',f.what+' '+f.target+(f.fault?' ('+f.fault+(f.call?', call fault '+f.call:f.n?', event '+f.n:'')+')':'')+' from '+f.from+(f.to&&f.to!=='still'?' to '+f.to:''));
@@ -305,18 +329,30 @@ function showX(x){
   if(g.where!==lastWhere){lastWhere=g.where;put('div',lastWhere+':').className='mut'}
   const d=put('div','  '+(g.task||g.name)+(g.state&&g.state!=='next'?' ['+g.state+']':'')+' '+(g.state==='next'?'runs this step':(g.waits||g.why||'')+(g.on?' on '+g.on:'')));
   const w=g.waker;
-  if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>go(String(c.step));d.append('\n    ',a)}
-  else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>go(String(w.step));d.append('\n    ',a)}
+  if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>step(c.step,true);d.append('\n    ',a)}
+  else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>step(w.step,true);d.append('\n    ',a)}
   for(const s of (g.stack||[]).slice(0,3))d.append('\n    '+s);
  }
  for(const k of ['components'])if((x[k]||[]).length){put('h2',k);for(const c of x[k])put('div',c)}
  if(x.watches){put('h2','watches');for(const k of Object.keys(x.watches).sort())put('div',k+' = '+x.watches[k])}
  const raw=document.createElement('details');raw.append(document.createElement('summary'));raw.firstChild.textContent='dst explain -json';
- const pre=document.createElement('pre');pre.textContent=JSON.stringify(x,null,2);raw.append(pre);panel.append(raw);
+ const pre=document.createElement('pre');pre.textContent=JSON.stringify(x,null,2);raw.append(pre);pbody.append(raw);
+}
+// Copies a command; if the browser won't let the page use the clipboard,
+// shows the command in a box to select.
+function copyCmd(cmd){
+ let box=document.getElementById('cmdbox');
+ if(!box){box=document.createElement('code');box.id='cmdbox';box.className='cmdbox';phActs.parentNode.append(box)}
+ box.style.display='none';box.textContent=cmd;
+ const fallback=()=>{box.style.display='block';const r=document.createRange();r.selectNodeContents(box);const s=getSelection();s.removeAllRanges();s.addRange(r)};
+ try{
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(cmd).then(()=>{phStat.textContent='copied: '+cmd},fallback);
+  else fallback();
+ }catch(e){fallback()}
 }
 // #m=MOMENT in the address opens the page at that moment (go keeps it
 // there, so a copied address returns to the same place).
-function startLive(){panel.style.display='block';const h=/^#m=(.*)$/.exec(location.hash);let m='fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
+function startLive(){headTitle();document.getElementById('panel').style.display='block';const h=/^#m=(.*)$/.exec(location.hash);let m='fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
 setStep(cur);
 if(location.protocol!=='file:')fetch('api/info').then(r=>r.ok?r.json():Promise.reject()).then(i=>{live=i;startLive()}).catch(()=>{});
 function zoomed(){
