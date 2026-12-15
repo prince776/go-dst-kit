@@ -37,6 +37,10 @@
 //     address, its size and its payload's hash: certain when exactly one
 //     send matches (a second delivery of it is recognised), "probably"
 //     when the sender sent identical ones.
+//   - [links-bounded] The datagram index stays bounded: a million unique
+//     datagrams, each sent and received, leave at most SendCap sends
+//     indexed (and as many hashes), and the log's heap doesn't grow with
+//     their count.
 //
 // Depends on: internal/bundle
 package links
@@ -123,6 +127,7 @@ type send struct {
 	n    int
 	got  int
 	t    int64
+	h    uint64 // its payload's hash: its key in Log.sends
 	dead bool
 }
 
@@ -499,15 +504,39 @@ func (pc *Packet) WriteTo(task string, tok Tok, p []byte, to string, n int, err 
 	l.addSend(pc.local, to, tok, task, p, n)
 }
 
+// addSend indexes a datagram's send. The index holds at most SendCap
+// sends, none older than SendMaxAge: an aged send leaves both the order
+// and its hash's list, and a hash with none left leaves the map, so a run
+// of unique datagrams (sequence-numbered ones) holds a bounded index
+// ([links-bounded]).
 func (l *Log) addSend(from, to string, tok Tok, task string, p []byte, n int) {
 	for len(l.order) > 0 && (len(l.order) > SendCap || tok.Now-l.order[0].t > SendMaxAge) {
-		l.order[0].dead = true
+		old := l.order[0]
+		old.dead = true
+		l.order[0] = nil
 		l.order = l.order[1:]
+		l.forget(old)
 	}
-	s := &send{from: from, to: to, call: call{tok.Entry, task}, n: n, t: tok.Now}
 	h := hash(p[:n])
+	s := &send{from: from, to: to, call: call{tok.Entry, task}, n: n, t: tok.Now, h: h}
 	l.sends[h] = append(l.sends[h], s)
 	l.order = append(l.order, s)
+}
+
+// forget takes an aged send out of its hash's list.
+func (l *Log) forget(s *send) {
+	list := l.sends[s.h]
+	for i, x := range list {
+		if x == s {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	if len(list) == 0 {
+		delete(l.sends, s.h)
+		return
+	}
+	l.sends[s.h] = list
 }
 
 // ReadFrom records a datagram read: n bytes from addr, linked when the
@@ -531,7 +560,11 @@ func (l *Log) recv(task string, wk Wake, from, at string, p []byte) {
 			live = append(live, s)
 		}
 	}
-	l.sends[h] = append(l.sends[h][:0], live...)
+	if len(live) == 0 {
+		delete(l.sends, h) // no entry for a payload nobody sent
+	} else {
+		l.sends[h] = append(l.sends[h][:0], live...)
+	}
 	var cands, fresh []*send
 	for _, s := range live {
 		if s.from == from && s.n == len(p) {
