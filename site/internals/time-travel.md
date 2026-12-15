@@ -429,10 +429,10 @@ a cluster of containers.
 **The same way.** Two failures match when their kind matches and, when
 the seed's failure names a check, the check does; else their Signatures
 do. Measured on 10 failing seeds (3,248 forks: the tutorial, the
-examples' planted bugs, hashicorp/raft and rosedb), no fork failed with
+examples' planted bugs, and two open-source systems' harnesses), no fork failed with
 another kind or check. Signature alone was too strict: one planted bug's
 forks broke the same atomicity check in the mirror direction. Kind and
-check alone were too loose: rosedb's harness reports every check through
+check alone were too loose: one of those harnesses reports every check through
 `h.Fail`, and 251 of 304 forks of its seed failed with other messages.
 
 **The steps.** A grid of 16 evenly spaced steps, plus step 0 and the step
@@ -470,7 +470,7 @@ moves every later draw.
 
 Without call faults, half the decisive faults we measured couldn't be
 named. In the tutorial's chapter 6, in two-phase commit's "send before
-log" and in rosedb's fsync finding, the cause is a power loss inside an
+log" and in a storage engine's missing-fsync bug, the cause is a power loss inside an
 I/O call.
 
 **Cost.** Chapter 6's seed: 375 runs in about 3.5 s on 8 cores. The runs
@@ -504,8 +504,8 @@ that order is the same, so the name names the same goroutine. After a
 code change the numbers shift; a swap whose goroutine can't take its step
 fails the run as misuse, listing the ones that could, and a swap whose
 step never comes fails it too. Neither is ever a silent no-op
-([swap-is-checked]). Measured on 166 swaps over 11 seeds (examples,
-hashicorp/raft, rosedb), every swapped run matched the original up to s.
+([swap-is-checked]). Measured on 166 swaps over 11 seeds (the examples and the
+two open-source harnesses), every swapped run matched the original up to s.
 
 **Which goroutines could run.** A run recording its steps can list, for a
 range of steps, every goroutine that could take each step and where it
@@ -520,7 +520,7 @@ example has three or four choices a step.
 **Not a select's case.** A `select` with several ready cases draws its
 case from the same stream, so overriding that choice would be the same
 kind of single change. In the windows measured (135 selects, in the
-examples, hashicorp/raft and rosedb), no select ever had two ready
+examples and the two open-source harnesses), no select ever had two ready
 cases, so swaps don't override them. It is a later possibility.
 
 ## What single change avoids it
@@ -566,7 +566,7 @@ lease bugs, and the workerpool's pair, the closer's `wg.Wait` before
 the worker's `wg.Add`. One more names it on this path only: two-phase
 commit's "no prepare log" passes without its power loss, but a later
 crash fails it again in most futures. The rest need more than one change.
-On hashicorp/raft's seed, three changes pass on this path only.
+On one consensus library's seed, three changes pass on this path only.
 
 ## What it costs
 
