@@ -389,11 +389,14 @@ type Needs struct {
 }
 
 // Section is a part of the answer ("when", "needs", "changes") and whether
-// the search finished it; Note says what it did when it didn't.
+// the search finished it; Note says what it did when it didn't, and Limit
+// which limit stopped it: "wall" (-wall) or "needs" (-needs, the run
+// budget of "what it needs").
 type Section struct {
 	Name     string `json:"name"`
 	Complete bool   `json:"complete"`
 	Note     string `json:"note,omitempty"`
+	Limit    string `json:"limit,omitempty"`
 }
 
 // Answer is the test binary's answer to a Request.

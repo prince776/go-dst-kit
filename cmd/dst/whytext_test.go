@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"fmt"
 	"regexp"
 	"strings"
@@ -367,5 +368,45 @@ func TestWhyWallFlag(t *testing.T) {
 	errw.Reset()
 	if code := run([]string{"why", dir, "-wall", "-1s"}, &out, &errw); code == 0 || !strings.Contains(errw.String(), "-wall") {
 		t.Errorf("a negative -wall: exit %d %s", code, errw.String())
+	}
+}
+
+// Verifies: [why-wall-budget]
+// Fails if dst why, for a search whose "what it needs" stopped at the run
+// limit (-needs) and not at the wall budget, says it stopped at the wall
+// budget or suggests -wall (never "-wall 0s"); doesn't suggest a bigger
+// -needs in its place; or, for a search the wall budget stopped, stops
+// suggesting a bigger -wall.
+func TestWhyRerunNamesTheLimitThatStopped(t *testing.T) {
+	newFS := func(args ...string) *flag.FlagSet {
+		fs := flag.NewFlagSet("why", flag.ContinueOnError)
+		fs.Duration("wall", 0, "")
+		fs.Int("needs", 20, "")
+		fs.Int("k", 16, "")
+		if err := fs.Parse(args); err != nil {
+			t.Fatal(err)
+		}
+		return fs
+	}
+	show := func(fs *flag.FlagSet, wall time.Duration, secs ...why.Section) (cmd, text string) {
+		o := WhyOutput{Bundle: "B"}
+		o.Sections = secs
+		o.Rerun = rerunCommand(fs, o, wall)
+		var b bytes.Buffer
+		writeSections(&b, o)
+		return o.Rerun, b.String()
+	}
+	done := why.Section{Name: "when", Complete: true}
+	cmd, text := show(newFS("-needs=5"), 0, done, why.Section{Name: "needs", Limit: "needs", Note: "the run budget (-needs) ran out"})
+	if strings.Contains(cmd, "-wall") || strings.Contains(text, "Stopped at the wall budget") || !strings.Contains(cmd, "-needs=15") || !strings.Contains(text, "(-needs)") {
+		t.Errorf("stopped by -needs: rerun %q\n%s", cmd, text)
+	}
+	cmd, text = show(newFS("-k=2", "-wall=1m"), time.Minute, why.Section{Name: "when", Limit: "wall"}, why.Section{Name: "needs", Limit: "wall"})
+	if !strings.Contains(cmd, "-wall 3m0s") || strings.Contains(cmd, "-needs") || !strings.Contains(text, "Stopped at the wall budget") || !strings.Contains(cmd, "-k=2") {
+		t.Errorf("stopped by -wall: rerun %q\n%s", cmd, text)
+	}
+	cmd, _ = show(newFS(), 0, done, why.Section{Name: "needs", Limit: "wall"})
+	if strings.Contains(cmd, "-wall 0s") {
+		t.Errorf("rerun with no wall budget set suggests %q", cmd)
 	}
 }

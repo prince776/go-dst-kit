@@ -260,13 +260,13 @@ func answerWhyAt(inner whyRunner, q why.Request, progress func(string, ...any), 
 		}
 	}
 	a.Curve = c
-	a.Sections = append(a.Sections, why.Section{Name: "when", Complete: whenDone, Note: whenNote})
+	a.Sections = append(a.Sections, why.Section{Name: "when", Complete: whenDone, Note: whenNote, Limit: limitOf(!whenDone)})
 	if !q.WhenOnly {
 		switch {
 		case !whenDone || expiredOf(run):
-			a.Sections = append(a.Sections, why.Section{Name: "needs", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText())})
+			a.Sections = append(a.Sections, why.Section{Name: "needs", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText()), Limit: "wall"})
 			if !q.NoChanges {
-				a.Sections = append(a.Sections, why.Section{Name: "changes", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText())})
+				a.Sections = append(a.Sections, why.Section{Name: "changes", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText()), Limit: "wall"})
 			}
 		default:
 			tn := time.Now()
@@ -274,10 +274,10 @@ func answerWhyAt(inner whyRunner, q why.Request, progress func(string, ...any), 
 			a.Needs = whyNeeds(run, p, o, bySig, q.Needs)
 			a.Runs += a.Needs.Runs
 			progress("what it needs: %d runs in %v", a.Needs.Runs, time.Since(tn).Round(time.Millisecond))
-			a.Sections = append(a.Sections, why.Section{Name: "needs", Complete: !a.Needs.Wall && !a.Needs.Budget, Note: needsNote(a.Needs, wallText())})
+			a.Sections = append(a.Sections, why.Section{Name: "needs", Complete: !a.Needs.Wall && !a.Needs.Budget, Note: needsNote(a.Needs, wallText()), Limit: needsLimit(a.Needs)})
 			if !q.NoChanges {
 				if expiredOf(run) {
-					a.Sections = append(a.Sections, why.Section{Name: "changes", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText())})
+					a.Sections = append(a.Sections, why.Section{Name: "changes", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText()), Limit: "wall"})
 				} else {
 					clk.begin("single changes", 0)
 					a.Changes = whyChanges(run, p, o, c, q, bySig)
@@ -287,13 +287,34 @@ func answerWhyAt(inner whyRunner, q why.Request, progress func(string, ...any), 
 					if a.Changes.Wall {
 						note = fmt.Sprintf("stopped at the wall budget (%s): %d of %d single changes tried", wallText(), a.Changes.Tried, a.Changes.InRange)
 					}
-					a.Sections = append(a.Sections, why.Section{Name: "changes", Complete: !a.Changes.Wall, Note: note})
+					a.Sections = append(a.Sections, why.Section{Name: "changes", Complete: !a.Changes.Wall, Note: note, Limit: limitOf(a.Changes.Wall)})
 				}
 			}
 		}
 	}
 	a.WallNS = int64(now().Sub(t0))
 	return a
+}
+
+// limitOf is "wall" for a section that stopped (every limit but the needs
+// run budget is the wall budget), "" for one that did not.
+func limitOf(stopped bool) string {
+	if stopped {
+		return "wall"
+	}
+	return ""
+}
+
+// needsLimit is the limit that stopped "what it needs": the wall budget,
+// which ended the search before the run budget could, or the run budget.
+func needsLimit(n *why.Needs) string {
+	switch {
+	case n.Wall:
+		return "wall"
+	case n.Budget:
+		return "needs"
+	}
+	return ""
 }
 
 func needsNote(n *why.Needs, wall string) string {

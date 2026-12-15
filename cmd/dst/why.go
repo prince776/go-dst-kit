@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -387,8 +388,15 @@ func unneededIn(evs []bundle.Event, n *why.Needs) []string {
 	return names
 }
 
-// rerunCommand is dst why again with a bigger wall budget and the flags
-// given, when some part of the answer stopped at the budget.
+// stoppedBy says whether some section stopped at the limit ("wall" or
+// "needs").
+func stoppedBy(o WhyOutput, limit string) bool {
+	return slices.ContainsFunc(o.Sections, func(s why.Section) bool { return !s.Complete && s.Limit == limit })
+}
+
+// rerunCommand is dst why again with the limit that stopped the search
+// raised (a bigger wall budget, a bigger -needs) and the flags given, when
+// some part of the answer stopped at one.
 func rerunCommand(fs *flag.FlagSet, o WhyOutput, wall time.Duration) string {
 	partial := false
 	for _, s := range o.Sections {
@@ -397,13 +405,26 @@ func rerunCommand(fs *flag.FlagSet, o WhyOutput, wall time.Duration) string {
 	if !partial {
 		return ""
 	}
+	raiseWall := stoppedBy(o, "wall") && wall > 0
+	needs := 0
+	if f := fs.Lookup("needs"); f != nil {
+		needs, _ = strconv.Atoi(f.Value.String())
+	}
+	raiseNeeds := stoppedBy(o, "needs") && needs > 0
 	cmd := o.Env + "dst why " + quoteIf(o.Bundle)
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name != "wall" {
-			cmd += " -" + f.Name + "=" + quoteIf(f.Value.String())
+		if (f.Name == "wall" && raiseWall) || (f.Name == "needs" && raiseNeeds) {
+			return
 		}
+		cmd += " -" + f.Name + "=" + quoteIf(f.Value.String())
 	})
-	return cmd + " -wall " + (3 * wall).String()
+	if raiseNeeds {
+		cmd += fmt.Sprintf(" -needs=%d", 3*needs)
+	}
+	if raiseWall {
+		cmd += " -wall " + (3 * wall).String()
+	}
+	return cmd
 }
 
 // of16 is "4 of 16".
@@ -634,7 +655,14 @@ func writeSections(w io.Writer, o WhyOutput) {
 		return
 	}
 	names := map[string]string{"when": "when it became certain", "needs": "what it needs", "changes": "what single change avoids it"}
-	fmt.Fprintf(w, "\nStopped at the wall budget: this answer is partial.\n")
+	switch {
+	case stoppedBy(o, "wall") && stoppedBy(o, "needs"):
+		fmt.Fprintf(w, "\nStopped at the wall budget and at the run limit of \"what it needs\" (-needs): this answer is partial.\n")
+	case stoppedBy(o, "needs"):
+		fmt.Fprintf(w, "\nStopped at the run limit of \"what it needs\" (-needs), not at the wall budget: this answer is partial.\n")
+	default:
+		fmt.Fprintf(w, "\nStopped at the wall budget: this answer is partial.\n")
+	}
 	for _, s := range o.Sections {
 		state := "complete"
 		if !s.Complete {
