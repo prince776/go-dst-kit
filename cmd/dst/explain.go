@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -140,9 +139,7 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 		}
 		if e.From <= ft && to >= ft-int64(window) {
 			a := ActiveFault{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: time.Duration(e.From).String(), To: "still"}
-			if e.N == 0 && e.Fault != "" {
-				a.Call = callFaultNumber(b.Events, e.Fault, e.Target, e.From)
-			}
+			a.Call = e.Call
 			if e.To >= 0 && e.To <= ft {
 				a.To = time.Duration(e.To).String()
 			}
@@ -587,9 +584,7 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 		Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches}
 	for _, e := range at.Faults {
 		a := ActiveFault{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: time.Duration(e.From).String(), To: "still"}
-		if e.N == 0 && e.Fault != "" {
-			a.Call = callFaultNumber(b.Events, e.Fault, e.Target, e.From)
-		}
+		a.Call = e.Call
 		x.Faults = append(x.Faults, a)
 	}
 	for _, g := range at.Goroutines {
@@ -773,38 +768,6 @@ func allSame(s []string) bool {
 		}
 	}
 	return true
-}
-
-// callFaultNumber is the number of the call fault that made the timeline
-// entry (class fault on target, from ns): the timeline entry of a per-call
-// fault carries no number (N is a fault event's), so it is found in the
-// events: the latest call fault line of that class on that target at or
-// before the entry's start. 0 if there is none.
-func callFaultNumber(evs []bundle.Event, fault, target string, from int64) int {
-	best, bestTime := 0, int64(-1)
-	for _, e := range evs {
-		if e.Kind != "fault" || e.Time > from {
-			continue
-		}
-		g := whyCallRe.FindStringSubmatch(e.Msg)
-		if g == nil {
-			continue
-		}
-		rest := strings.TrimPrefix(e.Msg, g[0])
-		_, after, ok := strings.Cut(rest, ": ")
-		if !ok {
-			continue
-		}
-		class, comp, ok := strings.Cut(after, " on ")
-		if !ok || class != fault || !(comp == target || strings.HasPrefix(comp, target+"/")) {
-			continue
-		}
-		if e.Time >= bestTime {
-			n, _ := strconv.Atoi(g[1])
-			best, bestTime = n, e.Time
-		}
-	}
-	return best
 }
 
 // faultBy is how an active fault's text names what caused it.

@@ -1,38 +1,40 @@
 package main
 
 import (
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
-	"github.com/prince776/go-dst-kit/internal/bundle/htmlpage"
 )
 
 func callBundle() *bundle.Bundle {
 	return &bundle.Bundle{
 		Manifest: bundle.Manifest{Test: "T", Path: "1"},
 		Events: []bundle.Event{
-			{Step: 3, Time: 50, Kind: "fault", Msg: "inject: call fault 3 at 50ns: disk.x on kv/root"},
 			{Step: 9, Time: 100, Kind: "fault", Msg: "inject: call fault 4 at 100ns: disk.x on kv/root"},
-			{Step: 9, Time: 100, Kind: "fault", Msg: "inject: call fault 5 at 100ns: disk.y on kv/root"},
 		},
-		Timeline: []bundle.Entry{{Fault: "disk.x", What: "down", Target: "kv", From: 100, To: -1}},
+		Timeline: []bundle.Entry{{Call: 4, Fault: "disk.x", What: "down", Target: "kv", From: 100, To: -1}},
 	}
 }
 
 // Verifies: [timeline-serves-explain]
 // Fails if: a band a per-call fault made is numbered 0 ("event 0") in
-// explain's text, or isn't named "call fault N" with the right N (the
-// latest one of its class on its target at its start), or the served page
-// doesn't carry the call-fault table and click handler ("fault cN") for
-// it, or its tooltip still says "#undefined".
+// explain's text, or isn't named "call fault N" from the entry's Call, or
+// the served page's data lacks the entry's call number, or its band
+// doesn't link to "fault cN" with a tooltip naming "call fault cN" (and
+// not "#undefined"), or a fault event's band stops linking to "fault N".
 func TestCallFaultBandsAreNamed(t *testing.T) {
 	b := callBundle()
-	n := callFaultNumber(b.Events, "disk.x", "kv", 100)
-	if n != 4 {
-		t.Fatalf("call fault number %d, want 4", n)
+	b.Manifest.Failure.Time = 200
+	x := explain(b, 0, 5)
+	if len(x.Faults) != 1 || x.Faults[0].Call != 4 || x.Faults[0].N != 0 {
+		t.Fatalf("explain's active faults: %+v, want one with Call 4", x.Faults)
 	}
-	if got := faultBy(ActiveFault{Fault: "disk.x", Call: n}); got != " (disk.x, call fault 4)" || strings.Contains(got, "event 0") {
+	if got := faultBy(x.Faults[0]); got != " (disk.x, call fault 4)" {
+		t.Errorf("explain's text for the band: %q", got)
+	}
+	if got := faultBy(ActiveFault{Fault: "disk.x", Call: b.Timeline[0].Call}); got != " (disk.x, call fault 4)" || strings.Contains(got, "event 0") {
 		t.Errorf("faultBy: %q", got)
 	}
 	if got := faultBy(ActiveFault{Fault: "link.cut", N: 2}); got != " (link.cut, event 2)" {
@@ -41,13 +43,18 @@ func TestCallFaultBandsAreNamed(t *testing.T) {
 	if got := faultBy(ActiveFault{Fault: "disk.z"}); strings.Contains(got, "event 0") {
 		t.Errorf("an unnumbered fault says %q", got)
 	}
-	page := string(servedPage(htmlpage.Render(b), b))
-	for _, want := range []string{`const CALLS={"100|disk.x|kv":4}`, "go('fault c'+cn)"} {
+	page := string(newTimelineServer(b, "", "", io.Discard).page)
+	for _, want := range []string{
+		`"call":4`,                      // the band's data carries the number
+		`e.call?' call fault c'+e.call`, // the tooltip names it
+		`if(e.call)r.onclick=()=>go('fault c'+e.call)`, // the click goes to fault cN
+		`else if(e.n)r.onclick=()=>go('fault '+e.n)`,   // an event's band still goes to fault N
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the served page lacks %q", want)
 		}
 	}
-	if strings.Contains(page, "' #'+e.n") {
-		t.Errorf("the tooltip still prints #undefined for a call fault's band")
+	if strings.Contains(page, "' #'+e.n)") && !strings.Contains(page, "e.call?") {
+		t.Errorf("the tooltip prints #undefined for a call fault's band")
 	}
 }
