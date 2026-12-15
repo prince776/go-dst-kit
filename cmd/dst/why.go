@@ -26,6 +26,9 @@ import (
 type WhyOutput struct {
 	Test   string `json:"test"`
 	Bundle string `json:"bundle"`
+	// Env is the variables the run read, as a command prefix ("NAME=… "),
+	// for the commands this output suggests.
+	Env string `json:"env,omitempty"`
 	why.Answer
 	// The window's events (all kinds but watch), the goroutines that took
 	// its steps, and the first fault that fired after it.
@@ -175,7 +178,7 @@ var (
 // next fault after it, each jump's events, and where each needed fault
 // fired.
 func annotate(b *bundle.Bundle, dir string, a why.Answer) WhyOutput {
-	o := WhyOutput{Test: b.Manifest.Test, Bundle: dir, Answer: a}
+	o := WhyOutput{Test: b.Manifest.Test, Bundle: dir, Env: bundle.EnvPrefix(b.Manifest.Env), Answer: a}
 	in := func(g why.Gap) []bundle.Event {
 		var evs []bundle.Event
 		for _, e := range b.Events {
@@ -336,7 +339,7 @@ func writeWhy(w io.Writer, o WhyOutput) {
 				fmt.Fprintf(w, "  %s\n", line(e))
 			}
 		}
-		fmt.Fprintf(w, "look there: dst explain %s %d; dst debug %s %d\n", quoteIf(o.Bundle), win.To, quoteIf(o.Bundle), win.From+1)
+		fmt.Fprintf(w, "look there: %sdst explain %s %d; %sdst debug %s %d\n", o.Env, quoteIf(o.Bundle), win.To, o.Env, quoteIf(o.Bundle), win.From+1)
 	}
 	for _, d := range c.Dips {
 		fmt.Fprintf(w, "less likely after steps %d-%d: %.2f -> %.2f\n", d.From+1, d.To, d.PFrom, d.PTo)

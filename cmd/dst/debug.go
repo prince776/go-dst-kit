@@ -99,7 +99,7 @@ func debugCmd(args []string, out io.Writer) error {
 		fmt.Fprintf(os.Stderr, "start Delve with it:\n  %s\n", s.dlvLine())
 		return nil
 	case *vscode:
-		return s.writeVSCode(out, "dst: "+b.Manifest.Test+" "+m)
+		return s.writeVSCode(out, "dst: "+b.Manifest.Test+" "+m, b.Manifest.Env)
 	}
 	dlv, err := findDelve()
 	if err != nil {
@@ -199,19 +199,32 @@ func debugHeader(base []string) string {
 	return "DST_BASE = [" + strings.Join(q, ", ") + "]\nDST_VARS = \"dsttest.debugWhere\"\n\n"
 }
 
-func (s *debugSession) writeVSCode(out io.Writer, name string) error {
-	cfg := map[string]any{
-		"version": "0.2.0",
-		"configurations": []map[string]any{{
-			"name":    name,
-			"type":    "go",
-			"request": "launch",
-			"mode":    "exec",
-			"program": s.bin,
-			"cwd":     s.pkgDir,
-			"args":    s.argv,
-		}},
+// envPlaceholder stands for a variable's value in a printed configuration:
+// the bundle records that a variable was set, never its value.
+const envPlaceholder = "<the value it had when the seed failed>"
+
+func (s *debugSession) writeVSCode(out io.Writer, name string, env []bundle.EnvVar) error {
+	conf := map[string]any{
+		"name":    name,
+		"type":    "go",
+		"request": "launch",
+		"mode":    "exec",
+		"program": s.bin,
+		"cwd":     s.pkgDir,
+		"args":    s.argv,
 	}
+	// The variables the run read: without them the test plays another run
+	// (or skips, and Delve exits with no stop).
+	vars := map[string]string{}
+	for _, e := range env {
+		if e.Set {
+			vars[e.Name] = envPlaceholder
+		}
+	}
+	if len(vars) > 0 {
+		conf["env"] = vars
+	}
+	cfg := map[string]any{"version": "0.2.0", "configurations": []map[string]any{conf}}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(cfg)

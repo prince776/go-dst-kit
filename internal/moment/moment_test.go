@@ -185,3 +185,21 @@ func TestLogMomentMatchesTheKitsLines(t *testing.T) {
 		t.Errorf("the not-found error: %v", err)
 	}
 }
+
+// Verifies: [moment-names-its-step]
+// Fails if: wake-step (and woken, which is the same moment) doesn't
+// resolve to the step before the record that lists the goroutine as woken,
+// or its text claims that the goroutine of that step woke it, where a timer
+// or callback right after it could have.
+func TestWakeStepSaysItCannotTellWho(t *testing.T) {
+	b := run()
+	for _, m := range []string{"wake-step", "woken"} {
+		r, err := Resolve(b, m, 4)
+		if err != nil || r.Step != 3 {
+			t.Fatalf("%s at 4: step %d, %v", m, r.Step, err)
+		}
+		if !strings.Contains(r.How, "or a timer or callback that ran right after it") || !strings.Contains(r.How, "doesn't say which") {
+			t.Errorf("%s says %q", m, r.How)
+		}
+	}
+}

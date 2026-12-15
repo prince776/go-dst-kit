@@ -517,6 +517,9 @@ func writeExplanation(out io.Writer, x Explanation) {
 			fmt.Fprintf(out, "    %s\n", recentLine(e))
 		}
 	}
+	if readFromSteps(x.Workers) {
+		fmt.Fprintf(out, "\n(the wakers above are read from the step list, which can't tell a goroutine's wake from a timer's or a callback's right after its step: `dst explain DIR STEP` replays the run to a step and says which)\n")
+	}
 	fmt.Fprintf(out, "\nlook first:\n")
 	if len(x.Sources) == 0 {
 		fmt.Fprintln(out, "  (no user frames in the bundle's stacks)")
@@ -538,6 +541,18 @@ func writeExplanation(out io.Writer, x Explanation) {
 func wokenByCallback(gs []Goroutine) bool {
 	for _, g := range gs {
 		if g.Waker != nil && (g.Waker.How == "callback" || g.Waker.How == "timer") {
+			return true
+		}
+	}
+	return false
+}
+
+// readFromSteps says some goroutine's waker was read from the step list
+// alone (how "step": its goroutine, or a timer or callback right after
+// it), which the replay words more exactly.
+func readFromSteps(gs []Goroutine) bool {
+	for _, g := range gs {
+		if g.Waker != nil && g.Waker.How == "step" && g.Waker.Cause == nil {
 			return true
 		}
 	}

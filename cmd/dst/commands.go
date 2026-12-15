@@ -510,7 +510,10 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 			run = words[i+1]
 		}
 	}
-	cmd := "dlv test " + m.Package
+	// The variables the run read, as the replay line has them ("NAME=… "):
+	// without them a test that plants a bug or picks a configuration from
+	// the environment plays another run, or skips.
+	cmd := bundle.EnvPrefix(m.Env) + "dlv test " + m.Package
 	if m.Tags != "" {
 		cmd += " --build-flags='-tags=" + m.Tags + "'"
 	}

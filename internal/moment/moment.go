@@ -17,8 +17,10 @@
 //	waker                just before the call that woke the current one's goroutine: the
 //	                     other side's Write, Close, send or Dial when the bundle's links
 //	                     name it (on another host), else the step that woke it
-//	woken                just before the step that woke the current one's goroutine
-//	                     (a callback or goroutine), whatever the links say
+//	wake-step            just before the step after which the current one's goroutine
+//	                     became runnable: the scheduler's answer, whatever the links
+//	                     say. That step's goroutine, or a timer or callback that ran
+//	                     right after it, made it runnable (woken is the same moment)
 //	-1, +3               steps before and after the current one
 //
 // and any of them may be followed by an offset after a space ("fault 4
@@ -49,7 +51,7 @@
 //   - [waker-crosses-hosts] "waker" at the step a goroutine's network call
 //     returned in, when the bundle's links name the other side's call
 //     (certain or probably), is the step that call began in: a step of
-//     another goroutine, usually on another host. "woken" is the
+//     another goroutine, usually on another host. "wake-step" is the
 //     scheduler's own answer, and a link the kit isn't sure of is never
 //     followed.
 //
@@ -196,10 +198,10 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		return goroutineMoment(b, verb, arg, here, fail)
 	case m == "waker":
 		return wakerMoment(b, here, fail, true)
-	case m == "woken":
+	case m == "wake-step", m == "woken":
 		return wakerMoment(b, here, fail, false)
 	}
-	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, woken, and +N or -N")
+	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, wake-step, and +N or -N")
 }
 
 var (
@@ -582,5 +584,5 @@ func wakerMoment(b *bundle.Bundle, here uint64, fail failFn, cause bool) (Resolv
 	if !ok {
 		return fail(fmt.Sprintf("%s, which takes step %d: %s", task, here, why))
 	}
-	return before(step, fmt.Sprintf("the step before %s took step %d: its goroutine woke it (or a timer or callback right after it)", task, here)), nil
+	return before(step, fmt.Sprintf("the scheduler made %s runnable after step %d (it takes step %d): the goroutine that took step %d, or a timer or callback that ran right after it, did; the step list doesn't say which (`waker` names a network cause when the bundle has one)", task, step, here, step)), nil
 }
