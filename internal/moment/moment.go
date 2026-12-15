@@ -164,7 +164,11 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		if err != nil {
 			return fail("not a step offset")
 		}
-		return before(uint64(int64(here)+n), fmt.Sprintf("%d steps from step %d", n, here)), nil
+		unit := "steps"
+		if n == 1 || n == -1 {
+			unit = "step"
+		}
+		return before(uint64(int64(here)+n), fmt.Sprintf("%+d %s from step %d", n, unit, here)), nil
 	case m[0] >= '0' && m[0] <= '9':
 		n, err := strconv.ParseUint(m, 10, 64)
 		if err != nil {
@@ -175,6 +179,9 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		d, err := time.ParseDuration(m[2:])
 		if err != nil {
 			return fail("not a duration: " + err.Error())
+		}
+		if d < 0 {
+			return fail("a simulated time can't be negative (the run starts at t=0)")
 		}
 		if len(b.Steps) == 0 {
 			return fail("the bundle has no step list (written before dst-bundle/2.1): rewrite it with this kit")
@@ -364,7 +371,10 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 // given.
 func namedMoment(b *bundle.Bundle, kind, what, arg string, fail failFn) (Resolved, error) {
 	name, nth := textArg(arg)
-	if name == "" || nth < 1 {
+	if name != "" && nth < 1 {
+		return fail(fmt.Sprintf("%s %q: occurrences count from #1, not #%d", kind, name, nth))
+	}
+	if name == "" {
 		return fail(fmt.Sprintf("want a %s's name (%s \"name\", %s \"name\" #2)", what, kind, kind))
 	}
 	k := 0

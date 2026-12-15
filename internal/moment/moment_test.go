@@ -203,3 +203,21 @@ func TestWakeStepSaysItCannotTellWho(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [moment-never-guesses]
+// Fails if: a negative simulated time resolves; #0 blames the name; or an
+// offset's text says "1 steps" or loses its sign.
+func TestMomentEdgeMessages(t *testing.T) {
+	b := run()
+	for m, in := range map[string]string{"t=-1s": "can't be negative", `watch "total" #0`: "count from #1"} {
+		if _, err := Resolve(b, m, 0); err == nil || !strings.Contains(err.Error(), in) {
+			t.Errorf("%q: %v, want %q", m, err, in)
+		}
+	}
+	for m, in := range map[string]string{"+1": "+1 step from step 5", "-2": "-2 steps from step 5"} {
+		r, err := Resolve(b, m, 5)
+		if err != nil || r.How != in {
+			t.Errorf("%q: %q, %v; want %q", m, r.How, err, in)
+		}
+	}
+}
