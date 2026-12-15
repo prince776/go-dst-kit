@@ -122,6 +122,19 @@ func debugCmd(args []string, out io.Writer) error {
 	case *vscode:
 		return s.writeVSCode(out, "dst: "+b.Manifest.Test+" "+m, b.Manifest.Env)
 	}
+	if res, rerr := moment.Resolve(b, m, 0); rerr == nil {
+		if f := b.Manifest.Failure; f.Step > 0 && res.Step >= f.Step {
+			a, err := parseReplay(b.Manifest)
+			if err != nil {
+				return err
+			}
+			if err := confirmFails(context.Background(), b, s.bin, s.pkgDir, a); err != nil {
+				return err
+			}
+		} else if note := envValuesNote(b.Manifest); note != "" {
+			fmt.Fprintf(os.Stderr, "dst debug: %s\n", note)
+		}
+	}
 	dlv, err := findDelve()
 	if err != nil {
 		return err
@@ -256,7 +269,7 @@ func (s *debugSession) writeVSCode(out io.Writer, name string, env []bundle.EnvV
 	// (or skips, and Delve exits with no stop).
 	vars := map[string]string{}
 	for _, e := range env {
-		if e.Set {
+		if e.Set && !e.SetByTest {
 			vars[e.Name] = envPlaceholder
 		}
 	}

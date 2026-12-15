@@ -14,6 +14,7 @@ registered flags disagree.
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
 | `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
+| `-dst.run=K` | 0 (every call) | in a test that calls `Run`, `Sweep`, `Explore` or `Plants` more than once, play only the K-th call (counted from 1); the others return at once with a log line. A failing seed's replay line carries it when the failing call isn't the test's first |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 

@@ -25,6 +25,11 @@ func TestFixtureEnvReads(t *testing.T) {
 	o := Options{Seeds: 1, Race: true, FaultPhase: 10 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	Run(t, o, func(h *Harness) {
 		_ = os.Getenv("ENVPROBE_SETUP")
+		if mode == "self" { // the run sets a variable itself, and reads it and one the user's environment has
+			os.Setenv("ENVPROBE_SELF", "x")
+			_ = os.Getenv("ENVPROBE_SELF")
+			_ = os.Getenv("ENVPROBE_USER")
+		}
 		h.Host("a", func(w *dst.World) {
 			_ = os.Getenv("ENVPROBE_HOST")
 			if mode != "slow" {
@@ -60,7 +65,7 @@ func TestEnvCaptureBounded(t *testing.T) {
 		t.Skip("runs the test binary twice")
 	}
 	t.Setenv("DSTTEST_ENV_FIXTURE", "short")
-	env, stopped, err := captureEnv("TestFixtureEnvReads", Path{Seed: 1}, nil, time.Second)
+	env, stopped, err := captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +74,7 @@ func TestEnvCaptureBounded(t *testing.T) {
 	}
 	t.Setenv("DSTTEST_ENV_FIXTURE", "slow")
 	t0 := time.Now()
-	env, stopped, err = captureEnv("TestFixtureEnvReads", Path{Seed: 1}, nil, time.Second)
+	env, stopped, err = captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
 	took := time.Since(t0)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +82,44 @@ func TestEnvCaptureBounded(t *testing.T) {
 	n := envNames(env)
 	if took >= 3*time.Second || stopped == "" || slices.Contains(n, "ENVPROBE_LATE") || !slices.Contains(n, "ENVPROBE_SETUP") || !slices.Contains(n, "ENVPROBE_HOST") {
 		t.Errorf("a slow run's capture with a 1s budget: took %v, stopped %q, names %q", took, stopped, n)
+	}
+}
+
+// Verifies: [env-set-by-test]
+// Fails if the capture of a run that sets ENVPROBE_SELF itself (os.Setenv
+// in its setup) and reads it, and ENVPROBE_USER (in the environment the
+// replay starts with: the user's), doesn't mark ENVPROBE_SELF as set by
+// the test (with the state it ends in), or marks ENVPROBE_USER; or if
+// changedEnv misses a variable
+// added, removed or changed, or names one that is the same.
+func TestEnvSetByTest(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the test binary")
+	}
+	t.Setenv("DSTTEST_ENV_FIXTURE", "self")
+	t.Setenv("ENVPROBE_USER", "1") // in this process's environment: the replay inherits it...
+	prev := initEnv
+	initEnv = append(slices.Clone(prev), "ENVPROBE_USER=1") // ...and this process started with it
+	defer func() { initEnv = prev }()
+	env, _, err := captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bundle.EnvVar{}
+	for _, v := range env {
+		got[v.Name] = v
+	}
+	if v := got["ENVPROBE_SELF"]; !v.SetByTest || !v.Set {
+		t.Errorf("ENVPROBE_SELF = %+v, want set by the test, and set", v)
+	}
+	if v, ok := got["ENVPROBE_USER"]; !ok || v.SetByTest || !v.Set {
+		t.Errorf("ENVPROBE_USER = %+v (read: %v), want read, set, and not set by the test", v, ok)
+	}
+	if v := got["ENVPROBE_SETUP"]; v.SetByTest {
+		t.Errorf("ENVPROBE_SETUP = %+v, want not set by the test", v)
+	}
+	if want := []string{"A", "C", "D"}; !slices.Equal(changedEnv([]string{"A=1", "B=2", "C=3"}, []string{"A=2", "B=2", "D=4"}), want) {
+		t.Errorf("changedEnv = %v, want %v", changedEnv([]string{"A=1", "B=2", "C=3"}, []string{"A=2", "B=2", "D=4"}), want)
 	}
 }
 
@@ -89,7 +132,7 @@ func TestEnvPerTest(t *testing.T) {
 	prev := captureEnvFn
 	defer func() { captureEnvFn = prev }()
 	calls := 0
-	captureEnvFn = func(string, Path, []string, time.Duration) ([]bundle.EnvVar, string, error) {
+	captureEnvFn = func(string, int, Path, []string, time.Duration) ([]bundle.EnvVar, string, error) {
 		calls++
 		if calls == 1 {
 			return []bundle.EnvVar{{Name: "ENVPROBE_A", Set: true}}, "", nil

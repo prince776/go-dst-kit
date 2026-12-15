@@ -285,6 +285,10 @@ type Options struct {
 	// testName is the test's name, for T.Name ("" for RunSeed and
 	// RunPath).
 	testName string
+	// call is which call of Run, Sweep, Explore or Plants in the test this
+	// is, from 1 (calls.go): a bundle's directory, its manifest and its
+	// replay line name it.
+	call int
 	// inProcess makes a runner run in this process (the kit's tests of
 	// other things that chain sweeps: see runner).
 	inProcess bool

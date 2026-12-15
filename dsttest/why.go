@@ -136,6 +136,7 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 	o := run.Run([]Path{p}, variant{CallLog: true})[0] // what it needs drops its call faults
 	a.Runs = 1
 	if o.Err == nil {
+		a.Passes = true
 		a.Error = fmt.Sprintf("path %v passes now: there is no failure to explain (the code changed since the bundle, or it needs the environment it ran in)", p)
 		return a
 	}

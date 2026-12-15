@@ -4,14 +4,17 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -933,7 +936,7 @@ func TestBundleNamesEnv(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a test binary")
 	}
-	const secret = "s3cr3t-value-xyz"
+	const secret = fixtureSecret
 	t.Setenv("FIXTURE_PLANT", secret)
 	t.Setenv("GOMAXPROCS", "2")
 	dir := bundleFor(t, "TestFixturePlanted", planted)
@@ -973,7 +976,7 @@ func TestEnvCheckedBeforeReplay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a test binary")
 	}
-	t.Setenv("FIXTURE_PLANT", "1")
+	t.Setenv("FIXTURE_PLANT", fixtureSecret)
 	dir := bundleFor(t, "TestFixturePlanted", planted)
 	abs, _ := filepath.Abs(dir)
 
@@ -988,7 +991,7 @@ func TestEnvCheckedBeforeReplay(t *testing.T) {
 		t.Errorf("debug without the variable: exit %d\n%s", code, errw.String())
 	}
 
-	t.Setenv("FIXTURE_PLANT", "1")
+	t.Setenv("FIXTURE_PLANT", fixtureSecret)
 	t.Setenv("FIXTURE_ABSENT", "now set")
 	if _, msg, code := explainJSON(t, dir, "7"); code == 0 || !strings.Contains(msg, "FIXTURE_ABSENT, which was unset when the seed failed and is set now") {
 		t.Errorf("explain with a variable set that wasn't: exit %d\n%s", code, msg)
@@ -997,4 +1000,139 @@ func TestEnvCheckedBeforeReplay(t *testing.T) {
 	if x, msg, code := explainJSON(t, dir, "7"); code != 0 || x.Step != 7 {
 		t.Errorf("explain with the environment as it was: exit %d step %d\n%s", code, x.Step, msg)
 	}
+}
+
+// selfenv is planted with the variables set by the test itself: one
+// before the Run (the fixture function's t.Setenv, FIXTURE_SELF2) and one
+// inside it (the setup's os.Setenv, FIXTURE_SELF). Its bug needs them.
+func selfenv(h *dsttest.Harness) {
+	os.Setenv("FIXTURE_SELF", "1")
+	limit := 1 << 30
+	if os.Getenv("FIXTURE_SELF") != "" && os.Getenv("FIXTURE_SELF2") != "" {
+		limit = 30
+	}
+	_, _ = os.LookupEnv("FIXTURE_ABSENT")
+	n := 0
+	h.Host("a", func(w *dst.World) {
+		for {
+			w.Sleep(10 * time.Millisecond)
+			n++
+		}
+	})
+	h.Always("count under the limit", func() error {
+		if n >= limit {
+			return fmt.Errorf("count is %d", n)
+		}
+		return nil
+	})
+}
+
+func TestFixtureSelfEnv(t *testing.T) {
+	t.Setenv("FIXTURE_SELF2", "1")
+	fixture(t, selfenv)
+}
+
+// Verifies: [env-set-by-test-not-asked]
+// Fails if a bundle whose run read a variable the test set before the
+// Run (t.Setenv), one it set inside it (os.Setenv) and one the user's
+// environment decides (unset) doesn't mark the first two set_by_test and
+// not the third; names either in the replay line's NAME=…; or dst explain
+// at a step, or dst why, refuses for them when they are unset now (the
+// test sets them again in the replay).
+func TestEnvSetByTest(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	t.Setenv("FIXTURE_SELF2", "1")
+	dir := bundleFor(t, "TestFixtureSelfEnv", selfenv)
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []bundle.EnvVar{{Name: "FIXTURE_ABSENT"}, {Name: "FIXTURE_SELF", Set: true, SetByTest: true}, {Name: "FIXTURE_SELF2", Set: true, SetByTest: true}}
+	if !reflect.DeepEqual(b.Manifest.Env, want) {
+		t.Fatalf("the bundle's environment = %+v, want %+v", b.Manifest.Env, want)
+	}
+	if got := bundle.EnvPrefix(b.Manifest.Env); got != "" {
+		t.Errorf("the replay prefix = %q, want none: the test sets both itself", got)
+	}
+	os.Unsetenv("FIXTURE_SELF2") // the user's shell has neither
+	if x, msg, code := explainJSON(t, dir, "7"); code != 0 || x.Step != 7 {
+		t.Errorf("explain at a step, the variables the test sets being unset now: exit %d step %d\n%s", code, x.Step, msg)
+	}
+	var out, errw bytes.Buffer
+	if code := run([]string{"why", dir, "-json", "-dir", "."}, &out, &errw); code != 0 {
+		t.Errorf("why, the variables the test sets being unset now: exit %d\n%s", code, errw.String())
+	}
+}
+
+// Verifies: [replay-fails-as-bundle]
+// Fails if dst explain at the failing step, dst why or dst debug there
+// replays a bundle whose run read FIXTURE_PLANT when the variable is set
+// to another value (here empty, which plays the run that passes) and
+// prints the bundle's failure as if the replay had it, instead of
+// refusing with the sentence that says the replay doesn't fail as the
+// bundle's run did and names FIXTURE_PLANT as names only; refuses when
+// the variable is as it was; or, at a moment before the failure, leaves
+// out the line that says the replay can't confirm env values.
+func TestReplayFailsAsBundle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	dir := bundleFor(t, "TestFixturePlanted", planted)
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := strconv.FormatUint(b.Manifest.Failure.Step, 10)
+	const refusal = "the replay doesn't fail as the bundle's run did (it passes, the bundle's run: always \"count under the limit\"): an env var's value or the code differs (the bundle records names only: FIXTURE_ABSENT, FIXTURE_PLANT)"
+
+	if x, msg, code := explainJSON(t, dir, fail); code != 0 || x.EnvNote != "" {
+		t.Errorf("explain at the failing step, the environment as it was: exit %d note %q\n%s", code, x.EnvNote, msg)
+	}
+	if x, msg, code := explainJSON(t, dir, "7"); code != 0 || !strings.Contains(x.EnvNote, "can't confirm env values (the bundle records names only)") {
+		t.Errorf("explain before the failure: exit %d note %q\n%s", code, x.EnvNote, msg)
+	}
+
+	t.Setenv("FIXTURE_PLANT", "") // set, as then, with another value
+	if _, msg, code := explainJSON(t, dir, fail); code == 0 || !strings.Contains(msg, refusal) {
+		t.Errorf("explain at the failing step with another value: exit %d\n%s\nwant it to contain\n%s", code, msg, refusal)
+	}
+	var out, errw bytes.Buffer
+	if code := run([]string{"why", dir, "-dir", "."}, &out, &errw); code == 0 || !strings.Contains(errw.String(), refusal) {
+		t.Errorf("why with another value: exit %d\n%s", code, errw.String())
+	}
+	errw.Reset()
+	if code := run([]string{"debug", dir, "fail", "-dir", "."}, &out, &errw); code == 0 || !strings.Contains(errw.String(), refusal) {
+		t.Errorf("debug at fail with another value: exit %d\n%s", code, errw.String())
+	}
+}
+
+// fixtureSecret is the value FIXTURE_PLANT has in the environment these
+// tests start with (TestMain).
+const fixtureSecret = "s3cr3t-value-xyz"
+
+// TestMain starts the tests in a process whose environment has
+// FIXTURE_PLANT, as a user's shell would: a variable a test sets with
+// t.Setenv is the test's own (the bundle marks it set_by_test), and the
+// tests that play the user's variable need it set before the process
+// starts. The first process runs the second with it and exits with its
+// status.
+func TestMain(m *testing.M) {
+	if os.Getenv("DST_TEST_USERENV") == "" {
+		cmd := exec.Command(os.Args[0], os.Args[1:]...)
+		cmd.Env = append(os.Environ(), "DST_TEST_USERENV=1", "FIXTURE_PLANT="+fixtureSecret)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+		err := cmd.Run()
+		var ee *exec.ExitError
+		switch {
+		case errors.As(err, &ee):
+			os.Exit(ee.ExitCode())
+		case err != nil:
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
 }

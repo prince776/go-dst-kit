@@ -92,7 +92,7 @@ func TestHeapLimit(t *testing.T) {
 			if fail.div != nil {
 				t.Errorf("a heap failure was reported as nondeterminism: %v", fail.div)
 			}
-			if _, err := (&runner{t: t}).bundle(Result{Err: res.Err}); err == nil && bundleDir(t.Name(), Path{Seed: 1}) != "" {
+			if _, err := (&runner{t: t}).bundle(Result{Err: res.Err}); err == nil && bundleDir(t.Name(), 1, Path{Seed: 1}) != "" {
 				t.Errorf("a heap failure was bundled")
 			}
 			if !isHeapLimit(decodeErrForTest(res.Err)) {

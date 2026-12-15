@@ -544,7 +544,8 @@
 //     entry's, is a command that replays it: -race when the run had race
 //     detection (Options.Race or -dst.race in a -race build; Bazel's race
 //     setting under Bazel), the test binary's build tags,
-//     -run for the top-level test, -v, the package, the seed or path,
+//     -run for the test, a subtest's every level anchored and quoted
+//     (-run '^TestSub$/^limit-35$'; Bazel's --test_filter the same), -v, the package, the seed or path,
 //     -dst.v, and the detection flags the run had by flag (-dst.lockdep
 //     when detection was on by it, -dst.lockdepmax=N when the cap was
 //     set by it, -dst.race): a replay is a fresh process, and without them a
@@ -553,6 +554,19 @@
 //     those flags (the run's record), and every replay line -- go test,
 //     Bazel, the corpus, the JSON output, the bundle -- appends what it
 //     recorded, so a new detection flag plugs into the same list.
+//   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls
+//     are numbered in the order it makes them, from 1. A bundle of call
+//     k >= 2 is in a directory of its own (TEST#k) and its manifest's
+//     "run" is k; the replay line of such a call carries -dst.run=k,
+//     which makes the other calls return at once with a log line, so one
+//     replay plays one Run's seed (its fingerprint is the sweep's), and
+//     writes one record to -dst.json.
+//   - [env-set-by-test] A variable the test sets itself (os.Setenv,
+//     t.Setenv, before the Run or inside it) is recorded in the bundle
+//     with set_by_test, by name, and left out of the replay line's
+//     NAME=…: the capture replays in a process that starts with the
+//     environment this one started with and compares the variables at the
+//     Run's end. A variable the user's environment decides is not marked.
 //   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
 //     explores each sweep, as Run does, so a plant only guided
 //     exploration reaches is caught.

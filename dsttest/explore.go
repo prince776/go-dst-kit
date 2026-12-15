@@ -69,6 +69,9 @@ var (
 // -dst.explore and -dst.exploreby ([seed-flags-shape-run]).
 func Explore(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
+	if _, skip := beginCall(t, "Explore"); skip {
+		return Report{}
+	}
 	keptOwnSeeds(t, "Explore", opts)
 	r := newRunner(t, opts, setup)
 	defer r.Close()
