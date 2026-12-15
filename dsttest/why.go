@@ -241,7 +241,7 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 	slices.SortStableFunc(items, func(x, y *item) int { return cmp.Compare(y.f.At, x.f.At) }) // the last to fire first
 	n := &why.Needs{Of: len(items)}
 	with := func(extra []*item) Path {
-		q := Path{Seed: p.Seed, Forks: p.Forks, Drop: slices.Clone(p.Drop), DropCalls: slices.Clone(p.DropCalls)}
+		q := p.clone() // its forks and swaps kept ([path-clone-keeps-all])
 		for _, it := range items {
 			if it.gone || slices.Contains(extra, it) {
 				if it.f.Kind == "event" {

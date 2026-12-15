@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -103,7 +104,20 @@ type Fork struct {
 
 // Then returns p with one more fork.
 func (p Path) Then(f Fork) Path {
-	return Path{Seed: p.Seed, Forks: append(append([]Fork(nil), p.Forks...), f), Drop: p.Drop, DropCalls: p.DropCalls, Swaps: p.Swaps}
+	q := p.clone()
+	q.Forks = append(q.Forks, f)
+	return q
+}
+
+// clone is p whole, with its own copy of each list: a path built from it
+// (a drop added, a fork cut) keeps every part of p, its swaps included,
+// and changes nothing of p's. Build a changed path from p.clone() (or a
+// copy of p), never from a literal naming p's fields one by one: a field
+// left out runs another path ([path-clone-keeps-all]).
+func (p Path) clone() Path {
+	q := p
+	q.Forks, q.Drop, q.DropCalls, q.Swaps = slices.Clone(p.Forks), slices.Clone(p.Drop), slices.Clone(p.DropCalls), slices.Clone(p.Swaps)
+	return q
 }
 
 func (p Path) String() string {

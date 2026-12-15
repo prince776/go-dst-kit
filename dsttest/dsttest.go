@@ -418,6 +418,11 @@
 //   - [path-roundtrip] A path parses back from its string as itself
 //     (swaps included, whose goroutine names hold "/", "#", spaces and
 //     quotes).
+//   - [path-clone-keeps-all] A path the kit builds from another (Then,
+//     dst why's "what it needs" trials and its reported path, shrink's
+//     candidates) keeps every part of it not being changed: its forks,
+//     drops, call drops and swaps; and changing the new one leaves the
+//     old one as it was.
 //   - [path-text-replays] A path's replay flag (in a failing seed's
 //     replay line), pasted into a POSIX shell, hands -dst.path the path's
 //     text exactly, and that path replays the run it names (the same
@@ -637,7 +642,9 @@
 //     time from the last to fire) keeping each drop under which the run
 //     still fails the same way; the faults left are each needed (dropping
 //     one more doesn't fail the same way), and each per-call class that
-//     fired is also switched off once, its outcome reported apart.
+//     fired is also switched off once, its outcome reported apart. Every
+//     trial, and the path it reports, is the seed's path (its forks and
+//     swaps kept) with the drops added ([path-clone-keeps-all]).
 //   - [why-changes-avoid] dst why's part 2 tries single changes in the
 //     range part 1 gives (internal/why's [why-changes-range]): each drop
 //     of a numbered fault fired there and each swap of a goroutine that

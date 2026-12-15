@@ -176,7 +176,8 @@ func Run(t testing.TB, opts dsttest.Options, setup func(h *dsttest.Harness), p d
 		}
 		// Forks, the last first.
 		for i := len(s.Path.Forks) - 1; i >= 0; i-- {
-			q := dsttest.Path{Seed: s.Path.Seed, Forks: append(append([]dsttest.Fork(nil), s.Path.Forks[:i]...), s.Path.Forks[i+1:]...), Drop: s.Path.Drop, DropCalls: s.Path.DropCalls}
+			q := s.Path // every part kept, its swaps too ([path-clone-keeps-all]); one fork cut
+			q.Forks = append(append([]dsttest.Fork(nil), s.Path.Forks[:i]...), s.Path.Forks[i+1:]...)
 			if len(q.Forks) == 0 {
 				q.Forks = nil
 			}
@@ -240,7 +241,8 @@ func Run(t testing.TB, opts dsttest.Options, setup func(h *dsttest.Harness), p d
 
 // dropping is p with the fault events ns dropped too, the list sorted.
 func dropping(p dsttest.Path, ns []int) dsttest.Path {
-	q := dsttest.Path{Seed: p.Seed, Forks: p.Forks, Drop: slices.Clone(p.Drop), DropCalls: p.DropCalls}
+	q := p // every part kept, its swaps too ([path-clone-keeps-all])
+	q.Drop = slices.Clone(p.Drop)
 	for _, n := range ns {
 		if !slices.Contains(q.Drop, n) {
 			q.Drop = append(q.Drop, n)
