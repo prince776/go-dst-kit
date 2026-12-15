@@ -32,6 +32,10 @@ type data struct {
 	Events   []bundle.Event  `json:"events"`
 	Timeline []bundle.Entry  `json:"timeline"`
 	Sampled  int             `json:"sampled"` // sched events left out
+	// StepDT is each step's simulated time, delta-encoded: step N (from 1)
+	// ran at the sum of StepDT[0..N-1] ns. Empty for a bundle with no step
+	// log (one written before 2.1): the page then has no playhead time.
+	StepDT []int64 `json:"step_dt"`
 }
 
 // Render renders b.
@@ -58,6 +62,11 @@ func Render(b *bundle.Bundle) []byte {
 			// a link ("a>b") or a device ("a/disk"): its own lane
 			add(e.Target, "")
 		}
+	}
+	var prev int64
+	for _, s := range b.Steps {
+		d.StepDT = append(d.StepDT, s.Time-prev)
+		prev = s.Time
 	}
 	d.Events = b.Events
 	if len(d.Events) > MaxEvents {
@@ -97,14 +106,20 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 <style>
-:root{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e3e3e8;--band:#f3b0a6;--pause:#b9c7f0;--cut:#f0d58a;--slow:#c9e6c3;--fail:#d70015;--tick:#555}
-@media (prefers-color-scheme:dark){:root{--bg:#161618;--fg:#ececf1;--mut:#9a9aa2;--line:#2c2c31;--band:#7a3a33;--pause:#34416b;--cut:#6b5a22;--slow:#2f5a32;--fail:#ff5a64;--tick:#bbb}}
+:root{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e3e3e8;--band:#f3b0a6;--pause:#b9c7f0;--cut:#f0d58a;--slow:#c9e6c3;--fail:#d70015;--tick:#555;--acc:#c76a00;--accbg:#fff1dc;--link:#1a64c4;--card:#f6f6f8}
+@media (prefers-color-scheme:dark){:root{--bg:#161618;--fg:#ececf1;--mut:#9a9aa2;--line:#2c2c31;--band:#7a3a33;--pause:#34416b;--cut:#6b5a22;--slow:#2f5a32;--fail:#ff5a64;--tick:#bbb;--acc:#ffa31a;--accbg:#3a2d12;--link:#5aa9ff;--card:#1e1e22}}
 body{margin:0;font:13px/1.4 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg)}
 header{padding:12px 16px;border-bottom:1px solid var(--line)}
 h1{font-size:15px;margin:0 0 4px}
 .mut{color:var(--mut)}
 .err{color:var(--fail);white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;margin:6px 0 0}
 #controls{padding:8px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
+#nav{padding:8px 16px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;border-bottom:1px solid var(--line)}
+#nav button{font:inherit;padding:3px 9px;cursor:pointer}
+#nav .sep{width:10px}
+#nav #slider{flex:1;min-width:200px;max-width:640px;accent-color:var(--acc)}
+#stepno{font-family:ui-monospace,monospace;min-width:150px}
+#keys{margin-left:auto;font-size:11px}
 #wrap{overflow-x:auto}
 svg{display:block}
 .lane text{font-size:11px;fill:var(--fg)}
@@ -115,17 +130,19 @@ label{user-select:none}
 #panel{display:none;width:420px;flex:none;border-left:1px solid var(--line);padding:8px 12px;font-family:ui-monospace,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word}
 #panel h2{font:600 12px system-ui,sans-serif;margin:10px 0 2px}
 #panel .bad{color:var(--fail)}
-#panel a{color:#2e7fd9;cursor:pointer;text-decoration:underline}
-#live{display:none;align-items:center;gap:8px}
-#slider{width:320px}
+#panel a{color:var(--link);cursor:pointer;text-decoration:underline}
 .row{display:flex;gap:8px;align-items:flex-start}
 .row button{flex:none;font-size:11px}
 .row .dbg{color:var(--mut);font-size:11px}
 </style></head><body>
 <header><h1 id="title"></h1><div id="sub" class="mut"></div><div id="err" class="err"></div></header>
 <div id="controls"><span>kinds:</span><span id="kinds"></span>
-<label>zoom <input id="zoom" type="range" min="1" max="200" value="1"></label><span id="note" class="mut"></span>
-<span id="live"><label>step <input id="slider" type="range" min="1" max="1" value="1"></label><span id="stepno"></span></span></div>
+<label>zoom (around the playhead) <input id="zoom" type="range" min="1" max="200" value="1"></label><span id="note" class="mut"></span></div>
+<div id="nav">
+<button id="b-start" title="the first step">|&lt; start</button><button id="b-back" title="one step back (left arrow; shift: 100)">&lt; step</button><button id="b-fwd" title="one step forward (right arrow; shift: 100)">step &gt;</button><span class="sep"></span>
+<button id="b-pf" title="the fault before ( [ )">&lt;&lt; fault</button><button id="b-nf" title="the fault after ( ] )">fault &gt;&gt;</button><button id="b-fail" title="the failure ( f )">failure</button>
+<input id="slider" type="range" min="1" max="1" value="1" aria-label="step"><span id="stepno"></span>
+<span id="keys" class="mut">keys: &larr; &rarr; step · shift 100 · [ ] fault · f failure</span></div>
 <div id="main"><div id="left">
 <div id="wrap"><svg id="svg"></svg></div>
 <div id="detail" class="mut">click an event</div></div>
@@ -138,25 +155,55 @@ document.getElementById('title').textContent=M.test+'  '+M.path;
 document.getElementById('sub').textContent='seed '+M.seed+' · '+M.steps+' steps · '+(end/ns).toFixed(3)+'s simulated · fingerprint '+M.fingerprint+' · '+(M.failure.kind||'');
 document.getElementById('err').textContent=M.failure.message||'';
 if(D.sampled)document.getElementById('note').textContent=D.sampled+' scheduler events sampled out';
+// Each step's simulated time (the page data holds them delta-encoded).
+const stepT=[];{let a=0;for(const d of D.step_dt||[]){a+=d;stepT.push(a)}}
+const NSTEP=Math.max(1,M.steps||stepT.length||1);
+function fmtT(t){return (t/ns).toFixed(3)+' s'}
+function timeOf(n){return n>=1&&n<=stepT.length?stepT[n-1]:null}
+// The first step that ran at or after t (1-based).
+function stepAt(t){let lo=0,hi=stepT.length;while(lo<hi){const m=(lo+hi)>>1;if(stepT[m]<t)lo=m+1;else hi=m}return Math.min(lo+1,NSTEP)}
 const kinds=[...new Set(D.events.map(e=>e.kind))].sort(), on={};
 const kc=document.getElementById('kinds');
 for(const k of kinds){on[k]=k!=='sched';const l=document.createElement('label');const c=document.createElement('input');c.type='checkbox';c.checked=on[k];c.onchange=()=>{on[k]=c.checked;draw()};l.append(c,' '+k+' ');kc.append(l)}
 const colors={fault:'var(--fail)',net:'#2e7fd9',disk:'#a05bd6',point:'#c27c0e',sched:'var(--mut)',user:'var(--tick)',check:'var(--fail)'};
 const bandColor={down:'var(--band)',paused:'var(--pause)',cut:'var(--cut)'};
-const lanes=D.lanes, LH=22, LW=140;
+const lanes=D.lanes, LH=22, LW=140, TOP=22;
 const laneOf={};lanes.forEach((l,i)=>laneOf[l.name]=i);
 function laneFor(e){if(e.process&&laneOf[e.process]!==undefined)return laneOf[e.process];if(e.host&&laneOf[e.host]!==undefined)return laneOf[e.host];return -1}
-const svg=document.getElementById('svg'), NS='http://www.w3.org/2000/svg';
+const svg=document.getElementById('svg'), wrap=document.getElementById('wrap'), NS='http://www.w3.org/2000/svg';
 function el(n,a){const x=document.createElementNS(NS,n);for(const k in a)x.setAttribute(k,a[k]);return x}
+// The playhead: the selected step's time, across all lanes.
+let cur=Math.max(1,Math.min(M.failure.step||NSTEP,NSTEP)), geo={W:900,H:0}, ph=null;
+const X=t=>LW+(t/end)*geo.W;
 function draw(){
- const z=+document.getElementById('zoom').value, W=Math.max(900,(innerWidth-40)*z), H=(lanes.length+1)*LH+20;
- svg.setAttribute('width',W+LW);svg.setAttribute('height',H);svg.textContent='';
- const x=t=>LW+(t/end)*W;
- lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)'}));const t=el('text',{x:4,y:i*LH+15});t.textContent=l.name;g.append(t);svg.append(g)});
- for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+(e.call?' call fault c'+e.call:' #'+e.n)+')':'');r.append(tt);if(e.call)r.onclick=()=>go('fault c'+e.call);else if(e.n)r.onclick=()=>go('fault '+e.n);svg.append(r)}
- D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>{show(j);go(momentFor(D.events[j]))};svg.append(c)});
- if(M.failure.message){const fx=x(M.failure.sim_ns);svg.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2}))}
- for(let k=0;k<=10;k++){const t=el('text',{x:x(end*k/10)+2,y:H-4,'font-size':10,fill:'var(--mut)'});t.textContent=(end*k/10/ns).toFixed(3)+'s';svg.append(t)}
+ const z=+document.getElementById('zoom').value, W=Math.max(300,(wrap.clientWidth-LW-8)*z), H=(lanes.length+1)*LH+20;
+ geo={W,H};
+ svg.setAttribute('width',W+LW+8);svg.setAttribute('height',H+TOP);svg.textContent='';
+ const root=el('g',{transform:'translate(0,'+TOP+')'});svg.append(root);
+ const x=X;
+ const bg=el('rect',{x:LW,y:0,width:W,height:H,fill:'transparent'});
+ bg.onclick=e=>{const px=e.clientX-svg.getBoundingClientRect().left-LW;step(stepAt(px/W*end))};root.append(bg);
+ lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)','pointer-events':'none'}));const t=el('text',{x:4,y:i*LH+15});t.textContent=l.name;g.append(t);root.append(g)});
+ for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+(e.call?' call fault c'+e.call:' #'+e.n)+')':'');r.append(tt);if(e.call)r.onclick=()=>go('fault c'+e.call);else if(e.n)r.onclick=()=>go('fault '+e.n);root.append(r)}
+ D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>{show(j);go(momentFor(D.events[j]))};root.append(c)});
+ if(M.failure.message){const fx=x(M.failure.sim_ns);root.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2,'pointer-events':'none'}))}
+ for(let k=0;k<=10;k++){const t=el('text',{x:x(end*k/10)+(k===10?-2:2),y:H-4,'font-size':10,'text-anchor':k===10?'end':'start',fill:'var(--mut)'});t.textContent=(end*k/10/ns).toFixed(3)+'s';root.append(t)}
+ ph=el('g',{'pointer-events':'none'});svg.append(ph);placePlayhead();
+}
+function placePlayhead(){
+ if(!ph)return;ph.textContent='';
+ const t=timeOf(cur);if(t===null)return;
+ const px=X(t), label='step '+cur+' · '+fmtT(t), w=label.length*6.6+12, right=px+w>geo.W+LW;
+ ph.append(el('line',{x1:px,x2:px,y1:TOP-5,y2:TOP+geo.H,stroke:'var(--acc)','stroke-width':2}));
+ ph.append(el('rect',{x:right?px-w:px,y:2,width:w,height:17,rx:3,fill:'var(--acc)'}));
+ const tx=el('text',{x:right?px-6:px+6,y:14.5,'text-anchor':right?'end':'start','font-size':11,'font-family':'ui-monospace,monospace',fill:'#161618'});tx.textContent=label;ph.append(tx);
+ if(px<wrap.scrollLeft+LW||px>wrap.scrollLeft+wrap.clientWidth-20)wrap.scrollLeft=Math.max(0,px-wrap.clientWidth/2);
+}
+// Moves the playhead and the slider now, before any replay answers.
+function setStep(n){
+ cur=Math.max(1,Math.min(Math.round(n)||1,NSTEP));slider.value=cur;
+ const t=timeOf(cur);stepno.textContent='step '+cur+(t===null?'':' · '+fmtT(t));
+ placePlayhead();
 }
 // The moment just after an event: the start of the step after its.
 function momentFor(e){return String(Math.max(1,Math.min(e.step+1,M.steps||1)))}
@@ -178,14 +225,61 @@ function show(j){
    const r=document.createRange();r.selectNodeContents(c);const s=getSelection();s.removeAllRanges();s.addRange(r)};
   row.append(t,b,c);d.append(row)}
 }
+const slider=document.getElementById('slider'), stepno=document.getElementById('stepno');
+let timer=null, seq=0, ctl=null;
+const panel=document.getElementById('panel');
+// Moves to step n: the playhead at once, the replay a moment later (a
+// run of key presses or a drag asks for one replay, not one each).
+function step(n,now){
+ setStep(n);
+ if(!live)return;
+ clearTimeout(timer);timer=setTimeout(()=>go(String(cur)),now?0:150);
+}
+slider.max=NSTEP;slider.oninput=()=>step(+slider.value);
+const jump=d=>step(cur+d);
+document.getElementById('b-start').onclick=()=>step(1,true);
+document.getElementById('b-back').onclick=()=>jump(-1);
+document.getElementById('b-fwd').onclick=()=>jump(1);
+document.getElementById('b-fail').onclick=()=>toFailure();
+document.getElementById('b-pf').onclick=()=>faultStep(-1);
+document.getElementById('b-nf').onclick=()=>faultStep(1);
+function toFailure(){step(M.failure.step||NSTEP,true)}
+// Faults, in order of their start: each once (a fault with bands on several
+// lanes counts once), with the step it starts at.
+const faults=[];{const seen={};for(const e of D.timeline){const k=e.call?'c'+e.call:e.n?'n'+e.n:'';if(!k)continue;if(!seen[k]){seen[k]={moment:e.call?'fault c'+e.call:'fault '+e.n,from:e.from_ns};faults.push(seen[k])}else seen[k].from=Math.min(seen[k].from,e.from_ns)}
+ faults.sort((a,b)=>a.from-b.from);for(const f of faults)f.step=stepAt(f.from)}
+let lastFault=-1;
+function faultStep(dir){
+ let i;
+ if(lastFault>=0&&cur===lastFaultStep)i=lastFault+dir;
+ else if(dir<0){i=-1;faults.forEach((f,k)=>{if(f.step<cur)i=k})}
+ else{i=faults.findIndex(f=>f.step>cur)}
+ if(i<0||i>=faults.length)return;
+ lastFault=i;lastFaultStep=null;
+ const f=faults[i];setStep(f.step);
+ if(live)go(f.moment);
+ lastFaultStep=cur;
+}
+let lastFaultStep=null;
+addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey)return;
+ const t=e.target;if(t&&(t.tagName==='TEXTAREA'||(t.tagName==='INPUT'&&t.type==='text')))return;
+ const k=e.key;
+ if(k==='ArrowLeft')jump(e.shiftKey?-100:-1);
+ else if(k==='ArrowRight')jump(e.shiftKey?100:1);
+ else if(k==='f')toFailure();
+ else if(k==='[')faultStep(-1);
+ else if(k===']')faultStep(1);
+ else return;
+ e.preventDefault();
+});
 // Live mode: only when the page is served by dst timeline -serve. Opened
 // from disk, fetch finds no server and none of this shows.
-const panel=document.getElementById('panel'), slider=document.getElementById('slider'), stepno=document.getElementById('stepno');
-let seq=0, ctl=null, timer=null;
 function go(m){
  if(!live)return;
  if(ctl)ctl.abort();
  ctl=new AbortController();const my=++seq;
+ history.replaceState(null,'','#m='+encodeURIComponent(m));
  panel.className='';panel.textContent='replaying to '+m+' ...';
  fetch('api/explain?moment='+encodeURIComponent(m),{signal:ctl.signal})
   .then(r=>r.json().then(j=>({ok:r.ok,j})))
@@ -196,7 +290,7 @@ function put(tag,text){const n=document.createElement(tag);n.textContent=text;pa
 function showErr(m,msg){panel.textContent='';put('h2','moment '+m);put('div',msg).className='bad'}
 function showX(x){
  panel.textContent='';
- if(x.step){slider.value=x.step;stepno.textContent=x.step}
+ if(x.step)setStep(x.step);
  put('h2',(x.moment?'moment '+x.moment+': ':'the failure: ')+'step '+x.step+', '+x.time+' simulated');
  if(x.moment){put('div',x.moment_after?'just after '+x.moment_is:'just before '+x.next+' runs ('+x.moment_is+')')}
  put('div',x.message||'').className='mut';
@@ -206,9 +300,9 @@ function showX(x){
  if(!(x.faults_active||[]).length)put('div','none');
  for(const f of x.faults_active||[])put('div',f.what+' '+f.target+(f.fault?' ('+f.fault+(f.call?', call fault '+f.call:f.n?', event '+f.n:'')+')':'')+' from '+f.from+(f.to&&f.to!=='still'?' to '+f.to:''));
  put('h2','goroutines');
- let cur=null;
+ let lastWhere=null;
  for(const g of x.goroutines||[]){
-  if(g.where!==cur){cur=g.where;put('div',cur+':').className='mut'}
+  if(g.where!==lastWhere){lastWhere=g.where;put('div',lastWhere+':').className='mut'}
   const d=put('div','  '+(g.task||g.name)+(g.state&&g.state!=='next'?' ['+g.state+']':'')+' '+(g.state==='next'?'runs this step':(g.waits||g.why||'')+(g.on?' on '+g.on:'')));
   const w=g.waker;
   if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>go(String(c.step));d.append('\n    ',a)}
@@ -220,13 +314,17 @@ function showX(x){
  const raw=document.createElement('details');raw.append(document.createElement('summary'));raw.firstChild.textContent='dst explain -json';
  const pre=document.createElement('pre');pre.textContent=JSON.stringify(x,null,2);raw.append(pre);panel.append(raw);
 }
-function startLive(){
- document.getElementById('live').style.display='flex';panel.style.display='block';
- slider.max=Math.max(1,M.steps||live.steps||1);slider.value=M.failure.step||slider.max;stepno.textContent=slider.value;
- slider.oninput=()=>{stepno.textContent=slider.value;clearTimeout(timer);timer=setTimeout(()=>go(slider.value),150)};
- go('fail');
-}
+// #m=MOMENT in the address opens the page at that moment (go keeps it
+// there, so a copied address returns to the same place).
+function startLive(){panel.style.display='block';const h=/^#m=(.*)$/.exec(location.hash);let m='fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
+setStep(cur);
 if(location.protocol!=='file:')fetch('api/info').then(r=>r.ok?r.json():Promise.reject()).then(i=>{live=i;startLive()}).catch(()=>{});
-document.getElementById('zoom').oninput=draw;addEventListener('resize',draw);draw();
+function zoomed(){
+ // the playhead keeps its place on the screen while the zoom changes
+ const t=timeOf(cur);const before=t===null?null:X(t)-wrap.scrollLeft;
+ draw();
+ if(before!==null)wrap.scrollLeft=Math.max(0,X(t)-before);
+}
+document.getElementById('zoom').oninput=zoomed;addEventListener('resize',draw);draw();
 </script></body></html>
 `))
