@@ -235,7 +235,7 @@ func TestLinksOwnIO(t *testing.T) {
 			if l.What != "Sync of data/wal" || l.Sure != "certain" || l.Step != began[l.Ret] || (time.Duration(l.Took)-took[l.Ret]).Abs() > 100*time.Nanosecond+took[l.Ret]/100 { // the host's clock may drift a little from the scheduler's
 				t.Fatalf("user disk %v: the Sync that returned in step %d: link %+v, want its own Sync of data/wal, began at step %d, took %v", userDisk, l.Ret, l.Cause, began[l.Ret], took[l.Ret])
 			}
-			if got := (bundle.AtWake{How: "timer", Cause: &l.Cause}).Text(); !strings.Contains(got, "the end of its own Sync of data/wal (began at step") || strings.Contains(got, "Sleep timer") {
+			if got := (bundle.AtWake{How: "timer", Cause: &l.Cause}).Text(); !strings.Contains(got, "the end of its own Sync of data/wal (began at step") || strings.Contains(got, "timer of its own Sleep") {
 				t.Fatalf("wording: %q", got)
 			}
 		}

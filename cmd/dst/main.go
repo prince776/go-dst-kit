@@ -131,6 +131,9 @@ import (
 	"slices"
 )
 
+// warn is where a command's warnings go (stderr; a test replaces it).
+var warn io.Writer = os.Stderr
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

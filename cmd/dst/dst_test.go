@@ -834,7 +834,7 @@ func TestExplainGroupsAndShortens(t *testing.T) {
 		"test/main#0 runs this step\n", // no bracketed state word before it
 		"test/w1#2, w2#3, w3#4 [waiting] dial kv:7000\n",
 		"w2#3 (waits on dst.Cond#9): last woken from its wait on dst.Cond#9 by a callback of net",
-		"w1#2 (waits on dst.Cond#7): last woken by its own Sleep timer, armed at step 1",
+		"w1#2 (waits on dst.Cond#7): last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 1",
 		"ch2.(*Client).try (kv.go:130)",
 		"test/w4#5 [waiting] read from kv:7000 on dst.Cond#1",
 		"test/w5#6 [waiting] dial kv:7000 on dst.Cond#2", // the same wait, another stack: not in the group

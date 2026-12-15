@@ -81,7 +81,7 @@ func TestWokeHowReadBack(t *testing.T) {
 	log := []Step{{Goroutine: "h/w2#5"}, {Goroutine: "h/w3#6", Woke: WokeText([]string{"h/w3#6", "h/w4#7", "h/w5#8"}), WokeHow: "czt"}}
 	for task, want := range map[string]string{
 		"h/w3#6": "last woken by a callback (",
-		"h/w4#7": "last woken by its own Sleep timer, after step 1",
+		"h/w4#7": "last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), after step 1",
 		"h/w5#8": "last woken at step 1 by h/w2#5",
 	} {
 		if got := WakeFromSteps(log, 1, task).Text(); !strings.HasPrefix(got, want) || strings.Contains(got, "or a timer") || task != "h/w5#8" && strings.Contains(got, "w2") {
@@ -170,5 +170,34 @@ func TestStepsLocateDifference(t *testing.T) {
 	}
 	if !reflect.DeepEqual(b.Steps, base) {
 		t.Errorf("steps read back as %+v", b.Steps[:2])
+	}
+}
+
+// Fails if: a callback's wake is worded by two functions, so the failure
+// view (the step list alone, no owner) and the moment view (the replay's
+// owner) differ in more than the owner; if a host's devices' callback is
+// worded "app/devices" (the kit's name for the process that runs them,
+// which no program knows) instead of "the devices on app"; or if an
+// owner that is no device process (a user process, the network's
+// machine) isn't named as it is.
+func TestCallbackWakeIsWordedOnceForBothViews(t *testing.T) {
+	failure := AtWake{How: "callback", Step: 8}.Text()
+	moment := AtWake{How: "callback", Step: 8, Owner: "app/devices"}.Text()
+	user := AtWake{How: "callback", Step: 8, Owner: "app/kv"}.Text()
+	for got, want := range map[string]string{
+		failure: "last woken by a callback (a timer or a device's delivery or completion) after step 8",
+		moment:  "last woken by a callback of the devices on app (a device's timer, delivery or completion) after step 8",
+		user:    "last woken by a callback of app/kv (a timer or a device's delivery or completion) after step 8",
+	} {
+		if got != want {
+			t.Errorf("got %q\nwant %q", got, want)
+		}
+	}
+	if strings.Contains(moment, "app/devices") {
+		t.Errorf("the moment view names the kit's internal process: %q", moment)
+	}
+	// With a wait object the same text, the owner and "from its wait on" in place.
+	if got := (AtWake{How: "callback", Step: 8, Owner: "app/devices", Via: "chan#3"}).Text(); !strings.Contains(got, "from its wait on chan#3 by a callback of the devices on app") {
+		t.Errorf("with Via: %q", got)
 	}
 }

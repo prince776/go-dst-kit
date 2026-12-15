@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,7 @@ if [ "$1" = version ]; then
 fi
 {
   echo "cwd $PWD"
+  echo "term ${TERM-unset}"
   for a in "$@"; do echo "arg $a"; done
   while [ $# -gt 0 ]; do
     if [ "$1" = --init ]; then echo "--- init"; cat "$2"; echo "--- script"; sed -n "s/^source //p" "$2" | while read f; do cat "$f"; done; fi
@@ -103,6 +105,11 @@ func TestDebugStartsDelve(t *testing.T) {
 			t.Fatalf("dst debug %q: the Delve wasn't started: %v\n%s", c.args, err, msg)
 		}
 		tr := string(data)
+		// The output here is a buffer, not a terminal: Delve's colours are
+		// off (it keeps them unless TERM is dumb).
+		if !strings.Contains(tr, "term dumb\n") {
+			t.Errorf("dst debug %q: Delve started with colours on though the output isn't a terminal:\n%s", c.args, tr)
+		}
 		for _, want := range []string{"arg exec\n", "arg --init\n", "arg --\n", "arg -test.run\n", "arg ^TestFixtureCounter$\n", "arg -dst.momentsfrom=" + abs + "\n", "arg " + c.breakA + "\n", ".debug.test\n"} {
 			if !strings.Contains(tr, want) {
 				t.Errorf("dst debug %q: the transcript lacks %q:\n%s", c.args, want, tr)
@@ -328,5 +335,41 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	}
 	if strings.Contains(text, "not on topmost frame") || strings.Contains(text, "Command failed") && !strings.Contains(text, "did not resolve") {
 		t.Errorf("a command failed:\n%s", tail(text))
+	}
+}
+
+// Fails if: dst debug DIR -print, in an environment other than the failing
+// run's (FIXTURE_PLANT was set then, is unset now), prints the line
+// without a warning that says so, as the commands that start the run
+// refuse; or warns when the environment is the run's (a warning that is
+// always printed says nothing); or prints anything else than the line on
+// stdout.
+func TestDebugPrintWarnsWhenEnvDiffers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	t.Setenv("FIXTURE_PLANT", "1")
+	dir := bundleFor(t, "TestFixturePlanted", planted)
+	var warned bytes.Buffer
+	defer func(w io.Writer) { warn = w }(warn)
+	warn = &warned
+	print := func() string {
+		warned.Reset()
+		var out, errw bytes.Buffer
+		if code := run([]string{"debug", dir, "7", "-print"}, &out, &errw); code != 0 {
+			t.Fatalf("exit %d: %s", code, errw.String())
+		}
+		return out.String()
+	}
+	if got := print(); warned.Len() != 0 || !strings.HasPrefix(got, "FIXTURE_PLANT=… dlv test ") {
+		t.Errorf("with the environment as it was: warned %q, printed %q", warned.String(), got)
+	}
+	os.Unsetenv("FIXTURE_PLANT")
+	got := print()
+	if w := warned.String(); !strings.Contains(w, "warning: the run read FIXTURE_PLANT, which was set when the seed failed and is unset now") {
+		t.Errorf("without the variable: warned %q", w)
+	}
+	if !strings.HasPrefix(got, "FIXTURE_PLANT=… dlv test ") || strings.Count(got, "\n") != 1 {
+		t.Errorf("the line is not printed as it was: %q", got)
 	}
 }
