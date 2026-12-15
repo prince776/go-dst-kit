@@ -462,7 +462,7 @@ func TestDebugPrintWarnsWhenEnvDiffers(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds and runs a test binary")
 	}
-	t.Setenv("FIXTURE_PLANT", "1")
+	t.Setenv("FIXTURE_PLANT", fixtureSecret)
 	dir := bundleFor(t, "TestFixturePlanted", planted)
 	var warned bytes.Buffer
 	defer func(w io.Writer) { warn = w }(warn)
