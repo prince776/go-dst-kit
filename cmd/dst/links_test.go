@@ -73,7 +73,7 @@ func TestExplainShowsCauses(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "Sleep timer") || strings.Contains(text, "no I/O links") {
+	if strings.Contains(text, "timer of its own Sleep") || strings.Contains(text, "no I/O links") {
 		t.Errorf("the disk call is called a Sleep timer, or the bundle is said to have no links:\n%s", text)
 	}
 	raw, _ := json.Marshal(x)

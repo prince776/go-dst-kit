@@ -427,7 +427,7 @@ a replay of the run, not a reverse execution, and these follow from it:
   `target` and `examinemem`. *Fix:* evaluate `dsttest.debugWhere`, or
   change `-dst.breakat=` in `launch.json` and restart. Delve's own
   terminal session has all the commands.
-- **What stays "a callback of `kv`".** A goroutine woken by a network
+- **What stays "a callback of the devices on `kv`".** A goroutine woken by a network
   delivery or a disk call is named by the other side's call when the
   bundle's I/O links have it ([wakers across hosts](/guides/time-travel#who-woke-it-wakers-across-hosts)).
   The World layer can't name: a device reached with `dst.Device` (no
@@ -437,7 +437,7 @@ a replay of the run, not a reverse execution, and these follow from it:
   `Remove`, `Mkdir`, `Stat` of a path), a `dst.Call`'s injected latency
   and a `Select` that waits on a reply (it shows no object), and an EOF
   after a peer's process died with no `Close` seen. Those say only
-  "a callback of" the machine or "a timer", and a link the kit can't be sure of says "unknown" or "probably"
+  "a callback of" the host's devices (the kit can't say which device) or "a timer", and a link the kit can't be sure of says "unknown" or "probably"
   with the reason, never a guessed writer. A bundle written before links
   has none: `dst replay` writes a new one.
 - **A network whose accepted connections report other addresses than

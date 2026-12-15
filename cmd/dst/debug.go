@@ -86,6 +86,12 @@ func debugCmd(args []string, out io.Writer) error {
 			}
 			step = r.Step
 		}
+		// The line is only printed, but it starts a run that reads the same
+		// variables: say if this environment isn't the failing run's, as
+		// the commands that start the run refuse.
+		if err := checkEnv(b.Manifest, "dst debug "+filepath.Clean(pos[0])+" "+quoteIf(strconv.FormatUint(step, 10))); err != nil {
+			fmt.Fprintf(warn, "dst debug: warning: %v\n", err)
+		}
 		fmt.Fprintln(out, debugCommand(b.Manifest, step))
 		return nil
 	}
@@ -133,6 +139,11 @@ func debugCmd(args []string, out io.Writer) error {
 	}
 	cmd := exec.CommandContext(ctx, dlv, dargs...)
 	cmd.Dir = s.pkgDir
+	if !isTerminal(out) {
+		// Delve colours its output unless TERM is dumb, a pipe or a file
+		// included: escape codes in a log or an agent's output.
+		cmd.Env = append(os.Environ(), "TERM=dumb")
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
@@ -145,6 +156,16 @@ func debugCmd(args []string, out io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// isTerminal reports whether w is a terminal.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // debugSession is what a Delve session needs: the debug binary, the

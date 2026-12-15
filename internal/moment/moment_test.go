@@ -244,3 +244,25 @@ func TestMomentEdgeMessages(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [moment-quoted-goroutine]
+// Fails if: prev or next, given a goroutine whose name has a space (a
+// service's "serve call") in quotes, as log, mark and watch take theirs,
+// refuses it or resolves it to another step than the unquoted form does.
+func TestGoroutineNameWithSpaceMayBeQuoted(t *testing.T) {
+	b := run()
+	b.Steps[3].Goroutine = "h/serve get key#7"
+	b.Steps[6].Goroutine = "h/serve get key#7"
+	for _, m := range []string{`prev h/serve get key#7`, `prev "h/serve get key#7"`, `prev "serve get key"`, `prev serve get key`} {
+		if got := step(t, b, m, 9); got != 7 {
+			t.Errorf("%s from 9: step %d, want 7", m, got)
+		}
+	}
+	if got := step(t, b, `next "serve get key" +1`, 3); got != 5 {
+		t.Errorf("next quoted +1 from 3: step %d, want 5 (step 4 plus one)", got)
+	}
+	// Negative: a quoted name that names nothing is still refused.
+	if _, err := Resolve(b, `prev "serve nothing"`, 9); err == nil {
+		t.Error("an unknown quoted name resolved")
+	}
+}

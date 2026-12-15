@@ -53,6 +53,20 @@ type Explanation struct {
 	Next        string            `json:"next,omitempty"`
 	Components  []string          `json:"components,omitempty"`
 	Watches     map[string]string `json:"watches,omitempty"`
+	// With a moment: the step and time the run fails at, which the moment's
+	// Step and Time are not (the moment is usually earlier).
+	FailStep uint64 `json:"failure_step,omitempty"`
+	FailTime string `json:"failure_time,omitempty"`
+	// Note says what the failure's step is, when it is not where the
+	// failure came from: a check that ran after the run, or a detector's
+	// report at its end (the failing step is the check's, not the cause's).
+	Note string `json:"note,omitempty"`
+	// EndReport is true for those failures: look_first then comes from the
+	// check's or the report's own sites.
+	EndReport bool `json:"end_report,omitempty"`
+	// dir is the bundle's directory, as the command was given it (for the
+	// text's pointers: "dst explain DIR").
+	dir string
 }
 
 // ActiveFault is a fault active in the window before the failure.
@@ -111,6 +125,7 @@ func explainCmd(args []string, out io.Writer) error {
 		return err
 	}
 	x := explain(b, *window, *last)
+	x.dir = filepath.Clean(pos[0])
 	if len(pos) == 2 && strings.TrimSpace(pos[1]) != "" && strings.TrimSpace(pos[1]) != "fail" {
 		if x, err = explainAt(b, pos[0], *dir, pos[1], *last, os.Stderr); err != nil {
 			return err
@@ -131,6 +146,7 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	f := m.Failure
 	x := Explanation{Test: m.Test, Path: m.Path, Replay: bundle.EnvPrefix(m.Env) + m.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: f.Step, Time: time.Duration(f.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{}}
+	x.EndReport, x.Note = endNote(f)
 	ft := f.Time
 	for _, e := range b.Timeline {
 		to := e.To
@@ -174,29 +190,33 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 		}
 		return bundle.Event{Goroutine: name, Host: host}
 	}
+	tookStep := "took the failing step"
+	if x.EndReport {
+		tookStep = "took the last step, where the " + noteOwner(f.Kind) + " ran"
+	}
 	for _, s := range f.Stuck {
 		note(taskEvent(s.Task), "stuck: "+s.On)
 	}
 	if f.Task != "" {
-		note(taskEvent(f.Task), "took the failing step")
+		note(taskEvent(f.Task), tookStep)
 	}
 	for i := fi - 1; i >= 0 && i >= fi-50; i-- {
 		e := b.Events[i]
 		if e.Step == f.Step && e.Kind != "check" {
-			note(e, "took the failing step")
+			note(e, tookStep)
 		}
 	}
 	for i := fi - 1; i >= 0 && i >= fi-20; i-- {
 		note(b.Events[i], "logged just before the failure")
 	}
 	for _, k := range order {
-		var recent []bundle.Event
-		for i := fi - 1; i >= 0 && len(recent) < last; i-- {
+		var mine []int
+		for i := 0; i < fi; i++ {
 			if e := b.Events[i]; e.Goroutine == k.name && where(e) == k.where {
-				recent = append(recent, e)
+				mine = append(mine, i)
 			}
 		}
-		slices.Reverse(recent)
+		recent := lastEvents(b.Events, mine, last)
 		x.Workers = append(x.Workers, Goroutine{Name: k.name, Where: k.where, Why: why[k], Recent: recent})
 	}
 	var involved []string // the goroutines involved, by name, most first
@@ -205,6 +225,9 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	}
 	x.NoLinks = b.Links == nil
 	x.Sources, x.MoreSources = sources(b.Stacks, f.Site, f.Resumed, f.ResumedAt, involved)
+	if x.EndReport {
+		x.Sources, x.MoreSources = endSources(b, f.Kind, f.Site, f.Message)
+	}
 	for i := range x.Workers {
 		g := &x.Workers[i]
 		if task, step := lastTask(b, g.Name, g.Where, f.Step); task != "" {
@@ -216,6 +239,16 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 		}
 	}
 	return x
+}
+
+// endNote is whether the failure is reported when the run ends, and the
+// sentence that says so.
+func endNote(f bundle.Failure) (bool, string) {
+	what, ok := endReport(f.Kind)
+	if !ok {
+		return false, ""
+	}
+	return true, fmt.Sprintf("%s (at step %d); the failing step is the %s's, not the cause's", what, f.Step, noteOwner(f.Kind))
 }
 
 // lastTask is the task ("host/name#id") of the latest step at or before
@@ -483,7 +516,17 @@ func writeExplanation(out io.Writer, x Explanation) {
 	if x.Check != "" {
 		check += " " + fmt.Sprintf("%q", x.Check)
 	}
-	fmt.Fprintf(out, "%s %s failed: %s\n  %s\n  at step %d, %s simulated\n", x.Test, x.Path, check, x.Message, x.Step, x.Time)
+	msg, moments, cutDown := cutHistory(x.Message, 4)
+	fmt.Fprintf(out, "%s %s failed: %s\n  %s\n  at step %d, %s simulated\n", x.Test, x.Path, check, strings.ReplaceAll(msg, "\n", "\n  "), x.Step, x.Time)
+	if cutDown {
+		fmt.Fprintf(out, "  (the history is cut to the operations around the violation; the whole report: dst explain -json %s, its \"message\")\n", dirOf(x))
+		if len(moments) > 0 {
+			fmt.Fprintf(out, "  the violating operation's times as moments: %s (dst explain %s %s)\n", strings.Join(moments, ", "), dirOf(x), moments[0])
+		}
+	}
+	if x.Note != "" {
+		fmt.Fprintf(out, "  %s\n", x.Note)
+	}
 	if x.Site != "" {
 		fmt.Fprintf(out, "  the check: %s\n", x.Site)
 	}
@@ -492,8 +535,8 @@ func writeExplanation(out io.Writer, x Explanation) {
 	if len(x.Faults) == 0 {
 		fmt.Fprintln(out, "  none")
 	}
-	for _, f := range x.Faults {
-		fmt.Fprintf(out, "  %s %s from %s to %s%s\n", f.What, f.Target, f.From, f.To, faultBy(f))
+	for _, f := range groupFaults(x.Faults) {
+		fmt.Fprintf(out, "  %s %s from %s to %s%s\n", f.What, f.Targets, f.From, f.To, faultBy(f.ActiveFault))
 	}
 	fmt.Fprintf(out, "\ngoroutines involved:\n")
 	for _, g := range x.Workers {
@@ -509,7 +552,9 @@ func writeExplanation(out io.Writer, x Explanation) {
 		fmt.Fprintf(out, "\n(this bundle's step list was written before it recorded how each goroutine was woken, so a wake above may be a timer's or a callback's right after the step: rewrite the bundle with this kit, or `dst explain DIR STEP` replays the run to a step and says which)\n")
 	}
 	fmt.Fprintf(out, "\nlook first:\n")
-	if len(x.Sources) == 0 {
+	if len(x.Sources) == 0 && x.EndReport {
+		fmt.Fprintln(out, "  (the failure's own message names no place in your code)")
+	} else if len(x.Sources) == 0 {
 		fmt.Fprintln(out, "  (no user frames in the bundle's stacks)")
 	}
 	for i, s := range x.Sources {
@@ -572,7 +617,10 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 	f := b.Manifest.Failure
 	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: bundle.EnvPrefix(b.Manifest.Env) + b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
-		Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches}
+		Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches,
+		FailStep: f.Step, FailTime: time.Duration(f.Time).String(), dir: bundleDir}
+	x.Watches = watchesAt(b, at.Watches, at.Step)
+	x.EndReport, x.Note = endNote(f)
 	for _, e := range at.Faults {
 		a := ActiveFault{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: time.Duration(e.From).String(), To: "still"}
 		a.Call = e.Call
@@ -666,13 +714,13 @@ func writeCluster(out io.Writer, x Explanation) {
 	if x.MomentAfter {
 		fmt.Fprintf(out, "  step %d, which starts here, is taken by %s\n", x.Step, x.Next)
 	}
-	fmt.Fprintf(out, "  the run's failure: %s\n", x.Message)
+	writeFailureLine(out, x)
 	fmt.Fprintf(out, "\nfaults active:\n")
 	if len(x.Faults) == 0 {
 		fmt.Fprintln(out, "  none")
 	}
-	for _, f := range x.Faults {
-		fmt.Fprintf(out, "  %s %s since %s%s\n", f.What, f.Target, f.From, faultBy(f))
+	for _, f := range groupFaults(x.Faults) {
+		fmt.Fprintf(out, "  %s %s since %s%s\n", f.What, f.Targets, f.From, faultBy(f.ActiveFault))
 	}
 	cur := ""
 	for _, grp := range groupGoroutines(x.Workers) {
@@ -749,6 +797,25 @@ func writeCluster(out io.Writer, x Explanation) {
 		for _, k := range keys {
 			fmt.Fprintf(out, "  %s = %s\n", k, x.Watches[k])
 		}
+	}
+}
+
+// writeFailureLine says what the run's failure is at a moment: its first
+// line only (adopters' checks print a whole state, which at a moment long
+// before the failure is not this moment's), where it happens, and where
+// the rest is.
+func writeFailureLine(out io.Writer, x Explanation) {
+	first, more := firstLine(x.Message)
+	label := "the run's failure"
+	if x.FailStep > x.Step {
+		label = fmt.Sprintf("the run fails later, at step %d (%s)", x.FailStep, x.FailTime)
+	}
+	fmt.Fprintf(out, "  %s: %s\n", label, first)
+	if more {
+		fmt.Fprintf(out, "    (the whole message: dst explain -json %s, its \"message\")\n", dirOf(x))
+	}
+	if x.Note != "" && x.FailStep > x.Step {
+		fmt.Fprintf(out, "    (%s)\n", x.Note)
 	}
 }
 

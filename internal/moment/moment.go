@@ -43,6 +43,10 @@
 //     wake-up, for the rest (just before it). Relative moments compose
 //     with the step they start from.
 //
+//   - [moment-quoted-goroutine] prev and next take a goroutine's name
+//     in quotes as they take it without (a name with a space, such as a
+//     service's "serve get", needs them in no other moment's form).
+//
 //   - [moment-never-guesses] An unknown moment, an ambiguous one (a
 //     goroutine name several goroutines have), one the bundle can't
 //     resolve (an event it doesn't hold), or one outside the run is an
@@ -429,6 +433,10 @@ func matches(task, g string) bool {
 }
 
 func goroutineMoment(b *bundle.Bundle, verb, g string, here uint64, fail failFn) (Resolved, error) {
+	// A name with a space may be quoted, as log, mark and watch take theirs.
+	if u, err := strconv.Unquote(g); err == nil {
+		g = u
+	}
 	if g == "" {
 		return fail("want a goroutine (" + verb + " kv/apply#4)")
 	}

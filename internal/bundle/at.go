@@ -130,24 +130,47 @@ func (w AtWake) text() string {
 		}
 		return fmt.Sprintf("started at step %d by %s", w.Step, w.By)
 	case "timer":
+		// The Sleep may be the goroutine's own code's, or one inside a
+		// device call it made (a disk's Sync sleeps for its latency): the
+		// scheduler sees a Sleep either way, so the text says both.
 		if w.ArmedAt == 0 { // read from the step log: the arming isn't in it
-			return fmt.Sprintf("last woken by its own Sleep timer, after step %d", w.Step)
+			return fmt.Sprintf("last woken by "+timerText+", after step %d", w.Step)
 		}
-		return fmt.Sprintf("last woken by its own Sleep timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
+		return fmt.Sprintf("last woken by "+timerText+", armed at step %d, after step %d", w.ArmedAt, w.Step)
 	case "spinner":
 		return fmt.Sprintf("last woken after step %d: it was spinning, waiting for another goroutine to make progress", w.Step)
 	}
 	// A callback: a timer or a device's delivery or completion (the
-	// World layer can't tell which), set by the owner's incarnation.
-	by := "a callback"
-	if w.Owner != "" {
-		by = "a callback of " + w.Owner
-	}
+	// World layer can't tell which), set by the owner's incarnation. One
+	// function words it for the failure view (the step list alone: no
+	// owner) and the moment view (the replay names the owner).
 	from := ""
 	if w.Via != "" {
 		from = " from its wait on " + w.Via
 	}
-	return fmt.Sprintf("last woken%s by %s (a timer or a device's delivery or completion) after step %d", from, by, w.Step)
+	return fmt.Sprintf("last woken%s by %s after step %d", from, callbackText(w.Owner), w.Step)
+}
+
+// timerText is how a woken Sleep's timer is worded.
+const timerText = "the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync)"
+
+// DevicesSuffix ends the name of a host's process that runs its devices'
+// callbacks ("app/devices"): every device of the host (the disk, the
+// network's end, a named device) shares it, so the scheduler can say that
+// a device's callback woke a goroutine, not which device.
+const DevicesSuffix = "/devices"
+
+// callbackText words a callback that woke a goroutine, owner being the
+// machine ("host", "host/process") whose incarnation set it ("" when the
+// step list is all there is).
+func callbackText(owner string) string {
+	switch host, ok := strings.CutSuffix(owner, DevicesSuffix); {
+	case owner == "":
+		return "a callback (a timer or a device's delivery or completion)"
+	case ok && host != "":
+		return "a callback of the devices on " + host + " (a device's timer, delivery or completion)"
+	}
+	return "a callback of " + owner + " (a timer or a device's delivery or completion)"
 }
 
 // serviceCall is the call a service host's goroutine ("host/serve NAME#id",

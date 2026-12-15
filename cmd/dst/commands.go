@@ -127,7 +127,7 @@ func traceCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	host := fs.String("host", "", "only this host's (or process's) events")
 	g := fs.String("goroutine", "", "only this goroutine's events (a substring)")
-	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user; log is user)")
+	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user; log is user). net is the network's own events (streams, partitions, resets); datagrams' sends and deliveries are not events here: a goroutine woken by one says so in dst explain, and the bundle's links.tsv.gz has them")
 	from := fs.String("from", "", "from this simulated time (a duration) or moment (fault 4, log \"applied\", a step)")
 	to := fs.String("to", "", "until this simulated time (a duration) or moment (default: the end)")
 	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step (all of them), with -around N more before and after (default 10); the filters pick the events first; not with -from/-to")
