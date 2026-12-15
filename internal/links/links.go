@@ -24,7 +24,11 @@
 //     with the reason.
 //   - [links-port-reuse] A connection that reuses an earlier one's
 //     addresses links to its own writes, and a late drain of the dead
-//     one still links to the dead one's.
+//     one still links to the dead one's. An accept links to a dial that
+//     began before it returned, never a later one. When identity is
+//     ambiguous (a device that reuses a local address for a second
+//     connection before the first was accepted) its accepts, reads, EOFs
+//     and resets are "probably" with the reason, never "certain".
 //   - [links-eof-reset] A read that ended in EOF is linked to the first
 //     Close or CloseWrite of the peer's end, a read that ended in a reset
 //     to the peer's call that failed first (with the call fault that fired
@@ -108,8 +112,16 @@ type dir struct {
 	diverged       bool // a read's bytes differed from the mirror's head
 	uncertain      bool // two writes were under way at once
 	opaque         bool // bytes not compared (ReadFrom/WriteTo, or the cap)
-	closed         *call
+	// ambiguous: another end took this direction's key while it was bound
+	// on one side only (two connections with one 4-tuple, made before
+	// either was accepted): which end its peer is can't be told by
+	// address ([links-port-reuse]).
+	ambiguous bool
+	closed    *call
 }
+
+// whyAmbiguous is the reason of a link on an ambiguous direction.
+const whyAmbiguous = "two connections with these addresses were made before either was accepted (a device that reuses local addresses): which one is the peer can't be told by address"
 
 // End is one end of a connection.
 type End struct {
@@ -119,6 +131,10 @@ type End struct {
 	datagram      bool
 	rdl, wdl      *call
 	failed        *call
+	// ambiguous: its connection's dial overlapped another from the same
+	// address, unaccepted (found when the log is read): its peer was
+	// paired by address alone.
+	ambiguous bool
 }
 
 type send struct {
@@ -134,11 +150,21 @@ type send struct {
 type open struct {
 	call
 	what string
+	// A dial's: used, an accept took it; shared, another dial from its
+	// address was under way, unaccepted, beside it; end, its connection's
+	// end.
+	used, shared bool
+	end          *End
 }
 
+// pendingAccept is an accept, resolved to its dial when the log is read:
+// its row (-1 for an accept that didn't wait: it has no link, but it took
+// a dial), the dialer's address, and the step it returned in.
 type pendingAccept struct {
 	row    int
 	remote string
+	ret    uint64
+	end    *End
 }
 
 // Log is a run's link log.
@@ -151,9 +177,10 @@ type Log struct {
 	held    int64
 	sends   map[uint64][]*send
 	order   []*send
-	dials   map[string]*open // by the dialer's local address
+	dials   map[string][]*open // by the dialer's local address, every dial from it
 	listens map[string]*open
 	pending []pendingAccept
+	endRows []endRow // the certain rows that name an end's peer
 	// Calls counts the hooks that ran, for the zero-cost law.
 	Calls int
 }
@@ -163,7 +190,7 @@ type Log struct {
 func New(steps func() uint64, now func() int64) *Log {
 	Made.Add(1)
 	return &Log{steps: steps, now: now, dirs: map[string]*dir{}, sends: map[uint64][]*send{},
-		dials: map[string]*open{}, listens: map[string]*open{}}
+		dials: map[string][]*open{}, listens: map[string]*open{}}
 }
 
 // Begin is the token of a call entering now.
@@ -172,9 +199,17 @@ func (l *Log) Begin() Tok { return Tok{Entry: l.steps(), Now: l.now()} }
 func (l *Log) dir(key string, writer bool) *dir {
 	d := l.dirs[key]
 	// A new end finding its side already bound is a reused 4-tuple: a new
-	// direction replaces the old one, which the old end still holds.
+	// direction replaces the old one, which the old end still holds. (A
+	// direction bound on both sides has left the map: a reuse after it is
+	// a new connection, plainly.) The old one is bound on one side only,
+	// so its peer hasn't come: whether that peer is the old end's or the
+	// new one's can't be told, and both are ambiguous.
 	if d == nil || (writer && d.wbound) || (!writer && d.rbound) {
+		old := d
 		d = &dir{key: key}
+		if old != nil {
+			old.ambiguous, d.ambiguous = true, true
+		}
 		l.dirs[key] = d
 	}
 	if writer {
@@ -374,6 +409,23 @@ func (l *Log) row(task string, wk Wake, c bundle.Cause) {
 	l.rows = append(l.rows, bundle.Link{Task: task, Ret: l.steps(), Wake: wk.Step, Cause: c})
 }
 
+// row records a link that names e's peer (bytes, EOF, reset): if e turns
+// out to be one of connections whose dials overlapped, its peer was paired
+// by address alone, and Rows makes the link "probably".
+func (e *End) row(task string, wk Wake, c bundle.Cause) {
+	l := e.l
+	l.row(task, wk, c)
+	if c.Sure == "certain" {
+		l.endRows = append(l.endRows, endRow{len(l.rows) - 1, e})
+	}
+}
+
+// endRow is a row that names an end's peer.
+type endRow struct {
+	row int
+	e   *End
+}
+
 // ReadDone records a Read's result and, if the task was woken during the
 // call, links it.
 func (e *End) ReadDone(task string, tok Tok, p []byte, n int, err error, wk Wake) {
@@ -433,6 +485,8 @@ func (e *End) ReadDone(task string, tok Tok, p []byte, n int, err error, wk Wake
 			c = unknown(c, fmt.Sprintf("%d bytes from %s", n, e.name()), "the bytes differ from what was written (a device that changes a stream?)")
 		case len(from) == 0:
 			c = unknown(c, fmt.Sprintf("%d bytes from %s", n, e.name()), "no write is recorded for these bytes")
+		case d.ambiguous:
+			c.Sure, c.Why = "probably", whyAmbiguous
 		case d.opaque:
 			c.Sure, c.Why = "probably", "the bytes weren't compared: a ReadFrom or WriteTo fast path, or the mirror's cap"
 		case d.uncertain:
@@ -440,7 +494,7 @@ func (e *End) ReadDone(task string, tok Tok, p []byte, n int, err error, wk Wake
 		default:
 			c.Sure = "certain"
 		}
-		l.row(task, wk, c)
+		e.row(task, wk, c)
 	case err != nil && errors.Is(err, io.EOF):
 		c := bundle.Cause{Kind: "eof", What: e.name()}
 		switch {
@@ -448,10 +502,13 @@ func (e *End) ReadDone(task string, tok Tok, p []byte, n int, err error, wk Wake
 			c = unknown(c, "EOF on "+e.name(), "its network's addresses don't pair up")
 		case d.closed != nil:
 			c.Step, c.By, c.Sure = d.closed.step, d.closed.task, "certain"
+			if d.ambiguous {
+				c.Sure, c.Why = "probably", whyAmbiguous
+			}
 		default:
 			c = unknown(c, "EOF on "+e.name(), "no Close of the peer's end was seen (its process may have ended, or the addresses don't pair)")
 		}
-		l.row(task, wk, c)
+		e.row(task, wk, c)
 	case err != nil && isTimeout(err):
 		l.row(task, wk, e.deadlineCause(e.rdl, "read deadline", err))
 	case err != nil && !errors.Is(err, net.ErrClosed):
@@ -464,10 +521,13 @@ func (e *End) ReadDone(task string, tok Tok, p []byte, n int, err error, wk Wake
 		case peer != nil && peer.failed != nil:
 			c.Step, c.Sure = peer.failed.step, "certain"
 			c.By = peer.failed.task
+			if d.ambiguous {
+				c.Sure, c.Why = "probably", whyAmbiguous
+			}
 		default:
 			c = unknown(c, "a reset of "+e.name(), "the peer has no failing call (a heal, a restart of its host)")
 		}
-		l.row(task, wk, c)
+		e.row(task, wk, c)
 	}
 }
 
@@ -642,7 +702,7 @@ func (l *Log) DialDone(task string, tok Tok, address string, e *End, wk Wake) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.Calls++
-	l.dials[e.local] = &open{call: call{tok.Entry, task}}
+	l.dials[e.local] = append(l.dials[e.local], &open{call: call{tok.Entry, task}, end: e})
 	if !wk.Woken {
 		return
 	}
@@ -657,17 +717,53 @@ func (l *Log) DialDone(task string, tok Tok, address string, e *End, wk Wake) {
 
 // AcceptDone records an Accept that returned the connection e; if the
 // task was woken during it, the dial is its cause (found when the log is
-// read, for the dialer's Dial may return later).
+// read, for the dialer's Dial may return later). Every accept takes a
+// dial, so each is kept, woken or not.
 func (ln *Listener) AcceptDone(task string, tok Tok, e *End, wk Wake) {
 	l := ln.l
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.Calls++
-	if !wk.Woken {
-		return
+	row := -1
+	if wk.Woken {
+		l.row(task, wk, bundle.Cause{Kind: "accept", What: e.remote})
+		row = len(l.rows) - 1
 	}
-	l.row(task, wk, bundle.Cause{Kind: "accept", What: e.remote})
-	l.pending = append(l.pending, pendingAccept{len(l.rows) - 1, e.remote})
+	l.pending = append(l.pending, pendingAccept{row, e.remote, l.steps(), e})
+}
+
+// acceptedDial is the dial accept p took: of the dials from its address
+// not taken yet, those that began by the step it returned in; the
+// earliest of them (a listener's queue is first in, first out). sure is
+// "certain" when it was the only one and never shared its address with
+// another unaccepted dial, else "probably" with why
+// ([links-port-reuse]).
+func (l *Log) acceptedDial(p pendingAccept) (d *open, sure, why string) {
+	var cands []*open
+	for _, o := range l.dials[p.remote] {
+		if !o.used && o.step <= p.ret {
+			cands = append(cands, o)
+		}
+	}
+	if len(cands) == 0 {
+		return nil, "", ""
+	}
+	d = cands[0]
+	for _, o := range cands {
+		if o.step < d.step {
+			d = o
+		}
+		if len(cands) > 1 {
+			o.shared = true
+			o.end.ambiguous = true
+		}
+	}
+	d.used = true
+	if d.shared {
+		p.end.ambiguous = true
+		return d, "probably", fmt.Sprintf("dials from %s overlapped (a device that reuses local addresses): the earliest unaccepted one is taken", p.remote)
+	}
+	return d, "certain", ""
 }
 
 // IODone records a disk call that returned after the task was woken
@@ -688,15 +784,27 @@ func (l *Log) Rows() []bundle.Link {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, p := range l.pending {
+		d, sure, why := l.acceptedDial(p)
+		if p.row < 0 {
+			continue // took its dial, links nothing
+		}
 		r := &l.rows[p.row]
-		if d := l.dials[p.remote]; d != nil {
-			r.Step, r.By, r.Sure = d.step, d.task, "certain"
+		if d != nil {
+			r.Step, r.By, r.Sure, r.Why = d.step, d.task, sure, why
 			r.What = p.remote
 		} else {
 			r.Cause = unknown(r.Cause, "an accept from "+p.remote, "no dial from that address was seen (its network's addresses don't pair up)")
 		}
 	}
 	l.pending = nil
+	// An end whose connection's dial overlapped another from its address
+	// was paired with its peer by address alone ([links-port-reuse]).
+	for _, er := range l.endRows {
+		if r := &l.rows[er.row]; er.e.ambiguous && r.Sure == "certain" {
+			r.Sure, r.Why = "probably", whyAmbiguous
+		}
+	}
+	l.endRows = nil
 	if l.rows == nil {
 		return []bundle.Link{}
 	}
