@@ -1106,7 +1106,6 @@ var (
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt       = flag.String("dst.breakat", "", "with -dst.seed or -dst.path: stop at the start of this step, or this moment (with -dst.momentsfrom), in a debugger (runtime.Breakpoint; the watchdog is off)")
-	flagEnvBudget     = flag.Duration("dst.envbudget", 0, "internal (the environment capture's replay of a failing seed): stop the run after this much wall time, and say so")
 	flagInProcess     = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
 	flagFreshPools    = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
 	flagBudget        = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)

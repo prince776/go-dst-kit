@@ -48,8 +48,19 @@ func envExcluded(name string) bool {
 	return false
 }
 
+// envBudgetVar carries the capture's budget to its replay: an environment
+// variable, not a flag, as it is the kit's own business between two of
+// its processes (DSTTEST_*: never named in a bundle, envExcluded).
+const envBudgetVar = "DSTTEST_ENVBUDGET"
+
+// envBudgetAsked is the budget the replay was given, 0 for none.
+func envBudgetAsked() time.Duration {
+	d, _ := time.ParseDuration(os.Getenv(envBudgetVar))
+	return max(d, 0)
+}
+
 // errEnvBudget ends the environment capture's replay at its budget.
-var errEnvBudget = errors.New("dsttest: the environment capture's budget is spent (-dst.envbudget): the run was stopped there")
+var errEnvBudget = errors.New("dsttest: the environment capture's budget is spent (DSTTEST_ENVBUDGET): the run was stopped there")
 
 // envBudget is how long the environment capture's replay of r may run:
 // twice the seed's own run, at least a second. The capture runs beside the
@@ -89,8 +100,8 @@ func captureEnv(test string, p Path, detection []string, budget time.Duration) (
 	}
 	_, detection = raceBuildFlag(detection)
 	args = append(args, detection...)
-	args = append(args, "-dst.inprocess", "-dst.envbudget="+budget.String())
-	names, stopped, err := execution.EnvReads(test, args, budget+5*time.Minute)
+	args = append(args, "-dst.inprocess")
+	names, stopped, err := execution.EnvReads(test, args, []string{envBudgetVar + "=" + budget.String()}, budget+5*time.Minute)
 	if err != nil {
 		return nil, "", err
 	}

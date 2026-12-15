@@ -20,7 +20,7 @@ var pathFlags = map[string]bool{
 	"dst.keepgoing": true, "dst.parallel": true, "dst.json": true, "dst.bundle": true,
 	"dst.inprocess": true, "dst.budget": true, "dst.breakat": true, "dst.momentsfrom": true,
 	"dst.from": true, "dst.at": true, "dst.athash": true, "dst.v": true,
-	"dst.shard": true, "dst.exploreseeds": true, "dst.envbudget": true,
+	"dst.shard": true, "dst.exploreseeds": true,
 }
 
 // EnvReads runs the test binary once, as a replay of one path (args: its
@@ -36,10 +36,10 @@ var pathFlags = map[string]bool{
 // reads what the replay reads (the test's start, its setup and the run).
 // A run that fails still ends its tests, and its log is complete; a
 // process that is killed or can't start has none, and EnvReads says so.
-// A replay that stopped its run early (dsttest's -dst.envbudget) prints a
-// line starting with EnvStoppedMark; stopped is that line, "" when the run
-// went to its end.
-func EnvReads(test string, args []string, limit time.Duration) (names []string, stopped string, err error) {
+// env is added to the replay's environment (dsttest's budget for it). A
+// replay that stopped its run early prints a line starting with
+// EnvStoppedMark; stopped is that line, "" when the run went to its end.
+func EnvReads(test string, args, env []string, limit time.Duration) (names []string, stopped string, err error) {
 	dir, err := os.MkdirTemp("", "dst-testlog-")
 	if err != nil {
 		return nil, "", err
@@ -59,7 +59,7 @@ func EnvReads(test string, args []string, limit time.Duration) (names []string, 
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], argv...)
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), env...)
 	mark := &markLine{}
 	cmd.Stdout, cmd.Stderr = mark, mark
 	// The replay fails when the seed fails: its exit status says nothing.

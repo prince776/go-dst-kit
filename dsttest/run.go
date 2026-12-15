@@ -858,7 +858,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			t.Fatalf("%v", err)
 		}
 		opts.testName = t.Name()
-		opts.envBudget = *flagEnvBudget
+		opts.envBudget = envBudgetAsked()
 		if opts.breakAt != 0 { // one debugger's run at a time ([breakat-state-per-run])
 			debugMu.Lock()
 			defer debugMu.Unlock()
