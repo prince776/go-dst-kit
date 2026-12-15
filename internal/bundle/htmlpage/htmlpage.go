@@ -200,7 +200,7 @@ svg{display:block}
 <div id="tip"></div>
 <div id="main"><div id="left">
 <div id="wrap"><svg id="svg"></svg></div>
-<div id="detail" class="mut">click an event</div></div>
+<div id="detail" class="mut" hidden>click an event</div></div>
 <div id="panel"><div id="phead"><div id="ph-title"></div><div id="ph-sub"></div><div id="ph-stat"></div><div id="ph-acts"></div></div><div id="pbody"></div></div></div>
 <script>
 const D={{.Data}};
@@ -233,13 +233,22 @@ const kc=document.getElementById('kinds');
 for(const k of kinds){on[k]=k!=='sched';const l=document.createElement('label');l.className='pill'+(on[k]?' on':'');l.style.setProperty('--c','var(--k-'+k+',var(--k-user))');const c=document.createElement('input');c.type='checkbox';c.checked=on[k];c.onchange=()=>{on[k]=c.checked;l.classList.toggle('on',c.checked);draw()};const d=document.createElement('i');l.append(c,d,k);kc.append(l)}
 const colors={};for(const k of ['fault','disk','net','mark','watch','check','user','point','sched'])colors[k]='var(--k-'+k+')';
 const bandColor={down:'var(--b-down)',paused:'var(--b-pause)',cut:'var(--b-cut)'};
-const lanes=D.lanes, LW=156, TOP=28, HH=30, LKH=22;
+const lanes=D.lanes, LW=156, TOP=28, MINH=30, MAXH=88;
+let HH=MINH, LKH=22;
 // Rows: the hosts (and their processes) first; the links ("a>b") are one
 // "network" row until its name is clicked, then one row each.
 const hostLanes=lanes.filter(l=>l.name.indexOf('>')<0), linkLanes=lanes.filter(l=>l.name.indexOf('>')>=0);
 let netOpen=false, rows=[], rowOf={}, RH=0;
+// The rows share the height between the toolbar and the bottom of the window
+// (host rows 30 to 56px), so the timeline fills the screen without scrolling.
+function fitRows(){
+ const d=document.getElementById('detail'), top=wrap.getBoundingClientRect().top+scrollY;
+ const room=innerHeight-top-(d.hidden?0:d.offsetHeight)-TOP-24-22-16;
+ const units=hostLanes.length+(linkLanes.length?1:0)+(netOpen?linkLanes.length*.6:0);
+ HH=Math.max(MINH,Math.min(MAXH,Math.floor(room/Math.max(1,units))));LKH=Math.max(20,Math.round(HH*.6));
+}
 function buildRows(){
- rows=[];rowOf={};
+ fitRows();rows=[];rowOf={};
  for(const l of hostLanes){rowOf[l.name]=rows.length;rows.push({name:l.name,h:HH,sub:!!l.host&&l.host!==l.name,host:l.host===l.name})}
  if(linkLanes.length){
   const n=rows.length;rows.push({name:'network',h:HH,net:true});
@@ -295,23 +304,24 @@ function draw(){
   root.append(el('line',{x1:px,x2:px,y1:0,y2:RH,stroke:'var(--line)','stroke-width':1,opacity:.7,'pointer-events':'none'}));
   const t=el('text',{x:px+3,y:RH+16,'font-size':12,fill:'var(--mut)','pointer-events':'none'});t.textContent=(k*st).toFixed(dec)+' s';root.append(t);
  }
- // bands: a fault's bands, tinted, with a solid edge and a short label when it fits; the collapsed
- // network draws each distinct band once
- const drawn=new Set();
+ // bands: a fault's bands, tinted, with a solid edge. The label goes inside when all of it
+ // fits, else just outside: right of the band, else left, else above or below with a thin
+ // leader. The collapsed network draws each distinct band once.
+ const drawn=new Set(), occ=rows.map(()=>[]), todo=[];
  for(const e of D.timeline){
   const i=rowOf[e.target];if(i===undefined)continue;
   const rw=rows[i], to=e.to_ns<0?end:e.to_ns;
   if(rw.net){const k=e.what+'|'+e.from_ns+'|'+e.to_ns+'|'+(e.n||'')+'|'+(e.call||'');if(drawn.has(k))continue;drawn.add(k)}
   const c=({down:'var(--b-down)',paused:'var(--b-pause)',cut:'var(--b-cut)'})[e.what]||'var(--b-slow)';
-  const bx=x(e.from_ns), bw=Math.max(2,x(to)-bx), by=rw.y+4, bh=rw.h-8;
+  const bh=Math.max(14,Math.min(28,Math.round(rw.h*.42))), bx=x(e.from_ns), bw=Math.max(2,x(to)-bx), by=rw.y+(rw.h-bh)/2;
   const r=el('g',{style:(e.call||e.n)?'cursor:pointer':''});
   r.append(el('rect',{x:bx,y:by,width:bw,height:bh,rx:3,fill:c,'fill-opacity':.25,stroke:c,'stroke-width':1.5}));
-  const lab=rw.net&&!netOpen?(e.fault?e.fault.split('.')[0]+' '+e.fault.replace(/^[^.]*\./,'').replace(/-/g,' '):'link '+e.what):bandLabel(e);
-  const fit=Math.floor((bw-10)/7);
-  if(fit>=4){const t=el('text',{x:bx+6,y:by+bh/2+4.5,'font-size':12.5,fill:'var(--fg)','pointer-events':'none'});t.textContent=lab.length<=fit?lab:lab.slice(0,fit-1)+'\u2026';r.append(t)}
   tipOn(r,bandTip(e));
   if(e.call)r.onclick=()=>go('fault c'+e.call);else if(e.n)r.onclick=()=>go('fault '+e.n);
   root.append(r);
+  occ[i].push([bx,bx+bw,by-1,by+bh+1]);
+  const lab=rw.net&&!netOpen?(e.fault?e.fault.split('.')[0]+' '+e.fault.replace(/^[^.]*\./,'').replace(/-/g,' '):'link '+e.what):bandLabel(e);
+  todo.push({i,bx,bw,by,bh,lab,c,rw});
  }
  // event ticks: tall, coloured by kind
  D.events.forEach((e,j)=>{
@@ -320,6 +330,26 @@ function draw(){
   const th=r.h*.7, c=el('rect',{x:x(e.sim_ns)-1.25,y:r.y+(r.h-th)/2,width:2.5,height:th,fill:colors[e.kind]||'var(--k-user)',style:'cursor:pointer'});
   c.onclick=()=>{show(j);go(momentFor(D.events[j]))};tipOn(c,eventTip(e));root.append(c);
  });
+ // the band labels, above the ticks: inside if all of it fits, else just outside
+ const free=(i,x0,x1,y0,y1)=>{const r=rows[i];return x0>=LW+2&&x1<=W+LW+6&&y0>=r.y-8&&y1<=r.y+r.h+8&&!occ[i].some(o=>x0<o[1]+3&&x1>o[0]-3&&y0<o[3]&&y1>o[2])};
+ for(const b of todo){
+  const tw=b.lab.length*7.2, mid=b.by+b.bh/2, cy=mid+4.5, ab=b.by-5, be=b.by+b.bh+15;
+  const put=(tx,ty,anchor,leader)=>{
+   const t=el('text',{x:tx,y:ty,'text-anchor':anchor,'font-size':12.5,fill:'var(--fg)','pointer-events':'none',stroke:'var(--bg)','stroke-width':4,'paint-order':'stroke','stroke-linejoin':'round'});
+   t.textContent=b.lab;root.append(t);
+   const x0=anchor==='end'?tx-tw:tx;occ[b.i].push([x0,x0+tw,ty-13,ty+4]);
+   if(leader)root.append(el('line',{x1:leader[0],y1:leader[1],x2:leader[0],y2:leader[2],stroke:b.c,'stroke-width':1.5,'pointer-events':'none'}));
+  };
+  if(b.bw>=tw+12){put(b.bx+6,cy,'start');continue}
+  const rx=b.bx+b.bw+5, lx=b.bx-5, ex=b.bx+b.bw, tries=[
+   [rx,'start',cy,null],[lx,'end',cy,null],
+   [b.bx,'start',ab,[b.bx+2,b.by,ab+4]],[ex,'end',ab,[ex-2,b.by,ab+4]],
+   [b.bx,'start',be,[b.bx+2,b.by+b.bh,be-12]],[ex,'end',be,[ex-2,b.by+b.bh,be-12]],
+   [b.bx,'start',ab-16,[b.bx+2,b.by,ab-12]],[b.bx,'start',be+16,[b.bx+2,b.by+b.bh,be+4]]];
+  let done=false;
+  for(const [tx,an,ty,ld] of tries){const x0=an==='end'?tx-tw:tx;if(free(b.i,x0,x0+tw,ty-13,ty+4)){put(tx,ty,an,ld);done=true;break}}
+  // (with no free place the label is left out rather than drawn over another; the tooltip has it)
+ }
  // the failure: a red marker at its time, labelled
  if(M.failure.message){
   const fx=x(M.failure.sim_ns), lab='failure', w=lab.length*7+14, right=fx+w>W+LW;
@@ -373,6 +403,7 @@ function sh(s){return /^[A-Za-z0-9_\/.:=+@%-]+$/.test(s)?s:"'"+s.replace(/'/g,"'
 function explainCmd(m){return 'dst explain '+sh(bundleDir())+' '+sh(m)}
 function debugCmd(m){return 'dst debug '+sh(bundleDir())+' '+sh(m)}
 function show(j){
+ document.getElementById('detail').hidden=false;
  const lo=Math.max(0,j-5),hi=Math.min(D.events.length,j+6), d=document.getElementById('detail');
  d.textContent='';d.classList.remove('mut');
  for(let k=lo;k<hi;k++){
@@ -383,6 +414,7 @@ function show(j){
    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(cmd).then(()=>{c.textContent='copied: '+cmd},()=>{});
    const r=document.createRange();r.selectNodeContents(c);const s=getSelection();s.removeAllRanges();s.addRange(r)};
   row.append(t,b,c);d.append(row)}
+ draw(); // the rows give up the height the detail takes
 }
 const slider=document.getElementById('slider'), stepno=document.getElementById('stepno');
 let timer=null, seq=0, ctl=null;

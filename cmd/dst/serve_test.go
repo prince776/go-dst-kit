@@ -461,3 +461,33 @@ func TestTimelinePageHasThemesAndTheClearerTimeline(t *testing.T) {
 		t.Errorf("a colour in the drawing isn't a variable")
 	}
 }
+
+// Verifies: [timeline-serves-explain]
+// Fails if: a fault band's label is cut short (an ellipsis in the drawing)
+// instead of being put outside the band when it doesn't fit; the label
+// has no places to try (right, left, above, below, each with its leader);
+// the rows don't share the height between the toolbar and the window's
+// bottom (30 to 88px, set again on a resize and when the event detail
+// opens); or the event detail shows before an event is clicked.
+func TestTimelinePageFillsTheHeightAndNeverCutsLabels(t *testing.T) {
+	page := string(newTimelineServer(&bundle.Bundle{}, "/x", ".", io.Discard).page)
+	for _, want := range []string{
+		"function fitRows()", "innerHeight-top", "MINH=30, MAXH=88", "fitRows();rows=[]",
+		"const tries=[", "const free=(i,x0,x1,y0,y1)=>", "text-anchor':anchor", "paint-order",
+		`id="detail" class="mut" hidden`, "document.getElementById('detail').hidden=false;", "d.hidden?0:d.offsetHeight",
+	} {
+		if !strings.Contains(page, want) {
+			// the tries list is written "tries=[" after a comma: accept either spelling
+			if want == "const tries=[" && strings.Contains(page, "tries=[") {
+				continue
+			}
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "\\u2026") || strings.Contains(page, "…") {
+		t.Error("the page cuts a label short with an ellipsis")
+	}
+	if !strings.Contains(page, "addEventListener('resize',draw)") {
+		t.Error("the page doesn't fit again when the window is resized")
+	}
+}
