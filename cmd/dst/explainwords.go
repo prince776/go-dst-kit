@@ -132,39 +132,71 @@ func cutText(s string) string {
 	return s
 }
 
-// lastEvents is the last n of a goroutine's events, with the consecutive
-// changes of one watch (no other kind of event between them; other
-// watches' changes may be) made one event: "NAME: 0 -> 412 over 412
-// changes, steps A-B". A run of a watch that changes every millisecond
-// would fill the list and push out what the goroutine did.
-func lastEvents(evs []bundle.Event, n int) []bundle.Event {
-	var out []bundle.Event
-	open := map[string]int{} // watch name -> its run's index in out
-	count := map[int]int{}
-	first := map[int]uint64{}
-	for _, e := range evs {
+// lastEvents is the last n of a goroutine's events (idx: their indexes in
+// all, the run's events in order), with a chain of one watch's changes made
+// one event: "NAME: 0 -> 412 over 412 changes, steps A-B". A chain is 3 or
+// more changes of the watch that follow each other in the run's own
+// sequence of that watch (no change of it by another goroutine between
+// them), each one's old value the one before's new, with no other kind of
+// event of this goroutine between them (other watches' changes may be).
+// Anything else is listed as it is: "1 -> 0 over 2 changes" across a rise
+// the goroutine didn't see would be false.
+func lastEvents(all []bundle.Event, idx []int, n int) []bundle.Event {
+	prev := map[int]int{} // a watch event's index -> its watch's change before it
+	lastOf := map[string]int{}
+	if len(idx) > 0 {
+		for i := 0; i <= idx[len(idx)-1]; i++ {
+			e := all[i]
+			if name := e.Attrs["name"]; e.Kind == "watch" && name != "" {
+				if p, ok := lastOf[name]; ok {
+					prev[i] = p
+				} else {
+					prev[i] = -1
+				}
+				lastOf[name] = i
+			}
+		}
+	}
+	type run struct {
+		evs  []bundle.Event
+		last int // index in all of the run's last change
+	}
+	var runs []*run
+	open := map[string]*run{}
+	for _, i := range idx {
+		e := all[i]
 		name := e.Attrs["name"]
 		if e.Kind != "watch" || name == "" {
-			out = append(out, e)
+			runs = append(runs, &run{evs: []bundle.Event{e}, last: -2})
 			clear(open)
 			continue
 		}
-		i, ok := open[name]
-		if !ok {
-			open[name] = len(out)
-			count[len(out)], first[len(out)] = 1, e.Step
-			out = append(out, e)
+		if r := open[name]; r != nil && prev[i] == r.last && r.evs[len(r.evs)-1].Attrs["new"] == e.Attrs["old"] {
+			r.evs = append(r.evs, e)
+			r.last = i
 			continue
 		}
-		r := &out[i]
-		count[i]++
+		r := &run{evs: []bundle.Event{e}, last: i}
+		open[name] = r
+		runs = append(runs, r)
+	}
+	var out []bundle.Event
+	for _, r := range runs {
+		if len(r.evs) < 3 {
+			out = append(out, r.evs...)
+			continue
+		}
+		first, end := r.evs[0], r.evs[len(r.evs)-1]
+		name := first.Attrs["name"]
 		attrs := map[string]string{}
-		for k, v := range r.Attrs {
+		for k, v := range first.Attrs {
 			attrs[k] = v
 		}
-		attrs["new"] = e.Attrs["new"]
-		r.Attrs = attrs
-		r.Msg = fmt.Sprintf("watch: %s: %s -> %s over %d changes, steps %d-%d", name, cut(attrs["old"]), cut(attrs["new"]), count[i], first[i], e.Step)
+		attrs["new"] = end.Attrs["new"]
+		m := first
+		m.Attrs = attrs
+		m.Msg = fmt.Sprintf("watch: %s: %s -> %s over %d changes, steps %d-%d", name, cut(attrs["old"]), cut(attrs["new"]), len(r.evs), first.Step, end.Step)
+		out = append(out, m)
 	}
 	if len(out) > n {
 		out = out[len(out)-n:]

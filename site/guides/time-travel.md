@@ -123,9 +123,11 @@ code the failing step ran, and where the involved goroutines wait. For a
 failure reported at the run's end (a `Final` check, or a race, lock-order
 or leak report) the failing step is only where the check ran, so it is the
 check's own place and the sites its message names instead, in the message's
-order, and for a `Final` the last changes of the watches. Under each goroutine, the
-consecutive changes of one watch are one line ("progress: 0 -> 412 over 412
-changes, steps A-B"). (A bundle written before that record can't tell a
+order, and for a `Final` the last changes of the watches. Under each goroutine, a chain of
+3 or more changes of one watch (each starting at the value the last ended
+at, and nobody else changing the watch between them) is one line
+("progress: 0 -> 412 over 412 changes, steps A-B"); any other changes are
+listed as they are. (A bundle written before that record can't tell a
 goroutine's wake from a timer's right after the same step; explain says so
 under the list.) `dst explain DIR STEP` replays to a step and also names
 the network or disk cause.

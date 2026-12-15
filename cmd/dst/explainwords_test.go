@@ -167,11 +167,11 @@ func TestRecentEventsCollapseAWatchesChanges(t *testing.T) {
 	for i := 0; i < 400; i++ {
 		evs = append(evs, bundle.Event{Step: uint64(10 + i), Kind: "watch", Goroutine: "g", Msg: fmt.Sprintf("watch: progress ms without a leader: %d -> %d", i, i+1),
 			Attrs: map[string]string{"name": "progress ms without a leader", "old": fmt.Sprint(i), "new": fmt.Sprint(i + 1)}})
-		evs = append(evs, bundle.Event{Step: uint64(10 + i), Kind: "watch", Goroutine: "g", Msg: "watch: term: x -> y", Attrs: map[string]string{"name": "term", "old": "x", "new": "y"}})
+		evs = append(evs, bundle.Event{Step: uint64(10 + i), Kind: "watch", Goroutine: "g", Msg: fmt.Sprintf("watch: term: %d -> %d", i, i+1), Attrs: map[string]string{"name": "term", "old": fmt.Sprint(i), "new": fmt.Sprint(i + 1)}})
 	}
 	evs = append(evs, bundle.Event{Step: 900, Kind: "user", Msg: "elected", Goroutine: "g"})
 	evs = append(evs, bundle.Event{Step: 901, Kind: "watch", Goroutine: "g", Msg: "watch: term: y -> z", Attrs: map[string]string{"name": "term", "old": "y", "new": "z"}})
-	got := lastEvents(evs, 5)
+	got := lastEvents(evs, allIdx(evs), 5)
 	var lines []string
 	for _, e := range got {
 		lines = append(lines, line(e))
@@ -182,7 +182,7 @@ func TestRecentEventsCollapseAWatchesChanges(t *testing.T) {
 	}
 	for _, want := range []string{
 		"progress ms without a leader: 0 -> 400 over 400 changes, steps 10-409",
-		"term: x -> y over 400 changes, steps 10-409",
+		"term: 0 -> 400 over 400 changes, steps 10-409",
 		"elected",
 		"term: y -> z",
 	} {
@@ -195,8 +195,53 @@ func TestRecentEventsCollapseAWatchesChanges(t *testing.T) {
 		t.Errorf("an input event was rewritten: %q", evs[1].Msg)
 	}
 	// One change alone is left as it was.
-	if one := lastEvents(evs[:2], 5); one[1].Msg != evs[1].Msg {
+	if one := lastEvents(evs, []int{0, 1}, 5); one[1].Msg != evs[1].Msg {
 		t.Errorf("a single change was reworded: %q", one[1].Msg)
+	}
+}
+
+func allIdx(evs []bundle.Event) []int {
+	var idx []int
+	for i := range evs {
+		idx = append(idx, i)
+	}
+	return idx
+}
+
+// Verifies: [explain-condenses-truthfully]
+// Fails if: changes of one watch that are not one chain are merged into
+// "A -> B over N changes": two 1 -> 0 changes of one goroutine with the
+// watch rising in between by other goroutines (ch6 seed 6: "1 -> 0 over 2
+// changes, steps 16015-23117"), a run broken by another goroutine's
+// change of the watch though the values chain, or fewer than 3 changes.
+func TestRecentEventsDontMergeWhatIsNotOneChain(t *testing.T) {
+	w := func(step uint64, g, old, new string) bundle.Event {
+		return bundle.Event{Step: step, Kind: "watch", Goroutine: g, Msg: "watch: n: " + old + " -> " + new, Attrs: map[string]string{"name": "n", "old": old, "new": new}}
+	}
+	for name, evs := range map[string][]bundle.Event{
+		"ch6: two falls with a rise between":                    {w(16015, "g", "1", "0"), w(16016, "h", "0", "2"), w(16017, "h", "2", "1"), w(23117, "g", "1", "0")},
+		"values chain but another goroutine changed it between": {w(1, "g", "0", "1"), w(2, "h", "1", "2"), w(3, "h", "2", "1"), w(4, "g", "1", "2"), w(5, "g", "2", "3")},
+		"two changes alone":                                     {w(1, "g", "0", "1"), w(2, "g", "1", "2")},
+	} {
+		var idx []int
+		for i, e := range evs {
+			if e.Goroutine == "g" {
+				idx = append(idx, i)
+			}
+		}
+		for _, e := range lastEvents(evs, idx, 10) {
+			if strings.Contains(e.Msg, " over ") {
+				t.Errorf("%s: merged: %q", name, e.Msg)
+			}
+		}
+		if got := lastEvents(evs, idx, 10); len(got) != len(idx) {
+			t.Errorf("%s: %d events listed, want %d", name, len(got), len(idx))
+		}
+	}
+	// A real chain of 3 by one goroutine, with nobody else between, merges.
+	evs := []bundle.Event{w(1, "g", "0", "1"), w(2, "g", "1", "2"), w(3, "g", "2", "3")}
+	if got := lastEvents(evs, []int{0, 1, 2}, 10); len(got) != 1 || !strings.Contains(got[0].Msg, "0 -> 3 over 3 changes, steps 1-3") {
+		t.Errorf("a chain of 3: %+v", got)
 	}
 }
 

@@ -66,9 +66,10 @@
 //     report names in its order, and (for a Final) the watches' last
 //     changes; never the failing step's goroutine or code.
 //   - [explain-condenses-truthfully] A watch the runner turned off shows
-//     "off since step N" and why, not a value; consecutive changes of one
-//     watch are one line with the first value, the last, the count and the
-//     steps; one fault event's links (a partition) are one line, with both
+//     "off since step N" and why, not a value; a chain of 3 or more
+//     changes of one watch (no other change of it between, each from the
+//     last one's value) is one line with the first value, the last, the
+//     count and the steps, and any other changes are listed as they are; one fault event's links (a partition) are one line, with both
 //     sides named; none of it drops what the -json form has.
 //   - [callback-wake-worded-once] The failure view and a moment word a
 //     callback's wake with one function: "a callback" with the same

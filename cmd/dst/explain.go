@@ -210,13 +210,13 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 		note(b.Events[i], "logged just before the failure")
 	}
 	for _, k := range order {
-		var mine []bundle.Event
+		var mine []int
 		for i := 0; i < fi; i++ {
 			if e := b.Events[i]; e.Goroutine == k.name && where(e) == k.where {
-				mine = append(mine, e)
+				mine = append(mine, i)
 			}
 		}
-		recent := lastEvents(mine, last)
+		recent := lastEvents(b.Events, mine, last)
 		x.Workers = append(x.Workers, Goroutine{Name: k.name, Where: k.where, Why: why[k], Recent: recent})
 	}
 	var involved []string // the goroutines involved, by name, most first
