@@ -414,10 +414,27 @@ $ KV_PLANT=NoWriteDeadline dst timeline DIR -serve -dir .
 http://127.0.0.1:52341/
 ```
 
-Open the URL. The page now has a **step slider** and a side panel. Move the
-slider and the panel shows what `dst explain -json` gives for that step:
-the goroutines with their waits and wakers, the faults, the components and
-the watches. These also set the panel:
+Open the URL. The page shows a **playhead**: a line across all lanes at the
+selected step's simulated time, labelled with the step and the time. The
+whole run fits the width; the zoom slider zooms around the playhead. Click
+in a lane to put the playhead there.
+
+Next to the step slider are buttons for the start, one step back and
+forward, the previous and next fault, and the failure. The keys are the
+same: left and right arrows for one step, Shift with them for 100 steps,
+`[` and `]` for the previous and next fault, `f` for the failure. The
+playhead moves at once; the panel follows when the replay answers, and
+while it replays the old content stays, dimmed, under "replaying to N".
+
+The side panel has a header that stays in view: "Step 18211 · 5.922 s", the
+moment it came from, and what runs next ("just before kv/...#1289 runs (on
+kv)"). Under it is what `dst explain -json` gives for that step: the faults,
+then one card per goroutine. The goroutine that takes the step comes first,
+open; the others are closed, and a click opens one. A card shows the
+goroutine's state and its innermost frame of your code; open, it shows about
+five lines of the source with that line marked, and the other frames, each
+of which opens its own lines. The components and the watches follow. These
+also set the panel:
 
 - click an event's tick: the cluster just after it;
 - click a fault's band: the cluster just after the fault, as `fault N` for a
@@ -426,9 +443,12 @@ the watches. These also set the panel:
 - click the step in a goroutine's "last woken by ... at step N" line: the
   cluster at that step.
 
-Every event row under the timeline has **debug here**: it copies
-`dst debug DIR MOMENT`, to paste in a terminal and step through the same
-moment in Delve.
+The panel header and every event row under the timeline have **debug here**:
+it copies `dst debug DIR MOMENT`, to paste in a terminal and step through the
+same moment in Delve. The panel's **copy explain command** copies
+`dst explain DIR MOMENT`. If the browser won't give the page the clipboard,
+the command appears in a box to select. The address carries the moment
+(`#m=...`), so a copied address opens the page at the same place.
 
 Things to know:
 
@@ -439,8 +459,12 @@ Things to know:
 - It replays with this shell's environment and the module in `-dir`. A
   variable the test read that you didn't set, or a program edited since the
   seed failed, shows the same message `dst explain` prints, in the panel.
-- Without `-serve`, nothing changes: the page opens from disk and shows
-  no slider.
+- The code in a card is read from the files on this machine as they are
+  now. If you edited a file since the run, the lines can be different; a
+  file that is shorter than the frame's line says so.
+- Without `-serve`, the page opens from disk with the timeline, the playhead,
+  the slider and the step and fault buttons (they move the playhead), and
+  no panel.
 
 ### Events around a moment
 

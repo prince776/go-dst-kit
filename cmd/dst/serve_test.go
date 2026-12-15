@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -259,5 +261,150 @@ func TestTimelineWithoutServeWritesFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil || !strings.HasPrefix(out.String(), "file://") {
 		t.Errorf("without -serve: %v, printed %q", err, out.String())
+	}
+}
+
+// sourceServer is a timeline server whose "replays" answer a capture with
+// one goroutine whose frames name files (full paths, as explain gives).
+func sourceServer(t *testing.T, frames ...string) (*timelineServer, string) {
+	t.Helper()
+	s := newTimelineServer(&bundle.Bundle{}, "/x", ".", io.Discard)
+	s.explain = func(context.Context, string) (Explanation, error) {
+		return Explanation{Step: 3, Workers: []Goroutine{{Task: "h/g#1", StackFull: frames}}}, nil
+	}
+	return s, serveFor(t, s)
+}
+
+func frameOf(file string, line int) string {
+	return "pkg.Func (" + file + ":" + strconv.Itoa(line) + ")"
+}
+
+// Verifies: [timeline-serves-explain]
+// Fails if: /api/source serves a path no capture it answered names: a
+// file in the same directory that no frame names, a ../ path that reaches
+// one that does, a path with .. that cleans to one that does, an absolute
+// path outside (/etc/passwd), a non-.go file even when a frame names it,
+// a relative path, or anything before any capture was answered; if it
+// serves more than the lines around the asked one; or if it answers a
+// disallowed Host (the same checks as every other endpoint). The test
+// also fails if the files that must be served are refused.
+func TestTimelineServeSource(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+	var body strings.Builder
+	for i := 1; i <= 20; i++ {
+		body.WriteString("line" + strconv.Itoa(i) + "\n")
+	}
+	shown := filepath.Join(dir, "sub", "shown.go")
+	other := filepath.Join(dir, "other.go")
+	secret := filepath.Join(dir, "secret.txt")
+	for _, f := range []string{shown, other, secret} {
+		if err := os.WriteFile(f, []byte(body.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, base := sourceServer(t, frameOf(shown, 10), frameOf(secret, 3), "no frame here", "pkg.F (relative.go:4)")
+	src := func(file string, line string) (int, string) {
+		code, b := getJSON(t, base+"/api/source?file="+url.QueryEscape(file)+"&line="+line)
+		return code, string(b)
+	}
+	// Before any capture: nothing is served, not even the file a later frame names.
+	if code, b := src(shown, "10"); code != 403 {
+		t.Errorf("before any capture: status %d, want 403\n%s", code, b)
+	}
+	if code, _ := getJSON(t, base+"/api/explain?moment=3"); code != 200 {
+		t.Fatalf("explain: status %d", code)
+	}
+	// The file a frame names: its lines around the asked one, and only them.
+	code, b := src(shown, "10")
+	var got struct {
+		File  string
+		Line  int
+		Start int
+		Lines []string
+	}
+	if err := json.Unmarshal([]byte(b), &got); err != nil {
+		t.Fatal(err, b)
+	}
+	if code != 200 || got.File != "shown.go" || got.Line != 10 || got.Start != 8 || strings.Join(got.Lines, ",") != "line8,line9,line10,line11,line12" {
+		t.Errorf("a file a frame names: status %d, %s", code, b)
+	}
+	if strings.Contains(b, "line1,") || strings.Contains(b, "line20") || strings.Contains(b, dir) {
+		t.Errorf("the answer holds more than the lines around: %s", b)
+	}
+	if _, b := src(shown, "1"); !strings.Contains(b, `"start": 1`) || strings.Contains(b, "line4") {
+		t.Errorf("at the file's start: %s", b)
+	}
+	if code, _ := src(shown, "99"); code != http.StatusUnprocessableEntity {
+		t.Errorf("a line past the end: status %d, want 422", code)
+	}
+	if code, _ := src(shown, "0"); code != http.StatusBadRequest {
+		t.Errorf("line 0: status %d, want 400", code)
+	}
+	refused := map[string]string{
+		"a .go file no frame names":      other,
+		"../ to a file no frame names":   dir + "/sub/../other.go",
+		"../ to the named file, unclean": dir + "/sub/../sub/shown.go",
+		"an absolute path outside":       "/etc/passwd",
+		"an outside .go path":            "/etc/../etc/hosts.go",
+		"a non-.go file a frame names":   secret,
+		"a relative path":                "relative.go",
+		"empty":                          "",
+		"the directory":                  dir,
+	}
+	for what, f := range refused {
+		if code, b := src(f, "3"); code != http.StatusForbidden {
+			t.Errorf("%s: status %d, want 403\n%s", what, code, b)
+		}
+	}
+	// The same checks as every endpoint.
+	port := strings.TrimPrefix(base, "http://127.0.0.1:")
+	for _, c := range []struct{ host, origin string }{{"evil.example:" + port, ""}, {"", "https://evil.example"}} {
+		req, _ := http.NewRequest("GET", base+"/api/source?file="+url.QueryEscape(shown)+"&line=10", nil)
+		if c.host != "" {
+			req.Host = c.host
+		}
+		if c.origin != "" {
+			req.Header.Set("Origin", c.origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Errorf("host %q origin %q: status %d, want 403", c.host, c.origin, resp.StatusCode)
+		}
+	}
+	_ = s
+}
+
+// Verifies: [timeline-serves-explain]
+// Fails if: the page lacks the playhead (its drawing, its label, the step
+// times it needs, delta-encoded), the step controls (start, step back and
+// forward, previous and next fault, failure), their keys (arrows, shift
+// for 100, f, [ and ]), the panel's sticky header and its "replaying to"
+// line, the goroutine cards with the code snippet from /api/source, "copy
+// explain command" with its selectable fallback box, or sends step times
+// that don't add up to the steps' own.
+func TestTimelinePageHasTheDebuggerControls(t *testing.T) {
+	steps := []bundle.Step{{Time: 1000}, {Time: 1500}, {Time: 1500}, {Time: 9000}}
+	page := string(newTimelineServer(&bundle.Bundle{Steps: steps}, "/x", ".", io.Discard).page)
+	for _, want := range []string{
+		`"step_dt":[1000,500,0,7500]`, // the times, delta-encoded
+		"function placePlayhead()", "'step '+cur+' · '+fmtT(t)", "function stepAt(t)", "function zoomed()",
+		`id="b-start"`, `id="b-back"`, `id="b-fwd"`, `id="b-pf"`, `id="b-nf"`, `id="b-fail"`,
+		"k==='ArrowLeft'", "k==='ArrowRight'", "e.shiftKey?-100:-1", "k==='f'", "k==='['", "k===']'",
+		`id="phead"`, "position:sticky", "'replaying to '", "pbody.classList.add('busy')",
+		"function goroutineCard(g)", "'api/source?file='", "(q.state==='next')-(p.state==='next')",
+		"copy explain command", "function explainCmd(m)", "function copyCmd(cmd)", "'cmdbox'", "debug here",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// Every control goes through go(): none fetches on its own.
+	if n := strings.Count(page, "fetch('api/explain"); n != 1 {
+		t.Errorf("%d places fetch api/explain, want go() alone", n)
 	}
 }
