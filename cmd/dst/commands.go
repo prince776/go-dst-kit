@@ -514,9 +514,14 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 	// without them a test that plants a bug or picks a configuration from
 	// the environment plays another run, or skips.
 	cmd := bundle.EnvPrefix(m.Env) + "dlv test " + m.Package
+	// Delve builds with -gcflags=all=-N -l by default; -l (no inlining)
+	// renames closures, so the line passes the debug build's flags (a
+	// later -gcflags overrides Delve's) to agree with dst debug.
+	flags := debugBuild
 	if m.Tags != "" {
-		cmd += " --build-flags='-tags=" + m.Tags + "'"
+		flags = "-tags=" + m.Tags + " " + flags
 	}
+	cmd += " --build-flags='" + flags + "'"
 	return fmt.Sprintf("%s -- -test.run '%s' %s -dst.breakat=%d", cmd, run, quoteIf(path), at)
 }
 

@@ -142,8 +142,8 @@ A replay takes under a second once the test binary is built (chapter 6's
 
 `dst debug DIR [MOMENT]` starts Delve on the seed and stops at the moment
 (the failure by default). The first run builds a test binary without
-optimisations (`-gcflags=all=-N -l`), so a variable isn't `<optimized
-out>`, and keeps it in `DIR/.dst-at`. A later session starts at once.
+optimisations (`-gcflags=all=-N`; inlining stays on, so functions keep
+their names), so a variable isn't `<optimized out>`, and keeps it in `DIR/.dst-at`. A later session starts at once.
 
 Install Delve first (`go install github.com/go-delve/delve/cmd/dlv@latest`,
 version 1.27.2 or newer). `dst` finds it in `DST_DLV`, on your `PATH`, or
@@ -319,7 +319,7 @@ configuration with the same program arguments:
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6 fail -print
-KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
+KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
 ```
 
 To start Delve yourself, `dst debug DIR MOMENT -script` prints the path of

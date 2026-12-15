@@ -491,14 +491,14 @@ func tail(s string) string {
 func TestDebugCommand(t *testing.T) {
 	m := bundle.Manifest{Package: "example.com/p", Tags: "dstbugs", Replay: `go test -tags dstbugs -run '^TestX$' -v example.com/p -dst.path=17/"m"#2:99 -dst.v`}
 	got := debugCommand(m, 1234)
-	want := `dlv test example.com/p --build-flags='-tags=dstbugs' -- -test.run '^TestX$' '-dst.path=17/"m"#2:99' -dst.breakat=1234`
+	want := `dlv test example.com/p --build-flags='-tags=dstbugs -gcflags=all=-N' -- -test.run '^TestX$' '-dst.path=17/"m"#2:99' -dst.breakat=1234`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 	// A swap's goroutine with a single quote: the replay line writes it '\''.
 	m.Replay = `go test -run '^TestX$' -v example.com/p -dst.path='2/@653="a/it'\''s w#3"' -dst.v`
 	got = debugCommand(m, 7)
-	want = `dlv test example.com/p --build-flags='-tags=dstbugs' -- -test.run '^TestX$' '-dst.path=2/@653="a/it'\''s w#3"' -dst.breakat=7`
+	want = `dlv test example.com/p --build-flags='-tags=dstbugs -gcflags=all=-N' -- -test.run '^TestX$' '-dst.path=2/@653="a/it'\''s w#3"' -dst.breakat=7`
 	if got != want {
 		t.Fatalf("a quote in the path: got  %s\nwant %s", got, want)
 	}
