@@ -1,6 +1,7 @@
 package dsttest
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -292,6 +293,12 @@ func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp u
 		}
 		b.Manifest.Extra["links"] = linksNote
 	}
+	if len(rr.watchProblems) > 0 { // the watches turned off ([watch-never-fails-the-run])
+		if b.Manifest.Extra == nil {
+			b.Manifest.Extra = map[string]string{}
+		}
+		b.Manifest.Extra["watches"] = strings.Join(rr.watchProblems, "\n")
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return rr, err
 	}
@@ -299,6 +306,21 @@ func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp u
 		return rr, err
 	}
 	return rr, nil
+}
+
+// bundleWarnings is the bundle's warnings for the seed's report: the
+// watches its rerun turned off (one line each, from its manifest: the
+// rerun may have run in a worker).
+func bundleWarnings(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return ""
+	}
+	var m bundle.Manifest
+	if json.Unmarshal(data, &m) != nil || m.Extra["watches"] == "" {
+		return ""
+	}
+	return "\n" + m.Extra["watches"]
 }
 
 // callFaultRe finds a call fault's log line: "inject: call fault N at T: NAME on COMPONENT".

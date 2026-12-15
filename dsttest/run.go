@@ -201,6 +201,9 @@ type Result struct {
 	// worker pipe in a runRecord.
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
 	expect      []string // the names the setup declared with Sometimes
+	// watchProblems are the warnings of the watches turned off for
+	// misbehaving (a run that records events: Harness.Watch).
+	watchProblems []string
 	// forked is how many of Path's forks the run reached (a fork whose
 	// anchor never came leaves the rest unapplied).
 	forked    int
@@ -648,6 +651,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		res.Kind = failureOf(res.Err).Kind
 	}
 	res.Notes = h.notes
+	res.watchProblems = h.watchProblems
 	if res.Err != nil {
 		res.TLog = tlog
 	}
@@ -913,6 +917,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
 			t.Logf("%s", w)
 		}
+		for _, w := range r.watchProblems { // [watch-never-fails-the-run]
+			t.Logf("%s", w)
+		}
 		one := Report{Runs: 1, Results: []Result{r}}
 		for _, lines := range [][]string{leakLines(one), uacLines(one), lockdepLines(one), raceLines(one)} {
 			for _, line := range lines {
@@ -1004,7 +1011,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				if err := addEnvToBundle(dir, env); err != nil {
 					where += "\nenvironment: not in the bundle: " + err.Error()
 				}
-				where += "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir)
+				where += "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir) + bundleWarnings(dir)
 				bundles[r.Path.String()] = dir
 			}
 		}

@@ -25,6 +25,12 @@ type watchState struct {
 	extra *eventExtra
 	// watchCalls counts the watch functions called (for the sweep law).
 	watchCalls int
+	// watchOff marks the watches turned off for misbehaving (a panic, a
+	// value that differs when read twice), and watchProblems says why,
+	// one line each: warnings of the run, never its failure
+	// ([watch-never-fails-the-run]).
+	watchOff      []bool
+	watchProblems []string
 }
 
 // eventExtra is what a runner event carries beyond its message: the
@@ -54,7 +60,11 @@ const maxWatchText = 200
 // state but must not use the World, and it must be cheap and read-only),
 // and only in a run that records events. A sweep calls it never, so a
 // watch costs a sweep nothing, and a failing seed's bundle holds the
-// changes ([watch-not-in-sweeps]). Changes are found by comparing
+// changes ([watch-not-in-sweeps]). A watch that panics, or whose value
+// differs when read twice at one step (a slice built from a map's order),
+// is turned off for the rest of the run with a warning: watches are
+// observability, and never change a run's outcome
+// ([watch-never-fails-the-run]). Changes are found by comparing
 // fmt.Sprint of the value, as it is after each step; the value after the
 // first step is where the run starts, not a change. A value longer than
 // 200 characters is cut in the event's message, whole in its attributes.
@@ -76,8 +86,16 @@ const maxWatchText = 200
 //   - [watch-names-are-checked] A second Watch of a name, or a name
 //     starting "progress " or "state #", fails the run, naming it.
 //   - [watch-is-deterministic] A watch whose value differs when read
-//     twice at the same step fails the run, naming the watch, rather
-//     than log changes that did not happen.
+//     twice at the same step logs no change from there, rather than log
+//     changes that did not happen: it is turned off, with a warning
+//     naming it and both values.
+//   - [watch-never-fails-the-run] A watch that misbehaves (its value
+//     differs when read twice at one step, or it panics) never changes the
+//     run's outcome: the watch is turned off at that step, the run goes
+//     on, and the failing seed's bundle is written with the sweep's
+//     failure and its fingerprint, a warning naming the watch in the
+//     bundle's manifest (extra "watches"), its event log and the seed's
+//     report, and a -dst.v replay ends as the sweep's run did.
 //   - [watch-not-in-sweeps] A sweep never calls a watch function, nor
 //     logs a marker or a watch; a replay of a seed with -dst.v and a
 //     bundle's rerun do.
@@ -154,16 +172,29 @@ func (h *Harness) pollWatches() {
 	known, knownProg, knownSt := len(h.last), len(h.lastProg), len(h.lastSt)
 	if len(h.last) != len(h.watches) {
 		h.last = append(h.last, make([]string, len(h.watches)-len(h.last))...)
+		h.watchOff = append(h.watchOff, make([]bool, len(h.watches)-len(h.watchOff))...)
 	}
 	for i, w := range h.watches {
+		if h.watchOff[i] {
+			continue
+		}
 		h.watchCalls++
-		v := fmt.Sprint(w.fn())
+		v, bad := h.look(w.fn)
+		if bad != "" {
+			h.turnOff(i, bad)
+			continue
+		}
 		// A value that differs when asked twice at one step (a slice made
 		// from a map's order) would log changes that never happened, and
-		// differ between replays: the run fails, saying so
+		// differ between replays: the watch is turned off, saying so
 		// ([watch-is-deterministic]).
-		if again := fmt.Sprint(w.fn()); again != v {
-			h.Fail(fmt.Errorf("dsttest: Watch(%q) returned %s, then %s, at one step: a value must be the same each time it is read (a slice built from a map's order? sort it)", w.name, cut(v), cut(again)))
+		again, bad := h.look(w.fn)
+		if bad == "" && again != v {
+			bad = fmt.Sprintf("returned %s, then %s, at one step: a value must be the same each time it is read (a slice built from a map's order? sort it)", cut(v), cut(again))
+		}
+		if bad != "" {
+			h.turnOff(i, bad)
+			continue
 		}
 		if !first && i < known && v != h.last[i] {
 			h.watched(w.name, h.last[i], v)
@@ -192,15 +223,44 @@ func (h *Harness) pollWatches() {
 	}
 }
 
+// look is a watch's value now as fmt.Sprint shows it, or, if fn panicked,
+// bad says so. A panic of the run's own (the World used in a watch: the
+// scheduler has failed the run) goes on up: that misuse is the run's.
+func (h *Harness) look(fn func() any) (v, bad string) {
+	defer func() {
+		if r := recover(); r != nil {
+			if h.sim.S.Err() != nil {
+				panic(r)
+			}
+			bad = fmt.Sprintf("panicked: %v", r)
+		}
+	}()
+	return fmt.Sprint(fn()), ""
+}
+
+// turnOff turns watch i off for the rest of the run: why it misbehaved
+// is a warning of the run (the report's and the bundle's) and an event,
+// never its failure ([watch-never-fails-the-run]).
+func (h *Harness) turnOff(i int, why string) {
+	h.watchOff[i] = true
+	msg := fmt.Sprintf("dsttest: warning: Watch(%q) %s (after step %d): the watch is off from there; a watch never changes the run's outcome", h.watches[i].name, why, h.sim.S.Steps())
+	h.watchProblems = append(h.watchProblems, msg)
+	h.emit(msg, map[string]string{"name": h.watches[i].name}, "")
+}
+
 // watchValues are the watches' values now, for -dst.at: the user's, each
-// progress quantity and each state's hash.
+// progress quantity and each state's hash. A watch that panics shows it.
 func (h *Harness) watchValues() map[string]string {
 	if len(h.watches)+len(h.progress)+len(h.states) == 0 {
 		return nil
 	}
 	out := map[string]string{}
 	for _, w := range h.watches {
-		out[w.name] = fmt.Sprint(w.fn())
+		v, bad := h.look(w.fn)
+		if bad != "" {
+			v = "(" + bad + ")"
+		}
+		out[w.name] = v
 	}
 	for _, p := range h.progress {
 		out["progress "+p.name] = strconv.FormatInt(p.fn(), 10)

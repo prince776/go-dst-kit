@@ -224,9 +224,9 @@ func TestWatchNames(t *testing.T) {
 // Verifies: [watch-is-deterministic]
 // Fails if: a watch whose value is a slice built from a map's iteration
 // order (different each time it is read) is logged as changes instead of
-// failing a recording run, naming the watch; a map value (which
-// fmt.Sprint sorts) or a sorted slice fails; or two recordings of one
-// seed log different watch events.
+// being turned off with a warning naming it (the run going on, unfailed);
+// a map value (which fmt.Sprint sorts) or a sorted slice is turned off;
+// or two recordings of one seed log different watch events.
 func TestWatchIsDeterministic(t *testing.T) {
 	setup := func(bad bool) func(h *Harness) {
 		return func(h *Harness) {
@@ -261,11 +261,15 @@ func TestWatchIsDeterministic(t *testing.T) {
 		o.recordSteps = true
 		return r, runPathRec(Path{Seed: 1}, o, setup(bad), nil, r)
 	}
-	if _, r := rec(false); r.Err != nil {
-		t.Errorf("a map and a sorted slice failed: %v", r.Err)
+	if _, r := rec(false); r.Err != nil || len(r.watchProblems) != 0 {
+		t.Errorf("a map and a sorted slice failed or were turned off: %v %q", r.Err, r.watchProblems)
 	}
-	if _, r := rec(true); r.Err == nil || !strings.Contains(r.Err.Error(), `Watch("keys in map order")`) {
-		t.Errorf("a slice in map order: %v, want a failure naming the watch", r.Err)
+	bad, r := rec(true)
+	if r.Err != nil || len(r.watchProblems) != 1 || !strings.Contains(r.watchProblems[0], `Watch("keys in map order") returned [`) || !strings.Contains(r.watchProblems[0], "the watch is off") {
+		t.Errorf("a slice in map order: %v, warnings %q; want no failure and one warning naming the watch", r.Err, r.watchProblems)
+	}
+	if evs := eventsOf(bad, "watch", "keys in map order"); len(evs) != 0 {
+		t.Errorf("the watch in map order logged %d changes", len(evs))
 	}
 	a, _ := rec(false)
 	b, _ := rec(false)
@@ -275,6 +279,90 @@ func TestWatchIsDeterministic(t *testing.T) {
 	// In a run that records no events the watch isn't read, so nothing fails.
 	if r := runSeed(1, watchOpts, setup(true), nil); r.Err != nil {
 		t.Errorf("a sweep's run read the watch: %v", r.Err)
+	}
+}
+
+// Verifies: [watch-never-fails-the-run]
+// Fails if, for the review's reproduction (a host counts to 50, an Always
+// fails at 30) with a watch in map order, and again with a watch that
+// panics until something exists (a nil pointer read): the bundle's rerun
+// doesn't reproduce the sweep's run (its failure, fingerprint and steps)
+// and write the bundle; the bundle's manifest (extra "watches"), its event
+// log and the seed's report line (bundleWarnings) don't name the watch; a
+// -dst.v replay (a run with a log) doesn't end with the sweep's failure at
+// its step; or a well-behaved watch beside it stops logging its changes.
+func TestWatchNeverFailsTheRun(t *testing.T) {
+	for _, kind := range []string{"map order", "panics"} {
+		setup := func(h *Harness) {
+			n := 0
+			var leader *int
+			m := map[string]int{}
+			for i := range 12 {
+				m[fmt.Sprint("k", i)] = i
+			}
+			h.Host("a", func(w *dst.World) {
+				for n < 50 {
+					w.Sleep(time.Millisecond)
+					n++
+					if n == 10 {
+						leader = &n
+					}
+				}
+			})
+			h.Watch("count", func() any { return n })
+			if kind == "map order" {
+				h.Watch("bad", func() any {
+					var ks []string
+					for k := range m {
+						ks = append(ks, k)
+					}
+					return ks
+				})
+			} else {
+				h.Watch("bad", func() any { return *leader }) // nil until step ~20
+			}
+			h.Always("count", func() error {
+				if n >= 30 {
+					return fmt.Errorf("count is %d", n)
+				}
+				return nil
+			})
+		}
+		sweep := runSeed(1, watchOpts, setup, nil)
+		if sweep.Err == nil || !strings.Contains(sweep.Err.Error(), "count is 30") {
+			t.Fatalf("%s: the sweep's run: %v, want the Always at 30", kind, sweep.Err)
+		}
+		dir := t.TempDir()
+		rr, err := bundleAt("TestWatchNeverFailsTheRun", watchOpts, setup, Path{Seed: 1}, sweep.Fingerprint, dir, nil)
+		if err != nil || rr.Fingerprint != sweep.Fingerprint || rr.Steps != sweep.Steps || rr.Err == nil || rr.Err.Error() != sweep.Err.Error() {
+			t.Fatalf("%s: the bundle's rerun: %v (%v, %d steps), want the sweep's %v (%d steps)", kind, err, rr.Err, rr.Steps, sweep.Err, sweep.Steps)
+		}
+		b, err := bundle.Read(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := b.Manifest.Extra["watches"]
+		if !strings.Contains(w, `Watch("bad")`) || !strings.Contains(w, "the watch is off") || !strings.Contains(bundleWarnings(dir), w) {
+			t.Errorf("%s: the bundle's warning: %q, the report's %q", kind, w, bundleWarnings(dir))
+		}
+		if kind == "panics" && !strings.Contains(w, "panicked: runtime error: invalid memory address") {
+			t.Errorf("the panic isn't named: %q", w)
+		}
+		logged, counted := false, 0
+		for _, e := range b.Events {
+			logged = logged || strings.Contains(e.Msg, `Watch("bad")`)
+			if e.Kind == "watch" && e.Attrs["name"] == "count" {
+				counted++
+			}
+		}
+		if !logged || counted < 25 {
+			t.Errorf("%s: the event log: warning logged %v, the good watch's changes %d", kind, logged, counted)
+		}
+		var lines []string
+		rv := RunPath(Path{Seed: 1}, watchOpts, setup, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+		if rv.Err == nil || rv.Err.Error() != sweep.Err.Error() || rv.Steps != sweep.Steps || len(rv.watchProblems) != 1 {
+			t.Errorf("%s: the -dst.v replay: %v at %d steps (warnings %q), want the sweep's %v at %d", kind, rv.Err, rv.Steps, rv.watchProblems, sweep.Err, sweep.Steps)
+		}
 	}
 }
 
