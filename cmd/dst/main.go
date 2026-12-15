@@ -137,8 +137,12 @@
 //     explain -json gives for M; replays run one at a time and a newer
 //     request cancels an older one; a moment whose replay fails (a
 //     moment that names nothing, drift, a changed environment) answers
-//     its error, which the page shows in its panel. The page, opened from
-//     disk, needs no server.
+//     its error, which the page shows in its panel. Its /api/source
+//     serves the lines around one line of a .go file, and only of a file
+//     that a frame of a capture this server answered names (any other
+//     path, a ../ one, a non-.go one, a file no capture named: refused),
+//     under the same host and origin checks. The page, opened from disk,
+//     needs no server.
 //   - [why-explains-the-seed] why BUNDLE runs the bundle's test binary
 //     (explain's cached one) with -dst.why, which forks the seed's run
 //     through the test's worker pool, and reports when the failure became
