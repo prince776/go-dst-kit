@@ -408,3 +408,27 @@ func TestTimelinePageHasTheDebuggerControls(t *testing.T) {
 		t.Errorf("%d places fetch api/explain, want go() alone", n)
 	}
 }
+
+// Verifies: [timeline-serves-explain]
+// Fails if: the page doesn't fit the run to the room the timeline has
+// now (the wrap's own width, not the window's, which the panel shares),
+// doesn't fit again when that room changes (a resize, the panel opening),
+// or draws the lane names where scrolling can hide them. (The text can't
+// say a layout looks right: the three sizes are checked by screenshot.)
+func TestTimelinePageFitsItsRoom(t *testing.T) {
+	page := string(newTimelineServer(&bundle.Bundle{}, "/x", ".", io.Discard).page)
+	for _, want := range []string{
+		"(wrap.clientWidth-LW-8)*z",                   // the room is the wrap's
+		"new ResizeObserver(",                         // and is watched
+		"wrap.addEventListener('scroll',placeLabels)", // the lane names follow the scroll
+		"translate('+wrap.scrollLeft+',0)",
+		"style.display='block';draw();", // the panel's share is taken before drawing
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, "innerWidth-40") {
+		t.Error("the page sizes the axis from the window, not its own room")
+	}
+}
