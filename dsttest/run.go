@@ -394,6 +394,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			return true
 		},
 	}
+	if opts.envBudget > 0 && (opts.watchdog == 0 || opts.watchdog > opts.envBudget) {
+		opts.watchdog = opts.envBudget // a hung step ends the capture at its budget too
+	}
+	started := time.Now()
 	var hc *heapCheck
 	if opts.heapLimit > 0 && !opts.racePass {
 		hc = newHeapCheck(opts.heapLimit)
@@ -443,6 +447,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		OnBreak:          opts.breakHook(h),
 		Watchdog:         opts.watchdogFor(),
 		AfterStep: betweenSteps(opts, func() error {
+			if opts.envBudget > 0 && time.Since(started) > opts.envBudget {
+				return errEnvBudget
+			}
 			if hc != nil {
 				if err := hc.step(); err != nil {
 					return err
@@ -847,6 +854,8 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			t.Fatalf("%v", err)
 		}
 		opts.testName = t.Name()
+		opts.envBudget = *flagEnvBudget
+		t0 := time.Now()
 		if *flagAt != 0 {
 			chk, err := parseAtHash(*flagAtHash)
 			if err != nil {
@@ -887,6 +896,10 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())
+		}
+		if opts.envBudget > 0 && time.Since(t0) >= opts.envBudget {
+			// The environment capture reads this line ([env-capture-bounded]).
+			fmt.Fprintf(os.Stdout, "%sthe replay stopped after %v, at step %d of the run\n", execution.EnvStoppedMark, opts.envBudget, r.Steps)
 		}
 		if opts.atStep != 0 {
 			// -dst.at: the state at the step, not a seed's record, goes to -dst.json.
@@ -994,6 +1007,8 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		t.Logf("warning, in %d seeds (first %d): %v\n%s\n%s", e.Seeds, e.First, e.Warning, hint, e.Stack)
 	}
+	// env is this Run's, for its replay lines ([env-per-test]).
+	var env testEnv
 	bundles := map[string]string{} // for -dst.json
 	for i, r := range rep.Failed {
 		if i == 3 && !run.opts.KeepGoing { // run.opts: -dst.keepgoing too
@@ -1002,9 +1017,16 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		where := ""
 		if i == 0 { // the first failing seed's bundle ([bundle-replays])
-			env, note := recordEnv(t.Name(), r) // the replay line names them ([bundle-names-env])
-			where = note
-			switch dir, err := run.bundle(r); {
+			// The environment capture (the replay line names what it read:
+			// [bundle-names-env]) runs beside the bundle's rerun: two
+			// replays of one path, in processes of their own, at once
+			// ([env-capture-bounded]).
+			envc := make(chan testEnv, 1)
+			go func() { envc <- recordEnv(t.Name(), r) }()
+			dir, err := run.bundle(r)
+			env = <-envc
+			where = env.note
+			switch {
 			case err != nil:
 				where += "\nbundle: none: " + err.Error()
 			case dir != "":
@@ -1015,7 +1037,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, envPrefix()+replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.EnvPrefix(env.vars)+replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

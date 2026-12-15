@@ -1,10 +1,11 @@
 package dsttest
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
@@ -47,9 +48,18 @@ func envExcluded(name string) bool {
 	return false
 }
 
-// replayEnv is the variables the failing seed's replay read, for the
-// report's replay line (the sweep's coordinator sets it; workers don't).
-var replayEnv atomic.Pointer[[]bundle.EnvVar]
+// errEnvBudget ends the environment capture's replay at its budget.
+var errEnvBudget = errors.New("dsttest: the environment capture's budget is spent (-dst.envbudget): the run was stopped there")
+
+// envBudget is how long the environment capture's replay of r may run:
+// twice the seed's own run, at least a second. The capture runs beside the
+// bundle's rerun (another replay of the same path), so a seed whose run
+// ends adds no wait; one that hangs (a watchdog's failure) or runs long
+// stops at the budget, its names then maybe incomplete
+// ([env-capture-bounded]).
+func envBudget(r Result) time.Duration {
+	return max(2*r.Wall, time.Second)
+}
 
 // envVars is the names a replay read, less the excluded, each with whether
 // it is set in this process's environment.
@@ -66,55 +76,73 @@ func envVars(names []string) []bundle.EnvVar {
 }
 
 // captureEnv replays path in a process of its own with the test log on and
-// returns the environment variables it read. A failed capture is a note
-// for the report, not a failure: the run has no names then.
-func captureEnv(test string, p Path, detection []string) ([]bundle.EnvVar, error) {
+// returns the environment variables it read, and, when the replay stopped
+// at its budget before the run's end, what it says. The replay runs in
+// that process (-dst.inprocess), never in a worker: the setup and the run
+// must run where the test log is kept, race detection's workers included
+// ([env-capture-bounded]). A failed capture is a note for the report, not
+// a failure: the run has no names then.
+func captureEnv(test string, p Path, detection []string, budget time.Duration) ([]bundle.EnvVar, string, error) {
 	args := []string{"-dst.path=" + p.String()}
-	if len(p.Forks) == 0 && len(p.Drop) == 0 && len(p.DropCalls) == 0 {
+	if p.String() == strconv.FormatUint(p.Seed, 10) {
 		args = []string{fmt.Sprintf("-dst.seed=%d", p.Seed)}
 	}
 	_, detection = raceBuildFlag(detection)
 	args = append(args, detection...)
-	names, err := execution.EnvReads(test, args, 5*time.Minute)
+	args = append(args, "-dst.inprocess", "-dst.envbudget="+budget.String())
+	names, stopped, err := execution.EnvReads(test, args, budget+5*time.Minute)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return envVars(names), nil
+	return envVars(names), stopped, nil
 }
 
-// recordEnv captures the failing seed's environment reads, makes the
-// report's replay line name them, and returns them for the bundle.
-func recordEnv(test string, r Result) ([]bundle.EnvVar, string) {
+// captureEnvFn is captureEnv (a test replaces it).
+var captureEnvFn = captureEnv
+
+// testEnv is a failing seed's environment, as one Run's report and bundle
+// name it: per Run, never shared with another test's ([env-per-test]).
+type testEnv struct {
+	vars       []bundle.EnvVar
+	note       string // for the report: why there are none
+	incomplete string // the capture stopped before the run's end
+}
+
+// recordEnv captures the failing seed's environment reads, for the
+// report's replay line and the bundle.
+func recordEnv(test string, r Result) testEnv {
 	if *flagSeed != 0 || *flagPath != "" {
-		return nil, ""
+		return testEnv{}
 	}
-	env, err := captureEnv(test, r.Path, r.detection)
+	env, stopped, err := captureEnvFn(test, r.Path, r.detection, envBudget(r))
 	if err != nil {
-		return nil, "\nenvironment: not recorded: " + err.Error()
+		return testEnv{note: "\nenvironment: not recorded: " + err.Error()}
 	}
-	replayEnv.Store(&env)
-	return env, ""
+	te := testEnv{vars: env}
+	if stopped != "" {
+		te.incomplete = "names may be incomplete: " + stopped + " (the capture's budget, twice the seed's run); a variable read later isn't named"
+		te.note = "\nenvironment: " + te.incomplete
+	}
+	return te
 }
 
 // addEnvToBundle writes the variables into the bundle in dir (its page too,
-// which shows the manifest).
-func addEnvToBundle(dir string, env []bundle.EnvVar) error {
-	if len(env) == 0 {
+// which shows the manifest), and, when the capture stopped early, says so
+// in its manifest's extra "env".
+func addEnvToBundle(dir string, env testEnv) error {
+	if len(env.vars) == 0 && env.incomplete == "" {
 		return nil
 	}
 	b, err := bundle.Read(dir)
 	if err != nil {
 		return err
 	}
-	b.Manifest.Env = env
-	return bundle.Write(dir, b, htmlpage.Render(b))
-}
-
-// envPrefix is the replay line's start, "NAME=… " for each variable that
-// was set.
-func envPrefix() string {
-	if p := replayEnv.Load(); p != nil {
-		return bundle.EnvPrefix(*p)
+	b.Manifest.Env = env.vars
+	if env.incomplete != "" {
+		if b.Manifest.Extra == nil {
+			b.Manifest.Extra = map[string]string{}
+		}
+		b.Manifest.Extra["env"] = env.incomplete
 	}
-	return ""
+	return bundle.Write(dir, b, htmlpage.Render(b))
 }

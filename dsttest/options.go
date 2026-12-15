@@ -278,6 +278,10 @@ type Options struct {
 	atOut   *bundle.At
 	// watchdog replaces the scheduler's (tests only; zero: its default).
 	watchdog time.Duration
+	// envBudget stops the run once this much wall time has passed (between
+	// steps), and caps the watchdog at it: the environment capture's
+	// replay (-dst.envbudget), which wants the names, not the run's end.
+	envBudget time.Duration
 	// testName is the test's name, for T.Name ("" for RunSeed and
 	// RunPath).
 	testName string

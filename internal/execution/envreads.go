@@ -20,7 +20,7 @@ var pathFlags = map[string]bool{
 	"dst.keepgoing": true, "dst.parallel": true, "dst.json": true, "dst.bundle": true,
 	"dst.inprocess": true, "dst.budget": true, "dst.breakat": true, "dst.momentsfrom": true,
 	"dst.from": true, "dst.at": true, "dst.athash": true, "dst.v": true,
-	"dst.shard": true, "dst.exploreseeds": true,
+	"dst.shard": true, "dst.exploreseeds": true, "dst.envbudget": true,
 }
 
 // EnvReads runs the test binary once, as a replay of one path (args: its
@@ -36,10 +36,13 @@ var pathFlags = map[string]bool{
 // reads what the replay reads (the test's start, its setup and the run).
 // A run that fails still ends its tests, and its log is complete; a
 // process that is killed or can't start has none, and EnvReads says so.
-func EnvReads(test string, args []string, limit time.Duration) ([]string, error) {
+// A replay that stopped its run early (dsttest's -dst.envbudget) prints a
+// line starting with EnvStoppedMark; stopped is that line, "" when the run
+// went to its end.
+func EnvReads(test string, args []string, limit time.Duration) (names []string, stopped string, err error) {
 	dir, err := os.MkdirTemp("", "dst-testlog-")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer os.RemoveAll(dir)
 	logfile := filepath.Join(dir, "testlog")
@@ -57,14 +60,15 @@ func EnvReads(test string, args []string, limit time.Duration) ([]string, error)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], argv...)
 	cmd.Env = os.Environ()
+	mark := &markLine{}
+	cmd.Stdout, cmd.Stderr = mark, mark
 	// The replay fails when the seed fails: its exit status says nothing.
 	_ = cmd.Run()
 	f, err := os.Open(logfile)
 	if err != nil {
-		return nil, fmt.Errorf("the replay left no test log (it ended before its tests did, or timed out after %v)", limit)
+		return nil, "", fmt.Errorf("the replay left no test log (it ended before its tests did, or timed out after %v)", limit)
 	}
 	defer f.Close()
-	var names []string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<16), 1<<20)
 	header := false // the testing package flushes the log, header first, only as its tests end
@@ -77,11 +81,38 @@ func EnvReads(test string, args []string, limit time.Duration) ([]string, error)
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !header {
-		return nil, fmt.Errorf("the replay's test log is empty (it was killed, or timed out after %v)", limit)
+		return nil, "", fmt.Errorf("the replay's test log is empty (it was killed, or timed out after %v)", limit)
 	}
 	slices.Sort(names)
-	return slices.Compact(names), nil
+	return slices.Compact(names), mark.found, nil
+}
+
+// EnvStoppedMark starts the line a replay prints when its run stopped
+// early for the environment capture's budget.
+const EnvStoppedMark = "dst: env capture: "
+
+// markLine is the replay's output, kept only for the EnvStoppedMark line
+// (the rest is the replayed failure, which nobody reads).
+type markLine struct {
+	part  []byte
+	found string
+}
+
+func (m *markLine) Write(p []byte) (int, error) {
+	for _, c := range p {
+		if c != '\n' {
+			if len(m.part) < 4096 {
+				m.part = append(m.part, c)
+			}
+			continue
+		}
+		if s, ok := strings.CutPrefix(string(m.part), EnvStoppedMark); ok && m.found == "" {
+			m.found = s
+		}
+		m.part = m.part[:0]
+	}
+	return len(p), nil
 }

@@ -433,6 +433,16 @@
 //     the kit's own (GOMAXPROCS, GODEBUG, GORACE and the like, DST_*, the
 //     test runner's TEST_*) are left out, and the seed's replay line
 //     starts with NAME=… for each one that was set.
+//   - [env-per-test] A Run's replay lines name only the variables its own
+//     failing seed's capture found: a later test whose capture fails, or
+//     a parallel one, never shows another test's.
+//   - [env-capture-bounded] The capture replays the path in a process of
+//     its own (-dst.inprocess: the setup's reads are caught under race
+//     detection's workers too), beside the bundle's rerun, and stops the
+//     run at its budget (twice the seed's run, at least a second; a hung
+//     step at it too). Stopped early, it says so in the report and the
+//     manifest (extra "env": names may be incomplete), and the reads made
+//     before the stop are named.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it
 //     takes the baton, before running any of the step; the run is
@@ -1085,6 +1095,7 @@ var (
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
 	flagBreakAt       = flag.String("dst.breakat", "", "with -dst.seed or -dst.path: stop at the start of this step, or this moment (with -dst.momentsfrom), in a debugger (runtime.Breakpoint; the watchdog is off)")
+	flagEnvBudget     = flag.Duration("dst.envbudget", 0, "internal (the environment capture's replay of a failing seed): stop the run after this much wall time, and say so")
 	flagInProcess     = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
 	flagFreshPools    = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
 	flagBudget        = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)
