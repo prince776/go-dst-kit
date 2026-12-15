@@ -76,6 +76,22 @@ func TestWokeHowReadBack(t *testing.T) {
 			t.Fatalf("the v0.3.0 bundle's step: %+v", st)
 		}
 	}
+	// The offline waker tells the step's goroutine from a timer or
+	// callback after it, as the replay does; an old record hedges.
+	log := []Step{{Goroutine: "h/w2#5"}, {Goroutine: "h/w3#6", Woke: WokeText([]string{"h/w3#6", "h/w4#7", "h/w5#8"}), WokeHow: "czt"}}
+	for task, want := range map[string]string{
+		"h/w3#6": "last woken by a callback (",
+		"h/w4#7": "last woken by its own Sleep timer, after step 1",
+		"h/w5#8": "last woken at step 1 by h/w2#5",
+	} {
+		if got := WakeFromSteps(log, 1, task).Text(); !strings.HasPrefix(got, want) || strings.Contains(got, "or a timer") || task != "h/w5#8" && strings.Contains(got, "w2") {
+			t.Errorf("offline waker of %s: %q, want %q...", task, got, want)
+		}
+	}
+	log[1].WokeHow = ""
+	if got := WakeFromSteps(log, 1, "h/w3#6").Text(); !strings.Contains(got, "step 1 of h/w2#5 (or a timer or callback right after it)") {
+		t.Errorf("an old record's offline waker: %q", got)
+	}
 }
 
 // Verifies: [steps-locate-difference]

@@ -68,6 +68,31 @@ type AtWake struct {
 	Cause *Cause `json:"cause,omitempty"`
 }
 
+// WakeFromSteps is the waker the step log alone gives task, listed woken
+// in steps[i] (the record of step i+1: it was woken in step i, or by a
+// timer or callback right after it). With the record's WokeHow it is the
+// replay's story ([woke-how-recorded]): "task" by step i's goroutine,
+// its own Sleep's timer, a spin's release, a callback (the goroutine of
+// step i didn't wake it), a start; without it (an earlier bundle), How is
+// "step", which says both.
+func WakeFromSteps(steps []Step, i int, task string) AtWake {
+	w := AtWake{Step: uint64(i), How: "step"}
+	if i > 0 && i <= len(steps) {
+		w.By = steps[i-1].Goroutine
+	}
+	if i < 0 || i >= len(steps) {
+		return w
+	}
+	switch k := steps[i].WokeKind(task); k {
+	case "":
+	case "task", "spawn":
+		w.How = k
+	default: // timer, spinner, callback: the step's goroutine didn't wake it
+		w.How, w.By = k, ""
+	}
+	return w
+}
+
 // Text says how the goroutine last became runnable (dst explain and the
 // debugger session word it alike). A cause the World layer named
 // replaces the scheduler's "a callback of X"; one it couldn't pair is
@@ -105,6 +130,9 @@ func (w AtWake) text() string {
 		}
 		return fmt.Sprintf("started at step %d by %s", w.Step, w.By)
 	case "timer":
+		if w.ArmedAt == 0 { // read from the step log: the arming isn't in it
+			return fmt.Sprintf("last woken by its own Sleep timer, after step %d", w.Step)
+		}
 		return fmt.Sprintf("last woken by its own Sleep timer, armed at step %d, after step %d", w.ArmedAt, w.Step)
 	case "spinner":
 		return fmt.Sprintf("last woken after step %d: it was spinning, waiting for another goroutine to make progress", w.Step)
