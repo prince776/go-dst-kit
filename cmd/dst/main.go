@@ -144,7 +144,7 @@ var commands = []struct {
 	{"trace", "dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D|MOMENT] [-to D|MOMENT] [-at MOMENT] [-around N] [-json]", traceCmd},
 	{"diff", "dst diff A B [-around N]", diffCmd},
 	{"replay", "dst replay BUNDLE [-dir DIR] [-n]", replayCmd},
-	{"debug", "dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]", debugCmd},
+	{"debug", "dst debug BUNDLE [MOMENT] [-at MOMENT] [-print] [-script] [-vscode] [-dir DIR]", debugCmd},
 	{"timeline", "dst timeline BUNDLE [-serve] [-dir DIR]", timelineCmd},
 	{"why", "dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-trials N] [-same sig] [-json] [-dir DIR]", whyCmd},
 }
@@ -169,6 +169,13 @@ func (e usageError) Error() string { return e.err.Error() }
 type helpError struct{ fs *flag.FlagSet }
 
 func (helpError) Error() string { return "help" }
+
+// exitError is a program the command ran (Delve) that exited with a
+// code: dst exits with it and prints nothing more, the program having
+// said why.
+type exitError struct{ code int }
+
+func (e exitError) Error() string { return fmt.Sprintf("exit status %d", e.code) }
 
 // errDiffer is diff's answer when the bundles differ (exit 1).
 var errDiffer = errors.New("the bundles differ")
@@ -202,6 +209,7 @@ func run(args []string, out, errw io.Writer) int {
 	err := c.run(args[1:], out)
 	var he helpError
 	var ue usageError
+	var xe exitError
 	switch {
 	case err == nil:
 		return 0
@@ -217,6 +225,8 @@ func run(args []string, out, errw io.Writer) int {
 		return 2
 	case errors.Is(err, errDiffer):
 		return 1
+	case errors.As(err, &xe):
+		return xe.code // the program the command ran said why
 	}
 	fmt.Fprintf(errw, "dst %s: %v\n", name, err)
 	if name == "diff" {

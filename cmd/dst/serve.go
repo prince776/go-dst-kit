@@ -57,6 +57,11 @@ func (s *timelineServer) ok(r *http.Request) bool {
 	if !allowed(r.Host) {
 		return false
 	}
+	// A page on another site can fire blind GETs (an <img>) that carry no
+	// Origin; the browser says they are cross-site.
+	if sf := r.Header.Get("Sec-Fetch-Site"); sf == "cross-site" || sf == "same-site" {
+		return false
+	}
 	if o := r.Header.Get("Origin"); o != "" {
 		u, err := url.Parse(o)
 		if err != nil || !allowed(u.Host) {

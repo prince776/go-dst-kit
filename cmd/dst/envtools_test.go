@@ -2,7 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -65,5 +70,67 @@ func TestOfflineWakersSayWhatTheyCannotTell(t *testing.T) {
 	writeExplanation(&out, x)
 	if strings.Contains(out.String(), "read from the step list") {
 		t.Errorf("a note for a timer waker:\n%s", out.String())
+	}
+}
+
+// Verifies: [timeline-serves-explain]
+// Fails if: the server answers a request the browser marks cross-site
+// (a blind <img> GET from another page, which carries no Origin); or
+// refuses a same-origin one; or why accepts -k 0, -grid 0, -budget 0,
+// -needs 0 (which would silently mean the default); or a printed command
+// leaves a shell metacharacter (^ $ ( ) * ; & |) unquoted.
+func TestSmallToolHardening(t *testing.T) {
+	s := newTimelineServer(&bundle.Bundle{}, "/x", ".", io.Discard)
+	s.explain = func(context.Context, string) (Explanation, error) { return Explanation{Step: 3}, nil }
+	base := serveFor(t, s)
+	get := func(site string) int {
+		req, _ := http.NewRequest("GET", base+"/api/explain?moment=3", nil)
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if c := get("cross-site"); c != 403 {
+		t.Errorf("cross-site: %d, want 403", c)
+	}
+	if c := get("same-origin"); c != 200 {
+		t.Errorf("same-origin: %d, want 200", c)
+	}
+	for _, f := range []string{"-k", "-grid", "-budget", "-needs"} {
+		var out, errw bytes.Buffer
+		if code := run([]string{"why", "nowhere", f, "0"}, &out, &errw); code == 0 || !strings.Contains(errw.String(), f+" is 1 or more") {
+			t.Errorf("why %s 0: exit %d\n%s", f, code, errw.String())
+		}
+	}
+	for _, c := range []struct{ in, want string }{
+		{"^TestX$", "'^TestX$'"}, {"a;b", "'a;b'"}, {"a|b", "'a|b'"}, {"plain/path=1@2", "plain/path=1@2"}, {"it's", `'it'\''s'`},
+	} {
+		if got := quoteIf(c.in); got != c.want {
+			t.Errorf("quoteIf(%q) = %s, want %s", c.in, got, c.want)
+		}
+	}
+}
+
+// Verifies: [debug-starts-delve]
+// Fails if: dst debug exits 0 when Delve itself exits with an error.
+func TestDebugExitsWithDelvesFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	fake := filepath.Join(t.TempDir(), "dlv")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nif [ \"$1\" = version ]; then echo 'Version: 1.27.2'; exit 0; fi\nexit 3\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DST_DLV", fake)
+	var out, errw bytes.Buffer
+	if code := run([]string{"debug", dir, "-dir", "."}, &out, &errw); code != 3 {
+		t.Errorf("exit %d, want Delve's 3\n%s", code, errw.String())
 	}
 }

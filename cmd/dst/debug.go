@@ -122,7 +122,10 @@ func debugCmd(args []string, out io.Writer) error {
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
-			return nil // Delve's own exit: it said why
+			if ctx.Err() != nil { // the session's time limit (tests)
+				return nil
+			}
+			return exitError{max(ee.ExitCode(), 1)} // Delve said why
 		}
 		return err
 	}

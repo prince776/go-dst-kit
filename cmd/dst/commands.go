@@ -521,7 +521,7 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 }
 
 func quoteIf(s string) string {
-	if strings.ContainsAny(s, `"'# `) {
+	if s == "" || strings.ContainsAny(s, "\"'# \t^$()*;&|<>\\!~{}[]?`") {
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 	}
 	return s

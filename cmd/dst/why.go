@@ -76,6 +76,14 @@ func whyCmd(args []string, out io.Writer) error {
 	if *same != "" && *same != "sig" {
 		return usageError{fs, fmt.Errorf("-same is \"sig\" or empty, not %q", *same)}
 	}
+	for _, f := range []struct {
+		name string
+		v    int
+	}{{"-k", *k}, {"-grid", *grid}, {"-budget", *budget}, {"-needs", *needs}, {"-window", int(min(*window, 1<<30))}} {
+		if f.v < 1 { // 0 would be replaced by the default, silently
+			return usageError{fs, fmt.Errorf("%s is 1 or more, not %d", f.name, f.v)}
+		}
+	}
 	b, err := bundle.Read(pos[0])
 	if err != nil {
 		return err
