@@ -204,7 +204,7 @@ function showX(x){
  b.onclick=()=>{const c=debugCmd(x.moment||'fail');navigator.clipboard&&navigator.clipboard.writeText(c).catch(()=>{});b.textContent=c};panel.append(b);
  put('h2','faults active');
  if(!(x.faults_active||[]).length)put('div','none');
- for(const f of x.faults_active||[])put('div',f.what+' '+f.target+(f.fault?' ('+f.fault+', event '+f.n+')':'')+' from '+f.from+(f.to&&f.to!=='still'?' to '+f.to:''));
+ for(const f of x.faults_active||[])put('div',f.what+' '+f.target+(f.fault?' ('+f.fault+(f.call?', call fault '+f.call:f.n?', event '+f.n:'')+')':'')+' from '+f.from+(f.to&&f.to!=='still'?' to '+f.to:''));
  put('h2','goroutines');
  let cur=null;
  for(const g of x.goroutines||[]){

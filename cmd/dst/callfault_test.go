@@ -47,8 +47,9 @@ func TestCallFaultBandsAreNamed(t *testing.T) {
 	for _, want := range []string{
 		`"call":4`,                      // the band's data carries the number
 		`e.call?' call fault c'+e.call`, // the tooltip names it
-		`if(e.call)r.onclick=()=>go('fault c'+e.call)`, // the click goes to fault cN
-		`else if(e.n)r.onclick=()=>go('fault '+e.n)`,   // an event's band still goes to fault N
+		`if(e.call)r.onclick=()=>go('fault c'+e.call)`,          // the click goes to fault cN
+		`else if(e.n)r.onclick=()=>go('fault '+e.n)`,            // an event's band still goes to fault N
+		`(f.call?', call fault '+f.call:f.n?', event '+f.n:'')`, // the panel's active faults name a call fault, never "event undefined"
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the served page lacks %q", want)
