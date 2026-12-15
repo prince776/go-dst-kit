@@ -165,9 +165,7 @@ stop checks it:
   random draws at the step, against the bundle's record of that step
   ([debug-detects-drift]). If they differ, the stop's first line says the
   code no longer plays the bundle's run and shows the first step that
-  differs. A debug binary is built without optimisations, so a function
-  may have another name there (an inlined one). The check compares only
-  hashes, and takes the steps before the first different hash as equal.
+  differs. The check compares only hashes, and takes the steps before the first different hash as equal.
 - A run that ends before the trap says so on stderr.
 
 ## Wakers and wait objects
@@ -296,9 +294,15 @@ quantities and state hashes go through the same loop.
   its baseline. A watch registered late (a setup that waits) has changes
   only after its first look ([watch-first-look-is-baseline]).
 - **Determinism.** The function is read twice at a step. A different
-  value the second time turns the watch off for the run, with a warning
-  that names it in the bundle's manifest (`extra`): a watch that isn't
-  deterministic is no evidence, and the run it observes isn't failed for it.
+  value the second time, or a panic, turns the watch off from that step
+  for the run. The kit says so with a warning line (`dsttest: warning:
+  Watch(NAME) ... the watch is off from there`) in the event log, the
+  seed's report and the `-dst.v` replay, and names the watch in the
+  bundle's manifest (`extra`, key `watches`). A watch that isn't
+  deterministic is no evidence, and the run it observes is never failed
+  for it, so the rerun that makes the bundle keeps the sweep's failure
+  ([watch-never-fails-the-run]). `dst explain` and `dst debug` show
+  `(panicked: ...)` for such a watch's value.
 - **Not in sweeps.** A run that doesn't record events never calls the
   function ([watch-not-in-sweeps]).
 - **The bundle.** A failing seed's bundle is a rerun with events, so it
@@ -362,12 +366,14 @@ when they are more than ten minutes old (a query that uses a binary
 touches it), so a concurrent query with another key doesn't lose the one it
 is about to run.
 
-`dst debug` keeps a second binary, built with `-gcflags=all=-N -l`, so a
+`dst debug` keeps a second binary, built with `-gcflags=all=-N`, so a
 debugger sees variables and lines as written. The two don't evict each
 other. The first debug build recompiles the standard library without
-optimisation, which takes seconds. A function that the optimised build
-inlines has another name there, so `goroutines -l` can name a goroutine
-by a different function than the timeline does.
+optimisation, which takes seconds. The build keeps inlining on (`-l` would
+rename the closures of an inlined function, and a swap's goroutine name
+would no longer match), so every function has the name it has in the normal
+build ([debug-binary-keeps-names]). `dst debug -print` passes the same
+`--build-flags` to `dlv test`, whose own default is `-N -l`.
 
 Each query runs the binary with the seed's replay arguments in the
 package's directory, so relative paths in the test mean what they did.
