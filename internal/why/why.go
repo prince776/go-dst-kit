@@ -372,6 +372,10 @@ type Needs struct {
 	// Wall: the wall budget ended the search (some of the faults left may
 	// not be needed).
 	Wall bool `json:"wall_spent,omitempty"`
+	// OwnUnchecked: the wall budget ended the search before the reduced
+	// run's own faults were looked at, so whether one takes effect is not
+	// known.
+	OwnUnchecked bool `json:"own_unchecked,omitempty"`
 	// Rounds is how many times the search ran (each after adding the faults
 	// the previous reduced run had of its own); Unsettled the faults still
 	// taking effect in the last reduced run that the search didn't try to

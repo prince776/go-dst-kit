@@ -410,3 +410,24 @@ func TestWhyRerunNamesTheLimitThatStopped(t *testing.T) {
 		t.Errorf("rerun with no wall budget set suggests %q", cmd)
 	}
 }
+
+// Verifies: [why-needs-own-faults]
+// Fails if "what it needs" says "no fault of its own takes effect" for a
+// search the wall budget stopped before it looked at the reduced run's own
+// faults (it must say it was not checked), or stops saying it for one that
+// did look.
+func TestWhyNeedsOwnFaultsNotClaimedUnchecked(t *testing.T) {
+	text := func(n *why.Needs) string {
+		var b bytes.Buffer
+		writeNeeds(&b, WhyOutput{Bundle: "B"}, n)
+		return b.String()
+	}
+	got := text(&why.Needs{Of: 4, Dropped: 4, Rounds: 1, Path: "1~1", Wall: true, OwnUnchecked: true})
+	if strings.Contains(got, "no fault of its own takes effect") || !strings.Contains(got, "was not checked") {
+		t.Errorf("wall stopped before the own-faults check:\n%s", got)
+	}
+	got = text(&why.Needs{Of: 4, Dropped: 4, Rounds: 1, Path: "1~1"})
+	if !strings.Contains(got, "no fault of its own takes effect") {
+		t.Errorf("settled answer lost its claim:\n%s", got)
+	}
+}

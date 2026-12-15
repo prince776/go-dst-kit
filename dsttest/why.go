@@ -440,7 +440,7 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		r := run.Run([]Path{with(nil)}, variant{CallLog: true})[0]
 		if r.notRun {
 			n.Runs--
-			n.Wall = true
+			n.Wall, n.OwnUnchecked = true, true
 			break
 		}
 		if !sameWay(o, r, bySig) {

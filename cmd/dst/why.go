@@ -709,6 +709,8 @@ func writeNeeds(w io.Writer, o WhyOutput, n *why.Needs) {
 		fmt.Fprintf(w, "  the run had no numbered faults\n")
 	case n.Unreplayed:
 		fmt.Fprintf(w, "  dropping %d of its %d numbered faults did not replay as the same failure (%s): what it needs is not settled\n", n.Dropped, n.Of, n.Path)
+	case len(n.Needed) == 0 && len(n.Unsettled) == 0 && n.OwnUnchecked:
+		fmt.Fprintf(w, "  with all of its %d numbered faults dropped it still fails the same way (%s); whether a fault of its own takes effect was not checked (the wall budget ran out)\n", n.Of, n.Path)
 	case len(n.Needed) == 0 && len(n.Unsettled) == 0:
 		fmt.Fprintf(w, "  none of its %d numbered faults%s: with all of them dropped it still fails the same way, and no fault of its own takes effect (%s)\n", n.Of, extra, n.Path)
 	case len(n.Needed) == 0:

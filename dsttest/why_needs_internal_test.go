@@ -175,3 +175,50 @@ func TestWhyNeedsCountsPoints(t *testing.T) {
 		t.Errorf("a run with no fault points counts %d", n.Points)
 	}
 }
+
+// noOwnCheck is a runner that, as the wall budget would, does not run the
+// reduced run that looks for faults of its own (the one asking for the
+// call log).
+type noOwnCheck struct{ whyRunner }
+
+func (n noOwnCheck) Run(paths []Path, v variant) []Result {
+	if v.CallLog {
+		out := make([]Result, len(paths))
+		for i := range out {
+			out[i].notRun = true
+		}
+		return out
+	}
+	return n.whyRunner.Run(paths, v)
+}
+
+// Verifies: [why-needs-own-faults]
+// Fails if "what it needs", on a run that fails whatever its faults do,
+// when the wall budget stops the search before the reduced run's own
+// faults are looked at, doesn't say so (OwnUnchecked, Wall); or says it
+// when that check ran (a settled answer, which has Needed empty and
+// neither flag).
+func TestWhyNeedsOwnFaultsUnchecked(t *testing.T) {
+	o, setup := shadowRun(1500 * time.Millisecond)
+	always := func(h *Harness) {
+		setup(h)
+		h.Final("always", func(*dst.World) error { return errors.New("fails whatever the faults do") })
+	}
+	run := newRunner(t, o, always)
+	defer run.Close()
+	for seed := uint64(1); seed <= 8; seed++ {
+		p, _ := ParsePath(fmt.Sprint(seed))
+		r := run.Run([]Path{p}, variant{CallLog: true})[0]
+		if r.Err == nil || len(r.FaultLog) == 0 {
+			continue
+		}
+		if n := whyNeeds(noOwnCheck{run}, p, r, false, 100); !n.OwnUnchecked || !n.Wall || len(n.Needed) != 0 {
+			t.Errorf("seed %d, reduced run not run: %+v", seed, *n)
+		}
+		if n := whyNeeds(run, p, r, false, 100); n.OwnUnchecked || n.Wall {
+			t.Errorf("seed %d, whole search: %+v", seed, *n)
+		}
+		return
+	}
+	t.Fatal("no seed failed with a fault firing")
+}
