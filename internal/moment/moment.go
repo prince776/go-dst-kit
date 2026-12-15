@@ -429,6 +429,10 @@ func matches(task, g string) bool {
 }
 
 func goroutineMoment(b *bundle.Bundle, verb, g string, here uint64, fail failFn) (Resolved, error) {
+	// A name with a space may be quoted, as log, mark and watch take theirs.
+	if u, err := strconv.Unquote(g); err == nil {
+		g = u
+	}
 	if g == "" {
 		return fail("want a goroutine (" + verb + " kv/apply#4)")
 	}
