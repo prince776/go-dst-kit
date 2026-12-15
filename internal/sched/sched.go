@@ -276,7 +276,12 @@ type Options struct {
 	// dsttest's -dst.breakat passes runtime.Breakpoint, so a debugger
 	// stops there with the task's stack. Zero is off.
 	BreakAt uint64
-	OnBreak func()
+	// OnBreak(true) is the same hook as the trapped task ends the step it
+	// broke at (it yields, parks or finishes, as it hands the baton on:
+	// [debug-step-is-true]). It runs once, as the step count has moved on
+	// after it. It is one field, tested by the step count BreakAt already
+	// is, so that a plain run pays one load of BreakAt and no field.
+	OnBreak func(ended bool)
 	// Swaps run another goroutine than the pick at their steps (see Swap),
 	// in ascending order of step, at most one per step.
 	Swaps []Swap
@@ -1025,7 +1030,7 @@ func (t *Task) awaitBaton() {
 // ([breakat-stops-there]).
 func (t *Task) breakHere() {
 	if o := &t.s.opts; o.BreakAt != 0 && t.s.steps == o.BreakAt && o.OnBreak != nil {
-		o.OnBreak()
+		o.OnBreak(false)
 	}
 }
 
@@ -1866,6 +1871,9 @@ func (s *Scheduler) Reads() bool {
 
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
+	if o := &s.opts; o.BreakAt != 0 && s.steps == o.BreakAt && o.OnBreak != nil {
+		o.OnBreak(true)
+	}
 	s.raceTaskJoin(t) // for Run's caller only
 	raceOff()
 	select {

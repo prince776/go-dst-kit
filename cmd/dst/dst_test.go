@@ -94,6 +94,53 @@ func planted(h *dsttest.Harness) {
 	})
 }
 
+// lines is a server that reads a request line through bufio on a conn whose
+// first write has no newline: the goroutine that serves it wakes, reads the
+// bytes, finds no line and waits again inside bufio.(*Reader).ReadString, so
+// a step of it never returns to the program's frame (the step ends inside
+// the standard library's call). The Always fails once a line was read.
+func lines(h *dsttest.Harness) {
+	got := 0
+	h.Host("srv", func(w *dst.World) {
+		ln, err := w.Net().Listen("tcp", "srv:7000")
+		if err != nil {
+			return
+		}
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			w.Go(func() {
+				defer c.Close()
+				if _, err := bufio.NewReader(c).ReadString('\n'); err == nil { // the server waits here
+					got++
+				}
+			})
+		}
+	})
+	h.Host("cli", func(w *dst.World) {
+		for {
+			c, err := w.Net().Dial("tcp", "srv:7000")
+			if err != nil {
+				w.Sleep(time.Millisecond)
+				continue
+			}
+			fmt.Fprint(c, "PUT k") // no newline: the server's read waits again
+			w.Sleep(5 * time.Millisecond)
+			fmt.Fprint(c, "v\n")
+			w.Sleep(5 * time.Millisecond)
+			c.Close()
+		}
+	})
+	h.Always("no line read", func() error {
+		if got > 0 {
+			return fmt.Errorf("read a line")
+		}
+		return nil
+	})
+}
+
 // stuck leaves a workload goroutine waiting for good.
 func stuck(h *dsttest.Harness) {
 	h.Host("a", func(w *dst.World) { w.Sleep(time.Hour) })
@@ -108,6 +155,7 @@ func stuck(h *dsttest.Harness) {
 // dst replay's own run of them (DST_FIXTURE=1): they fail by design.
 func TestFixtureLedger(t *testing.T)  { fixture(t, ledger) }
 func TestFixtureCounter(t *testing.T) { fixture(t, counter) }
+func TestFixtureLines(t *testing.T)   { fixture(t, lines) }
 func TestFixtureStuck(t *testing.T)   { fixture(t, stuck) }
 func TestFixturePlanted(t *testing.T) { fixture(t, planted) }
 func TestFixturePoison(t *testing.T) {

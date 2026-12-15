@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,7 +139,7 @@ func TestDebugStartsDelve(t *testing.T) {
 			t.Errorf("the script lacks %q", want)
 		}
 	}
-	if strings.Count(script, "toggle_breakpoint(") != 2 {
+	if strings.Count(script, "toggle_breakpoint(") != 3 { // _replay turns them off; goto and the step-end replay turn them on
 		t.Errorf("goto must turn the user's breakpoints off for the replay and on at the moment: %d toggles", strings.Count(script, "toggle_breakpoint("))
 	}
 
@@ -328,5 +329,116 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	}
 	if strings.Contains(text, "not on topmost frame") || strings.Contains(text, "Command failed") && !strings.Contains(text, "did not resolve") {
 		t.Errorf("a command failed:\n%s", tail(text))
+	}
+}
+
+// Verifies: [debug-session-step-is-true]
+// Fails if, in a session with a real Delve (skipped without one), after
+// `goto N` at a step whose goroutine waits again inside a standard-library
+// call (bufio's ReadString on a conn that has bytes but no line yet: the
+// step doesn't return to the program's frame), the scheduler's step
+// (`print dsttest.debugSched.steps`) isn't N or `where`'s header names
+// another step; if that step's stop doesn't say the step doesn't return to
+// your code; if no step of the server's goroutine is such a step (against
+// vacuity: the fixture must produce one); if `goto` past the run's last step
+// moves or ends the session instead of saying "outside the run" and keeping
+// the step; or if `where`'s waker for a step differs from dst explain's for
+// the same step and goroutine.
+func TestDebugStepIsTrue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs Delve on a test binary")
+	}
+	if _, err := findDelve(); err != nil {
+		t.Skipf("no usable Delve: %v", err)
+	}
+	dir := bundleFor(t, "TestFixtureLines", lines)
+	t.Setenv("DST_FIXTURE", "1")
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The server's connection goroutines' steps (not the last: that is the failing step).
+	var cands []uint64
+	for i, s := range b.Steps {
+		if strings.HasPrefix(s.Goroutine, "srv/") && !strings.Contains(s.Goroutine, "main") && uint64(i+1) < b.Manifest.Failure.Step && len(cands) < 12 {
+			cands = append(cands, uint64(i+1))
+		}
+	}
+	if len(cands) < 3 {
+		t.Fatalf("the fixture's server goroutine took %d steps: %v", len(cands), cands)
+	}
+	var cmds []string
+	for _, n := range cands {
+		cmds = append(cmds, fmt.Sprintf("goto %d", n), "print dsttest.debugSched.steps", "where")
+	}
+	last := uint64(len(b.Steps))
+	cmds = append(cmds, fmt.Sprintf("goto %d", last+1000), "where", "print dsttest.debugSched.steps", "exit", "")
+	r, w, _ := os.Pipe()
+	w.WriteString(strings.Join(cmds, "\n"))
+	w.Close()
+	prevIn, prevTO := os.Stdin, debugTimeout
+	os.Stdin, debugTimeout = r, 5*time.Minute
+	defer func() { os.Stdin, debugTimeout = prevIn, prevTO }()
+	var out, errw bytes.Buffer
+	if code := run([]string{"debug", dir, "-dir", "."}, &out, &errw); code != 0 {
+		t.Fatalf("dst debug: exit %d\n%s\n%s", code, errw.String(), tail(out.String()))
+	}
+	text := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(out.String(), "")
+	// Each goto: the scheduler's step, then where's header, both N.
+	live := regexp.MustCompile(`(?m)^\(dlv\) (\d+)\r?$`).FindAllStringSubmatch(text, -1)
+	hdr := regexp.MustCompile(`(?m)^(?:\(dlv\) )?step (\d+), `).FindAllStringSubmatch(text, -1)
+	if len(live) < len(cands)+1 {
+		t.Fatalf("%d `print` answers for %d gotos:\n%s", len(live), len(cands), tail(text))
+	}
+	for i, n := range cands {
+		if live[i][1] != fmt.Sprint(n) {
+			t.Errorf("after goto %d the scheduler is at step %s", n, live[i][1])
+		}
+	}
+	// where's header after each goto is its step: the headers, in order, after the first two (init's stop, and none typed).
+	var got []string
+	for _, h := range hdr {
+		got = append(got, h[1])
+	}
+	for _, n := range cands {
+		if !slices.Contains(got, fmt.Sprint(n)) {
+			t.Errorf("no `where` header names step %d: %v", n, got)
+		}
+	}
+	if strings.Contains(text, "stopped in your code, in step") {
+		t.Errorf("a stop says the session is in another step than the kit's:\n%s", tail(text))
+	}
+	if !strings.Contains(text, "doesn't return to your code before it ends") {
+		t.Errorf("no step of the server's goroutine ended inside the standard library's call (the fixture can't tell):\n%s", tail(text))
+	}
+	if !strings.Contains(text, "is outside the run") {
+		t.Errorf("a goto past the run's end wasn't refused as dst explain refuses it:\n%s", tail(text))
+	}
+	if after := live[len(live)-1][1]; after != fmt.Sprint(cands[len(cands)-1]) {
+		t.Errorf("after the refused goto the session is at step %s, want %d", after, cands[len(cands)-1])
+	}
+	// A6: the session's waker is dst explain's at that step: the first step
+	// of the server's goroutine whose waker has a named cause.
+	checked := false
+	for _, n := range cands {
+		x, err := explainAt(b, dir, ".", fmt.Sprint(n), 8, io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := b.Steps[n-1].Goroutine
+		for _, g := range x.Workers {
+			if g.Task == task && g.Waker != nil && g.Waker.Cause != nil {
+				checked = true
+				if !strings.Contains(text, g.Waker.Text()) {
+					t.Errorf("explain's waker %q for %s at step %d isn't in the session's output:\n%s", g.Waker.Text(), task, n, tail(text))
+				}
+			}
+		}
+		if checked {
+			break
+		}
+	}
+	if !checked {
+		t.Errorf("explain names no waker with a cause for the server's goroutine at any step (a check that can't tell)")
 	}
 }

@@ -28,6 +28,7 @@ tools/
 # Fixtures: run by another test, in a process of their own.
 cmd/dst/dst_test.go TestFixtureLedger
 cmd/dst/dst_test.go TestFixtureCounter
+cmd/dst/dst_test.go TestFixtureLines
 cmd/dst/dst_test.go TestFixtureStuck
 cmd/dst/dst_test.go TestFixturePlanted
 cmd/dst/dst_test.go TestFixturePoison

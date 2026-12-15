@@ -99,14 +99,40 @@ frame outside the scheduler and the World layer.
 
 Delve can't run `next` or `step` from a frame other than the topmost, so
 the script sets a breakpoint at that frame's return address, continues to
-it, clears it, and lists the source there. Only the kit's code between the
-trap and your frame runs (the goroutine returning through the baton
-handoff), so the step has not begun and the program's state is the trap's:
+it, clears it, and lists the source there. Usually only the kit's code
+between the trap and your frame runs (the goroutine returning through the
+baton handoff), so the step has not begun and the program's state is the
+trap's:
 the test compares your variable and the scheduler's step in that frame
 with what the trap recorded. A breakpoint of your own at the same address
 is left alone. (`into`, a session command that once did this step by hand,
 is accepted and does nothing.) The watchdog and the stall warnings are off while the trap is
 armed, because a debugger's pause stops the simulation, not the clock.
+
+**The step-end guard.** That holds only if nothing waits between the trap
+and your frame. Standard-library or device code can sit there: with
+`bufio.(*Reader).ReadString` on a connection that has bytes but no line,
+the goroutine wakes, finds no newline and parks again inside the call, and
+your frame is reached only when the call returns, thousands of steps later.
+The session would then be in another step than the header says.
+So the scheduler also tells the debugger when the trapped task ends its
+step. `Options.OnBreak` takes a flag: `false` at the start of the step (the
+trap), `true` when the same task hands the baton on, whether it yields,
+parks or finishes (`Scheduler.handOff`). The test is the step count that
+`BreakAt` already compares, so a plain run pays one load and no field
+exists for it ([debug-step-is-true]). Under `-dst.breakat` the end calls
+`stepEnded`, an empty `//go:noinline` function next to `stopAtStep`, and
+sets `debugWhere.Ended`.
+
+The script's temporary breakpoints are your frame's PC and `stepEnded`.
+If your frame comes first, the stop is in your code as above. If
+`stepEnded` comes first, the step doesn't return to your code: the script
+restarts the run to the same step, stays at the trap, selects your frame
+with `frame K` (so `list`, `locals` and `print` work on your code, and
+`next` and `step` run from the top frame), and says so in one line. Either
+way `where`, the header and `print dsttest.debugSched.steps` name the step
+the scheduler is at. The waker `where` prints is `dst explain`'s for that
+step (`bundle.CauseFor` reads the bundle's links for both).
 
 ## Moments
 

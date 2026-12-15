@@ -243,8 +243,28 @@ there. The kit runs on from that trap to the line in your code the step
 resumes at (a breakpoint at your frame's return address, taken down again)
 and reports the stop there, so `next` and `step` work at once. A step that
 has no frame of yours, because the goroutine is the kit's own (the runner's
-check phase, as at `fail` above), stops in the innermost frame outside the
-scheduler and the World layer.
+check phase, as at `fail` above), says so and names that goroutine. It
+selects the innermost frame outside the kit when there is one, and
+otherwise stays in the kit's trap.
+
+The step shown is always the step the session is at: `where` and
+`print dsttest.debugSched.steps` agree. Some steps never return to your
+frame before they end. A goroutine in `bufio.(*Reader).ReadString` on a
+connection that has bytes but no complete line is woken, reads, and waits
+again inside the same call, so the line in your code is reached only many
+steps later. Running on to it would leave you in another step. The session
+notices that the step ended first, replays to the same step, stays at its
+start without running anything, and selects your frame there (`frame K`),
+so `list`, `locals` and `print` show your code:
+
+```text
+(dlv) goto 18208
+step 18208 doesn't return to your code before it ends (it waits again inside bufio.(*Reader).ReadString); this is the step's start, with your frame selected (frame 12). `next` and `step` run from the top frame; `continue` runs on.
+```
+
+`goto` to a step past the run's end says "step N is outside the run" (as
+`dst explain` does) and leaves the session where it was. The waker `where`
+prints for a step is the one `dst explain` prints at that step.
 
 ### Breakpoints across `goto`
 
