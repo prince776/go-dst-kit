@@ -31,6 +31,7 @@ cmd/dst/dst_test.go TestFixtureCounter
 cmd/dst/dst_test.go TestFixtureStuck
 cmd/dst/dst_test.go TestFixturePlanted
 cmd/dst/dst_test.go TestFixturePoison
+cmd/dst/debugnames_test.go TestFixtureInlined
 dsttest/dsttest_test.go TestFirstSeedHelper
 dsttest/dsttest_test.go TestKeepGoingHelper
 dsttest/dsttest_test.go TestJSONHelper
