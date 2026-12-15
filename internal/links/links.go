@@ -41,6 +41,10 @@
 //     address, its size and its payload's hash: certain when exactly one
 //     send matches (a second delivery of it is recognised), "probably"
 //     when the sender sent identical ones.
+//   - [links-opaque-wake] A read woken inside a WriteTo fast path (io.Copy
+//     from a connection whose device implements WriteTo) gets a row: the
+//     peer's Close, "probably", when the call ended at the EOF; else
+//     "unknown", saying it was a fast path; never "certain", never none.
 //   - [links-bounded] The datagram index stays bounded: a million unique
 //     datagrams, each sent and received, leave at most SendCap sends
 //     indexed (and as many hashes), and the log's heap doesn't grow with
@@ -343,9 +347,14 @@ func (e *End) WriteOpaque(task string, tok Tok, n int, err error) {
 	}
 }
 
-// ReadOpaque records n bytes read whose bytes the World never saw (a
-// WriteTo fast path).
-func (e *End) ReadOpaque(n int) {
+// ReadOpaque records a WriteTo fast path (io.Copy from this connection)
+// that returned: n bytes read whose bytes the World never saw, and err.
+// Its reads inside aren't seen one by one, so a wake during it gets a row
+// that says so ([links-opaque-wake]): the peer's Close, "probably", when
+// the call ended at the EOF and the peer's end was closed (the last wake
+// may still have been a write's, the call reading the EOF without
+// waiting); else "unknown", with the bytes it moved and why.
+func (e *End) ReadOpaque(task string, tok Tok, n int, err error, wk Wake) {
 	if e.datagram {
 		return
 	}
@@ -354,9 +363,27 @@ func (e *End) ReadOpaque(n int) {
 	defer l.mu.Unlock()
 	l.Calls++
 	d := e.in
+	a := d.read
 	d.dropMirror(l)
 	d.read += int64(n)
 	d.trim()
+	if err != nil {
+		e.fail(task, err)
+	}
+	if !wk.Woken {
+		return
+	}
+	const inside = "woken inside a WriteTo fast path (io.Copy from this connection), whose reads aren't seen one by one"
+	switch {
+	case err == nil && d.wbound && d.closed != nil:
+		c := bundle.Cause{Kind: "eof", What: e.name(), Step: d.closed.step, By: d.closed.task, Sure: "probably",
+			Why: fmt.Sprintf("the call ended at the peer's EOF, %s (it moved %d bytes; a write's bytes may have been the last wake)", inside, n)}
+		l.row(task, wk, c)
+	case err != nil:
+		l.row(task, wk, unknown(bundle.Cause{Kind: "error"}, fmt.Sprintf("the error %v after %d bytes from %s", err, n, e.name()), inside))
+	default:
+		l.row(task, wk, unknown(bundle.Cause{Kind: "bytes"}, fmt.Sprintf("%d bytes from %s (offsets %d-%d)", n, e.name(), a, a+int64(n)), inside))
+	}
 }
 
 func (d *dir) trim() {

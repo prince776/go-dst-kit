@@ -4,12 +4,15 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/sim"
 )
 
 // reuseServer accepts n connections on srv:7000 after waiting first, and
@@ -45,6 +48,46 @@ func srvLinks(res Result, kind string) []bundle.Link {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Ret < out[j].Ret })
 	return out
+}
+
+// Verifies: [links-opaque-wake]
+// Fails if, for the review's case (a user-written network whose
+// connections implement WriteTo, echoing with io.Copy(c, c) and reading
+// the echo with io.Copy, 3 seeds), a connection's io.Copy from it that
+// waited gets no row on either side, or such a row is "certain" or has no
+// reason naming the fast path; or (vacuous) a seed has fewer than 5
+// connections.
+func TestLinksOpaqueWake(t *testing.T) {
+	for seed := uint64(1); seed <= 3; seed++ {
+		var echoed string
+		o := linkOptions()
+		o.Network = func(env sim.Env) device.Network { return conveyor{DefaultNetwork(env)} }
+		res := linkRun(Path{Seed: seed}, o, copyProgram(&echoed))
+		accepts, rows := 0, map[string]int{}
+		for _, l := range res.links {
+			host, _ := bundle.SplitTask(l.Task)
+			switch {
+			case l.Kind == "accept":
+				accepts++
+			case strings.Contains(l.Why, "WriteTo fast path"):
+				rows[host]++
+				if l.Sure == "certain" {
+					t.Errorf("seed %d: a fast path's wake called certain: %+v", seed, l)
+				}
+			case l.Kind == "bytes" || l.Kind == "eof":
+				t.Errorf("seed %d: a stream link that isn't the fast path's: %+v", seed, l)
+			}
+		}
+		if accepts < 5 {
+			t.Fatalf("seed %d: %d connections: vacuous", seed, accepts)
+		}
+		// Each connection's two io.Copy calls from it (srv's echo, c1's read
+		// of the echo) wait for bytes; the last connection may be cut by
+		// the run's end.
+		if rows["srv"] < accepts-1 || rows["c1"] < accepts-1 {
+			t.Errorf("seed %d: %d connections, fast-path rows: srv %d, c1 %d", seed, accepts, rows["srv"], rows["c1"])
+		}
+	}
 }
 
 // Verifies: [links-port-reuse]

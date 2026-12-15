@@ -127,10 +127,10 @@ func (c *connLink) readFromEnd(k linkTok, n int64, err error) {
 }
 
 // writeToEnd is a WriteTo fast path's end: bytes the World never saw
-// were read.
+// were read; a wake during it gets its row ([links-opaque-wake]).
 func (c *connLink) writeToEnd(k linkTok, n int64, err error) {
 	if k.t != nil {
-		c.end.ReadOpaque(int(n))
+		c.end.ReadOpaque(k.t.String(), k.tok, int(n), err, wakeOf(k))
 	}
 }
 
