@@ -162,7 +162,7 @@ func TestFixtureLines(t *testing.T)   { fixture(t, lines) }
 func TestFixtureStuck(t *testing.T)   { fixture(t, stuck) }
 func TestFixturePlanted(t *testing.T) { fixture(t, planted) }
 func TestFixturePoison(t *testing.T) {
-	if os.Getenv("DST_FIXTURE") == "" {
+	if !fixtureOn() {
 		t.Skip("a fixture for dst why (DST_FIXTURE=1)")
 	}
 	dsttest.Run(t, poisonOpts, poison)
@@ -205,8 +205,20 @@ func spinHost(w *dst.World) {
 	}
 }
 
+// fixtureOn says whether the fixtures run in this process: when a test
+// asks for it (DST_FIXTURE=1), and in the environment capture's replay,
+// which starts with the environment this test process started with
+// (not what a test set since) and is given a seed (-dst.seed).
+func fixtureOn() bool {
+	if os.Getenv("DST_FIXTURE") != "" {
+		return true
+	}
+	f := flag.Lookup("dst.seed")
+	return os.Getenv("DST_TEST_USERENV") != "" && f != nil && f.Value.String() != "0"
+}
+
 func fixture(t *testing.T, setup func(h *dsttest.Harness)) {
-	if os.Getenv("DST_FIXTURE") == "" {
+	if !fixtureOn() {
 		t.Skip("a fixture for dst replay (DST_FIXTURE=1)")
 	}
 	dsttest.Run(t, fixtureOpts, setup)

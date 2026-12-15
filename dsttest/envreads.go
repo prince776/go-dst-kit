@@ -112,20 +112,16 @@ func captureEnv(test string, call int, p Path, detection []string, budget time.D
 	}
 	defer os.RemoveAll(dir)
 	setFile := filepath.Join(dir, "set")
-	// The replay starts with this process's environment, as it ran the
-	// test: a variable the test set before its Run is in it. At the Run's
-	// end it says which variables differ from what it started with: the
-	// ones the Run itself set. The ones this process already has other
-	// than it started with were set before the Run.
-	names, stopped, err := execution.EnvReads(test, args, nil, []string{envBudgetVar + "=" + budget.String(), envSetFileVar + "=" + setFile}, budget+5*time.Minute)
+	// The replay starts with the environment this process started with,
+	// not the one it has now: a variable an earlier or a parallel test set
+	// in this process is not set in the replay, so a read of it counts as
+	// the user's. At the Run's end the replay says which variables differ
+	// from what it started with: the ones its own test set.
+	names, stopped, err := execution.EnvReads(test, args, initEnv, []string{envBudgetVar + "=" + budget.String(), envSetFileVar + "=" + setFile}, budget+5*time.Minute)
 	if err != nil {
 		return nil, "", err
 	}
 	byTest := map[string]bool{} // by name: whether it is set at the Run's end
-	for _, n := range changedEnv(initEnv, os.Environ()) {
-		_, set := os.LookupEnv(n)
-		byTest[n] = set
-	}
 	if data, err := os.ReadFile(setFile); err == nil {
 		for _, l := range strings.Split(string(data), "\n") {
 			if state, n, ok := strings.Cut(l, " "); ok {

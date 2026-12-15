@@ -30,6 +30,9 @@ func TestFixtureEnvReads(t *testing.T) {
 			_ = os.Getenv("ENVPROBE_SELF")
 			_ = os.Getenv("ENVPROBE_USER")
 		}
+		if mode == "leak" { // reads a variable it doesn't set: another test left it set
+			_ = os.Getenv("ENVPROBE_LEAK")
+		}
 		h.Host("a", func(w *dst.World) {
 			_ = os.Getenv("ENVPROBE_HOST")
 			if mode != "slow" {
@@ -42,6 +45,15 @@ func TestFixtureEnvReads(t *testing.T) {
 			_ = os.Getenv("ENVPROBE_LATE")
 		})
 	})
+}
+
+// fixtureMode sets the fixture's mode in this process and in the
+// environment it counts as started with (a replay starts with that one).
+func fixtureMode(t *testing.T, mode string) {
+	t.Setenv("DSTTEST_ENV_FIXTURE", mode)
+	prev := initEnv
+	initEnv = append(slices.Clone(prev), "DSTTEST_ENV_FIXTURE="+mode)
+	t.Cleanup(func() { initEnv = prev })
 }
 
 func envNames(vars []bundle.EnvVar) []string {
@@ -64,7 +76,7 @@ func TestEnvCaptureBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the test binary twice")
 	}
-	t.Setenv("DSTTEST_ENV_FIXTURE", "short")
+	fixtureMode(t, "short")
 	env, stopped, err := captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +84,7 @@ func TestEnvCaptureBounded(t *testing.T) {
 	if n := envNames(env); !slices.Contains(n, "ENVPROBE_SETUP") || !slices.Contains(n, "ENVPROBE_HOST") || stopped != "" {
 		t.Errorf("a short run's capture: %q, stopped %q; want ENVPROBE_SETUP and ENVPROBE_HOST, not stopped", n, stopped)
 	}
-	t.Setenv("DSTTEST_ENV_FIXTURE", "slow")
+	fixtureMode(t, "slow")
 	t0 := time.Now()
 	env, stopped, err = captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
 	took := time.Since(t0)
@@ -96,10 +108,10 @@ func TestEnvSetByTest(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the test binary")
 	}
-	t.Setenv("DSTTEST_ENV_FIXTURE", "self")
-	t.Setenv("ENVPROBE_USER", "1") // in this process's environment: the replay inherits it...
+	fixtureMode(t, "self")
+	t.Setenv("ENVPROBE_USER", "1") // in this process's environment...
 	prev := initEnv
-	initEnv = append(slices.Clone(prev), "ENVPROBE_USER=1") // ...and this process started with it
+	initEnv = append(slices.Clone(prev), "ENVPROBE_USER=1") // ...and this process started with it: the replay has it
 	defer func() { initEnv = prev }()
 	env, _, err := captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
 	if err != nil {
@@ -120,6 +132,36 @@ func TestEnvSetByTest(t *testing.T) {
 	}
 	if want := []string{"A", "C", "D"}; !slices.Equal(changedEnv([]string{"A=1", "B=2", "C=3"}, []string{"A=2", "B=2", "D=4"}), want) {
 		t.Errorf("changedEnv = %v, want %v", changedEnv([]string{"A=1", "B=2", "C=3"}, []string{"A=2", "B=2", "D=4"}), want)
+	}
+}
+
+// Verifies: [env-set-by-test]
+// Fails if the capture of a run that reads ENVPROBE_LEAK without setting
+// it, while this process has it set (another test left it, and it isn't in
+// the environment this process started with), marks it set by the test
+// (the replay must read it as the user's, so the replay line asks for it),
+// or if a variable the run sets itself in the same capture is not marked.
+func TestEnvLeakedByEarlierTestIsNotSetByTest(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the test binary")
+	}
+	fixtureMode(t, "leak")
+	t.Setenv("ENVPROBE_LEAK", "left by another test") // set after this process started
+	env, _, err := captureEnv("TestFixtureEnvReads", 1, Path{Seed: 1}, nil, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, v := range env {
+		if v.Name == "ENVPROBE_LEAK" {
+			found = true
+			if v.SetByTest {
+				t.Errorf("ENVPROBE_LEAK = %+v: a variable another test left is marked set by the test", v)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("ENVPROBE_LEAK not read in the capture: %v", envNames(env))
 	}
 }
 
