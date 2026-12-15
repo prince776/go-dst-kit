@@ -139,6 +139,18 @@ label{user-select:none}
 #pbody.busy{opacity:.45}
 #pbody h2{font:600 13px system-ui,sans-serif;margin:12px 0 3px}
 #pbody .bad{color:var(--fail)}
+#pbody details.g{margin:6px 0;border-left:3px solid var(--line);padding-left:8px}
+#pbody details.g[open]{border-left-color:var(--acc)}
+#pbody details.g>summary{cursor:pointer;white-space:pre-wrap}
+#pbody details.g>summary .fr{color:var(--mut);display:block;margin-left:14px}
+#pbody details.g .gb{margin:4px 0 4px 6px}
+#pbody .frm{cursor:pointer;color:var(--mut)}
+#pbody .frm:hover{color:var(--fg)}
+#pbody .snip{margin:3px 0 6px 10px;background:var(--card);border:1px solid var(--line);border-radius:4px;white-space:pre;overflow-x:auto;font-size:13px}
+#pbody .snip .sl{padding:0 8px}
+#pbody .snip .sl.hl{background:var(--accbg);box-shadow:inset 3px 0 0 var(--acc)}
+#pbody .snip .n{display:inline-block;width:3.5em;color:var(--mut);user-select:none}
+#pbody .snip .sh{padding:2px 8px;color:var(--mut);font-size:12px;border-bottom:1px solid var(--line)}
 #pbody a{color:var(--link);cursor:pointer;text-decoration:underline}
 .row{display:flex;gap:8px;align-items:flex-start}
 .row button{flex:none;font-size:11px}
@@ -222,6 +234,7 @@ function momentFor(e){return String(Math.max(1,Math.min(e.step+1,M.steps||1)))}
 let live=null;
 function bundleDir(){if(live)return live.dir;if(location.protocol==='file:'){try{return decodeURIComponent(location.pathname.replace(/\/[^\/]*$/,''))}catch(x){}}return 'DIR'}
 function sh(s){return /^[A-Za-z0-9_\/.:=+@%-]+$/.test(s)?s:"'"+s.replace(/'/g,"'\\''")+"'"}
+function explainCmd(m){return 'dst explain '+sh(bundleDir())+' '+sh(m)}
 function debugCmd(m){return 'dst debug '+sh(bundleDir())+' '+sh(m)}
 function show(j){
  const lo=Math.max(0,j-5),hi=Math.min(D.events.length,j+6), d=document.getElementById('detail');
@@ -254,6 +267,7 @@ document.getElementById('b-fail').onclick=()=>toFailure();
 document.getElementById('b-pf').onclick=()=>faultStep(-1);
 document.getElementById('b-nf').onclick=()=>faultStep(1);
 function toFailure(){step(M.failure.step||NSTEP,true)}
+let triedFail=false;
 // Faults, in order of their start: each once (a fault with bands on several
 // lanes counts once), with the step it starts at.
 const faults=[];{const seen={};for(const e of D.timeline){const k=e.call?'c'+e.call:e.n?'n'+e.n:'';if(!k)continue;if(!seen[k]){seen[k]={moment:e.call?'fault c'+e.call:'fault '+e.n,from:e.from_ns};faults.push(seen[k])}else seen[k].from=Math.min(seen[k].from,e.from_ns)}
@@ -297,13 +311,53 @@ function go(m){
  pbody.classList.add('busy');phStat.textContent='replaying to '+m+' ...';
  fetch('api/explain?moment='+encodeURIComponent(m),{signal:ctl.signal})
   .then(r=>r.json().then(j=>({ok:r.ok,j})))
-  .then(({ok,j})=>{if(my!==seq)return;if(!ok){if(!j.superseded)showErr(m,j.error);return}showX(j)})
+  .then(({ok,j})=>{if(my!==seq)return;if(!ok){if(!j.superseded){if(m===String(M.failure.step)&&!triedFail){triedFail=true;go('fail')}else showErr(m,j.error)}return}showX(j)})
   .catch(e=>{if(e.name!=='AbortError'&&my===seq)showErr(m,String(e))});
 }
 function put(tag,text){const n=document.createElement(tag);n.textContent=text;pbody.append(n);return n}
 function showErr(m,msg){
  phStat.textContent='';pbody.classList.remove('busy');
  phSub.textContent='moment '+m+' did not resolve';pbody.textContent='';put('div',msg).className='bad';
+}
+function frameLoc(f){const m=/ \((.*):(\d+)\)$/.exec(f||'');return m?{file:m[1],line:+m[2]}:null}
+const snipCache=new Map();
+// Shows the lines around a frame's line, from /api/source.
+function loadSnippet(box,full){
+ const loc=frameLoc(full);box.textContent='';
+ if(!loc)return;
+ const key=loc.file+':'+loc.line;
+ if(!snipCache.has(key))snipCache.set(key,fetch('api/source?file='+encodeURIComponent(loc.file)+'&line='+loc.line).then(r=>r.json().then(j=>({ok:r.ok,j}))));
+ box.textContent='loading source ...';
+ snipCache.get(key).then(({ok,j})=>{
+  box.textContent='';
+  if(!ok){box.textContent=j.error||'no source';box.className='snip mut';return}
+  const h=document.createElement('div');h.className='sh';h.textContent=j.file+':'+j.line;h.title=loc.file;box.append(h);
+  j.lines.forEach((t,i)=>{const n=j.start+i,d=document.createElement('div');d.className='sl'+(n===j.line?' hl':'');const a=document.createElement('span');a.className='n';a.textContent=n;d.append(a,t===''?' ':t);box.append(d)});
+ }).catch(e=>{box.textContent='no source: '+e;box.className='snip mut'});
+}
+function stateText(g){return g.state==='next'?'runs this step':(g.waits||g.why||'')+(g.on?' on '+g.on:'')}
+// One goroutine: its state and innermost program frame in the summary; open,
+// its waker, its frames and the code at the innermost one.
+function goroutineCard(g){
+ const det=document.createElement('details');det.className='g'+(g.state==='next'?' next':'');
+ const sum=document.createElement('summary'),b=document.createElement('b');b.textContent=g.task||g.name;
+ sum.append(b,(g.state&&g.state!=='next'?' ['+g.state+'] ':' ')+stateText(g));
+ const short=g.stack||[],full=g.stack_full||[];
+ const fr=document.createElement('span');fr.className='fr';fr.textContent=short.length?short[0]:'no frame of the program (it is inside the kit)';sum.append(fr);det.append(sum);
+ const body=document.createElement('div');body.className='gb';det.append(body);
+ const w=g.waker;
+ if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>step(c.step,true);body.append(a,'\n')}
+ else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>step(w.step,true);body.append(a,'\n')}
+ short.slice(0,8).forEach((f,i)=>{
+  const row=document.createElement('div');row.className='frm';row.textContent=f;
+  const box=document.createElement('div');box.className='snip';box.style.display='none';
+  let loaded=false;const open=()=>{box.style.display='block';if(!loaded){loaded=true;loadSnippet(box,full[i])}};
+  row.onclick=()=>{if(box.style.display==='none')open();else box.style.display='none'};
+  body.append(row,box);
+  if(i===0)det.addEventListener('toggle',()=>{if(det.open)open()});
+  if(i===0&&g.state==='next'){det.open=true;open()}
+ });
+ return det;
 }
 function showX(x){
  pbody.classList.remove('busy');phStat.textContent='';pbody.textContent='';phActs.textContent='';
@@ -313,26 +367,22 @@ function showX(x){
  let sub='';
  if(x.moment)sub+='from moment '+x.moment+' ('+x.moment_is+')\n';
  else sub+='the failure\n';
+ if(x.moment===String(M.failure.step))sub='the failing step\n'+(x.moment_is?'('+x.moment_is+')\n':'');
  if(x.moment_after)sub+='just after '+x.moment_is;
  else sub+='just before '+(x.next||(nextG&&nextG.task)||'the failing step')+' runs'+(nextG&&nextG.where?' (on '+nextG.where+')':'');
  phSub.textContent=sub;phSub.style.whiteSpace='pre-line';
  const m=x.moment||'fail';
  const b=document.createElement('button');b.textContent='debug here';b.onclick=()=>copyCmd(debugCmd(m));
- phActs.append(b);
- put('div',x.message||'').className='mut';
+ const b2=document.createElement('button');b2.textContent='copy explain command';b2.onclick=()=>copyCmd(explainCmd(m));
+ phActs.append(b,b2);
+ if(x.message){const d=document.createElement('details');d.className='mut';const sm=document.createElement('summary');sm.textContent='the run\'s failure';d.append(sm,x.message);pbody.append(d)}
  put('h2','faults active');
  if(!(x.faults_active||[]).length)put('div','none');
  for(const f of x.faults_active||[])put('div',f.what+' '+f.target+(f.fault?' ('+f.fault+(f.call?', call fault '+f.call:f.n?', event '+f.n:'')+')':'')+' from '+f.from+(f.to&&f.to!=='still'?' to '+f.to:''));
  put('h2','goroutines');
- let lastWhere=null;
- for(const g of x.goroutines||[]){
-  if(g.where!==lastWhere){lastWhere=g.where;put('div',lastWhere+':').className='mut'}
-  const d=put('div','  '+(g.task||g.name)+(g.state&&g.state!=='next'?' ['+g.state+']':'')+' '+(g.state==='next'?'runs this step':(g.waits||g.why||'')+(g.on?' on '+g.on:'')));
-  const w=g.waker;
-  if(w&&w.cause&&w.cause.text){const c=w.cause;const a=document.createElement('a');a.textContent=c.text;if(c.step>0&&c.sure!=='unknown'&&c.by)a.onclick=()=>step(c.step,true);d.append('\n    ',a)}
-  else if(w&&w.step>0){const a=document.createElement('a');a.textContent='woken by '+(w.by||w.how)+' at step '+w.step+(w.via?' on '+w.via:'');a.onclick=()=>step(w.step,true);d.append('\n    ',a)}
-  for(const s of (g.stack||[]).slice(0,3))d.append('\n    '+s);
- }
+ // the goroutine that takes the step first, open; the others closed
+ const gs=(x.goroutines||[]).slice().sort((p,q)=>(q.state==='next')-(p.state==='next'));
+ for(const g of gs)pbody.append(goroutineCard(g));
  for(const k of ['components'])if((x[k]||[]).length){put('h2',k);for(const c of x[k])put('div',c)}
  if(x.watches){put('h2','watches');for(const k of Object.keys(x.watches).sort())put('div',k+' = '+x.watches[k])}
  const raw=document.createElement('details');raw.append(document.createElement('summary'));raw.firstChild.textContent='dst explain -json';
@@ -352,7 +402,7 @@ function copyCmd(cmd){
 }
 // #m=MOMENT in the address opens the page at that moment (go keeps it
 // there, so a copied address returns to the same place).
-function startLive(){headTitle();document.getElementById('panel').style.display='block';const h=/^#m=(.*)$/.exec(location.hash);let m='fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
+function startLive(){headTitle();document.getElementById('panel').style.display='block';const h=/^#m=(.*)$/.exec(location.hash);let m=M.failure.step?String(M.failure.step):'fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
 setStep(cur);
 if(location.protocol!=='file:')fetch('api/info').then(r=>r.ok?r.json():Promise.reject()).then(i=>{live=i;startLive()}).catch(()=>{});
 function zoomed(){
