@@ -204,13 +204,22 @@ function draw(){
  const x=X;
  const bg=el('rect',{x:LW,y:0,width:W,height:H,fill:'transparent'});
  bg.onclick=e=>{const px=e.clientX-svg.getBoundingClientRect().left-LW;step(stepAt(px/W*end))};root.append(bg);
- lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)','pointer-events':'none'}));const t=el('text',{x:4,y:i*LH+15});t.textContent=l.name;g.append(t);root.append(g)});
+ lanes.forEach((l,i)=>{const g=el('g',{class:'lane'});g.append(el('line',{x1:0,x2:W+LW,y1:(i+1)*LH,y2:(i+1)*LH,stroke:'var(--line)','pointer-events':'none'}));root.append(g)});
  for(const e of D.timeline){const i=laneOf[e.target];if(i===undefined)continue;const to=e.to_ns<0?end:e.to_ns;const r=el('rect',{x:x(e.from_ns),y:i*LH+3,width:Math.max(1,x(to)-x(e.from_ns)),height:LH-6,fill:bandColor[e.what]||'var(--slow)',opacity:.8});const tt=el('title',{});tt.textContent=e.what+' '+e.target+(e.fault?' ('+e.fault+(e.call?' call fault c'+e.call:' #'+e.n)+')':'');r.append(tt);if(e.call)r.onclick=()=>go('fault c'+e.call);else if(e.n)r.onclick=()=>go('fault '+e.n);root.append(r)}
  D.events.forEach((e,j)=>{if(!on[e.kind])return;const i=laneFor(e);const y=i<0?lanes.length*LH:i*LH;const c=el('rect',{x:x(e.sim_ns)-1,y:y+5,width:2,height:LH-10,fill:colors[e.kind]||'var(--tick)',style:'cursor:pointer'});c.onclick=()=>{show(j);go(momentFor(D.events[j]))};root.append(c)});
  if(M.failure.message){const fx=x(M.failure.sim_ns);root.append(el('line',{x1:fx,x2:fx,y1:0,y2:H,stroke:'var(--fail)','stroke-width':2,'pointer-events':'none'}))}
- for(let k=0;k<=10;k++){const t=el('text',{x:x(end*k/10)+(k===10?-2:2),y:H-4,'font-size':10,'text-anchor':k===10?'end':'start',fill:'var(--mut)'});t.textContent=(end*k/10/ns).toFixed(3)+'s';root.append(t)}
+ const tk=W<900?5:10;for(let k=0;k<=tk;k++){const t=el('text',{x:x(end*k/tk)+(k===tk?-2:2),y:H-4,'font-size':10,'text-anchor':k===tk?'end':'start',fill:'var(--mut)'});t.textContent=(end*k/tk/ns).toFixed(3)+'s';root.append(t)}
+ // the lane names stay at the left edge of what is visible, however far it is scrolled
+ labels=el('g',{});labels.append(el('rect',{x:0,y:0,width:LW-4,height:H,fill:'var(--bg)'}));
+ lanes.forEach((l,i)=>{const t=el('text',{x:4,y:i*LH+15,'font-size':11,fill:'var(--fg)'});t.textContent=l.name;labels.append(t)});
+ root.append(labels);placeLabels();
  ph=el('g',{'pointer-events':'none'});svg.append(ph);placePlayhead();
 }
+let labels=null;
+function placeLabels(){if(labels)labels.setAttribute('transform','translate('+wrap.scrollLeft+',0)')}
+wrap.addEventListener('scroll',placeLabels);
+// fit again whenever the room changes: a resize, or the panel taking its share
+let fitW=0;if(window.ResizeObserver)new ResizeObserver(()=>{if(wrap.clientWidth!==fitW){fitW=wrap.clientWidth;draw()}}).observe(wrap);
 function placePlayhead(){
  if(!ph)return;ph.textContent='';
  const t=timeOf(cur);if(t===null)return;
@@ -218,7 +227,7 @@ function placePlayhead(){
  ph.append(el('line',{x1:px,x2:px,y1:TOP-5,y2:TOP+geo.H,stroke:'var(--acc)','stroke-width':2}));
  ph.append(el('rect',{x:right?px-w:px,y:2,width:w,height:17,rx:3,fill:'var(--acc)'}));
  const tx=el('text',{x:right?px-6:px+6,y:14.5,'text-anchor':right?'end':'start','font-size':11,'font-family':'ui-monospace,monospace',fill:'#161618'});tx.textContent=label;ph.append(tx);
- if(px<wrap.scrollLeft+LW||px>wrap.scrollLeft+wrap.clientWidth-20)wrap.scrollLeft=Math.max(0,px-wrap.clientWidth/2);
+ if(px<wrap.scrollLeft+LW+4||px>wrap.scrollLeft+wrap.clientWidth-20)wrap.scrollLeft=Math.max(0,px-wrap.clientWidth/2);
 }
 // Moves the playhead and the slider now, before any replay answers.
 function setStep(n){
@@ -402,7 +411,7 @@ function copyCmd(cmd){
 }
 // #m=MOMENT in the address opens the page at that moment (go keeps it
 // there, so a copied address returns to the same place).
-function startLive(){headTitle();document.getElementById('panel').style.display='block';const h=/^#m=(.*)$/.exec(location.hash);let m=M.failure.step?String(M.failure.step):'fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
+function startLive(){headTitle();document.getElementById('panel').style.display='block';draw();const h=/^#m=(.*)$/.exec(location.hash);let m=M.failure.step?String(M.failure.step):'fail';if(h){try{m=decodeURIComponent(h[1])||m}catch(x){}}go(m)}
 setStep(cur);
 if(location.protocol!=='file:')fetch('api/info').then(r=>r.ok?r.json():Promise.reject()).then(i=>{live=i;startLive()}).catch(()=>{});
 function zoomed(){
