@@ -36,7 +36,13 @@
     draw kept, checked against luck ("avoids it", or "passes on this path
     only"; "needs more than one change" when it tried them all and none
     passes, else how many it tried of how many). Each prints the path that
-    replays it.
+    replays it. `dst why` first replays the failing path and refuses, as
+    `dst explain` does, when it isn't the bundle's run. "What it needs"
+    looks at the faults that take effect once others are dropped (up to
+    three rounds) and says "not settled" rather than "none" when they keep
+    coming; it counts the firings of fault points (`dst.Inject`, `Buggify`,
+    `dst.Call` points), which it can't drop yet, instead of saying the run
+    fails without any fault.
   - A failing seed's bundle names the environment variables its test read
     (never their values); the seed's `replay:` line starts with `NAME=…`
     for each that was set; `dst explain`, `dst debug` and `dst why` stop

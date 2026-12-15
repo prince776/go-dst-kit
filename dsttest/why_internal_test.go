@@ -245,8 +245,9 @@ func (c *logCounter) RunSteps(paths []Path, v variant) []Result {
 
 // Verifies: [why-calllog-when-needed]
 // Fails if, for the call plant's dst why (hundreds of runs, the per-call
-// fault firing in each), more than its seed's run and its recording run
-// ask for their call log, or more than those two carry one back; or
+// fault firing in each), more than its seed's run, its recording run and
+// one reduced run for each round of "what it needs" ask for their call
+// log, or more than those carry one back; or
 // (vacuous) the seed's run doesn't carry one (what it needs reads it).
 func TestWhyCallLogWhenNeeded(t *testing.T) {
 	if testing.Short() {
@@ -264,8 +265,9 @@ func TestWhyCallLogWhenNeeded(t *testing.T) {
 		if a.Error != "" || a.Needs == nil || len(a.Needs.Needed) == 0 {
 			t.Fatalf("seed %d: %s, needs %+v", seed, a.Error, a.Needs)
 		}
-		if c.runs < 50 || c.asked > 2 || c.carried > 2 || c.carried == 0 {
-			t.Errorf("seed %d: %d runs, %d asked for their call log, %d carried one; want only the seed's and the recording run", seed, c.runs, c.asked, c.carried)
+		most := 2 + a.Needs.Rounds
+		if c.runs < 50 || c.asked > most || c.carried > most || c.carried == 0 {
+			t.Errorf("seed %d: %d runs, %d asked for their call log, %d carried one; want only the seed's, the recording run and %d reduced runs", seed, c.runs, c.asked, c.carried, a.Needs.Rounds)
 		}
 		return
 	}

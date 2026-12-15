@@ -267,7 +267,13 @@ type Fault struct {
 	N     int    `json:"n"`
 	Class string `json:"class"`
 	At    int64  `json:"at_ns"` // from the fault phase's start
+	// New: the seed's run didn't have it; it took effect in a reduced run.
+	New bool `json:"new,omitempty"`
 }
+
+// NeedsRounds is how many times "what it needs" looks at a reduced run's
+// own faults at most.
+const NeedsRounds = 3
 
 // ClassOff is the weaker probe: the run with a per-call class switched
 // off (which moves every later draw), and how it ended.
@@ -280,13 +286,26 @@ type ClassOff struct {
 // could take away (Needed), the path that drops every other one (it still
 // fails the same way), and the class probes.
 type Needs struct {
-	Runs    int        `json:"runs"`
-	Path    string     `json:"path"`
-	Needed  []Fault    `json:"needed"`
-	Dropped int        `json:"dropped"` // numbered faults the path drops
-	Of      int        `json:"of"`      // numbered faults of the seed's run
-	Budget  bool       `json:"budget_spent,omitempty"`
-	Classes []ClassOff `json:"classes,omitempty"`
+	Runs    int     `json:"runs"`
+	Path    string  `json:"path"`
+	Needed  []Fault `json:"needed"`
+	Dropped int     `json:"dropped"` // numbered faults the path drops
+	Of      int     `json:"of"`      // numbered faults of the seed's run
+	Budget  bool    `json:"budget_spent,omitempty"`
+	// Rounds is how many times the search ran (each after adding the faults
+	// the previous reduced run had of its own); Unsettled the faults still
+	// taking effect in the last reduced run that the search didn't try to
+	// drop (empty: settled); Unreplayed that the reduced path didn't fail
+	// the same way when replayed.
+	Rounds     int     `json:"rounds,omitempty"`
+	Unsettled  []Fault `json:"unsettled,omitempty"`
+	Unreplayed bool    `json:"unreplayed,omitempty"`
+	// Points is how many times fault points (dst.Inject, Buggify, dst.Call's
+	// Options.Points) fired in the seed's run, and PointNames which: they
+	// are not numbered, so the search can't drop them.
+	Points     int        `json:"points,omitempty"`
+	PointNames []string   `json:"point_names,omitempty"`
+	Classes    []ClassOff `json:"classes,omitempty"`
 }
 
 // Answer is the test binary's answer to a Request.

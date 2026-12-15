@@ -468,6 +468,18 @@ bundle's numbers, so `fault 4` and `fault c4` go to it. Each per-call
 class that fired is also switched off once, as weaker evidence: that
 moves every later draw.
 
+A drop changes the run after it, so the reduced run can have faults of its
+own that took effect only because others were dropped. After the search the
+reduced path is run once more with its call log; any fault in it that wasn't
+a candidate is added, and the search goes again, for three rounds at most
+([why-needs-own-faults]). If faults are still new after the third, the
+answer lists them as unsettled and doesn't say "none". Fault points
+(`dst.Inject`, `Buggify`, `dst.Call`'s `Options.Points`) have no numbers, so
+the search can't drop them; it counts their firings from the run's coverage
+and says so ([why-needs-points]). Before any of this, `dst why` replays the
+failing path and compares its hashes with the bundle's step log, the check
+`dst explain` makes ([why-detects-drift]).
+
 Without call faults, half the decisive faults we measured couldn't be
 named. In the tutorial's chapter 6, in two-phase commit's "send before
 log" and in a storage engine's missing-fsync bug, the cause is a power loss inside an

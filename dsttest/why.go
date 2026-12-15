@@ -231,14 +231,19 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		gone bool
 	}
 	var items []*item
+	known := map[string]bool{} // "event 3", "call 2": the faults taken as candidates
+	add := func(f why.Fault) {
+		items = append(items, &item{f: f})
+		known[f.Kind+" "+fmt.Sprint(f.N)] = true
+	}
 	for _, e := range o.FaultLog {
-		items = append(items, &item{f: why.Fault{Kind: "event", N: e.N, Class: e.Class, At: int64(e.At)}})
+		add(why.Fault{Kind: "event", N: e.N, Class: e.Class, At: int64(e.At)})
 	}
 	for _, e := range o.CallLog {
-		items = append(items, &item{f: why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At)}})
+		add(why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At)})
 	}
-	slices.SortStableFunc(items, func(x, y *item) int { return cmp.Compare(y.f.At, x.f.At) }) // the last to fire first
-	n := &why.Needs{Of: len(items)}
+	n := &why.Needs{}
+	n.Points, n.PointNames = pointFirings(o.Coverage)
 	with := func(extra []*item) Path {
 		q := p.clone() // its forks and swaps kept ([path-clone-keeps-all])
 		for _, it := range items {
@@ -276,31 +281,70 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		}
 		return true
 	}
-	if len(items) > 0 && !try(items) {
-		// By class (in order of each class's last firing), then one at a time.
-		var classes []string
-		for _, it := range items {
-			if !slices.Contains(classes, it.f.Kind+" "+it.f.Class) {
-				classes = append(classes, it.f.Kind+" "+it.f.Class)
-			}
-		}
-		for _, cl := range classes {
-			var of []*item
+	// A drop changes the run after it, so faults the seed's run didn't
+	// have can take effect (a power loss that found its host already
+	// down): the reduced run's own faults are candidates too, for a few
+	// rounds ([why-needs-own-faults]).
+	for round := 1; ; round++ {
+		n.Rounds = round
+		slices.SortStableFunc(items, func(x, y *item) int { return cmp.Compare(y.f.At, x.f.At) }) // the last to fire first
+		if len(items) > 0 && !try(items) {
+			// By class (in order of each class's last firing), then one at a time.
+			var classes []string
 			for _, it := range items {
-				if !it.gone && it.f.Kind+" "+it.f.Class == cl {
-					of = append(of, it)
+				if !slices.Contains(classes, it.f.Kind+" "+it.f.Class) {
+					classes = append(classes, it.f.Kind+" "+it.f.Class)
 				}
 			}
-			if len(of) > 1 && len(of) < len(items) {
-				try(of)
+			for _, cl := range classes {
+				var of []*item
+				for _, it := range items {
+					if !it.gone && it.f.Kind+" "+it.f.Class == cl {
+						of = append(of, it)
+					}
+				}
+				if len(of) > 1 && len(of) < len(items) {
+					try(of)
+				}
+			}
+			for _, it := range items {
+				if !it.gone {
+					try([]*item{it})
+				}
 			}
 		}
-		for _, it := range items {
-			if !it.gone {
-				try([]*item{it})
+		if !slices.ContainsFunc(items, func(it *item) bool { return it.gone }) {
+			break // nothing dropped: the reduced run is the seed's, whose faults are all candidates
+		}
+		n.Runs++ // the reduced run's own faults
+		r := run.Run([]Path{with(nil)}, variant{CallLog: true})[0]
+		if !sameWay(o, r, bySig) {
+			n.Unreplayed = true
+			break
+		}
+		var fresh []why.Fault
+		for _, e := range r.FaultLog {
+			if !known["event "+fmt.Sprint(e.N)] {
+				fresh = append(fresh, why.Fault{Kind: "event", N: e.N, Class: e.Class, At: int64(e.At), New: true})
 			}
+		}
+		for _, e := range r.CallLog {
+			if !known["call "+fmt.Sprint(e.N)] {
+				fresh = append(fresh, why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At), New: true})
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		if round >= why.NeedsRounds || n.Budget {
+			n.Unsettled = fresh
+			break
+		}
+		for _, f := range fresh {
+			add(f)
 		}
 	}
+	n.Of = len(items)
 	for _, it := range items {
 		if it.gone {
 			n.Dropped++
@@ -332,6 +376,39 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		n.Classes = append(n.Classes, why.ClassOff{Class: cl, Outcome: out})
 	}
 	return n
+}
+
+// pointFirings counts the times fault points (dst.Inject, Buggify, and
+// dst.Call's Options.Points) failed or stopped something in a run, from
+// its coverage, and names the points that did, sorted. These aren't
+// numbered, so dst why can't drop them.
+func pointFirings(cov map[string]int) (int, []string) {
+	total := 0
+	var names []string
+	for k, c := range cov {
+		name := ""
+		switch {
+		case strings.HasPrefix(k, "buggify "):
+			name = strings.TrimPrefix(k, "buggify ")
+		case strings.HasPrefix(k, "point "):
+			rest := strings.TrimPrefix(k, "point ")
+			for _, suf := range []string{": fail-after", ": fail", ": outage", ": stopped"} {
+				if strings.HasSuffix(rest, suf) {
+					name = strings.TrimSuffix(rest, suf)
+					break
+				}
+			}
+		}
+		if name == "" || c == 0 {
+			continue
+		}
+		total += c
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return total, names
 }
 
 // whyChanges is part 2, what single change avoids the failure

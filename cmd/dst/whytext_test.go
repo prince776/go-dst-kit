@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/why"
 )
 
@@ -45,5 +48,72 @@ func TestWhyChangesWording(t *testing.T) {
 	txt = b.String()
 	if !strings.Contains(txt, "3 of 32 with the change, 32 of 32 as it was (with the fault firing)") || strings.Contains(txt, "without it") {
 		t.Errorf("the futures line reads the wrong way round:\n%s", txt)
+	}
+}
+
+// Verifies: [why-needs-own-faults] [why-needs-points]
+// Fails if: "what it needs" says "fails without any" or "none of its" when
+// the answer has fault points that fired or faults of the reduced run's
+// own; doesn't name an unsettled fault; or suggests `dst explain` for a
+// fault the bundle doesn't have (one only the reduced run has).
+func TestWhyNeedsWording(t *testing.T) {
+	text := func(n *why.Needs) string {
+		var b bytes.Buffer
+		writeNeeds(&b, WhyOutput{Bundle: "B"}, n)
+		return b.String()
+	}
+	// No numbered faults, but points fired.
+	got := text(&why.Needs{Points: 7, PointNames: []string{"svc.op"}})
+	if strings.Contains(got, "fails without any") || !strings.Contains(got, "fired 7 times") || !strings.Contains(got, "can't drop those yet") {
+		t.Errorf("points fired:\n%s", got)
+	}
+	// No faults and no points: the claim stands.
+	if got := text(&why.Needs{}); !strings.Contains(got, "fails without any") {
+		t.Errorf("nothing fired:\n%s", got)
+	}
+	// Unsettled: the faults taking effect are named, and nothing says "none".
+	got = text(&why.Needs{Of: 6, Dropped: 6, Rounds: 3, Path: "1~1,2", Unsettled: []why.Fault{{Kind: "event", N: 9}, {Kind: "call", N: 11}}})
+	if strings.Contains(got, "none of its") || !strings.Contains(got, "fault event 9, call fault 11") || !strings.Contains(got, "not settled") {
+		t.Errorf("unsettled:\n%s", got)
+	}
+	// A fault only the reduced run has gets no explain command.
+	got = text(&why.Needs{Of: 2, Dropped: 1, Rounds: 2, Path: "3~1", Needed: []why.Fault{{Kind: "event", N: 2, Class: "x", New: true}}})
+	if strings.Contains(got, "dst explain") || !strings.Contains(got, "not in the seed's run") {
+		t.Errorf("a new fault:\n%s", got)
+	}
+}
+
+// Verifies: [why-detects-drift]
+// Fails if: dst why on a bundle whose program changed since it was written
+// (the counter fixture's pause, changed by DST_DRIFT: it still fails, in
+// another run) analyses it, or refuses without saying the code no longer
+// plays the bundle's run and naming the first step that differs; or the
+// unchanged program is refused (negative case).
+func TestWhyDetectsDrift(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	dir := bundleFor(t, "TestFixtureCounter", counter)
+	t.Setenv("DST_FIXTURE", "1")
+	b, _ := bundle.Read(dir)
+	first := 0
+	for i, s := range b.Steps {
+		if time.Duration(s.Time) >= 5*time.Millisecond {
+			first = i + 1
+			break
+		}
+	}
+	args := []string{"why", dir, "-when-only", "-k", "2", "-grid", "2", "-dir", "."}
+	var out, errw bytes.Buffer
+	if code := run(args, &out, &errw); code != 0 {
+		t.Fatalf("the unchanged program is refused: exit %d\n%s", code, errw.String())
+	}
+	t.Setenv("DST_DRIFT", "1")
+	out.Reset()
+	errw.Reset()
+	code := run(args, &out, &errw)
+	msg := errw.String()
+	if code == 0 || !strings.Contains(msg, "no longer plays the bundle's run") || !strings.Contains(msg, fmt.Sprintf("first difference at step %d,", first)) || strings.Contains(out.String(), "When it became certain") {
+		t.Errorf("a drifted run: exit %d, want a drift error naming step %d, no analysis:\n%s\n%s", code, first, msg, out.String())
 	}
 }

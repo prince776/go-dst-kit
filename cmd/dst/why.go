@@ -116,6 +116,20 @@ func askWhy(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, q w
 	if err != nil {
 		return why.Answer{}, err
 	}
+	// The failing path replays as the bundle's run, or nothing here is
+	// about the failure the bundle holds: the same check explain makes
+	// ([why-detects-drift]).
+	if len(b.Steps) > 0 {
+		f := b.Manifest.Failure.Step
+		if f < 1 || f > uint64(len(b.Steps)) {
+			f = uint64(len(b.Steps))
+		}
+		if _, err := capture(ctx, b, bundleDir, modDir, f, note); err != nil {
+			return why.Answer{}, err
+		}
+	} else {
+		fmt.Fprintln(note, "warning: the bundle has no step log (before dst-bundle/2.1): the replay isn't checked against it")
+	}
 	t0 := time.Now()
 	bin, pkgDir, built, err := testBinary(ctx, bundleDir, modDir, ra)
 	if err != nil {
@@ -174,7 +188,18 @@ func askWhy(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, q w
 	if a.Error != "" {
 		return why.Answer{}, fmt.Errorf("%s", a.Error)
 	}
+	if f := b.Manifest.Failure; a.Kind != f.Kind || a.Check != f.Check {
+		return why.Answer{}, &DriftError{Text: fmt.Sprintf("  the bundle's run failed as %s, and this replay fails as %s", failureWords(f.Kind, f.Check), failureWords(a.Kind, a.Check)), Env: envNow(b.Manifest)}
+	}
 	return a, nil
+}
+
+// failureWords says a failure's kind, and its check when it names one.
+func failureWords(kind, check string) string {
+	if check != "" {
+		return fmt.Sprintf("%s (check %q)", kind, check)
+	}
+	return kind
 }
 
 var (
@@ -372,26 +397,7 @@ func writeWhy(w io.Writer, o WhyOutput) {
 	}
 	if n := a.Needs; n != nil {
 		fmt.Fprintf(w, "\nWhat it needs (%d runs):\n", n.Runs)
-		switch {
-		case n.Of == 0:
-			fmt.Fprintf(w, "  the run had no numbered faults: it fails without any\n")
-		case len(n.Needed) == 0:
-			fmt.Fprintf(w, "  none of its %d numbered faults: with all of them dropped it still fails the same way (%s)\n", n.Of, n.Path)
-		default:
-			fmt.Fprintf(w, "  %d of its %d numbered faults; with the other %d dropped it still fails the same way, and dropping one of these too doesn't:\n", len(n.Needed), n.Of, n.Dropped)
-			for _, f := range n.Needed {
-				name, moment := fmt.Sprintf("fault event %d", f.N), fmt.Sprintf("fault %d", f.N)
-				if f.Kind == "call" {
-					name, moment = fmt.Sprintf("call fault %d", f.N), fmt.Sprintf("fault c%d", f.N)
-				}
-				where := ""
-				if s, ok := o.NeededAt[f.Kind+" "+fmt.Sprint(f.N)]; ok {
-					where = fmt.Sprintf(", step %d", s)
-				}
-				fmt.Fprintf(w, "    %s: %s at %v%s (dst explain %s %s)\n", name, f.Class, time.Duration(f.At).Round(time.Millisecond), where, quoteIf(o.Bundle), quoteIf(moment))
-			}
-			fmt.Fprintf(w, "  replay it with only those: -dst.path=%s\n", quoteIf(n.Path))
-		}
+		writeNeeds(w, o, n)
 		if n.Budget {
 			fmt.Fprintf(w, "  (the run budget ran out: some of these may not be needed; -needs raises it)\n")
 		}
@@ -406,6 +412,70 @@ func writeWhy(w io.Writer, o WhyOutput) {
 		writeChanges(w, o, cs)
 	}
 	fmt.Fprintf(w, "\n%d runs in %v\n", a.Runs, time.Duration(a.WallNS).Round(10*time.Millisecond))
+}
+
+// faultName is how a numbered fault is called.
+func faultName(f why.Fault) string {
+	if f.Kind == "call" {
+		return fmt.Sprintf("call fault %d", f.N)
+	}
+	return fmt.Sprintf("fault event %d", f.N)
+}
+
+// faultNames lists faults, "fault event 9, call fault 11".
+func faultNames(fs []why.Fault) string {
+	var names []string
+	for _, f := range fs {
+		names = append(names, faultName(f))
+	}
+	return strings.Join(names, ", ")
+}
+
+// writeNeeds prints the numbered faults the failure needs, and says only
+// what the search's runs showed ([why-needs-own-faults]): the reduced
+// run's own faults are named, and fault points, which aren't numbered,
+// are counted, never called "none".
+func writeNeeds(w io.Writer, o WhyOutput, n *why.Needs) {
+	extra := ""
+	if n.Of > 0 && n.Rounds > 1 {
+		extra = " (some only took effect once others were dropped)"
+	}
+	switch {
+	case n.Of == 0 && n.Points == 0:
+		fmt.Fprintf(w, "  the run had no numbered faults: it fails without any\n")
+	case n.Of == 0:
+		fmt.Fprintf(w, "  the run had no numbered faults\n")
+	case n.Unreplayed:
+		fmt.Fprintf(w, "  dropping %d of its %d numbered faults did not replay as the same failure (%s): what it needs is not settled\n", n.Dropped, n.Of, n.Path)
+	case len(n.Needed) == 0 && len(n.Unsettled) == 0:
+		fmt.Fprintf(w, "  none of its %d numbered faults%s: with all of them dropped it still fails the same way, and no fault of its own takes effect (%s)\n", n.Of, extra, n.Path)
+	case len(n.Needed) == 0:
+		fmt.Fprintf(w, "  not settled: dropping its %d numbered faults lets other faults take effect (%s), and after %d rounds those were not dropped, so whether the failure needs them is not known (replay: -dst.path=%s)\n", n.Of, faultNames(n.Unsettled), n.Rounds, quoteIf(n.Path))
+	default:
+		fmt.Fprintf(w, "  %d of its %d numbered faults%s; with the other %d dropped it still fails the same way, and dropping one of these too doesn't:\n", len(n.Needed), n.Of, extra, n.Dropped)
+		for _, f := range n.Needed {
+			if f.New {
+				fmt.Fprintf(w, "    %s: %s at %v (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)\n", faultName(f), f.Class, time.Duration(f.At).Round(time.Millisecond))
+				continue
+			}
+			moment := fmt.Sprintf("fault %d", f.N)
+			if f.Kind == "call" {
+				moment = fmt.Sprintf("fault c%d", f.N)
+			}
+			where := ""
+			if s, ok := o.NeededAt[f.Kind+" "+fmt.Sprint(f.N)]; ok {
+				where = fmt.Sprintf(", step %d", s)
+			}
+			fmt.Fprintf(w, "    %s: %s at %v%s (dst explain %s %s)\n", faultName(f), f.Class, time.Duration(f.At).Round(time.Millisecond), where, quoteIf(o.Bundle), quoteIf(moment))
+		}
+		fmt.Fprintf(w, "  replay it with only those: -dst.path=%s\n", quoteIf(n.Path))
+	}
+	if len(n.Needed) > 0 && len(n.Unsettled) > 0 {
+		fmt.Fprintf(w, "  not settled: dropping more lets other faults take effect (%s); after %d rounds those were not dropped\n", faultNames(n.Unsettled), n.Rounds)
+	}
+	if n.Points > 0 {
+		fmt.Fprintf(w, "  its fault points (dst.Inject, Buggify, dst.Call points: %s) fired %d times; dst why can't drop those yet, so it can't say whether the failure needs them\n", strings.Join(n.PointNames, ", "), n.Points)
+	}
 }
 
 // writeChanges prints part 2: what single change avoids it.
