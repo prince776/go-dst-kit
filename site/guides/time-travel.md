@@ -846,6 +846,11 @@ Two words matter:
 - **Just before** a step means the start of that step, so a goroutine that
   you name is about to run.
 
+An event in the run's last step has no step after it. Its moment then
+resolves to the start of that last step, which doesn't have the event in
+effect yet, and the output says so ("the run ends in this step, so this is
+its start"). The commands `dst why` prints work the same way.
+
 Moments resolve from the bundle's events and step list, without running
 anything. A moment that names nothing, or that is outside the run, or a
 goroutine name that several goroutines have, is an error that lists what

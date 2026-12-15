@@ -48,6 +48,11 @@
 //     resolve (an event it doesn't hold), or one outside the run is an
 //     *Error that lists what was close, never a nearby step.
 //
+//   - [moment-last-step] An event in the run's last step has no step after
+//     it: its moment resolves to the start of that step, says so in How,
+//     and every command that takes a moment takes it; a step beyond the
+//     run is still an error.
+//
 //   - [waker-crosses-hosts] "waker" at the step a goroutine's network call
 //     returned in, when the bundle's links name the other side's call
 //     (certain or probably), is the step that call began in: a step of
@@ -135,8 +140,12 @@ func Resolve(b *bundle.Bundle, m string, here uint64) (Resolved, error) {
 		r.How += fmt.Sprintf(", %+d steps", off)
 		r.After, r.Event = false, 0 // moved off the event: just before a step
 	}
-	if r.Event != 0 && r.Step > total {
-		return fail(fmt.Sprintf("%s: in the run's last step (%d), so no step follows it (step %d is the state just before it)", r.How, total, total))
+	if r.Event != 0 && r.Step == total+1 {
+		// The event is in the run's last step: no step follows it, so the
+		// nearest state is the start of that step (the event not yet in
+		// effect), and the answer says so ([moment-last-step]).
+		r.Step, r.After = total, false
+		r.How += fmt.Sprintf("; the run ends in this step, so this is its start (step %d), before the event", total)
 	}
 	if r.Step < 1 || r.Step > total {
 		return fail(fmt.Sprintf("step %d is outside the run (steps 1 to %d)", int64(r.Step), total))

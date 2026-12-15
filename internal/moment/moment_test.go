@@ -145,7 +145,6 @@ func TestMomentNeverGuesses(t *testing.T) {
 		{"watch other", 0, "no watch is named", true},
 		{`watch "total" #3`, 0, "happened only 2 times", false},
 		{"fault 3 +0", 0, "no fault event 3", true},
-		{`log "late line"`, 0, "no step follows it", false},
 		{"99", 0, "outside the run", false},
 		{"fail +5", 0, "outside the run", false},
 		{"t=1h", 0, "last step is at", false},
@@ -241,6 +240,36 @@ func TestMomentEdgeMessages(t *testing.T) {
 		r, err := Resolve(b, m, 5)
 		if err != nil || r.How != in {
 			t.Errorf("%q: %q, %v; want %q", m, r.How, err, in)
+		}
+	}
+}
+
+// Verifies: [moment-last-step]
+// Fails if: an event in the run's last step is refused (the old "no step
+// follows it") instead of resolving to the start of that step with a note
+// that says the run ends there; resolves to a step past the run; keeps
+// After set (the state shown would have the event in effect, which no step
+// shows); or a moment past the run (an event the bundle doesn't hold, or a
+// step beyond it) is no longer an error.
+func TestMomentInLastStep(t *testing.T) {
+	b := run()
+	b.Steps = append(b.Steps, bundle.Step{Goroutine: "h/c#4"})
+	b.Manifest.Steps = 11
+	b.Events = append(b.Events, bundle.Event{Step: 11, Kind: "user", Msg: "late line"})
+	r, err := Resolve(b, `log "late line"`, 0)
+	if err != nil {
+		t.Fatalf("an event in the last step: %v", err)
+	}
+	if r.Step != 11 || r.After || r.Event != 11 || !strings.Contains(r.How, "the run ends in this step, so this is its start") {
+		t.Errorf("resolved %+v, want step 11 (its start, not After), event step 11, a note", r)
+	}
+	// An event before the last step still resolves to the step after it.
+	if r, err := Resolve(b, "fault 2", 0); err != nil || r.Step != r.Event+1 || !r.After || strings.Contains(r.How, "run ends") {
+		t.Errorf("an earlier event: %+v, %v", r, err)
+	}
+	for _, m := range []string{"12", "fail +5", `log "late line" +1`} {
+		if _, err := Resolve(b, m, 0); err == nil {
+			t.Errorf("%q beyond the run resolved", m)
 		}
 	}
 }

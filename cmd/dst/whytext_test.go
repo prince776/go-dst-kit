@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
+	"github.com/prince776/go-dst-kit/internal/moment"
 	"github.com/prince776/go-dst-kit/internal/why"
 )
 
@@ -116,4 +118,56 @@ func TestWhyDetectsDrift(t *testing.T) {
 	if code == 0 || !strings.Contains(msg, "no longer plays the bundle's run") || !strings.Contains(msg, fmt.Sprintf("first difference at step %d,", first)) || strings.Contains(out.String(), "When it became certain") {
 		t.Errorf("a drifted run: exit %d, want a drift error naming step %d, no analysis:\n%s\n%s", code, first, msg, out.String())
 	}
+}
+
+// Verifies: [moment-last-step]
+// Fails if: a `dst explain` or `dst debug` command that dst why prints for
+// a numbered fault (fault N, fault cN) or for the window's ends is refused
+// by the moment resolver, in the bundle as it is and with the fault moved
+// into the run's last step (the way the run of a failure at its end has
+// it); or the printed lines name no command at all (vacuous).
+func TestWhyPrintedCommandsResolve(t *testing.T) {
+	dir := bundleForOpts(t, "TestFixturePoison", poisonOpts, poison)
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmdRe := regexp.MustCompile(`dst (?:explain|debug) \S+ ('[^']*'|\d+)`)
+	check := func(b *bundle.Bundle, label string) {
+		n := &why.Needs{Of: 2, Dropped: 0, Rounds: 1}
+		o := WhyOutput{Bundle: "B", NeededAt: map[string]uint64{}}
+		for _, e := range b.Events {
+			if m := whyCallRe.FindStringSubmatch(e.Msg); m != nil {
+				var k int
+				fmt.Sscan(m[1], &k)
+				n.Needed = append(n.Needed, why.Fault{Kind: "call", N: k, Class: "x"})
+			} else if m := whyEventRe.FindStringSubmatch(e.Msg); m != nil {
+				var k int
+				fmt.Sscan(m[1], &k)
+				n.Needed = append(n.Needed, why.Fault{Kind: "event", N: k, Class: "x"})
+			}
+		}
+		var out bytes.Buffer
+		writeNeeds(&out, o, n)
+		fmt.Fprintf(&out, "look there: dst explain B %d; dst debug B %d\n", b.Manifest.Failure.Step, 1)
+		cmds := cmdRe.FindAllStringSubmatch(out.String(), -1)
+		if len(cmds) < 2 {
+			t.Fatalf("%s: only %d commands in:\n%s", label, len(cmds), out.String())
+		}
+		for _, c := range cmds {
+			m := strings.Trim(c[1], "'")
+			if _, err := moment.Resolve(b, m, 0); err != nil {
+				t.Errorf("%s: dst why prints %q, which doesn't resolve: %v", label, c[0], err)
+			}
+		}
+	}
+	check(b, "as written")
+	// The same bundle with every fault event moved into the last step.
+	last := uint64(len(b.Steps))
+	for i := range b.Events {
+		if whyCallRe.MatchString(b.Events[i].Msg) || whyEventRe.MatchString(b.Events[i].Msg) {
+			b.Events[i].Step = last
+		}
+	}
+	check(b, "faults in the last step")
 }

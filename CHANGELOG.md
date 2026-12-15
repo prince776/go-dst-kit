@@ -42,7 +42,9 @@
     three rounds) and says "not settled" rather than "none" when they keep
     coming; it counts the firings of fault points (`dst.Inject`, `Buggify`,
     `dst.Call` points), which it can't drop yet, instead of saying the run
-    fails without any fault.
+    fails without any fault. A moment for an event in the run's last step
+    (`fault c1`) resolves to that step's start, with a note, so the
+    commands `dst why` prints always work.
   - A failing seed's bundle names the environment variables its test read
     (never their values); the seed's `replay:` line starts with `NAME=…`
     for each that was set; `dst explain`, `dst debug` and `dst why` stop
