@@ -173,6 +173,7 @@ func TestStepsLocateDifference(t *testing.T) {
 	}
 }
 
+// Verifies: [callback-wake-worded-once]
 // Fails if: a callback's wake is worded by two functions, so the failure
 // view (the step list alone, no owner) and the moment view (the replay's
 // owner) differ in more than the owner; if a host's devices' callback is

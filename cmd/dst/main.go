@@ -54,6 +54,35 @@
 //     environment before they replay: one set then and unset now, or the
 //     reverse, stops the command with a message that names it and says how
 //     to run it again. Without recorded names nothing is checked.
+//   - [explain-failure-says-where-it-is] explain at a moment before the
+//     failing step says the run fails later, at which step and time, with
+//     the failure message's first line and where the whole is (-json); a
+//     failure reported when the run ends (a Final check, a race, lock-order
+//     or leak report) says its failing step is the check's or the report's,
+//     not the cause's; a linearizability report is cut to the operations
+//     around the violating one, with its times as moments.
+//   - [explain-end-reports-look-at-their-sites] For those failures "look
+//     first" is the check's own place, the user's sites its message or
+//     report names in its order, and (for a Final) the watches' last
+//     changes; never the failing step's goroutine or code.
+//   - [explain-condenses-truthfully] A watch the runner turned off shows
+//     "off since step N" and why, not a value; consecutive changes of one
+//     watch are one line with the first value, the last, the count and the
+//     steps; one fault event's links (a partition) are one line, with both
+//     sides named; none of it drops what the -json form has.
+//   - [callback-wake-worded-once] The failure view and a moment word a
+//     callback's wake with one function: "a callback" with the same
+//     parenthesis, naming the machine when it is known ("the devices on
+//     app" for a host's devices, never the kit's internal process name).
+//   - [debug-print-warns-on-env] debug -print prints the line as it was,
+//     and warns on stderr when a variable the run read is set now and
+//     wasn't, or the reverse, as the commands that start the run refuse.
+//   - [debug-no-colours-off-terminal] When the output isn't a terminal,
+//     Delve is started with TERM=dumb, so a log or a pipe holds no
+//     escape codes.
+//   - [trace-says-datagrams-are-not-events] trace -kind net lists the
+//     network's own events; its help says datagrams' sends and
+//     deliveries are not among them and where they are.
 //   - [explain-moment-detects-drift] A replay whose decisions or random
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built

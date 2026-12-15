@@ -51,6 +51,17 @@
     Net suite has `net/addrs-pair` and `net/addr-getters-quiet`. Sweeps
     record nothing and no seed's run changes. Guide: Time-travel debugging;
     internals: How time-travel debugging works.
+  - What `dst explain`, `trace` and `debug` say is worded to be true and
+    short: at a moment before the failure, the failure is "the run fails
+    later, at step N" with its first line; a `Final` check's or a
+    detector's step is said to be the check's; a linearizability report is
+    cut to the operations around the violation; a partition is one line;
+    a watch the runner turned off says so; a watch's run of changes is one
+    line; "look first" for a race, lock-order or leak report is the sites
+    it names; a callback's wake is worded once for both views ("a callback
+    of the devices on app"); `prev "name with space"` takes quotes;
+    `dst debug -print` warns when the environment differs; Delve's colours
+    are off when the output isn't a terminal.
 - Swap forks, experimental: a path's `@S="G"` (`Path.Swaps`, `Swap`)
   runs goroutine G (named as the timeline names it) at step S instead of
   the one the run picks, and changes nothing else: the scheduler's draw

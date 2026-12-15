@@ -43,6 +43,10 @@
 //     wake-up, for the rest (just before it). Relative moments compose
 //     with the step they start from.
 //
+//   - [moment-quoted-goroutine] prev and next take a goroutine's name
+//     in quotes as they take it without (a name with a space, such as a
+//     service's "serve get", needs them in no other moment's form).
+//
 //   - [moment-never-guesses] An unknown moment, an ambiguous one (a
 //     goroutine name several goroutines have), one the bundle can't
 //     resolve (an event it doesn't hold), or one outside the run is an

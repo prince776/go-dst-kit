@@ -53,6 +53,7 @@ fi
 }
 
 // Verifies: [debug-starts-delve]
+// Verifies: [debug-no-colours-off-terminal]
 // Fails if: dst debug DIR [MOMENT], with a Delve that records its start,
 // doesn't start it as `dlv exec <debug binary> --init <init file> --
 // <replay arguments> -dst.momentsfrom=DIR -dst.breakat=MOMENT` in the
@@ -63,7 +64,8 @@ fi
 // arguments, -dst.breakat=<the moment> and -dst.from=<the current step>,
 // and re-enable the breakpoints of the user; if -print isn't the old dlv
 // test line; if -script doesn't print the init file's path, -vscode a
-// launch.json entry that has the arguments and the binary; if a moment
+// launch.json entry that has the arguments and the binary; if Delve is started
+// without TERM=dumb though the output is a buffer; if a moment
 // that names nothing starts Delve; or if a missing or an older Delve
 // isn't refused with how to install it. (The commands themselves run in
 // Delve: [debug-session-real-delve].)
@@ -338,6 +340,7 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	}
 }
 
+// Verifies: [debug-print-warns-on-env]
 // Fails if: dst debug DIR -print, in an environment other than the failing
 // run's (FIXTURE_PLANT was set then, is unset now), prints the line
 // without a warning that says so, as the commands that start the run

@@ -245,6 +245,7 @@ func TestMomentEdgeMessages(t *testing.T) {
 	}
 }
 
+// Verifies: [moment-quoted-goroutine]
 // Fails if: prev or next, given a goroutine whose name has a space (a
 // service's "serve call") in quotes, as log, mark and watch take theirs,
 // refuses it or resolves it to another step than the unquoted form does.

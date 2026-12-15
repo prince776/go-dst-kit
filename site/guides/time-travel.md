@@ -42,7 +42,7 @@ $ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 'watch "re
 TestPlanted 6 at step 18215, 7.088372562s simulated
   just after watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3   [moment: watch "requests waiting over 1s" #5]
   step 18215, which starts here, is taken by test/inject/ioloss#1290
-  the run's failure: workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
+  the run fails later, at step 23122 (21.33s): workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
   ...
 
 faults active:
@@ -56,7 +56,7 @@ kv2:
 
 test:
   test/inject/ioloss#1290 runs this step
-      last woken by its own Sleep timer, armed at step 18212, after step 18214
+      last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 18212, after step 18214
   test/workload1#4, workload3#6 [waiting] read from kv:7000
       last woken by the listener on kv:7000 (opened at step 24 by kv/kv.main#2) answering
       ch6.(*Client).try (kv.go:362)
@@ -74,10 +74,19 @@ watches:
 How to read it:
 
 - **The header** says which step starts here, and which goroutine takes it.
+- **The failure line** says the run fails later, at which step and time,
+  and shows the first line of the failure's message only: a check's whole
+  message (a state dump, a history) describes the end of the run, not this
+  moment. The rest is in `dst explain -json DIR`, under `message`. At or
+  after the failing step the line is "the run's failure". When a check ran
+  after the run (a `Final`) or a detector reported at its end, a second
+  line says the failing step is the check's or the report's, not the
+  cause's.
 - **Faults active** are the faults in effect at that step, with when each
   began and what caused it: a fault event (`event 2`) or a call fault
   (`call fault 4`, a per-call fault such as a power loss inside an I/O
-  call).
+  call). The links one fault event cut (a partition) are one line, as
+  `cut kv | kv2, test, index (both ways)`, with the smaller side first.
 - **Groups.** Goroutines that wait at the same code on the same kind of
   object are one entry, with the stack once. Each is shown by host and
   process, and stuck ones come first. Stacks are cut to your program's
@@ -87,19 +96,36 @@ How to read it:
   channel, a lock, a timer). When the wake came through the network or a
   disk, the line names the call that caused it, on the other host or in the
   goroutine's own disk call ([who woke it](#who-woke-it-wakers-across-hosts)).
-  A wake the kit can't name says only "a callback of" the machine
-  ([limits](/limits#time-travel-debugging)).
+  A wake the kit can't name says only "a callback of the devices on" the
+  host (a device's timer, delivery or completion; the scheduler can't say
+  which device) or "a callback of" another machine
+  ([limits](/limits#time-travel-debugging)). A goroutine whose wake was a
+  `Sleep`'s timer reads "the timer of its own Sleep (in its code, or in a
+  device call it made, such as a disk's Sync)": a device that waits for its
+  latency with a `Sleep` wakes the caller the same way, and the scheduler
+  can't tell the two apart.
 - **Components** print their `Describe()`. **Watches** print their values.
+  A watch the runner turned off (its value differed when read twice, or it
+  panicked) shows "off since step N" and why, not a value.
 
 `-json` gives the same as one object, for an agent or a script. A waker
 with a named cause has it as `waker.cause`.
 
 Without a moment, `dst explain DIR` shows the failure itself: the check
-that failed, the faults active in the last second before it, and the
+that failed (a linearizability report is cut to the operations around the
+one no order can place, with that operation's times as moments such as
+`t=733µs`; the whole report is in `-json`), the faults active in the last second before it, and the
 goroutines involved with their last events and wakers. It doesn't replay
 the run, so it reads each waker from the bundle's step list, which records
 whether a goroutine, a timer or a callback made it runnable, in the same
-words the replay uses. (A bundle written before that record can't tell a
+words the replay uses. "Look first" is the failing goroutine's code, the
+code the failing step ran, and where the involved goroutines wait. For a
+failure reported at the run's end (a `Final` check, or a race, lock-order
+or leak report) the failing step is only where the check ran, so it is the
+check's own place and the sites its message names instead, in the message's
+order, and for a `Final` the last changes of the watches. Under each goroutine, the
+consecutive changes of one watch are one line ("progress: 0 -> 412 over 412
+changes, steps A-B"). (A bundle written before that record can't tell a
 goroutine's wake from a timer's right after the same step; explain says so
 under the list.) `dst explain DIR STEP` replays to a step and also names
 the network or disk cause.
@@ -167,7 +193,7 @@ $ KV_PLANT=NoWriteDeadline dst debug DIR
 step 23122, 21.33s simulated
 moment fail: the failing step
 just before test/main#0 runs (on test)
-  last woken by its own Sleep timer, armed at step 23120, after step 23121
+  last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 23120, after step 23121
 recent events:
   step 23068 21.27432061s test workload3 watch: requests waiting over 1s: 2 -> 1
   step 23071 21.282345696s   net: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
@@ -216,7 +242,7 @@ Going back to the moment a watch changed, and then into the code:
 step 18215, 7.088372562s simulated
 moment watch "requests waiting over 1s" #5: watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3
 just before test/inject/ioloss#1290 runs (on test)
-  last woken by its own Sleep timer, armed at step 18212, after step 18214
+  last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 18212, after step 18214
 recent events:
   step 18211 5.922345696s kv ch6.Serve.func1 disk: disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=0
   ...
@@ -317,7 +343,9 @@ moment, change it and restart the session. Your breakpoints stay.
 
 For GoLand and other IDEs, use `dst debug DIR MOMENT -print`. It prints the
 `dlv test` command for the moment's step, starting with the `NAME=…` of each
-variable the test read (put their values where the dots are). Start a run
+variable the test read (put their values where the dots are). If a variable
+the test read is set now and wasn't when the seed failed, or the reverse,
+it warns on stderr, as the commands that start the run refuse. Start a run
 configuration with the same program arguments:
 
 <!-- recorded: examples/tutorial/ch6 -->
@@ -389,7 +417,9 @@ events of its own says so and shows the nearest. `-from` and `-to` take a
 duration (`1.5s`) or a moment, and can't be combined with `-at`, which
 takes a moment: write `t=1.5s` for a time. The kinds are `sched`, `fault`,
 `disk`, `net`, `point`, `mark`, `watch`, `check` and `user`, and `log` is
-`user`.
+`user`. `net` is the network's own events (streams, partitions, resets), not
+datagrams: a datagram's send and delivery show as the waker of the goroutine
+it woke, in `dst explain`, and the bundle's `links.tsv.gz` has them.
 
 ## Why did it fail?
 
@@ -792,7 +822,7 @@ number. Every command that takes a moment takes the same forms:
 | `log "applied"` | after the first line that contains the text, among your `dst.Logf` and `h.Logf` lines (kind `user` in `dst trace`, also `-kind log`) and the kit's own (kind `fault`: `inject: restart kv`, the faults' lines) (`#2` after it: the second) |
 | `mark "leader elected"` | after the first time the marker was reached (`#2`, and so on) |
 | `watch total` | after the first change of the watch named `total` (`#2`, and so on) |
-| `prev G`, `next G` | before the step before (or after) the current one that goroutine G took |
+| `prev G`, `next G` | before the step before (or after) the current one that goroutine G took (a name with a space, such as a service's `serve get`, may be in quotes: `prev "serve get"`) |
 | `waker` | before what woke the goroutine that runs here: the other side's call, on another host, when the bundle's links name it; else the same as `wake-step` ([above](#waker-and-wake-step)) |
 | `wake-step` | before the step after which the scheduler made the goroutine that runs here runnable: that step's goroutine, or a timer or callback right after it, woke it (the text says which) |
 | `-1`, `+3` | steps before and after the current one |

@@ -183,7 +183,16 @@ keeps, for each goroutine, how it last became runnable
 
 A device's delivery or completion arrives as a callback. All the
 scheduler knows is the machine whose callback it was: the delivery is the
-device's own code, and the bytes never pass through the kit. The next
+device's own code, and the bytes never pass through the kit. Every device
+of a host (its disks, its end of the network, a named device) runs its
+callbacks on one process of the host's, so the machine says "the devices
+on `app`", never which device. One function (`AtWake.Text`) words a callback
+for the failure view, which has only the step list and no machine, and for
+a moment, which has it. A `Sleep`'s timer is worded the same way for a
+goroutine in its own `Sleep` and one inside a device call that sleeps (a
+disk's `Sync` waits out its latency with the World's `Sleep`): the
+scheduler sees one `Sleep` either way, and a rule for the built-in disk
+alone would be a special case. The next
 section is how the World layer names more.
 
 What the scheduler's record can say is the step before the one that lists
@@ -195,6 +204,16 @@ STEP` replays and names which. The replay's answer (timer armed at step S;
 callback of machine M) and the links' answer (the other side's call) are
 finer; the moment `waker` takes the links' when it has one, else it is
 `wake-step`.
+
+**What the failure's step is.** A `Final` check runs after the run, and a
+detector (race, lock order, leaks) reports when the run ends. The failing
+step is then the check's or the report's, so `dst explain` says so, and
+takes "look first" from the check's own site and the sites its message
+names (from the stacks and `file:line` pairs a report prints, the kit's
+own frames left out) instead of from the step. At a moment before the
+failure it shows the failure's first line, step and time only: a check's
+message describes the end of the run. A linearizability report is cut to
+the operations around the violating one, and its times are moments.
 
 **Groups.** `dst explain` groups goroutines that wait at the same code on
 the same kind of object, and prints the stack once.

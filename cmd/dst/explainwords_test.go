@@ -38,6 +38,7 @@ func linearReport(t *testing.T) string {
 	return err.Error()
 }
 
+// Verifies: [explain-failure-says-where-it-is]
 // Fails if: explain's text for a linearizability failure prints the whole
 // history (every operation, as the report has it), instead of the
 // operations around the violating one with a pointer to the whole
@@ -86,6 +87,7 @@ func TestExplainCutsALongHistory(t *testing.T) {
 	}
 }
 
+// Verifies: [explain-failure-says-where-it-is]
 // Fails if: explain at a moment before the failure prints the failure
 // as "the run's failure" (the check's whole message, its state at the end
 // of the run, shown at a moment long before it), instead of saying the run
@@ -124,6 +126,7 @@ func TestMomentSaysTheRunFailsLater(t *testing.T) {
 	}
 }
 
+// Verifies: [explain-condenses-truthfully]
 // Fails if: a watch that was turned off for a value that differed when read
 // twice (or a panic) still shows a value at a moment after it was turned
 // off; if it doesn't say since which step and why; if the same watch
@@ -150,6 +153,7 @@ func TestOffWatchSaysSo(t *testing.T) {
 	}
 }
 
+// Verifies: [explain-condenses-truthfully]
 // Fails if: consecutive changes of one watch (one per millisecond of a
 // progress quantity) are listed one by one in a goroutine's recent
 // events, pushing out what it did; if they aren't one line saying from
@@ -196,6 +200,7 @@ func TestRecentEventsCollapseAWatchesChanges(t *testing.T) {
 	}
 }
 
+// Verifies: [explain-condenses-truthfully]
 // Fails if: the active faults of one event are printed one line per
 // directed link; a partition isn't one line naming its two sides "A | B, C
 // (both ways)", the smaller side first; a one-way cut isn't said to be one
@@ -235,6 +240,7 @@ func TestFaultsActiveGroupsAPartition(t *testing.T) {
 	}
 }
 
+// Verifies: [explain-end-reports-look-at-their-sites]
 // Fails if: the look-first of a failure reported at the run's end (a
 // Final check, a detector's report) is taken from the failing step: the
 // harness's main goroutine, "resumed here" frames, an empty list; if a
@@ -298,6 +304,7 @@ func TestEndReportsLookWhereTheyPoint(t *testing.T) {
 	}
 }
 
+// Verifies: [trace-says-datagrams-are-not-events]
 // Fails if: dst trace -h, whose -kind net doesn't list datagrams' sends
 // and deliveries (they are in the bundle's links, and show in explain as a
 // waker), doesn't say so: a person sees only "heal" under -kind net and
