@@ -36,10 +36,14 @@ type variant struct {
 	// RunnableFrom..RunnableTo: the steps a recording run lists the
 	// goroutines that could take (dst why's swaps); 0: none.
 	RunnableFrom, RunnableTo uint64 `json:",omitempty"`
+	// CallLog keeps the run's Result.CallLog (dst why's seed run and its
+	// recording run: the others' lists aren't read, [why-calllog-when-needed]).
+	CallLog bool `json:",omitempty"`
 }
 
 func (v variant) apply(o Options) Options {
 	o.runnableFrom, o.runnableTo = v.RunnableFrom, v.RunnableTo
+	o.callLog = o.callLog || v.CallLog
 	if len(v.Off) > 0 {
 		o.Faults = o.Faults.Off(v.Off...)
 	}

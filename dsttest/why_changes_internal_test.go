@@ -68,7 +68,7 @@ func orderLuck(h *Harness) {
 // scheduled by PCT (pct) or uniformly.
 func changesFor(t *testing.T, setup func(h *Harness), pct bool) (uint64, why.Answer) {
 	t.Helper()
-	o := Options{FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1, inProcess: true, callLog: true}
+	o := Options{FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1, inProcess: true}
 	for seed := uint64(1); seed <= 300; seed++ {
 		if (drawSettings(seed, 0).PCTDepth > 0) != pct || runSeed(seed, o, setup, nil).Err == nil {
 			continue

@@ -69,7 +69,7 @@ var (
 // draw each millisecond for 100ms. rec, if set, gets the step of the
 // first poisoning.
 func poisonRun(plant string, rec *uint64) (Options, func(h *Harness)) {
-	o := Options{Faults: alwaysOn("host.pause"), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, inProcess: true, callLog: true}
+	o := Options{Faults: alwaysOn("host.pause"), FaultPhase: 2 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1, inProcess: true}
 	switch plant {
 	case "call":
 		o.Faults = o.Faults.With(whyPoison)
@@ -124,6 +124,7 @@ func whyFixture(t *testing.T, plant string) (Result, uint64, why.Answer) {
 	var step uint64
 	for seed := uint64(1); seed <= 200; seed++ {
 		o, setup := poisonRun(plant, &step)
+		o.callLog = true // the test reads the seed's call faults itself
 		r := runSeed(seed, o, setup, nil)
 		if r.Err == nil {
 			continue
@@ -212,6 +213,63 @@ func TestWhyWindowHoldsThePlant(t *testing.T) {
 			}
 		}
 	}
+}
+
+// logCounter is a whyRunner that counts the runs that ask for their call
+// log, and those that come back with one.
+type logCounter struct {
+	whyRunner
+	runs, asked, carried int
+}
+
+func (c *logCounter) count(v variant, rs []Result) []Result {
+	c.runs += len(rs)
+	for _, r := range rs {
+		if v.CallLog {
+			c.asked++
+		}
+		if len(r.CallLog) > 0 {
+			c.carried++
+		}
+	}
+	return rs
+}
+
+func (c *logCounter) Run(paths []Path, v variant) []Result {
+	return c.count(v, c.whyRunner.Run(paths, v))
+}
+
+func (c *logCounter) RunSteps(paths []Path, v variant) []Result {
+	return c.count(v, c.whyRunner.RunSteps(paths, v))
+}
+
+// Verifies: [why-calllog-when-needed]
+// Fails if, for the call plant's dst why (hundreds of runs, the per-call
+// fault firing in each), more than its seed's run and its recording run
+// ask for their call log, or more than those two carry one back; or
+// (vacuous) the seed's run doesn't carry one (what it needs reads it).
+func TestWhyCallLogWhenNeeded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("hundreds of runs")
+	}
+	for seed := uint64(1); seed <= 200; seed++ {
+		o, setup := poisonRun("call", nil)
+		if runSeed(seed, o, setup, nil).Err == nil {
+			continue
+		}
+		run := newRunner(t, o, setup)
+		defer run.Close()
+		c := &logCounter{whyRunner: run}
+		a := answerWhy(c, why.Request{Path: fmt.Sprint(seed)}, func(string, ...any) {})
+		if a.Error != "" || a.Needs == nil || len(a.Needs.Needed) == 0 {
+			t.Fatalf("seed %d: %s, needs %+v", seed, a.Error, a.Needs)
+		}
+		if c.runs < 50 || c.asked > 2 || c.carried > 2 || c.carried == 0 {
+			t.Errorf("seed %d: %d runs, %d asked for their call log, %d carried one; want only the seed's and the recording run", seed, c.runs, c.asked, c.carried)
+		}
+		return
+	}
+	t.Fatal("no failing seed of the call plant in 200")
 }
 
 // Verifies: [why-certain-from-the-start]

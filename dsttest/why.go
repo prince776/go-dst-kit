@@ -23,8 +23,7 @@ var flagWhy = flag.String("dst.why", "", "dst why: run the search the request in
 // a worker, the runner serves and exits.
 func whyRun(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
-	opts.callLog = true // what it needs drops the call faults: each run's list
-	run := newRunner(t, opts, setup)
+	run := newRunner(t, opts, setup) // the seed's and the recording run ask for their call logs (variant.CallLog)
 	if run.skip {
 		return run.replayed()
 	}
@@ -134,7 +133,7 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 		q.Trials = why.DefaultTrials
 	}
 	bySig := q.Same == "sig"
-	o := run.Run([]Path{p}, variant{})[0]
+	o := run.Run([]Path{p}, variant{CallLog: true})[0] // what it needs drops its call faults
 	a.Runs = 1
 	if o.Err == nil {
 		a.Error = fmt.Sprintf("path %v passes now: there is no failure to explain (the code changed since the bundle, or it needs the environment it ran in)", p)
@@ -355,7 +354,7 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 		return cs
 	}
 	cs.From, cs.To, cs.Range = from, to, how
-	rec := run.RunSteps([]Path{p}, variant{RunnableFrom: from + 1, RunnableTo: to})[0]
+	rec := run.RunSteps([]Path{p}, variant{RunnableFrom: from + 1, RunnableTo: to, CallLog: true})[0] // its call faults in the range are drops to try
 	cs.Runs++
 	if rec.Fingerprint != o.Fingerprint || uint64(len(rec.stepLog)) < to {
 		cs.Error = fmt.Sprintf("the recording run of %v isn't the seed's run (fingerprint %016x, %d steps; the seed's %016x, %d)", p, rec.Fingerprint, len(rec.stepLog), o.Fingerprint, o.Steps)

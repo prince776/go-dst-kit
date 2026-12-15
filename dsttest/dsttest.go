@@ -659,6 +659,9 @@
 //     fired is also switched off once, its outcome reported apart. Every
 //     trial, and the path it reports, is the seed's path (its forks and
 //     swaps kept) with the drops added ([path-clone-keeps-all]).
+//   - [why-calllog-when-needed] Of dst why's runs, only the seed's run and
+//     the recording run of part 2 keep and ship their call-fault log
+//     (Result.CallLog); the futures, trials and luck checks don't.
 //   - [why-changes-avoid] dst why's part 2 tries single changes in the
 //     range part 1 gives (internal/why's [why-changes-range]): each drop
 //     of a numbered fault fired there and each swap of a goroutine that
