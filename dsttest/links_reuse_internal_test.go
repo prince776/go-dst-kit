@@ -50,6 +50,20 @@ func srvLinks(res Result, kind string) []bundle.Link {
 	return out
 }
 
+// Verifies: [reset-named-once]
+// Fails if an unknown reset (the links' "a reset of A -> B" phrase in
+// What) that the network's log line makes "probably" keeps the phrase in
+// What (the bundle's words then read "a reset of a reset of"), or isn't
+// made "probably" at the logged step.
+func TestResetNamedOnce(t *testing.T) {
+	ls := []bundle.Link{{Task: "test/w#6", Ret: 70, Wake: 69, Cause: bundle.Cause{Kind: "reset", What: "a reset of kv:7000 -> test:40758", Sure: "unknown", Why: "the peer has no failing call"}}}
+	annotateLinks(ls, []bundle.Event{{Step: 69, Kind: "net", Msg: "network: reset kv:7000 -> test:40758 (keep-alive probe)"}})
+	c := ls[0].Cause
+	if c.Sure != "probably" || c.Step != 69 || c.What != "kv:7000 -> test:40758" || strings.Contains(c.Text(), "a reset of a reset") {
+		t.Errorf("an unknown reset made probably: %+v: %q", c, c.Text())
+	}
+}
+
 // Verifies: [links-opaque-wake]
 // Fails if, for the review's case (a user-written network whose
 // connections implement WriteTo, echoing with io.Copy(c, c) and reading

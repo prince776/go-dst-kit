@@ -59,10 +59,11 @@ func TestLinksRoundTrip(t *testing.T) {
 	}
 }
 
-// Verifies: [links-never-guess]
+// Verifies: [links-never-guess] [reset-named-once]
 // Fails if: a cause's words claim more than it knows: a "probably" doesn't
 // say why, an unknown one names a Write, or a certain one doesn't name its
-// step and goroutine; or an old-bundle wake (no cause) changes its words.
+// step and goroutine; an old-bundle wake (no cause) changes its words; or
+// a reset whose What holds "a reset of A -> B" says "a reset of a reset of".
 func TestCauseWords(t *testing.T) {
 	ls := sampleLinks()
 	for i, want := range []string{
@@ -75,6 +76,13 @@ func TestCauseWords(t *testing.T) {
 		if got := ls[i].Cause.Text(); got != want {
 			t.Errorf("link %d: %q, want %q", i, got, want)
 		}
+	}
+	// [reset-named-once]: a reset's What as an old bundle (or an unknown
+	// turned "probably") holds it, the phrase, reads once.
+	st := ls[2].Cause
+	st.What = "a reset of " + st.What
+	if got := st.Text(); got != "woken by a reset of kv:7000 -> test:40758, logged by the network at step 69 (probably: the network logged at step 69: keep-alive probe\twith a tab)" {
+		t.Errorf("a reset whose What holds the phrase: %q", got)
 	}
 	u := ls[5].Cause
 	if got := u.Sentence(); strings.Contains(got, "written at step") || !strings.Contains(got, "the other side's call isn't known: the bytes differ") {

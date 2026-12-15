@@ -118,9 +118,12 @@ func (c Cause) Text() string {
 	case "eof":
 		s = fmt.Sprintf("the end of %s: %s closed it at step %d", c.What, c.By, c.Step)
 	case "reset":
-		s = fmt.Sprintf("a reset of %s: its peer's call at step %d%s failed with it", c.What, c.Step, by)
+		// What is the connection's ends; a bundle written before the fix
+		// may hold the unknown's phrase there ("a reset of A -> B").
+		what := strings.TrimPrefix(c.What, "a reset of ")
+		s = fmt.Sprintf("a reset of %s: its peer's call at step %d%s failed with it", what, c.Step, by)
 		if c.By == "" {
-			s = fmt.Sprintf("a reset of %s, logged by the network at step %d", c.What, c.Step)
+			s = fmt.Sprintf("a reset of %s, logged by the network at step %d", what, c.Step)
 		}
 	case "datagram":
 		s = fmt.Sprintf("a datagram %s, sent at step %d%s", c.What, c.Step, by)

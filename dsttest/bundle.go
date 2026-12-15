@@ -356,13 +356,14 @@ func annotateLinks(links []bundle.Link, events []bundle.Event) {
 				l.Why = f
 			}
 		case l.Kind == "reset" && l.Sure == "unknown":
-			ends := strings.Split(strings.TrimPrefix(l.What, "a reset of "), " -> ")
+			bare := strings.TrimPrefix(l.What, "a reset of ") // an unknown's What is its phrase; a known one's, the ends
+			ends := strings.Split(bare, " -> ")
 			for _, e := range events {
 				if e.Step < l.Wake || e.Step > l.Ret || e.Kind != "net" || !strings.Contains(e.Msg, "reset") {
 					continue
 				}
 				if len(ends) == 2 && strings.Contains(e.Msg, ends[0]) && strings.Contains(e.Msg, ends[1]) {
-					l.Step, l.Sure = e.Step, "probably"
+					l.Step, l.Sure, l.What = e.Step, "probably", bare
 					l.Why = "the network logged at step " + fmt.Sprint(e.Step) + ": " + e.Text()
 					break
 				}

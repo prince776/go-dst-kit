@@ -34,6 +34,10 @@
 //     the names written, whatever they hold (spaces, quotes, "+", "#"),
 //     through a bundle's write and read; and reads an earlier release's
 //     space-separated field as its names.
+//   - [reset-named-once] A reset's cause names it once: "a reset of A ->
+//     B", whether its What holds the ends (as the links write it) or the
+//     unknown's phrase (an unknown reset the network's log made
+//     "probably", in a bundle written before that was fixed).
 //   - [call-reply-named] A goroutine woken by the goroutine a dst.Call to
 //     a service host started ("serve NAME" on the service's host) says so:
 //     "the reply to its call NAME".
