@@ -470,7 +470,17 @@
 //   - [debug-stops-in-your-code] At the trap, debugWhere.CodeFrame (the
 //     frame the session selects) is the goroutine's innermost program
 //     frame, the first of FramesFull; Frames are short sites; an event's
-//     text does not repeat its kind.
+//     text does not repeat its kind. A session runs on to that frame only
+//     if the step gets there: see [debug-step-is-true].
+//   - [debug-step-is-true] Under -dst.breakat, when the task that took the
+//     trapped step ends it (yields, parks or finishes, as it hands the
+//     baton on), the scheduler calls the hook once, at that step, on that
+//     task (Options.OnBreak(true), with the step count BreakAt already is
+//     as its only state; the run's decisions don't move); the run's
+//     debugWhere.Ended is set then and stepEnded, a function a debugger
+//     stops in, is called. A session that ran from the trap toward the
+//     program's frame and stops in stepEnded knows the step doesn't return
+//     there.
 //   - [debug-labels-in-simulation] Under -dst.breakat only, each
 //     simulated goroutine carries the pprof label dst=host/name#id beside
 //     the run's label the stall watcher reads.

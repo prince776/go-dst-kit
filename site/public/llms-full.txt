@@ -5496,8 +5496,28 @@ there. The kit runs on from that trap to the line in your code the step
 resumes at (a breakpoint at your frame's return address, taken down again)
 and reports the stop there, so `next` and `step` work at once. A step that
 has no frame of yours, because the goroutine is the kit's own (the runner's
-check phase, as at `fail` above), stops in the innermost frame outside the
-scheduler and the World layer.
+check phase, as at `fail` above), says so and names that goroutine. It
+selects the innermost frame outside the kit when there is one, and
+otherwise stays in the kit's trap.
+
+The step shown is always the step the session is at: `where` and
+`print dsttest.debugSched.steps` agree. Some steps never return to your
+frame before they end. A goroutine in `bufio.(*Reader).ReadString` on a
+connection that has bytes but no complete line is woken, reads, and waits
+again inside the same call, so the line in your code is reached only many
+steps later. Running on to it would leave you in another step. The session
+notices that the step ended first, replays to the same step, stays at its
+start without running anything, and selects your frame there (`frame K`),
+so `list`, `locals` and `print` show your code:
+
+```text
+(dlv) goto 18208
+step 18208 doesn't return to your code before it ends (it waits again inside bufio.(*Reader).ReadString); this is the step's start, with your frame selected (frame 12). `next` and `step` run from the top frame; `continue` runs on.
+```
+
+`goto` to a step past the run's end says "step N is outside the run" (as
+`dst explain` does) and leaves the session where it was. The waker `where`
+prints for a step is the one `dst explain` prints at that step.
 
 ### Breakpoints across `goto`
 
@@ -11726,14 +11746,40 @@ frame outside the scheduler and the World layer.
 
 Delve can't run `next` or `step` from a frame other than the topmost, so
 the script sets a breakpoint at that frame's return address, continues to
-it, clears it, and lists the source there. Only the kit's code between the
-trap and your frame runs (the goroutine returning through the baton
-handoff), so the step has not begun and the program's state is the trap's:
+it, clears it, and lists the source there. Usually only the kit's code
+between the trap and your frame runs (the goroutine returning through the
+baton handoff), so the step has not begun and the program's state is the
+trap's:
 the test compares your variable and the scheduler's step in that frame
 with what the trap recorded. A breakpoint of your own at the same address
 is left alone. (`into`, a session command that once did this step by hand,
 is accepted and does nothing.) The watchdog and the stall warnings are off while the trap is
 armed, because a debugger's pause stops the simulation, not the clock.
+
+**The step-end guard.** That holds only if nothing waits between the trap
+and your frame. Standard-library or device code can sit there: with
+`bufio.(*Reader).ReadString` on a connection that has bytes but no line,
+the goroutine wakes, finds no newline and parks again inside the call, and
+your frame is reached only when the call returns, thousands of steps later.
+The session would then be in another step than the header says.
+So the scheduler also tells the debugger when the trapped task ends its
+step. `Options.OnBreak` takes a flag: `false` at the start of the step (the
+trap), `true` when the same task hands the baton on, whether it yields,
+parks or finishes (`Scheduler.handOff`). The test is the step count that
+`BreakAt` already compares, so a plain run pays one load and no field
+exists for it ([debug-step-is-true]). Under `-dst.breakat` the end calls
+`stepEnded`, an empty `//go:noinline` function next to `stopAtStep`, and
+sets `debugWhere.Ended`.
+
+The script's temporary breakpoints are your frame's PC and `stepEnded`.
+If your frame comes first, the stop is in your code as above. If
+`stepEnded` comes first, the step doesn't return to your code: the script
+restarts the run to the same step, stays at the trap, selects your frame
+with `frame K` (so `list`, `locals` and `print` work on your code, and
+`next` and `step` run from the top frame), and says so in one line. Either
+way `where`, the header and `print dsttest.debugSched.steps` name the step
+the scheduler is at. The waker `where` prints is `dst explain`'s for that
+step (`bundle.CauseFor` reads the bundle's links for both).
 
 ## Moments
 
@@ -18955,8 +19001,17 @@ Verified:
     gives), and "unchecked" without a bundle.
   - [debug-stops-in-your-code] At the trap, debugWhere.CodeFrame (the frame
     the session selects) is the goroutine's innermost program frame, the first
-    of FramesFull; Frames are short sites; an event's text does not repeat its
-    kind.
+    of FramesFull; Frames are short sites; an event's text does not repeat
+    its kind. A session runs on to that frame only if the step gets there:
+    see [debug-step-is-true].
+  - [debug-step-is-true] Under -dst.breakat, when the task that took the
+    trapped step ends it (yields, parks or finishes, as it hands the baton
+    on), the scheduler calls the hook once, at that step, on that task
+    (Options.OnBreak(true), with the step count BreakAt already is as its only
+    state; the run's decisions don't move); the run's debugWhere.Ended is set
+    then and stepEnded, a function a debugger stops in, is called. A session
+    that ran from the trap toward the program's frame and stops in stepEnded
+    knows the step doesn't return there.
   - [debug-labels-in-simulation] Under -dst.breakat only, each simulated
     goroutine carries the pprof label dst=host/name#id beside the run's label
     the stall watcher reads.

@@ -80,36 +80,107 @@ def _run_on():
     "Run on without Delve's own stop report (only dlv_command prints one): the kit reports the stop itself."
     raw_command(Name = "continue")
 
+_ENDED = "github.com/prince776/go-dst-kit/dsttest.stepEnded"
+_KIT = ["github.com/prince776/go-dst-kit/dst.", "github.com/prince776/go-dst-kit/dsttest.", "github.com/prince776/go-dst-kit/dsttest/", "github.com/prince776/go-dst-kit/internal/", "github.com/prince776/go-dst-kit/device/", "github.com/prince776/go-dst-kit/sim.", "github.com/prince776/go-dst-kit/realworld", "runtime."]
+
+def _is_kit(name):
+    for k in _KIT:
+        if name.startswith(k):
+            return True
+    return False
+
+def _at_ended():
+    f = state(NonBlocking = True).State.CurrentThread.Function
+    return f != None and f.Name_ == _ENDED
+
+def _waits_in():
+    "Where the step waits again, at stepEnded: the call the program's frame made; else the innermost frame outside the kit."
+    g = state(NonBlocking = True).State.SelectedGoroutine
+    frames = stacktrace(Id = g.ID, Depth = 80).Locations
+    j, _ = _code_frame()
+    if j > 0 and frames[j - 1].Function != None:
+        return frames[j - 1].Function.Name_
+    for f in frames:
+        if f.Function != None and not _is_kit(f.Function.Name_):
+            return f.Function.Name_
+    return "the kit"
+
+def _replay(m):
+    "Restart the run to a moment (a step number or a moment) and run to its trap; your breakpoints stay off on the way."
+    cur = []
+    if not _exited():
+        cur = ["-dst.from=" + _str("Step")]
+    bps = [b for b in breakpoints().Breakpoints if b.ID > 0 and not b.Disabled]
+    for b in bps:
+        toggle_breakpoint(Id = b.ID)
+    restart(ResetArgs = True, NewArgs = DST_BASE + ["-dst.breakat=" + m] + cur)
+    _run_on()
+    at = not _exited() and _at_trap()
+    return at, bps
+
 def _to_code():
     """Run from the trap to the program's frame (the one `where` lists first) and stop there, on its topmost
-    frame, so that next and step work. Only the kit's code between the trap and that frame runs: the step
-    hasn't begun, and the program's state is the trap's. False if the step has no frame of the program's."""
+    frame, so that next and step work, when the step gets there: only the kit's code runs between the trap
+    and that frame, unless the call parks again (a standard-library call that waits again) and the step
+    ends first (dsttest.stepEnded). Then the run is replayed to the trap and the program's frame is
+    selected there, unrun: the header's step is the step the program is at.
+    Returns the frame to select, or -1 if the step has no frame of the program's."""
     i, pc = _code_frame()
     if i < 0:
-        return False
+        return -1
     gid = state(NonBlocking = True).State.SelectedGoroutine.ID
+    step = _str("Step")
     mine = None
     for b in breakpoints().Breakpoints:
         if b.Addr == pc and b.ID > 0:
             mine = b  # a breakpoint of the user's is already there: it stops the run
-    temp = None
+    temp = []
     if mine == None:
-        temp = create_breakpoint(Breakpoint = {"Addr": pc}).Breakpoint.ID
+        temp.append(create_breakpoint(Breakpoint = {"Addr": pc}).Breakpoint.ID)
+    temp.append(create_breakpoint(Breakpoint = {"FunctionName": _ENDED, "Line": -1}).Breakpoint.ID)
     for _ in range(100):
         raw_command(Name = "continue")
         st = state(NonBlocking = True).State
         if st.Exited or (st.SelectedGoroutine != None and st.SelectedGoroutine.ID == gid):
             break
-    if temp != None:
-        clear_breakpoint(Id = temp)
-    return True
+    ended = not _exited() and _at_ended()
+    waits = ""
+    if ended:
+        waits = _waits_in()
+    for t in temp:
+        if not _exited():
+            clear_breakpoint(Id = t)
+    if not ended:
+        return 0
+    at, bps = _replay(step)
+    for b in bps:
+        toggle_breakpoint(Id = b.ID)
+    if not at:
+        print("the replay didn't come back to step " + step)
+        return -1
+    print("step " + step + " doesn't return to your code before it ends (it waits again inside " + waits + "); this is the step's start, with your frame selected (frame " + str(i) + "). `next` and `step` run from the top frame; `continue` runs on.")
+    return i
+
+def _kit_own():
+    "The step is the kit's own (an injector, the runner): select the innermost frame outside the kit, or say so."
+    g = state(NonBlocking = True).State.SelectedGoroutine
+    frames = stacktrace(Id = g.ID, Depth = 80).Locations
+    for i, f in enumerate(frames):
+        if f.Function != None and not _is_kit(f.Function.Name_):
+            print("this step is the kit's own (" + _str("Goroutine") + " on " + _str("Host") + "): it has no frame of your program's; frame " + str(i) + " is the innermost outside the kit.")
+            dlv_command("frame " + str(i))
+            return
+    print("this step is the kit's own (" + _str("Goroutine") + " on " + _str("Host") + "): none of its frames is your program's, so the stop stays in the kit (dsttest.stopAtStep); `goto` another step, or `continue` runs on.")
 
 def _arrive():
     "At the trap: say where (the step, the moment, the events), then stop in the program's code and show its line."
     for l in _where_lines():
         print(l)
-    if _to_code() and not _exited():
-        dlv_command("frame 0")
+    k = _to_code()
+    if k >= 0 and not _exited():
+        dlv_command("frame " + str(k))
+    elif k < 0 and not _exited():
+        _kit_own()
 
 def command_where(args):
     "where: the step, the simulated time, the goroutine that runs it and what woke it, the last events"
@@ -136,8 +207,11 @@ def command_into(args):
     if not _at_trap():
         print("you are in your code already (`goto MOMENT` replays to a moment)")
         return
-    if not _to_code():
+    k = _to_code()
+    if k < 0:
         print("this step has no frame of yours to run to (the goroutine is the kit's own)")
+    elif k > 0 and not _exited():
+        dlv_command("frame " + str(k))
 
 def command_watches(args):
     "watches: each watch's value here, and its changes before this step"
@@ -162,16 +236,9 @@ def command_goto(args):
     if m == "":
         print("usage: goto MOMENT   (fail, 4812, t=12ms, fault 4, log \"x\", mark \"x\", watch NAME, prev G, next G, waker, +3, -3)")
         return
-    cur = []
-    if not _exited():
-        cur = ["-dst.from=" + _str("Step")]
     # Your breakpoints don't stop the replay on its way; they are back at the moment.
-    bps = [b for b in breakpoints().Breakpoints if b.ID > 0 and not b.Disabled]
-    for b in bps:
-        toggle_breakpoint(Id = b.ID)
-    restart(ResetArgs = True, NewArgs = DST_BASE + ["-dst.breakat=" + m] + cur)
-    _run_on()
-    if not _exited() and _at_trap():
+    at, bps = _replay(m)
+    if at:
         _arrive()
     for b in bps:
         toggle_breakpoint(Id = b.ID)

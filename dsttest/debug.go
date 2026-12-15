@@ -48,6 +48,18 @@ func resolveBreakAt(v, dir string, from uint64) (uint64, *debugAsk, error) {
 		if dir != "" {
 			a.b, _ = bundle.Read(dir) // for the events, if it reads
 		}
+		if a.b != nil {
+			// A step outside the run is refused as dst explain refuses it, and the
+			// session stays where it was (the run would never trap and end).
+			if _, err := moment.Resolve(a.b, v, from); err != nil {
+				a.err = err.Error()
+				step := from
+				if step == 0 {
+					step = a.b.Manifest.Failure.Step
+				}
+				return step, a, nil
+			}
+		}
 		return n, a, nil
 	}
 	if dir == "" {
@@ -101,6 +113,9 @@ type debugState struct {
 	Events    []string // the last few events before the step
 	Watches   []string // each watch's value now: "name = value"
 	Changes   []string // the watches' changes so far: "step N: name: old -> new"
+	// Ended is set when the trapped task ends the step (stepEnded):
+	// the step did not come back to the program's frame first.
+	Ended bool
 }
 
 // debugWhere is filled by stopAtStep just before it traps.
@@ -137,11 +152,10 @@ func (h *Harness) fillWhere(t *sched.Task, a *debugAsk) {
 	if k := t.Woken(); k.How != "" {
 		aw := bundle.AtWake{Step: k.Step, By: k.By, How: k.How, Via: k.Via, ArmedAt: k.ArmedAt, Owner: k.Owner}
 		if a != nil && a.b != nil {
-			// The bundle's links: the call this goroutine's step returns from.
-			if l := bundle.LinkReturning(a.b.Links, t.String(), w.Step); l != nil {
-				c := l.Cause
-				aw.Cause = &c
-			}
+			// The bundle's links name the call that woke it, as dst explain
+			// names it at this step (bundle.CauseFor): one account of a
+			// step's waker, never two ([debug-step-is-true]).
+			aw.Cause = bundle.CauseFor(a.b.Links, t.String(), k.Step, w.Step)
 		}
 		w.Waker = aw.Text()
 	} else {
@@ -186,6 +200,28 @@ var trap = stopAtStep
 //go:noinline
 func stopAtStep() {
 	runtime.Breakpoint()
+}
+
+// stepEnded is where a debugger stops when the task that took the trapped
+// step ends it (yields, parks or finishes) without having returned to the
+// program's frame: it has its own function so a script can find it
+// ([debug-step-is-true]).
+//
+//go:noinline
+func stepEnded() {}
+
+// endTrap is stepEnded (a test replaces it, as it does trap).
+var endTrap = stepEnded
+
+// debugStepEnded is the run's OnStepEnd: the trapped task has ended its
+// step. Only once the trap has sprung (a step whose break never ran has no
+// trapped task).
+func debugStepEnded() {
+	if !debugTrapped || debugWhere.Ended {
+		return
+	}
+	debugWhere.Ended = true
+	endTrap()
 }
 
 // debugHook is the run's OnBreak: fill debugWhere, then trap.

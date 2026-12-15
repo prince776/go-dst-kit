@@ -1083,14 +1083,23 @@ func IsDeadlock(err error) bool {
 // -dst.breakat: a debugger's pause stops the simulation, not the clock.
 const paused = 1000 * time.Hour
 
-func (o Options) breakHook(h *Harness) func() {
+func (o Options) breakHook(h *Harness) func(ended bool) {
+	var start func()
 	switch {
 	case o.breakAt == 0:
 		return nil
 	case o.onBreak != nil:
-		return o.onBreak
+		start = o.onBreak
+	default:
+		start = h.debugHook(o.debug)
 	}
-	return h.debugHook(o.debug)
+	return func(ended bool) {
+		if !ended {
+			start()
+		} else if o.onBreak == nil {
+			debugStepEnded() // a debugger's run only ([debug-step-is-true])
+		}
+	}
 }
 
 func (o Options) watchdogFor() time.Duration {

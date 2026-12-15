@@ -81,6 +81,19 @@ func LinkFor(links []Link, task string, wake, from uint64) *Link {
 	return last
 }
 
+// CauseFor is what the I/O links say woke task at the wake made at step
+// wake, whose call may return at or after step from (a goroutine woken but
+// not yet run), with its sentence in Line; nil if the links name none. dst
+// explain and a debugger session both use it ([debug-step-is-true]).
+func CauseFor(links []Link, task string, wake, from uint64) *Cause {
+	if l := LinkFor(links, task, wake, from); l != nil {
+		c := l.Cause
+		c.Line = c.Sentence()
+		return &c
+	}
+	return nil
+}
+
 // LinkReturning is the link of the call task's step ret returned from, or nil.
 func LinkReturning(links []Link, task string, ret uint64) *Link {
 	for i := range links {

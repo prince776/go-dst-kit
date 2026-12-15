@@ -211,7 +211,7 @@ func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 			g.Task = task
 			g.Waker = wakerFromSteps(b.Steps, task, step)
 			if g.Waker != nil {
-				g.Waker.Cause = causeOf(b, task, g.Waker.Step, step)
+				g.Waker.Cause = bundle.CauseFor(b.Links, task, g.Waker.Step, step)
 			}
 		}
 	}
@@ -230,18 +230,6 @@ func lastTask(b *bundle.Bundle, name, where string, step uint64) (string, uint64
 		}
 	}
 	return "", 0
-}
-
-// causeOf is what the bundle's I/O links say woke task at the wake made
-// at step wake: its call may return at or after step from (a goroutine
-// woken but not yet run). nil if the bundle names none.
-func causeOf(b *bundle.Bundle, task string, wake, from uint64) *bundle.Cause {
-	if l := bundle.LinkFor(b.Links, task, wake, from); l != nil {
-		c := l.Cause
-		c.Line = c.Sentence()
-		return &c
-	}
-	return nil
 }
 
 // wakerFromSteps is who woke task for the step here, read from the step
@@ -596,7 +584,7 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 		if g.Process != "" {
 			where = g.Process
 		}
-		w.Cause = causeOf(b, g.Task, w.Step, at.Step)
+		w.Cause = bundle.CauseFor(b.Links, g.Task, w.Step, at.Step)
 		host, name := bundle.SplitTask(g.Task)
 		var recent []bundle.Event
 		for i := len(b.Events) - 1; i >= 0 && len(recent) < last; i-- {

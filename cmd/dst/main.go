@@ -77,8 +77,20 @@
 //     values; a moment that doesn't resolve leaves the session where it
 //     was, with the resolver's error. Each stop is in the program's code,
 //     on the topmost frame (next works at once, and into is a no-op):
-//     the kit runs from the trap only to the program's frame, so the
-//     program's state and the step are the trap's.
+//     the kit runs from the trap to the program's frame, so the
+//     program's state and the step are the trap's; when the step ends
+//     before it gets there, [debug-step-is-true] and [debug-session-step-is-true] say what the stop is.
+//   - [debug-session-step-is-true] After a stop, the step a session names is the
+//     scheduler's: the header, where and `print dsttest.debugSched.steps`
+//     agree. A step whose goroutine waits again inside a call of the
+//     standard library or a device (so that it never returns to the
+//     program's frame before it ends) is not run on to a later step: the
+//     session replays to the trap, selects the program's frame there
+//     (list, locals and print show your code) and says the step doesn't
+//     return to your code. A goto outside the run is refused as explain
+//     refuses it, and the session stays where it was; a step of the
+//     kit's own goroutine says so; where's waker is explain's for that
+//     step and goroutine, never another.
 //   - [trace-takes-moments] trace -at MOMENT shows the events around the
 //     moment's step, and -from and -to take a moment as well as a
 //     duration.

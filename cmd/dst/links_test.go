@@ -46,20 +46,20 @@ func TestExplainShowsCauses(t *testing.T) {
 		{Task: "kv/main#1", Ret: 75, Wake: 74, Cause: bundle.Cause{Kind: "io", Step: 72, By: "kv/main#1", What: "Sync of data/wal", Took: 274000, Sure: "certain"}},
 	}
 	b := &bundle.Bundle{Links: links}
-	got := causeOf(b, "test/w1#4", 60, 50)
+	got := bundle.CauseFor(b.Links, "test/w1#4", 60, 50)
 	if got == nil || got.Kind != "bytes" || got.Line == "" {
 		t.Fatalf("w1 woken at 60, not yet run: %+v", got)
 	}
-	if causeOf(b, "test/w1#4", 61, 50) != nil || causeOf(b, "test/other#1", 60, 50) != nil {
+	if bundle.CauseFor(b.Links, "test/w1#4", 61, 50) != nil || bundle.CauseFor(b.Links, "test/other#1", 60, 50) != nil {
 		t.Fatal("a cause for another wake or goroutine")
 	}
 	g := func(task string, w bundle.AtWake) Goroutine {
 		return Goroutine{Task: task, Where: "test", State: "waiting", Waits: "read", Waker: &w}
 	}
 	x := Explanation{Test: "T", Path: "1", Time: "1s", Moment: "61", MomentIs: "step 61", Step: 61, Next: "test/w1#4", Workers: []Goroutine{
-		g("test/w1#4", bundle.AtWake{How: "callback", Step: 60, Owner: "network", Cause: causeOf(b, "test/w1#4", 60, 50)}),
-		g("kv/serve#9", bundle.AtWake{How: "callback", Step: 66, Owner: "network", Cause: causeOf(b, "kv/serve#9", 66, 50)}),
-		g("kv/main#1", bundle.AtWake{How: "timer", Step: 74, ArmedAt: 72, Cause: causeOf(b, "kv/main#1", 74, 50)}),
+		g("test/w1#4", bundle.AtWake{How: "callback", Step: 60, Owner: "network", Cause: bundle.CauseFor(b.Links, "test/w1#4", 60, 50)}),
+		g("kv/serve#9", bundle.AtWake{How: "callback", Step: 66, Owner: "network", Cause: bundle.CauseFor(b.Links, "kv/serve#9", 66, 50)}),
+		g("kv/main#1", bundle.AtWake{How: "timer", Step: 74, ArmedAt: 72, Cause: bundle.CauseFor(b.Links, "kv/main#1", 74, 50)}),
 	}}
 	var out bytes.Buffer
 	writeCluster(&out, x)

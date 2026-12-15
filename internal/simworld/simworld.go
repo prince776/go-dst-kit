@@ -91,7 +91,7 @@ type Options struct {
 	RecordSteps bool
 	// BreakAt and OnBreak stop at a step (sched.Options').
 	BreakAt uint64
-	OnBreak func()
+	OnBreak func(ended bool)
 	// AtStep and OnAt stop at a step between steps (the scheduler's StopAt).
 	AtStep uint64
 	OnAt   func(t *sched.Task)
