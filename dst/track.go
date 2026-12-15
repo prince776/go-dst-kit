@@ -6,6 +6,7 @@ import (
 	"sync"
 	"weak"
 
+	"github.com/prince776/go-dst-kit/internal/links"
 	"github.com/prince776/go-dst-kit/internal/resourcetrack"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
@@ -44,6 +45,7 @@ type trackHandle struct {
 	reg *resourcetrack.Registry
 	m   *sched.Machine
 	s   *sched.Scheduler // set only with race detection on (newWorld)
+	lg  *links.Log       // the run's I/O link log; nil unless the run keeps links (links.go)
 }
 
 // race is the run's scheduler when the wrapper takes race detection's
@@ -185,6 +187,12 @@ type trackClose struct {
 	// Call's caller, when the fake runs for a service host), and the
 	// fake's own frames are skipped in the site.
 	viaCall, skipOwn bool
+	// The link layer's state for the handle (links.go): nil, and a nil
+	// check per hooked call, unless the run keeps its links.
+	cl *connLink
+	pl *pcLink
+	fl *fileLink
+	ll *listenLink
 }
 
 // who is the task and the capture a close or use is attributed to.

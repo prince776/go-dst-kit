@@ -24,7 +24,7 @@ func (e injEnv) System(boot fault.Host) fault.System {
 // it began on a device (device.Period), its cause's.
 func (e injEnv) Injected(in injector.Injection) {
 	h := e.h
-	h.faultsDone = append(h.faultsDone, FaultEvent{N: in.N, Class: in.Class, At: in.Elapsed})
+	h.faultsDone = append(h.faultsDone, FaultEvent{N: in.N, Class: in.Class, At: in.Elapsed, Step: h.sim.S.Steps()})
 	rec := injection{n: in.N, fault: in.Fault, at: in.At}
 	for _, t := range in.On {
 		h.noteHit(in.Fault, t)
@@ -34,6 +34,25 @@ func (e injEnv) Injected(in injector.Injection) {
 		}
 	}
 	h.injections = append(h.injections, rec)
+}
+
+// callFault records a per-call fault's firing, numbered n in the call
+// faults' own sequence ([call-faults-numbered]): the log line ("inject:
+// call fault N at T: NAME on COMPONENT", ", dropped" for a Path.DropCalls
+// one) and, if not dropped, an entry of Result.CallLog. Nothing it does
+// draws or steps.
+func (h *Harness) callFault(n int, c *injector.Call, on string, dropped bool) {
+	at := h.inject.Elapsed()
+	if h.sim.S.Verbose() {
+		if dropped {
+			h.Logf("inject: call fault %d at %v: %s on %s, dropped", n, at, c.Name, on)
+		} else {
+			h.Logf("inject: call fault %d at %v: %s on %s", n, at, c.Name, on)
+		}
+	}
+	if !dropped && (h.opts.callLog || h.sim.S.Verbose()) {
+		h.callsDone = append(h.callsDone, FaultEvent{N: n, Class: c.Name, At: at, Step: h.sim.S.Steps()})
+	}
 }
 
 // noteHit records that fault name hit target's host (Host.Faulted).

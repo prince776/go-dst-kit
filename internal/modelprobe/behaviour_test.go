@@ -164,7 +164,10 @@ func TestBehaviourProbe(t *testing.T) {
 		var where []string
 		for _, at := range []uint64{3, 4, 5, 6, 7, 8} {
 			bs := simworld.Options{Seed: 1, BreakAt: at}
-			bs.OnBreak = func() {
+			bs.OnBreak = func(ended bool) {
+				if ended {
+					return
+				}
 				buf := make([]byte, 1<<14)
 				n := runtime.Stack(buf, false)
 				st := string(buf[:n])

@@ -415,12 +415,88 @@
 //     keeps both: the RaceError wraps the seed's own failure, so errors.As
 //     finds each and the message shows each; the race decides the Kind,
 //     its report poisoning the whole worker process.
-//   - [path-roundtrip] A path parses back from its string as itself.
+//   - [path-roundtrip] A path parses back from its string as itself
+//     (swaps included, whose goroutine names hold "/", "#", spaces and
+//     quotes).
+//   - [path-clone-keeps-all] A path the kit builds from another (Then,
+//     dst why's "what it needs" trials and its reported path, shrink's
+//     candidates) keeps every part of it not being changed: its forks,
+//     drops, call drops and swaps; and changing the new one leaves the
+//     old one as it was.
+//   - [path-text-replays] A path's replay flag (in a failing seed's
+//     replay line), pasted into a POSIX shell, hands -dst.path the path's
+//     text exactly, and that path replays the run it names (the same
+//     fingerprint).
+//   - [bundle-names-env] A failing seed's bundle names the environment
+//     variables the seed's replay read (os.Getenv and os.LookupEnv, from
+//     Go's test log) and whether each was set, never a value; Go's and
+//     the kit's own (GOMAXPROCS, GODEBUG, GORACE and the like, DST_*, the
+//     test runner's TEST_*) are left out, and the seed's replay line
+//     starts with NAME=… for each one that was set.
+//   - [env-per-test] A Run's replay lines name only the variables its own
+//     failing seed's capture found: a later test whose capture fails, or
+//     a parallel one, never shows another test's.
+//   - [env-capture-bounded] The capture replays the path in a process of
+//     its own (-dst.inprocess: the setup's reads are caught under race
+//     detection's workers too), beside the bundle's rerun, and stops the
+//     run at its budget (twice the seed's run, at least a second; a hung
+//     step at it too). Stopped early, it says so in the report and the
+//     manifest (extra "env": names may be incomplete), and the reads made
+//     before the stop are named.
 //   - [breakat-stops-there] With -dst.breakat=N (one seed), the task
 //     taking step N calls runtime.Breakpoint on its own goroutine as it
 //     takes the baton, before running any of the step; the run is
 //     otherwise the same (its fingerprint), a pause there is no stall, and
 //     a sweep refuses the flag.
+//   - [breakat-state-per-run] A -dst.breakat run starts with no state of
+//     an earlier one in the process (its trap, debugWhere, its
+//     scheduler), lets its scheduler go when it ends, and such runs go
+//     one at a time.
+//   - [breakat-takes-moments] -dst.breakat takes a moment as well as a
+//     step, with -dst.momentsfrom=BUNDLE (and -dst.from=STEP for the
+//     relative ones): the trap springs once, at the step the resolver dst
+//     explain uses gives for the moment; a moment that doesn't resolve
+//     traps at -dst.from with the resolver's error in debugWhere.
+//   - [debug-where-is-the-step] At the trap, debugWhere is the step, its
+//     simulated time, the goroutine that takes it with its host and
+//     process, its waker, the bundle's last events before it and the
+//     watches' values and changes, as the scheduler has them.
+//   - [debug-detects-drift] At the trap, the run's decisions up to the
+//     step are compared with the bundle's: debugWhere.Integrity is "same"
+//     for the bundle's own code and for any step before an edit's first
+//     difference, "differs" at or after it, with the first different step
+//     in Drift (the text dst explain gives), and "unchecked" without a
+//     bundle.
+//   - [debug-stops-in-your-code] At the trap, debugWhere.CodeFrame (the
+//     frame the session selects) is the goroutine's innermost program
+//     frame, the first of FramesFull; Frames are short sites; an event's
+//     text does not repeat its kind. A session runs on to that frame only
+//     if the step gets there: see [debug-step-is-true].
+//   - [debug-step-is-true] Under -dst.breakat, when the task that took the
+//     trapped step ends it (yields, parks or finishes, as it hands the
+//     baton on), the scheduler calls the hook once, at that step, on that
+//     task (Options.OnBreak(true), with the step count BreakAt already is
+//     as its only state; the run's decisions don't move); the run's
+//     debugWhere.Ended is set then and stepEnded, a function a debugger
+//     stops in, is called. A session that ran from the trap toward the
+//     program's frame and stops in stepEnded knows the step doesn't return
+//     there.
+//   - [debug-labels-in-simulation] Under -dst.breakat only, each
+//     simulated goroutine carries the pprof label dst=host/name#id beside
+//     the run's label the stall watcher reads.
+//   - [at-is-the-step] With -dst.at=N (one seed, and -dst.json), the run
+//     stops at the start of step N, between steps, without failing, and
+//     writes what the cluster looked like: the goroutines (each one's wait,
+//     waker and stack cut to the program's frames), the faults active and
+//     the components' descriptions. It equals what a check run between
+//     steps captures at the last call before step N begins (3 seeds, 5
+//     steps each, with a user-written device among the components), and
+//     the task it names as taking the step is the step log's.
+//   - [at-detects-drift] -dst.athash (the bundle's hashes at step N) makes
+//     a capture of a run that differs carry the run's step log, so the
+//     first differing step can be named; code edited after the bundle was
+//     written is found at the first step it differs at, when that is at or
+//     before N.
 //   - [html-self-contained] A bundle's page loads nothing from outside
 //     and has a lane for every host.
 //   - [released-runs-hollow] Once a run's Result is complete, what the
@@ -468,7 +544,8 @@
 //     entry's, is a command that replays it: -race when the run had race
 //     detection (Options.Race or -dst.race in a -race build; Bazel's race
 //     setting under Bazel), the test binary's build tags,
-//     -run for the top-level test, -v, the package, the seed or path,
+//     -run for the test, a subtest's every level anchored and quoted
+//     (-run '^TestSub$/^limit-35$'; Bazel's --test_filter the same), -v, the package, the seed or path,
 //     -dst.v, and the detection flags the run had by flag (-dst.lockdep
 //     when detection was on by it, -dst.lockdepmax=N when the cap was
 //     set by it, -dst.race): a replay is a fresh process, and without them a
@@ -477,6 +554,19 @@
 //     those flags (the run's record), and every replay line -- go test,
 //     Bazel, the corpus, the JSON output, the bundle -- appends what it
 //     recorded, so a new detection flag plugs into the same list.
+//   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls
+//     are numbered in the order it makes them, from 1. A bundle of call
+//     k >= 2 is in a directory of its own (TEST#k) and its manifest's
+//     "run" is k; the replay line of such a call carries -dst.run=k,
+//     which makes the other calls return at once with a log line, so one
+//     replay plays one Run's seed (its fingerprint is the sweep's), and
+//     writes one record to -dst.json.
+//   - [env-set-by-test] A variable the test sets itself (os.Setenv,
+//     t.Setenv, before the Run or inside it) is recorded in the bundle
+//     with set_by_test, by name, and left out of the replay line's
+//     NAME=…: the capture replays in a process that starts with the
+//     environment this one started with and compares the variables at the
+//     Run's end. A variable the user's environment decides is not marked.
 //   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
 //     explores each sweep, as Run does, so a plant only guided
 //     exploration reaches is caught.
@@ -557,6 +647,93 @@
 //     without Drop (or one dropping events that never fire) runs exactly
 //     as before. Result.FaultLog lists the events that injected a fault,
 //     with the numbers, classes and times the event log shows.
+//   - [call-faults-numbered] Every firing of a per-call fault (a
+//     component's Happens answering yes: a built-in device's, a
+//     user-written one's, a test's own fault) is a call fault, numbered
+//     in a sequence of its own from 1 in firing order, with the log line
+//     "inject: call fault N at T: NAME on COMPONENT" and, in a run that
+//     records its events (or dst why's), an entry of Result.CallLog (a
+//     run that doesn't keeps none: the same run, with an empty list); the
+//     fault events keep their own numbers (Path.Drop's are unchanged),
+//     and numbering draws and moves nothing: a path dropping a call fault
+//     that never fires runs exactly as the plain path.
+//   - [call-fault-drop] A path's DropCalls ("~cN") leaves call fault N's
+//     effect out: its firing's draw is made, it keeps its number (its line
+//     says ", dropped"), Happens answers no there, and nothing else of the
+//     runner's changes (every other answer of every component's streams
+//     is the same; the run is the same up to it and differs after only
+//     through the system's response); it is no CallLog entry and its
+//     marker isn't counted. Unlike a fault event's drop, the component's
+//     own draws for the effect aren't made (the component never sees the
+//     firing).
+//   - [why-same-way] dst why's "fails the same way" (-dst.why): the same
+//     failure kind and, when the seed's failure names a check (Always,
+//     Final), the same check; else, or with "-same sig", the same
+//     Signature. A pass never is.
+//   - [why-window-holds-the-plant] For a failure planted at a fault (a
+//     user-written device's per-call fault, or a scheduled fault event,
+//     that poisons the run when it fires), dst why's window holds the step
+//     the fault fired in, and "what it needs" names exactly that fault, by
+//     its number in its own sequence (event N, call fault cN).
+//   - [why-needs] "What it needs" drops the seed's numbered faults (its
+//     fault events and call faults, together, by class, then one at a
+//     time from the last to fire) keeping each drop under which the run
+//     still fails the same way; the faults left are each needed (dropping
+//     one more doesn't fail the same way), and each per-call class that
+//     fired is also switched off once, its outcome reported apart. Every
+//     trial, and the path it reports, is the seed's path (its forks and
+//     swaps kept) with the drops added ([path-clone-keeps-all]).
+//   - [why-needs-own-faults] "What it needs" says only what its runs
+//     showed: the faults that take effect in the reduced run (the path it
+//     prints) are candidates too, for up to three rounds; a settled
+//     answer names exactly the numbered faults that take effect when the
+//     printed path is replayed (none, if none do), and an unsettled one
+//     names the ones it didn't try to drop; a path that doesn't fail the
+//     same way is said so.
+//   - [why-needs-points] Fault points (dst.Inject, Buggify, dst.Call's
+//     Options.Points) are not numbered, so dst why can't drop them: when
+//     any fired in the seed's run, "what it needs" counts and names them
+//     and never says the failure needs no fault.
+//   - [why-window-names-what-matters] dst why's window text says, when
+//     "what it needs" is settled and shows that none of the numbered
+//     faults that fired in the window is needed, that they aren't the
+//     cause, and then neither points at the window nor at a later fault
+//     that isn't needed; a window that starts at the run's first step
+//     prints the seed's configuration (faults, settings, devices,
+//     features) and the program's own lines, not the spawns and clock
+//     offsets.
+//   - [why-wall-budget] dst why says about every 5 s which stage it is in,
+//     how many runs are done of the expected, the time elapsed and an
+//     estimate, and starts no run once its wall budget (-wall, 3 minutes
+//     by default) is spent: the answer then marks each part (when it
+//     became certain, what it needs, what single change avoids it)
+//     complete or not, says what it did in the part it stopped in, names
+//     parts it didn't run, and gives the command that continues with a
+//     bigger budget. A part that finished is the answer an unbudgeted
+//     search gives, and a budget that is not reached changes no answer.
+//   - [why-calllog-when-needed] Of dst why's runs, only the seed's run,
+//     the recording run of part 2 and the reduced run of each round of
+//     "what it needs" keep and ship their call-fault log (Result.CallLog);
+//     the futures, trials and luck checks don't.
+//   - [why-changes-avoid] dst why's part 2 tries single changes in the
+//     range part 1 gives (internal/why's [why-changes-range]): each drop
+//     of a numbered fault fired there and each swap of a goroutine that
+//     could have taken a step there (its path's @S="G"), every other draw
+//     kept; and labels each that passes by the luck check
+//     ([why-luck-check]). For a failure planted at a fault (as in
+//     [why-window-holds-the-plant]), dropping that fault avoids it; when
+//     later firings of the fault would poison the run too, no single
+//     drop does, and it says it needs more than one change.
+//   - [why-change-names-the-pair] For a planted ordering bug (a worker
+//     that calls wg.Add itself, and a closer that may Wait first), part 2
+//     names the swap that runs the worker, about to start, instead of the
+//     closer as avoiding it, under uniform scheduling and under PCT, and
+//     its path replays as a pass.
+//   - [why-certain-from-the-start] A failure every run under the setup
+//     has (a configuration bug) is "certain from the start", with no
+//     bisection.
+//   - [why-never-certain] A failure decided by a draw in the failing step
+//     itself (a rare-luck seed) is "never certain".
 //   - [fork-strike] A fork that strikes (Fork.Strike) gets one injection
 //     of a scheduled fault that is on (any of them, a test's own too),
 //     within strikePoll of the fork, during the fault phase; a strike
@@ -574,6 +751,10 @@
 //     slow links, lossy links losing segments, connections reset at a
 //     heal, slow hosts stalling, and slow disks all occur; none of the
 //     stalls, losses or resets happen after the fault phase.
+//   - [timeline-names-call-fault] A bundle's timeline entry begun by a
+//     per-call fault (a component's power loss inside its call, a user's
+//     component included) carries that firing's call fault number (its
+//     "call", the moment "fault cN"), the number the event log gives it.
 //   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries
 //     are exactly the crashes and kills to their restarts, the pauses to
 //     their resumes (or the crash that ended them), and the blocks to
@@ -977,7 +1158,7 @@ var (
 	flagKeep          = flag.Bool("dst.keepgoing", false, "Run sweeps every seed, not stopping at the first failures (Options.KeepGoing)")
 	flagJSON          = flag.String("dst.json", "", `write one JSON line per seed run and a summary line per Run call (dsttest.SeedRecord) to this file, appending, or "-" for stdout`)
 	flagBundle        = flag.String("dst.bundle", "", `where a failing seed's bundle goes (default: the temp dir's dst-bundles/); "off" writes none`)
-	flagBreakAt       = flag.Uint64("dst.breakat", 0, "with -dst.seed or -dst.path: stop at the start of this step in a debugger (runtime.Breakpoint; the watchdog is off)")
+	flagBreakAt       = flag.String("dst.breakat", "", "with -dst.seed or -dst.path: stop at the start of this step, or this moment (with -dst.momentsfrom), in a debugger (runtime.Breakpoint; the watchdog is off)")
 	flagInProcess     = flag.Bool("dst.inprocess", false, "debugging only: run a sweep's seeds in this process (a debugger on a sweep); not for correctness: no isolation, no recycling, no rerun in another process")
 	flagFreshPools    = flag.Bool("dst.freshpools", false, "empty the process-wide pools (sync.Pools in libraries) before every seed in a worker: two GCs per seed, so a seed's schedule doesn't depend on the seeds its worker ran before (for libraries whose pooled buffers decide how writes are chunked)")
 	flagBudget        = flag.String("dst.budget", "", `when a worker process is replaced: "runs:N,parked:N,heap:N" (k, m, g: KiB, MiB, GiB); default runs:1000,parked:4000, heap a quarter of memory over the workers, 128m to 1g`)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ import (
 // with no seed, a fork with neither marker nor step, or a drop below 1;
 // or the path it gave doesn't print to a text that parses back as itself.
 func FuzzParsePath(f *testing.F) {
-	for _, s := range []string{"17", "17~3,7", "17/@4821:99!~3", `17/"a~1"#2:5~4`, `5/"a \"quoted\" / one"#1:2/@10:3`,
+	for _, s := range []string{"17", "17~3,7", "17~3,c2", "17~c1,4", "17~c0", "17/@4821:99!~3", `17/"a~1"#2:5~4`, `5/"a \"quoted\" / one"#1:2/@10:3`,
 		"", "0", "x", "17/", "17/@:3", `17/"m"#0:3`, `17/"m:3`, "17/@5", "17~0", "17~", "17~3,,4", `1/"\xff"#1:1`, "1/@1:1!!", `1/""#1:0`, "18446744073709551615/@18446744073709551615:18446744073709551615"} {
 		f.Add(s)
 	}
@@ -30,7 +31,7 @@ func FuzzParsePath(f *testing.F) {
 				t.Fatalf("%q parsed with a fork that is both by marker and by step, or a marker fork with no count: %#v", s, p)
 			}
 		}
-		for _, d := range p.Drop {
+		for _, d := range append(slices.Clone(p.Drop), p.DropCalls...) {
 			if d < 1 {
 				t.Fatalf("%q parsed with drop %d", s, d)
 			}

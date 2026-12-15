@@ -120,6 +120,33 @@
 //   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
 //     is killed before it runs passes to the next waiter on the same key:
 //     a waiter of another machine isn't left parked on a free lock.
+//   - [at-stops-between-steps] A run told to StopAt step N, with
+//     RecordSteps, ends with ErrAtStopped between steps: step N's task is
+//     picked (its decision is in the step log, N entries long) and none of
+//     its code has run. A run that ends before step N reports no stop.
+//   - [wakers-name-the-edge] A run that records its steps keeps, for each
+//     task, how it last became runnable (Task.Woken): the step, the task
+//     whose step did it (none for a timer or callback), whether it was a
+//     task's wake-up, a spawn or a timer (with the step the timer was
+//     armed at), and the object it waited on. A run that doesn't record
+//     keeps nothing: no field of Task or Scheduler, no branch in the step
+//     loop.
+//   - [wake-names-its-object] A wake's Via is the object the task waits on
+//     now: none for a Yield's spin (not its last Park's object); and a
+//     wake-up a kill hands on (the killed waiter's, to the next) keeps the
+//     original's waker (the Unlock's step and task, the lock), not the
+//     killer's.
+//   - [woke-how-recorded] Each step record's WokeHow has one letter per
+//     Woke name saying how it became runnable (WakeLetter: a task's step,
+//     a start, its own Sleep's timer, a Yield's release, a callback), and
+//     a bundle keeps it (steps.tsv.gz's ninth column, Step.WokeKind) while
+//     reading one without it: a reader of the log alone tells "the step
+//     before woke it" from "a timer or callback after that step".
+//   - [waits-name-their-object] In a run that records its steps, a task
+//     parked on a Cond, a WaitGroup, a Once's lock or a channel reports
+//     that object's kind and its number among that kind's
+//     (Task.WaitingOn: "dst.Cond#3"); a run that doesn't record reports
+//     none, and the names change no decision.
 //   - [run-owns-its-goroutines] Once Run returns, no goroutine of the run
 //     executes another statement of the program. A run that fails stops
 //     at the next step and Shutdown parks the rest ([nothing-leaks]); a
@@ -139,6 +166,23 @@
 //     operation that waits or yields fails the run as misuse; it doesn't
 //     unwind the crashing goroutine silently or skip the other hooks
 //     unreported.
+//   - [swap-changes-one-pick] A run with a Swap at step s takes steps
+//     1..s-1 exactly as the run without it (the same records: task,
+//     sites, fingerprint, streams); step s's record names the swap's
+//     goroutine, has the same Streams (the pick's draw, if any, was made)
+//     and another Hash (the fingerprint folds in the goroutine that ran).
+//     Under uniform scheduling and under PCT. A run without swaps takes
+//     exactly the steps it took before swaps existed.
+//   - [swap-is-checked] A swap whose goroutine can't take its step (not
+//     runnable there, or on a paused machine) fails the run with a
+//     MisuseError naming the goroutines that could, and no step is taken;
+//     a run that ends before a swap's step fails with a MisuseError
+//     saying so (and how it ended). Never a silent no-op.
+//   - [runnable-recorded] A run recording its steps with RunnableFrom..To
+//     lists, in each of those steps' records, every goroutine that could
+//     take the step (the one that did among them) and where each would
+//     resume; outside the range, or without RecordSteps, it lists none,
+//     and the lists change no decision.
 //
 // This package is single-threaded by construction: every exported method is
 // called either by the task holding the baton or by the scheduler itself
@@ -149,6 +193,7 @@ import (
 	"cmp"
 	"container/heap"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -231,7 +276,113 @@ type Options struct {
 	// dsttest's -dst.breakat passes runtime.Breakpoint, so a debugger
 	// stops there with the task's stack. Zero is off.
 	BreakAt uint64
-	OnBreak func()
+	// OnBreak(true) is the same hook as the trapped task ends the step it
+	// broke at (it yields, parks or finishes, as it hands the baton on:
+	// [debug-step-is-true]). It runs once, as the step count has moved on
+	// after it. It is one field, tested by the step count BreakAt already
+	// is, so that a plain run pays one load of BreakAt and no field.
+	OnBreak func(ended bool)
+	// Swaps run another goroutine than the pick at their steps (see Swap),
+	// in ascending order of step, at most one per step.
+	Swaps []Swap
+	// RunnableFrom..RunnableTo (with RecordSteps) are the steps whose
+	// records list every goroutine that could take them
+	// (StepRecord.Runnable): the swaps they allow. Zero RunnableTo: none.
+	RunnableFrom, RunnableTo uint64
+}
+
+// StopAt stops the run at the start of step step, on the scheduler
+// between steps: the step's task is picked and no code of it has run.
+// fn runs there (as an AfterStep does: it must not use the World), then
+// the run ends with ErrAtStopped, not as a failure
+// ([at-stops-between-steps]). Needs Options.RecordSteps, whose step loop
+// it rides on: a run that doesn't record its steps pays nothing for it
+// (no field of Scheduler or Task, no branch in the loop), and the wakers
+// (Task.Woken) are recorded only then. Call it before Run.
+func (s *Scheduler) StopAt(step uint64, fn func(t *Task)) {
+	rs := s.rec()
+	rs.atStep, rs.onAt = step, fn
+}
+
+// recKey keys a recording run's extra state in the scheduler's locals.
+type recKey struct{}
+
+// recState is what a run that records its steps keeps beyond the step
+// log: the step to stop at, how the loop's wake-ups come, and each
+// task's waker record. It lives in the scheduler's locals, so a run
+// that doesn't record has no field for it.
+type recState struct {
+	atStep uint64
+	onAt   func(t *Task)
+	waking string // how the loop's wake-ups come now ("spinner"), "" if a timer's
+	// passing is the wake-up a crash hands on (a killed task's, which it
+	// won't take): the task it goes to was woken by that one's waker.
+	passing *Wake
+	// wokeHow is how each of the Scheduler's woke became runnable, a
+	// letter each (WakeLetter), for the next step's record.
+	wokeHow []byte
+	tasks   map[*Task]*taskRec
+	// named are the objects ParkOn waits named, by key, with a number per
+	// kind; alias is the kind a key's waits are named by instead (NameObj).
+	named map[any]string
+	count map[string]int
+	alias map[any]string
+}
+
+// taskRec is a task's waker record: how it last became runnable, the
+// object its last YieldOn named (and the step it came back in), the
+// object it parked on, and the step its Sleep was armed at.
+type taskRec struct {
+	woken   Wake
+	obj     string
+	objStep uint64
+	waitOn  string
+	parkKey string // the object a ParkOn is about to wait on
+	armed   uint64
+}
+
+func (s *Scheduler) rec() *recState {
+	if rs, ok := s.locals[recKey{}].(*recState); ok {
+		return rs
+	}
+	if s.locals == nil {
+		s.locals = map[any]any{}
+	}
+	rs := &recState{tasks: map[*Task]*taskRec{}}
+	s.locals[recKey{}] = rs
+	return rs
+}
+
+func (s *Scheduler) recOf(t *Task) *taskRec {
+	rs := s.rec()
+	r := rs.tasks[t]
+	if r == nil {
+		r = &taskRec{}
+		rs.tasks[t] = r
+	}
+	return r
+}
+
+// ErrAtStopped is the run's error when it ended at the step StopAt named.
+var ErrAtStopped = errors.New("sched: the run stopped at the step StopAt named")
+
+// Wake is how a task last became runnable (recorded with
+// Options.RecordSteps, else the zero value): the step that was running
+// (a timer or callback after it counts as the step before it), the task
+// that made it runnable ("" for a timer or callback), how, and the
+// object it waited on.
+type Wake struct {
+	Step uint64
+	By   string // the task whose step woke it ("host/name#id"), "" if none
+	How  string // "task", "spawn", "timer", "spinner", "callback"
+	Via  string // the object it waited on ("chan#7", "dst.Mutex#3"), "" if none known
+	// ArmedAt is, for a woken Sleep, the step at which the timer was
+	// armed.
+	ArmedAt uint64
+	// Owner is, for a callback, the machine ("host" or "host/process")
+	// whose incarnation set it, which is all the scheduler knows of it:
+	// what armed it (a device's delivery, a deadline) is its owner's.
+	Owner string
 }
 
 // StepRecord is one step of a run (Options.RecordSteps): the fingerprint
@@ -250,14 +401,31 @@ type StepRecord struct {
 	// where the fingerprint (which folds in decisions, not draws) agrees.
 	Streams uint64
 	// Woke are the goroutines made runnable since the step before, in
-	// order, space-separated ("+" before one started): two runs that
+	// order, each a Task.String ("+" before one started): two runs that
 	// woke the same goroutines in another order (a map's order) differ
-	// here, at the step after the one that woke them.
-	Woke string
+	// here, at the step after the one that woke them. A list, not a
+	// joined string: a name may hold spaces ("index/serve index.add#12").
+	Woke []string
+	// WokeHow is how each of Woke became runnable, a letter each, in
+	// Woke's order (WakeLetter: 't' a task's step, '+' started, 'z' its own
+	// Sleep's timer, 'y' a Yield's release, 'c' a callback: another timer,
+	// a device's delivery, a deadline), so a reader of the log alone can
+	// tell "the step before woke it" from "a timer or callback right after
+	// it" ([woke-how-recorded]).
+	WokeHow string
 	// On is the object the handoff before the step was at (YieldOn's:
 	// "dst.Mutex#3", numbered as the run first met it), "" if none.
 	On string
+	// Runnable is, for a step inside Options.Runnable's range, every
+	// goroutine that could have taken it (the one that did among them),
+	// in the scheduler's order, each with the site it would resume at:
+	// the swaps the step allows (Options.Swaps).
+	Runnable []Runnable `json:",omitempty"`
 }
+
+// Runnable is a goroutine that could take a step (Task.String) and the
+// site it would resume at (SiteName's, "go f" for one not yet started).
+type Runnable struct{ Task, At string }
 
 // streamsHash hashes every stream's state, in creation order.
 func (s *Scheduler) streamsHash() uint64 {
@@ -293,6 +461,20 @@ type Fork struct {
 	N      int
 	Step   uint64
 	Seed   uint64
+}
+
+// Swap runs the goroutine named Task (its Task.String) at step Step
+// instead of the one the scheduler picks there, and changes nothing else
+// ([swap-changes-one-pick]): under uniform scheduling the pick's draw is
+// made as it would have been, its result replaced; under PCT the pick is
+// made in full (a priority drop, the starve limit, the last pick
+// remembered), as if the picked goroutine ran. If Task can't take the
+// step (it isn't runnable there, or its machine is paused) the run fails
+// with a MisuseError naming the goroutines that could; if the run ends
+// before Step, it fails too ([swap-is-checked]).
+type Swap struct {
+	Step uint64
+	Task string
 }
 
 // stream is a stream of choices: reseeded at a fork.
@@ -377,13 +559,17 @@ type Scheduler struct {
 	machines    []*Machine
 	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
 	// PCT state.
-	pctRng   *rand.Rand
-	drops    []uint64 // steps at which the running task's priority drops
-	dropped  int      // how many drops happened
-	lastPick *Task
-	streak   int // consecutive picks of lastPick while others could run
-	pausedN  int // machines paused now
-	eligible []int
+	pctRng      *rand.Rand
+	drops       []uint64 // steps at which the running task's priority drops
+	dropped     int      // how many drops happened
+	lastPick    *Task
+	streak      int // consecutive picks of lastPick while others could run
+	pausedN     int // machines paused now
+	eligible    []int
+	swapped     int        // Options.Swaps applied
+	nextSwap    uint64     // the step of the next swap, 0 if none
+	runnableNow []Runnable // with Options.RunnableTo: the step's goroutines that could take it
+	swapFailed  bool       // a swap's goroutine couldn't take its step
 	// loopGoid is the goroutine that runs Run's loop (0 once it has
 	// ended: its goid may be reused); looping is set
 	// while Run runs, for OnLoop, which any goroutine may ask.
@@ -844,7 +1030,7 @@ func (t *Task) awaitBaton() {
 // ([breakat-stops-there]).
 func (t *Task) breakHere() {
 	if o := &t.s.opts; o.BreakAt != 0 && t.s.steps == o.BreakAt && o.OnBreak != nil {
-		o.OnBreak()
+		o.OnBreak(false)
 	}
 }
 
@@ -888,6 +1074,9 @@ func New(opts Options) *Scheduler {
 		pairs:   map[uint64]uint64{},
 	}
 	s.initStalls()
+	if len(opts.Swaps) > 0 {
+		s.nextSwap = opts.Swaps[0].Step
+	}
 	s.rng = s.Rand("sched")
 	if opts.PCTDepth > 0 {
 		s.pctRng = s.Rand("pct")
@@ -924,8 +1113,26 @@ func (s *Scheduler) pick() *Task {
 	if n == 0 {
 		return nil
 	}
+	if s.opts.RunnableTo != 0 && s.opts.RecordSteps && s.steps+1 >= s.opts.RunnableFrom && s.steps+1 <= s.opts.RunnableTo {
+		s.runnableNow = make([]Runnable, 0, n)
+		for _, i := range s.eligible {
+			t := s.runnable[i]
+			site := t.site
+			if site == 0 {
+				site = startSite(t.Name)
+			}
+			s.runnableNow = append(s.runnableNow, Runnable{Task: t.String(), At: SiteName(site)})
+		}
+	}
 	if s.pctRng == nil {
 		i := s.eligible[s.rng.IntN(n)]
+		if s.steps+1 == s.nextSwap { // the draw is made; its result replaced
+			j, ok := s.swapTo()
+			if !ok {
+				return nil
+			}
+			i = j
+		}
 		t := s.runnable[i]
 		s.runnable = slices.Delete(s.runnable, i, i+1)
 		return t
@@ -965,8 +1172,52 @@ func (s *Scheduler) pick() *Task {
 		s.streak = 0
 	}
 	s.lastPick = t
+	if s.steps+1 == s.nextSwap { // PCT's state as if t ran; another runs
+		j, ok := s.swapTo()
+		if !ok {
+			return nil
+		}
+		i = j
+		t = s.runnable[i]
+	}
 	s.runnable = slices.Delete(s.runnable, i, i+1)
 	return t
+}
+
+// swapTo is the runnable index of the next swap's goroutine among the
+// eligible ones; if it isn't one, the run fails and ok is false.
+func (s *Scheduler) swapTo() (i int, ok bool) {
+	sw := s.opts.Swaps[s.swapped]
+	s.swapped++
+	s.nextSwap = 0
+	if s.swapped < len(s.opts.Swaps) {
+		s.nextSwap = s.opts.Swaps[s.swapped].Step
+	}
+	var names []string
+	for _, i := range s.eligible {
+		name := s.runnable[i].String()
+		if name == sw.Task {
+			s.Logf("swap %d: step %d runs %s", s.swapped, sw.Step, name)
+			return i, true
+		}
+		names = append(names, strconv.Quote(name))
+	}
+	s.swapFailed = true
+	s.Fail(&MisuseError{msg: fmt.Sprintf("the path's swap at step %d: %q can't take the step, it isn't runnable there (runnable: %s)", sw.Step, sw.Task, strings.Join(names, ", "))})
+	return 0, false
+}
+
+// swapsUnreached is the error of a run that ended before its next swap's
+// step, or nil.
+func (s *Scheduler) swapsUnreached(err error) error {
+	if s.swapped >= len(s.opts.Swaps) || s.swapFailed {
+		return err
+	}
+	how := "passed"
+	if err != nil {
+		how = "failed: " + strings.SplitN(err.Error(), "\n", 2)[0]
+	}
+	return &MisuseError{msg: fmt.Sprintf("the path's swap at step %d never came: the run ended at step %d (it %s)", s.opts.Swaps[s.swapped].Step, s.steps, how)}
 }
 
 // Rand returns a generator for one named consumer, derived from the seed
@@ -1326,7 +1577,12 @@ func (s *Scheduler) spawn(i Inc, name string, parent *Task, fn func(), acq unsaf
 	s.Logf("spawn %s", t)
 	raceSpawned(t)
 	raceRebornSpawn(t)
-	go t.main(fn, s.st.labels) // the labels now: a task the run never starts may first run after Release
+	labels := s.st.labels
+	if s.opts.BreakAt != 0 {
+		// Under -dst.breakat only: the debugger's "goroutines -l" reads like the timeline.
+		labels = pprof.WithLabels(labels, pprof.Labels("dst", t.String()))
+	}
+	go t.main(fn, labels) // the labels now: a task the run never starts may first run after Release
 	raceOn()
 	return t
 }
@@ -1615,6 +1871,9 @@ func (s *Scheduler) Reads() bool {
 
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
+	if o := &s.opts; o.BreakAt != 0 && s.steps == o.BreakAt && o.OnBreak != nil {
+		o.OnBreak(true)
+	}
 	s.raceTaskJoin(t) // for Run's caller only
 	raceOff()
 	select {
@@ -1940,6 +2199,16 @@ func (s *Scheduler) Park(why string) {
 	}
 	t.state = parked
 	t.blocked = why
+	if s.opts.RecordSteps {
+		r := s.recOf(t)
+		r.waitOn = ""
+		switch {
+		case r.parkKey != "": // ParkOn's key
+			r.waitOn, r.parkKey = r.parkKey, ""
+		case r.objStep == s.steps: // the YieldOn of this step named it
+			r.waitOn = r.obj
+		}
+	}
 	s.noteSite(t)
 	s.handOff(t)
 	t.awaitBaton()
@@ -2076,6 +2345,7 @@ func (s *Scheduler) wakeSoftSpinners() bool {
 //go:norace
 func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
+	name := ""
 	if s.opts.RecordSteps && s.Current() != nil {
 		v := id.v.Load()
 		if v>>32 != uint64(s.serial) { // first met in this run
@@ -2083,9 +2353,14 @@ func (s *Scheduler) YieldOn(kind string, id *ObjID) bool {
 			v = uint64(s.serial)<<32 | uint64(s.objs)
 			id.v.Store(v)
 		}
-		s.pendingOn = kind + "#" + strconv.FormatUint(v&(1<<32-1), 10)
+		name = kind + "#" + strconv.FormatUint(v&(1<<32-1), 10)
+		s.pendingOn = name
 	}
 	r := s.Yield()
+	if s.opts.RecordSteps && s.cur != nil { // back with the baton: the object this step works on
+		r := s.recOf(s.cur)
+		r.obj, r.objStep = name, s.steps
+	}
 	raceOn()
 	return r
 }
@@ -2157,6 +2432,9 @@ func (s *Scheduler) YieldToOthers() {
 	}
 	t.state = parked
 	t.blocked = "Yield (spinning: waiting for another goroutine to make progress)"
+	if s.opts.RecordSteps {
+		s.recOf(t).waitOn = "" // a spin waits on no object: not its last Park's ([wake-names-its-object])
+	}
 	s.spinners = append(s.spinners, t)
 	s.spinStep = true
 	s.noteSite(t)
@@ -2176,9 +2454,15 @@ func (s *Scheduler) wakeSpinners() {
 	if len(s.spinners) == 0 {
 		return
 	}
+	if s.opts.RecordSteps {
+		s.rec().waking = "spinner"
+	}
 	for _, t := range s.spinners {
 		t.softSpin = false
 		s.Ready(t)
+	}
+	if s.opts.RecordSteps {
+		s.rec().waking = ""
 	}
 	s.spinners = s.spinners[:0]
 }
@@ -2207,7 +2491,73 @@ func (s *Scheduler) Ready(t *Task) {
 func (s *Scheduler) noteWoke(how string, t *Task) {
 	if s.opts.RecordSteps {
 		s.woke = append(s.woke, how+t.String())
+		r := s.recOf(t)
+		w := Wake{Step: s.steps, How: "callback", Via: r.waitOn}
+		switch {
+		case how == "+":
+			w.How, w.Via = "spawn", ""
+			if t.Parent != nil {
+				w.By = t.Parent.String()
+			}
+		case s.cur != nil:
+			w.How, w.By = "task", s.cur.String()
+		case t.blocked == sleeping:
+			w.How, w.Via, w.ArmedAt = "timer", "", r.armed
+		case s.rec().waking != "":
+			w.How = s.rec().waking
+		}
+		if w.How == "callback" && s.cbOwner.m != nil {
+			w.Owner = s.cbOwner.m.Name
+		}
+		if p := s.rec().passing; p != nil && how != "+" {
+			// A wake-up a crash handed on: its waker is the one that woke
+			// the killed task (the Unlock), not the killer.
+			w = *p
+			if r.waitOn != "" {
+				w.Via = r.waitOn
+			}
+		}
+		r.woken = w
+		rs := s.rec()
+		rs.wokeHow = append(rs.wokeHow, WakeLetter(w.How))
 	}
+}
+
+// WakeLetter is a Wake's How as StepRecord.WokeHow writes it: 't' task,
+// '+' spawn, 'z' timer (its own Sleep's), 'y' spinner, 'c' callback.
+func WakeLetter(how string) byte {
+	switch how {
+	case "task":
+		return 't'
+	case "spawn":
+		return '+'
+	case "timer":
+		return 'z'
+	case "spinner":
+		return 'y'
+	}
+	return 'c'
+}
+
+// Woken is how the task last became runnable, when the run records
+// its steps (else the zero Wake).
+func (t *Task) Woken() Wake {
+	if !t.s.opts.RecordSteps {
+		return Wake{}
+	}
+	return t.s.recOf(t).woken
+}
+
+// Runnable reports whether the task is woken and waits for its step.
+func (t *Task) Runnable() bool { return t.state == runnable }
+
+// WaitingOn is the object the task is parked on, when the run records
+// its steps and the wait named one ("chan#7"), else "".
+func (t *Task) WaitingOn() string {
+	if !t.s.opts.RecordSteps {
+		return ""
+	}
+	return t.s.recOf(t).waitOn
 }
 
 // ParkOn parks the current task on a wait queue keyed by key (usually a
@@ -2222,7 +2572,51 @@ func (s *Scheduler) ParkOn(key any, why string) {
 		return
 	}
 	s.setQueue(key, append(s.queueOf(key), t))
+	if s.opts.RecordSteps {
+		s.recOf(t).parkKey = s.nameKey(key)
+	}
 	s.Park(why)
+	raceOn()
+}
+
+// nameKey is the name a wait on key shows in a run that records its steps:
+// the key's type and its number among that type's keys the run has
+// waited on ("dst.Cond#3"), or its alias (NameObj).
+//
+//go:norace
+func (s *Scheduler) nameKey(key any) string {
+	rs := s.rec()
+	if n, ok := rs.named[key]; ok {
+		return n
+	}
+	kind := strings.TrimPrefix(fmt.Sprintf("%T", key), "*")
+	if k, ok := rs.alias[key]; ok {
+		kind = k
+	}
+	if rs.named == nil {
+		rs.named, rs.count = map[any]string{}, map[string]int{}
+	}
+	rs.count[kind]++
+	n := kind + "#" + strconv.Itoa(rs.count[kind])
+	rs.named[key] = n
+	return n
+}
+
+// NameObj makes the waits on key (a lock, a Cond) show as kind in a run
+// that records its steps ("dst.Once#2" for the mutex inside a Once). It
+// does nothing in any other run.
+//
+//go:norace
+func (s *Scheduler) NameObj(key any, kind string) {
+	if !s.opts.RecordSteps {
+		return
+	}
+	raceOff()
+	rs := s.rec()
+	if rs.alias == nil {
+		rs.alias = map[any]string{}
+	}
+	rs.alias[key] = kind
 	raceOn()
 }
 
@@ -2243,6 +2637,14 @@ func (s *Scheduler) ParkOnLock(key any, why string, heldBy func(key any, s *Sche
 	}
 	t.heldBy, t.parkKey = heldBy, key
 	s.setQueue(key, append(s.queueOf(key), t))
+	if s.opts.RecordSteps {
+		if r := s.recOf(t); r.objStep == s.steps { // the YieldOn's number, under the key's alias
+			if k, ok := s.rec().alias[key]; ok {
+				_, num, _ := strings.Cut(r.obj, "#")
+				r.parkKey = k + "#" + num
+			}
+		}
+	}
 	s.Park(why)
 	t.heldBy, t.parkKey = nil, nil
 	raceOn()
@@ -2414,6 +2816,9 @@ func (s *Scheduler) Sleep(d time.Duration) {
 	}
 	t.sleepTimer = s.AtFire(t.Machine.Inc(), SatAdd(s.now, d), (*sleepWake)(t))
 	t.sleepUntil = SatAdd(s.now, d)
+	if s.opts.RecordSteps {
+		s.recOf(t).armed = s.steps
+	}
 	s.Park(sleeping)
 	raceOn()
 }
@@ -2462,13 +2867,21 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		s.Logf("crash %s", m.Name)
 		s.Trace(0xc7a5, uint64(m.ID))
 	}
-	var passOn []any // wake-ups handed to m's tasks that they won't take
+	type passed struct {
+		key  any
+		wake Wake // how the killed task was woken (a run that records its steps)
+	}
+	var passOn []passed // wake-ups handed to m's tasks that they won't take
 	s.runnable = slices.DeleteFunc(s.runnable, func(t *Task) bool {
 		if t.Machine != m {
 			return false
 		}
 		if t.wokenBy != nil {
-			passOn = append(passOn, t.wokenBy)
+			p := passed{key: t.wokenBy}
+			if s.opts.RecordSteps {
+				p.wake = s.recOf(t).woken
+			}
+			passOn = append(passOn, p)
 			t.wokenBy = nil
 		}
 		return true
@@ -2479,8 +2892,14 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 			s.killedN.Add(1)
 		}
 	}
-	for _, key := range passOn { // [wakeup-survives-kill]
-		s.WakeOne(key)
+	for _, p := range passOn { // [wakeup-survives-kill]
+		if s.opts.RecordSteps && p.wake.How != "" {
+			s.rec().passing = &p.wake // the waker is the original's ([wake-names-its-object])
+		}
+		s.WakeOne(p.key)
+		if s.opts.RecordSteps {
+			s.rec().passing = nil
+		}
 	}
 	s.runHooks(m.onCrash)
 	if s.cur != nil && s.cur.Machine == m && s.cur.state != finished {
@@ -2670,8 +3089,18 @@ func (s *Scheduler) loop(done func() bool) error {
 				}
 			}
 			if s.opts.RecordSteps {
-				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: strings.Join(s.woke, " "), On: s.lastOn})
+				rs := s.rec()
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: slices.Clone(s.woke), WokeHow: string(rs.wokeHow), On: s.lastOn, Runnable: s.runnableNow})
+				s.runnableNow = nil
 				s.woke = s.woke[:0]
+				rs.wokeHow = rs.wokeHow[:0]
+				if rs.atStep == s.steps { // [at-stops-between-steps]
+					if rs.onAt != nil {
+						s.callback("the capture at -dst.at", Inc{}, func() { rs.onAt(t) })
+					}
+					s.Fail(ErrAtStopped)
+					break
+				}
 			}
 			if s.steps%s.opts.CheckpointEvery == 0 {
 				s.checks = append(s.checks, s.hash)
@@ -2735,6 +3164,9 @@ func (s *Scheduler) loop(done func() bool) error {
 			s.afterStep()
 			continue
 		}
+		if s.swapFailed { // the swap's goroutine couldn't take the step: no step is taken
+			break
+		}
 		if s.events.Len() > 0 {
 			e := heap.Pop(&s.events).(*event)
 			if e.fn == nil && e.f == nil || !e.owner.Alive() {
@@ -2778,6 +3210,11 @@ func (s *Scheduler) loop(done func() bool) error {
 			continue
 		}
 		s.Fail(s.deadlock())
+	}
+	if err := s.Err(); s.swapped < len(s.opts.Swaps) && !s.swapFailed && !errors.Is(err, ErrAtStopped) {
+		s.failMu.Lock()
+		s.failure = s.swapsUnreached(err) // the run's own end is in its text
+		s.failMu.Unlock()
 	}
 	return s.Err()
 }

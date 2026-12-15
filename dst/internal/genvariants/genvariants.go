@@ -53,6 +53,58 @@ type method struct {
 	fake    string
 	hook    string
 	race    string
+	// link is the link layer's hook (dst/links.go): the method is
+	// generated as an outer method that runs the hook around the one
+	// forwarded call when the handle keeps links, and the unchanged
+	// forward, under the name <name>0, otherwise. The method set is the
+	// same either way.
+	link *linkSpec
+}
+
+// linkSpec is a method's link hook: the field of trackClose holding the
+// handle's link state (lk in the body), the statements before the call
+// (pre; "tok := lk.begin()" makes the token) and after it (post), where
+// $R is the call's results, r0, r1, ....
+type linkSpec struct {
+	field string
+	pre   string
+	post  string
+}
+
+// lk makes a linkSpec.
+func lk(field, pre, post string) *linkSpec { return &linkSpec{field, pre, post} }
+
+// zeroName is the name the unhooked forward goes by.
+func (m method) zeroName() string {
+	return strings.ToLower(m.name[:1]) + m.name[1:] + "0"
+}
+
+// declLinked renders a hooked method: the outer method and the forward.
+func (m method) declLinked(recv, inner, hook string) string {
+	n := resultCount(m.results)
+	var rs []string
+	for i := range n {
+		rs = append(rs, "r"+itoa(i))
+	}
+	res := strings.Join(rs, ", ")
+	var b strings.Builder
+	b.WriteString("func (" + recv + ") " + m.name + m.sig() + m.results + " {\n" + hook)
+	b.WriteString("\tif lk := v.tc." + m.link.field + "; lk != nil {\n")
+	if m.link.pre != "" {
+		b.WriteString("\t\t" + m.link.pre + "\n")
+	}
+	b.WriteString("\t\t" + res + " := v." + m.zeroName() + "(" + m.call + ")\n")
+	if m.link.post != "" {
+		b.WriteString("\t\t" + strings.ReplaceAll(m.link.post, "$R", res) + "\n")
+	}
+	b.WriteString("\t\treturn " + res + "\n\t}\n")
+	// The unhooked path is the method's own body, unchanged: a device
+	// sees the frames it always saw without links. The hooked path runs
+	// a copy of it (zeroName).
+	body := raceBranch(m.raceBody(inner)) + "\treturn " + inner + "." + m.name + "(" + m.call + ")\n}\n\n"
+	b.WriteString(body)
+	b.WriteString("func (" + recv + ") " + m.zeroName() + m.sig() + m.results + " {\n" + body)
+	return b.String()
 }
 
 // sig renders the method's parameter list, "()" when it takes none.
@@ -73,6 +125,9 @@ func (m method) decl(recv, inner string) string {
 	}
 	if m.hook != "" {
 		hook = "\t" + m.hook + "\n"
+	}
+	if m.link != nil {
+		return m.declLinked(recv, inner, hook)
 	}
 	return "func (" + recv + ") " + m.name + m.sig() + m.results +
 		" {\n" + hook + raceBranch(m.raceBody(inner)) + "\treturn " + inner + "." + m.name + "(" + m.call + ")\n}\n"
@@ -239,12 +294,15 @@ type kindSpec struct {
 	// the constructor's assignments to them.
 	stateFields []string
 	ctorState   []string
-	optional    []optionalSpec
-	boundary    []boundarySpec
-	fakeFields  []string // extra fake-base field declarations (the listener's queue)
-	fakeDoc     []string
-	countsDoc   []string
-	testDoc     []string
+	// ctorLink is the statement the constructor runs when the run keeps
+	// its links (th.lg != nil).
+	ctorLink   string
+	optional   []optionalSpec
+	boundary   []boundarySpec
+	fakeFields []string // extra fake-base field declarations (the listener's queue)
+	fakeDoc    []string
+	countsDoc  []string
+	testDoc    []string
 }
 
 var connKind = kindSpec{
@@ -347,6 +405,7 @@ var fileKind = kindSpec{
 		"// satisfies it.",
 	},
 	ctorParams: []string{"th trackHandle", "name string", "f File"},
+	ctorLink:   "v.tc.fl = newFileLink(th, name)",
 	innerArg:   "f",
 	ret:        "File",
 	kindConst:  "resourcetrack.KindFile",
@@ -479,6 +538,7 @@ var listenerKind = kindSpec{
 		"Accept": `	v.tc.use("Accept")
 	var c net.Conn
 	var err error
+	k := v.tc.th.linkBegin()
 	if rs := v.tc.th.race(); rs != nil {
 		c, err = devmark.Ret0x2(rs, v.inner.Accept)
 	} else {
@@ -498,7 +558,7 @@ var listenerKind = kindSpec{
 	ordinal := v.accepts
 	v.tc.mu.Unlock()
 	sched.RaceOn()
-	return newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), nil`,
+	return v.tc.th.linkAccepted(newTrackedConn(v.tc.th, acceptName(v.addr, ordinal), c), v.tc.ll, k), nil`,
 	},
 	boundary: []boundarySpec{
 		{name: "SetDeadline", iface: "interface{ SetDeadline(time.Time) error }"},
@@ -515,6 +575,44 @@ var listenerKind = kindSpec{
 	},
 	countsDoc: connKind.countsDoc,
 	testDoc:   connKind.testDoc,
+}
+
+// setLink puts a link hook on the method named name among ms.
+func setLink(ms []method, name string, l *linkSpec) {
+	for i := range ms {
+		if ms[i].name == name {
+			ms[i].link = l
+			return
+		}
+	}
+	panic("genvariants: no method " + name + " to hook")
+}
+
+// The link layer's hooks (dst/links.go), one per method that a link needs
+// to see: a connection's calls, a packet connection's, a file's.
+func init() {
+	const begin = "tok := lk.begin()"
+	c := connKind.baseMethods
+	setLink(c, "Read", lk("cl", begin, "lk.readEnd(tok, p, $R)"))
+	setLink(c, "Write", lk("cl", "tok := lk.writeBegin(p)", "lk.writeEnd(tok, $R)"))
+	setLink(c, "SetDeadline", lk("cl", "lk.deadline(true, true)", ""))
+	setLink(c, "SetReadDeadline", lk("cl", "lk.deadline(true, false)", ""))
+	setLink(c, "SetWriteDeadline", lk("cl", "lk.deadline(false, true)", ""))
+	setLink(c, "Close", lk("cl", "lk.closeCall(false)", ""))
+	o := connKind.optional
+	setLink(o[0].methods, "ReadFrom", lk("cl", begin, "lk.readFromEnd(tok, $R)"))
+	setLink(o[1].methods, "WriteTo", lk("cl", begin, "lk.writeToEnd(tok, $R)"))
+	setLink(o[2].methods, "WriteString", lk("cl", "tok := lk.writeStringBegin(s)", "lk.writeEnd(tok, $R)"))
+	setLink(o[3].methods, "CloseWrite", lk("cl", "lk.closeCall(true)", ""))
+	for _, op := range []struct{ name, post string }{
+		{"Read", "Read"}, {"Write", "Write"}, {"ReadAt", "ReadAt"}, {"WriteAt", "WriteAt"}, {"Seek", "Seek"},
+		{"Stat", "Stat"}, {"Sync", "Sync"}, {"Truncate", "Truncate"}, {"ReadDir", "ReadDir"},
+	} {
+		setLink(fileKind.baseMethods, op.name, lk("fl", begin, "lk.end(tok, \""+op.post+"\")"))
+	}
+	p := packetConnKind.baseMethods
+	setLink(p, "ReadFrom", lk("pl", begin, "lk.readFromEnd(tok, p, $R)"))
+	setLink(p, "WriteTo", lk("pl", begin, "lk.writeToEnd(tok, p, addr, $R)"))
 }
 
 // kinds is the generator's single source, in emission order.
@@ -662,6 +760,8 @@ func renderVariant(k *kindSpec, mask int) string {
 	b.WriteString("func (v *" + vt + ") Unwrap() any { return v.inner }\n\n")
 	// raceSched: asDev reads the race path's scheduler off any wrapper.
 	b.WriteString("func (v *" + vt + ") raceSched() *sched.Scheduler { return v.tc.th.race() }\n\n")
+	// closeState: the link layer reaches a handle's state through it.
+	b.WriteString("func (v *" + vt + ") closeState() *trackClose { return &v.tc }\n\n")
 	return b.String()
 }
 
@@ -716,6 +816,9 @@ func renderCtorBody(k *kindSpec, mask int) string {
 	}
 	b.WriteString("\t\tv := &" + vt + "{" + fields + "}\n")
 	b.WriteString("\t\tv.tc.entry = newTracked(th, " + k.kindConst + ", " + nameArg(k) + ", v)\n")
+	if k.ctorLink != "" {
+		b.WriteString("\t\tif th.lg != nil {\n\t\t\t" + k.ctorLink + "\n\t\t}\n")
+	}
 	b.WriteString("\t\treturn v\n")
 	return b.String()
 }

@@ -1,6 +1,7 @@
 package dsttest
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -66,6 +67,12 @@ func (r *recorder) logf(format string, args ...any) {
 	if h != nil && h.sim != nil {
 		s := h.sim.S
 		e.Step, e.Time = s.Steps(), int64(s.Now())
+		if x := h.extra; x != nil { // a mark or watch event: its attributes, and the task that ran its step
+			e.Attrs = x.attrs
+			if x.task != "" {
+				e.Host, e.Goroutine = bundle.SplitTask(x.task)
+			}
+		}
 		// The task logging, if any (none in a timer callback). Running is
 		// passive: Current would count a World operation and check the
 		// caller, which a log line isn't.
@@ -219,7 +226,7 @@ func failureOf(err error) bundle.Failure {
 // bundleDir is where a failing seed's bundle goes: -dst.bundle's
 // directory, else under Bazel's TEST_UNDECLARED_OUTPUTS_DIR (kept in outputs.zip),
 // else the temp dir's dst-bundles/PKG/TEST/PATH ("" for off).
-func bundleDir(test string, p Path) string {
+func bundleDir(test string, call int, p Path) string {
 	base := *flagBundle
 	if base == "off" {
 		return ""
@@ -229,7 +236,7 @@ func bundleDir(test string, p Path) string {
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
 	safe := regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	rel := filepath.Join(safe.ReplaceAllString(pkg, "_"), safe.ReplaceAllString(test, "_"), safe.ReplaceAllString(p.String(), "_"))
+	rel := filepath.Join(safe.ReplaceAllString(pkg, "_"), safe.ReplaceAllString(test, "_")+callSuffix(call), safe.ReplaceAllString(p.String(), "_"))
 	if base == "" {
 		if out := outputsDir(); out != "" { // Bazel keeps only this directory's files
 			return filepath.Join(out, "dst-bundles", rel)
@@ -243,7 +250,7 @@ func bundleDir(test string, p Path) string {
 // bundle: its directory, or why there is none. (Run writes bundles with
 // its runner, where its runs run: runner.bundle.)
 func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (string, error) {
-	dir := bundleDir(test, r.Path)
+	dir := bundleDir(test, opts.call, r.Path)
 	if dir == "" {
 		return "", nil
 	}
@@ -260,14 +267,38 @@ func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (s
 func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp uint64, dir string, raceErr error) (Result, error) {
 	rec := newRecorder()
 	opts.recordSteps = true // which task took each step, and where it resumed: changes no decision
+	opts.links = !opts.noLinks
 	rr := runPathRec(path, opts, setup, nil, rec)
+	linksNote := ""
+	if fp != 0 && rr.Fingerprint != fp && opts.links {
+		// The link layer's wrappers ask each connection for its addresses
+		// once, a device call the program never made: a device whose
+		// getter schedules would move the run. Keep the bundle, without
+		// links, and say so.
+		linksNote = fmt.Sprintf("off: the rerun with links didn't reproduce the sweep's fingerprint (%016x, the sweep's %016x): a device's address getter may take a step, or a wrapper moved the run; rerun without them", rr.Fingerprint, fp)
+		opts.links = false
+		rec = newRecorder()
+		rr = runPathRec(path, opts, setup, nil, rec)
+	}
 	if fp != 0 && rr.Fingerprint != fp {
 		return rr, fmt.Errorf("the rerun of %v didn't reproduce it (fingerprint %016x, the sweep's %016x): no bundle", path, rr.Fingerprint, fp)
 	}
 	if rr.Err == nil && raceErr != nil {
 		rr.Err = raceErr // the sweep's race detection failed it, at the run's end ([race-bundle-failure])
 	}
-	b := buildBundle(test, rr, rec)
+	b := buildBundle(test, opts.call, rr, rec)
+	if linksNote != "" {
+		if b.Manifest.Extra == nil {
+			b.Manifest.Extra = map[string]string{}
+		}
+		b.Manifest.Extra["links"] = linksNote
+	}
+	if len(rr.watchProblems) > 0 { // the watches turned off ([watch-never-fails-the-run])
+		if b.Manifest.Extra == nil {
+			b.Manifest.Extra = map[string]string{}
+		}
+		b.Manifest.Extra["watches"] = strings.Join(rr.watchProblems, "\n")
+	}
 	if err := os.RemoveAll(dir); err != nil {
 		return rr, err
 	}
@@ -277,12 +308,76 @@ func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp u
 	return rr, nil
 }
 
+// bundleWarnings is the bundle's warnings for the seed's report: the
+// watches its rerun turned off (one line each, from its manifest: the
+// rerun may have run in a worker).
+func bundleWarnings(dir string) string {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return ""
+	}
+	var m bundle.Manifest
+	if json.Unmarshal(data, &m) != nil || m.Extra["watches"] == "" {
+		return ""
+	}
+	return "\n" + m.Extra["watches"]
+}
+
+// callFaultRe finds a call fault's log line: "inject: call fault N at T: NAME on COMPONENT".
+var callFaultRe = regexp.MustCompile(`^inject: call fault (\d+) at [^:]*: (.*)$`)
+
+// annotateLinks adds what the run's event log knows to the links: the
+// call fault that fired inside the call a link names (a reset's failing
+// Write, a disk call's own end), and, for a reset whose peer has no failing
+// call (a keep-alive probe after a reboot, a heal), the network's own log
+// line for it, as "probably".
+func annotateLinks(links []bundle.Link, events []bundle.Event) {
+	faultIn := func(task string, from, to uint64) string {
+		host, name := bundle.SplitTask(task)
+		for _, e := range events {
+			if e.Step < from || e.Step > to || e.Kind != "fault" || e.Goroutine != name || (host != "" && e.Host != host && e.Process != host) {
+				continue
+			}
+			if g := callFaultRe.FindStringSubmatch(e.Msg); g != nil && !strings.HasSuffix(g[2], ", dropped") {
+				return fmt.Sprintf("call fault c%s (%s) fired in it", g[1], g[2])
+			}
+		}
+		return ""
+	}
+	for i := range links {
+		l := &links[i]
+		switch {
+		case l.Kind == "io":
+			if f := faultIn(l.Task, l.Step, l.Ret); f != "" {
+				l.Why = f
+			}
+		case l.Kind == "reset" && l.Sure == "certain" && l.By != "":
+			if f := faultIn(l.By, l.Step, l.Step); f != "" {
+				l.Why = f
+			}
+		case l.Kind == "reset" && l.Sure == "unknown":
+			bare := strings.TrimPrefix(l.What, "a reset of ") // an unknown's What is its phrase; a known one's, the ends
+			ends := strings.Split(bare, " -> ")
+			for _, e := range events {
+				if e.Step < l.Wake || e.Step > l.Ret || e.Kind != "net" || !strings.Contains(e.Msg, "reset") {
+					continue
+				}
+				if len(ends) == 2 && strings.Contains(e.Msg, ends[0]) && strings.Contains(e.Msg, ends[1]) {
+					l.Step, l.Sure, l.What = e.Step, "probably", bare
+					l.Why = "the network logged at step " + fmt.Sprint(e.Step) + ": " + e.Text()
+					break
+				}
+			}
+		}
+	}
+}
+
 // buildBundle is a recorded run's bundle.
-func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
+func buildBundle(test string, call int, r Result, rec *recorder) *bundle.Bundle {
 	m := bundle.Manifest{
 		Kit: "(devel)", Go: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Test: test, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-		Replay: replayCommand(test, r.Path, r.detection), Steps: r.Steps, SimTime: int64(r.SimTime),
+		Test: test, Run: call, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
+		Replay: replayCommand(test, call, r.Path, r.detection), Steps: r.Steps, SimTime: int64(r.SimTime),
 		Settings: fmt.Sprint(r.Settings), Features: r.Features, Devices: r.Devices, Coverage: r.Coverage,
 		Hosts: rec.hosts,
 	}
@@ -321,7 +416,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	}
 	var tl []bundle.Entry
 	for _, e := range rec.timeline {
-		x := bundle.Entry{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(rec.start)), To: -1}
+		x := bundle.Entry{N: e.N, Call: e.call, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(rec.start)), To: -1}
 		if !e.To.IsZero() {
 			x.To = int64(e.To.Sub(rec.start))
 		}
@@ -336,7 +431,8 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	default:
 		stacks = "the run failed outside a check (the runner's own report):\n" + errString(r.Err) + "\n"
 	}
-	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks, Steps: bundleSteps(r.stepLog, nil)}
+	annotateLinks(r.links, events)
+	return &bundle.Bundle{Manifest: m, Events: events, Timeline: tl, Stacks: stacks, Steps: bundleSteps(r.stepLog, nil), Links: r.links}
 }
 
 func errString(err error) string {

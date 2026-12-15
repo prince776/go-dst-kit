@@ -180,6 +180,7 @@ func (h *Harness) Sometimes(name string) func() {
 func (h *Harness) Mark(name string) {
 	h.coverAdd(name)
 	h.sim.S.Mark(name)
+	h.noteMark(name) // an event in a run that records them
 	if h.inject != nil {
 		h.inject.Marker(name)
 	}

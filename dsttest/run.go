@@ -16,6 +16,7 @@ import (
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/devenv"
 	"github.com/prince776/go-dst-kit/internal/devmark"
 	"github.com/prince776/go-dst-kit/internal/execution"
@@ -136,8 +137,10 @@ func ownWarnings(ws []sched.Warning) []Warning {
 
 // Result is one seed's run.
 type Result struct {
-	Seed uint64
-	Err  error
+	// notRun: dst why's wall budget ended before the run started.
+	notRun bool
+	Seed   uint64
+	Err    error
 	// Warnings are possible escapes the run went on past: a goroutine
 	// blocked outside the World, or busy, for StallWarn or BusyAfter of
 	// wall time (each site once).
@@ -166,6 +169,16 @@ type Result struct {
 	// (dsttest/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
+	// CallLog is the call faults that fired: a per-call fault a
+	// component's Happens answered yes to (a built-in device's or a
+	// test's own), numbered in a sequence of their own from 1, in firing
+	// order, as Path.DropCalls counts them (the event log shows "inject:
+	// call fault N at T: NAME on COMPONENT"); the dropped ones left out.
+	// It is kept in a run that records its events (a -dst.v replay, a
+	// bundle's rerun) and in dst why's runs; a sweep's results leave it
+	// empty, since a lossy link fires per-call faults thousands of times.
+	// Experimental: may change in a minor release.
+	CallLog []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed
 	// draws (sim.Describer), "db1 disk: ...", "network: ...".
 	Devices []string
@@ -190,6 +203,9 @@ type Result struct {
 	// worker pipe in a runRecord.
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
 	expect      []string // the names the setup declared with Sometimes
+	// watchProblems are the warnings of the watches turned off for
+	// misbehaving (a run that records events: Harness.Watch).
+	watchProblems []string
 	// forked is how many of Path's forks the run reached (a fork whose
 	// anchor never came leaves the rest unapplied).
 	forked    int
@@ -250,6 +266,7 @@ type Result struct {
 	// any seed used is not stale.
 	lockdepUsed []string
 	stepLog     []sched.StepRecord // every step, when recorded (pinpoint)
+	links       []bundle.Link      // what woke each goroutine whose I/O call waited, in a recording run with links on (the bundle's)
 	vlog        string             // a replay's -dst.v event log, from the worker it ran in (race detection)
 	checks      []string           // the Always and Final checks the harness registered
 	// downed are the hosts the test itself powered off (Host.PowerOff
@@ -265,6 +282,10 @@ type FaultEvent struct {
 	N     int
 	Class string
 	At    time.Duration
+	// Step is the scheduler's step it fired in (or, from a timer, the
+	// step before it): where dst why looks for single changes.
+	// Experimental: may change in a minor release.
+	Step uint64 `json:",omitempty"`
 }
 
 // RunSeed runs one seed, in this process, and returns its result. logf,
@@ -325,6 +346,9 @@ func lockdepMaxOrders(opts Options) int {
 func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(format string, args ...any), rec *recorder) Result {
 	seed := path.Seed
 	opts.defaults()
+	if opts.atStep != 0 || opts.breakAt != 0 {
+		opts.recordSteps = true // the wakers are recorded with the steps
+	}
 	// A malformed LockdepExcuse entry or a negative cap is also caught
 	// here for a caller that runs one seed itself (RunSeed, RunPath); the
 	// sweeps catch it once before any seed or worker starts, in
@@ -341,6 +365,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if rec != nil {
 		rec.h, logf = h, rec.logf
 	}
+	h.watching = logf != nil // a run that records events logs its watches' changes and its markers (Watch)
 	if n, ok := opts.Faults.MaxDown(); ok {
 		h.maxDown = max(n, 0)
 	}
@@ -350,7 +375,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	hooks := &devenv.Hooks{
 		Mark:   func(marker string) { h.Mark(marker) },
 		Spared: func(name string) bool { return h.spared[name] },
-		PowerLoss: func(host, fault string) bool {
+		PowerLoss: func(host, fault string, call int) bool {
 			m := h.hostNamed(host)
 			if m == nil {
 				return true
@@ -366,11 +391,19 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 				h.Logf("inject: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
 				return false
 			}
-			h.inject.As(injector.Cause{Fault: fault}, func() { h.tagHost(m) })
+			h.inject.As(injector.Cause{Fault: fault, Call: call}, func() { h.tagHost(m) })
 			h.restartAfterPowerLoss(m)
 			return true
 		},
 	}
+	if opts.breakAt != 0 && opts.onBreak == nil { // a debugger's run: its state afresh
+		debugBegin()
+		defer debugEnd()
+	}
+	if opts.envBudget > 0 && (opts.watchdog == 0 || opts.watchdog > opts.envBudget) {
+		opts.watchdog = opts.envBudget // a hung step ends the capture at its budget too
+	}
+	started := time.Now()
 	var hc *heapCheck
 	if opts.heapLimit > 0 && !opts.racePass {
 		hc = newHeapCheck(opts.heapLimit)
@@ -397,6 +430,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		LeaksAtExit:      leaksAtExit,
 		UseAfterClose:    opts.UseAfterClose || *flagUseAfterClose,
 		Lockdep:          opts.Lockdep || *flagLockdep,
+		Links:            opts.links,
 		LockdepExcuse:    opts.LockdepExcuse,
 		LockdepMaxOrders: lockdepMaxOrders(opts),
 		Net:              settings.net(),
@@ -408,12 +442,20 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Procs:            settings.GOMAXPROCS,
 		CPUs:             settings.NumCPU,
 		Forks:            path.schedForks(),
+		Swaps:            path.schedSwaps(),
+		RunnableFrom:     opts.runnableFrom,
+		RunnableTo:       opts.runnableTo,
 		Pairs:            opts.recordPairs,
 		RecordSteps:      opts.recordSteps,
 		BreakAt:          opts.breakAt,
-		OnBreak:          opts.breakHook(),
+		AtStep:           opts.atStep,
+		OnAt:             func(t *sched.Task) { h.atCapture(t) },
+		OnBreak:          opts.breakHook(h),
 		Watchdog:         opts.watchdogFor(),
 		AfterStep: betweenSteps(opts, func() error {
+			if opts.envBudget > 0 && time.Since(started) > opts.envBudget {
+				return errEnvBudget
+			}
 			if hc != nil {
 				if err := hc.step(); err != nil {
 					return err
@@ -426,6 +468,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 					}
 					return &InvariantError{Name: a.name, Err: err}
 				}
+			}
+			if h.watching {
+				h.pollWatches()
 			}
 			if len(h.progressTop) != len(h.progress) {
 				h.progressTop = make([]int, len(h.progress))
@@ -486,6 +531,13 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		}
 	}
 	h.faults.Fire = func(c *injector.Call) { h.coverAdd(c.Marker) }
+	if len(h.path.DropCalls) > 0 {
+		h.faults.DropCalls = map[int]bool{}
+		for _, n := range h.path.DropCalls {
+			h.faults.DropCalls[n] = true
+		}
+	}
+	h.faults.Numbered = h.callFault
 	for _, p := range h.faults.Resolved.Problems {
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
@@ -577,6 +629,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		}
 		h.tb.cleanup() // the checks passed: the T cleanups ([tb-cleanup-lifo])
 	})
+	if isAtStopped(r.Err) {
+		r.Err = nil // stopped on purpose at -dst.at's step: not a failure
+	}
+	atEnded(opts, r.Steps, h.sim.S.StepLog())
 	if hc != nil && r.Err == nil {
 		r.Err = hc.sample() // what the run still holds at its end
 	}
@@ -588,7 +644,10 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		Steps: r.Steps, SimTime: r.SimTime, Coverage: h.cover, expect: h.expect, Features: h.features,
 		Path: path, forked: h.sim.S.ForksApplied(), forkSteps: h.sim.S.ForkSteps(), firstMarks: h.sim.S.FirstMarks(), firstPairs: h.sim.S.FirstPairs(),
 		firstStates: h.firstStates, firstProgress: h.firstProgress, ProgressMax: h.progressMax,
-		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+		FaultEvents: len(h.faultsDone), FaultLog: h.faultsDone, CallLog: h.callsDone, Devices: h.describe(), NilWorlds: nilWorlds(h.sim.S.NilWorlds()), stepLog: h.sim.S.StepLog()}
+	if lg := h.sim.Links(); lg != nil {
+		res.links = lg.Rows()
+	}
 	// Lock-order detection (Options.Lockdep): the run's numbers go into
 	// the seed's record (the sweep's summary line and the edge cap's note
 	// are built from them), and the findings the run collected fail the
@@ -605,6 +664,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		res.Kind = failureOf(res.Err).Kind
 	}
 	res.Notes = h.notes
+	res.watchProblems = h.watchProblems
 	if res.Err != nil {
 		res.TLog = tlog
 	}
@@ -671,6 +731,11 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 // ([worker-replays-earlier]).
 func Sweep(t testing.TB, opts Options, setup func(h *Harness)) Report {
 	t.Helper()
+	k, skip := beginCall(t, "Sweep")
+	if skip {
+		return Report{}
+	}
+	opts.call = k
 	keptOwnSeeds(t, "Sweep", opts)
 	if opts.Explore.Runs > 0 || *flagExplore > 0 {
 		o := opts
@@ -705,7 +770,7 @@ func (r *runner) surface(rep Report, stale bool) {
 		r.t.Logf("%s", line)
 	}
 	if *flagJSON != "" {
-		if err := writeJSON(*flagJSON, r.t.Name(), runCall(r.t), rep, nil); err != nil {
+		if err := writeJSON(*flagJSON, r.t.Name(), r.opts.call-1, rep, nil); err != nil {
 			r.t.Errorf("dsttest: -dst.json: %v", err)
 		}
 	}
@@ -757,21 +822,6 @@ func (r *runner) sweep() Report {
 	return rep
 }
 
-var (
-	runCallsMu sync.Mutex
-	runCalls   = map[testing.TB]int{}
-)
-
-// runCall numbers the calls of Run within one execution of a test (a
-// rerun with -count starts again at 0), for -dst.json's records.
-func runCall(test testing.TB) int {
-	runCallsMu.Lock()
-	defer runCallsMu.Unlock()
-	n := runCalls[test]
-	runCalls[test] = n + 1
-	return n
-}
-
 // Run sweeps seeds as a test, failing t for failing seeds, nondeterminism
 // and behaviours that never happened, and returns the report. It is the
 // test's sweep: -dst.seeds, -dst.first and -dst.keepgoing override its
@@ -780,6 +830,14 @@ func runCall(test testing.TB) int {
 // event log).
 func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	t.Helper()
+	k, skip := beginCall(t, "Run")
+	if skip {
+		return Report{}
+	}
+	opts.call = k
+	if *flagWhy != "" { // dst why: the request names the path
+		return whyRun(t, opts, setup)
+	}
 	if *flagSeed != 0 || *flagPath != "" {
 		var logf func(string, ...any)
 		if *flagVerbose {
@@ -792,12 +850,28 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				t.Fatalf("%v", err)
 			}
 		}
-		opts.breakAt = *flagBreakAt
+		var err error
+		if opts.breakAt, opts.debug, err = resolveBreakAt(*flagBreakAt, *flagMomentsFrom, *flagFrom); err != nil {
+			t.Fatalf("%v", err)
+		}
 		opts.testName = t.Name()
+		opts.envBudget = envBudgetAsked()
+		if opts.breakAt != 0 { // one debugger's run at a time ([breakat-state-per-run])
+			debugMu.Lock()
+			defer debugMu.Unlock()
+		}
+		t0 := time.Now()
+		if *flagAt != 0 {
+			chk, err := parseAtHash(*flagAtHash)
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			opts.atStep, opts.atCheck, opts.atOut = *flagAt, chk, &bundle.At{}
+		}
 		failed := treeFailed(t, false)
 		f0, own0 := failed(), t.Failed()
 		var r Result
-		if raceInWorkers(opts) && execution.Supported() && !*flagInProcess && !opts.inProcess && opts.breakAt == 0 && t.Name() != "" {
+		if raceInWorkers(opts) && execution.Supported() && !*flagInProcess && !opts.inProcess && opts.breakAt == 0 && opts.atStep == 0 && t.Name() != "" {
 			// Race detection runs in worker processes: the path runs in
 			// one, as a sweep's seeds do, and its event log (-dst.v) comes
 			// back with its result.
@@ -821,16 +895,38 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			}
 			raceNote(t, opts, why)
 			r = RunPath(path, opts, setup, logf)
+			if opts.breakAt != 0 && opts.onBreak == nil && !debugTrapped {
+				fmt.Fprintf(os.Stderr, "dst: the run ended before step %d: this code no longer plays the bundle's run (or the step is past its end), so there is nothing to stop at\n", opts.breakAt)
+			}
 		}
 		if !f0 && r.Err == nil && failed() {
 			r.Err = outerFailed(!own0 && t.Failed())
+		}
+		writeEnvSetBy()
+		if opts.envBudget > 0 && time.Since(t0) >= opts.envBudget {
+			// The environment capture reads this line ([env-capture-bounded]).
+			fmt.Fprintf(os.Stdout, "%sthe replay stopped after %v, at step %d of the run\n", execution.EnvStoppedMark, opts.envBudget, r.Steps)
+		}
+		if opts.atStep != 0 {
+			// -dst.at: the state at the step, not a seed's record, goes to -dst.json.
+			if *flagJSON == "" {
+				t.Fatalf("dsttest: -dst.at needs -dst.json: where the state at the step is written")
+			}
+			opts.atOut.Test = t.Name()
+			if err := writeAt(*flagJSON, opts.atOut); err != nil {
+				t.Fatalf("dsttest: -dst.at: %v", err)
+			}
+			if r.Err != nil {
+				t.Fatalf("seed %d: %v", r.Seed, r.Err)
+			}
+			return Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
 		}
 		if *flagJSON != "" {
 			one := Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
 			if r.Err != nil {
 				one.Failed = []Result{r}
 			}
-			if err := writeJSON(*flagJSON, t.Name(), runCall(t), one, nil); err != nil {
+			if err := writeJSON(*flagJSON, t.Name(), k-1, one, nil); err != nil {
 				t.Errorf("dsttest: -dst.json: %v", err)
 			}
 		}
@@ -839,6 +935,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		t.Logf("seed %d: %s; %v simulated in %d steps\nfaults: %s\nsettings: %v%s%s\ntrace: %016x", r.Seed, outcome(r), r.SimTime, r.Steps, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint)
 		for _, w := range nilWorldWarnings(Report{Runs: 1, NilWorlds: r.NilWorlds}) {
+			t.Logf("%s", w)
+		}
+		for _, w := range r.watchProblems { // [watch-never-fails-the-run]
 			t.Logf("%s", w)
 		}
 		one := Report{Runs: 1, Results: []Result{r}}
@@ -852,7 +951,10 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		return Report{FirstSeed: r.Seed, Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds, SimTime: r.SimTime, Steps: r.Steps, Results: []Result{r}}
 	}
-	if *flagBreakAt != 0 {
+	if *flagAt != 0 {
+		t.Fatalf("dsttest: -dst.at needs -dst.seed or -dst.path: it stops one run")
+	}
+	if *flagBreakAt != "" {
 		t.Fatalf("dsttest: -dst.breakat needs -dst.seed or -dst.path: it stops one run")
 	}
 	opts.runFlags()
@@ -872,7 +974,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	}
 	defer run.Close()
 	defer func() { run.done(rep) }()
-	call := runCall(t)
+	call := k - 1
 	if *flagCorpus {
 		replayCorpus(t, t.Name(), run, *flagSave)
 	}
@@ -912,6 +1014,8 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		t.Logf("warning, in %d seeds (first %d): %v\n%s\n%s", e.Seeds, e.First, e.Warning, hint, e.Stack)
 	}
+	// env is this Run's, for its replay lines ([env-per-test]).
+	var env testEnv
 	bundles := map[string]string{} // for -dst.json
 	for i, r := range rep.Failed {
 		if i == 3 && !run.opts.KeepGoing { // run.opts: -dst.keepgoing too
@@ -920,15 +1024,27 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		}
 		where := ""
 		if i == 0 { // the first failing seed's bundle ([bundle-replays])
-			switch dir, err := run.bundle(r); {
+			// The environment capture (the replay line names what it read:
+			// [bundle-names-env]) runs beside the bundle's rerun: two
+			// replays of one path, in processes of their own, at once
+			// ([env-capture-bounded]).
+			envc := make(chan testEnv, 1)
+			go func() { envc <- recordEnv(t.Name(), k, r) }()
+			dir, err := run.bundle(r)
+			env = <-envc
+			where = env.note
+			switch {
 			case err != nil:
-				where = "\nbundle: none: " + err.Error()
+				where += "\nbundle: none: " + err.Error()
 			case dir != "":
-				where = "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir)
+				if err := addEnvToBundle(dir, env); err != nil {
+					where += "\nenvironment: not in the bundle: " + err.Error()
+				}
+				where += "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir) + bundleWarnings(dir)
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, replayCommand(t.Name(), r.Path, r.detection), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.EnvPrefix(env.vars)+replayCommand(t.Name(), k, r.Path, r.detection), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {
@@ -966,14 +1082,23 @@ func IsDeadlock(err error) bool {
 // -dst.breakat: a debugger's pause stops the simulation, not the clock.
 const paused = 1000 * time.Hour
 
-func (o Options) breakHook() func() {
+func (o Options) breakHook(h *Harness) func(ended bool) {
+	var start func()
 	switch {
 	case o.breakAt == 0:
 		return nil
 	case o.onBreak != nil:
-		return o.onBreak
+		start = o.onBreak
+	default:
+		start = h.debugHook(o.debug)
 	}
-	return runtime.Breakpoint
+	return func(ended bool) {
+		if !ended {
+			start()
+		} else if o.onBreak == nil {
+			debugStepEnded() // a debugger's run only ([debug-step-is-true])
+		}
+	}
 }
 
 func (o Options) watchdogFor() time.Duration {

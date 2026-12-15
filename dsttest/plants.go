@@ -68,8 +68,13 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 	if !dstbugs.Tagged {
 		t.Skip("planted bugs need a build with the dstbugs tag: go test -tags dstbugs")
 	}
+	k, skip := beginCall(t, "Plants")
+	if skip {
+		return
+	}
 	keptOwnSeeds(t, "Plants", opts)
 	t.Run("none", func(t *testing.T) {
+		inheritCall(t, k)
 		t.Setenv("DSTBUG", "")
 		r := newRunner(t, opts, setup)
 		defer r.Close()
@@ -93,6 +98,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 	})
 	for _, p := range plants {
 		t.Run(p.Bug, func(t *testing.T) {
+			inheritCall(t, k)
 			t.Setenv("DSTBUG", p.Bug)
 			o, su := opts, setup
 			if p.Seeds != 0 {

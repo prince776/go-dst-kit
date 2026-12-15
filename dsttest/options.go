@@ -10,6 +10,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/device"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/sim"
 )
 
@@ -253,20 +254,51 @@ type Options struct {
 	// recordSteps makes runs record every step (Result.stepLog), to locate
 	// a divergence (pinpoint).
 	recordSteps bool
+	// links makes a recording run keep the I/O links (Result.links): the
+	// bundle rerun's, which writes links.tsv.gz. It changes no decision
+	// ([links-no-schedule-change]); a run that records no steps ignores it.
+	links bool
+	// noLinks turns the links off in the bundle rerun (a test's check that
+	// they move nothing, and the retry when a rerun with them differs).
+	noLinks bool
 	// breakAt stops the run at the start of that step, calling onBreak
 	// (default runtime.Breakpoint) on the task taking it, with the
 	// watchdog and stall warnings off: a debugger's pause isn't an escape
 	// (-dst.breakat).
 	breakAt uint64
 	onBreak func()
+	// debug is what -dst.breakat asked for (debugWhere's Asked, Resolved).
+	debug *debugAsk
+	// atStep stops the run at the start of that step and fills atOut with
+	// the cluster's state there ([at-is-the-step], -dst.at); atCheck holds
+	// the bundle's hashes there, for [at-detects-drift]. The run isn't
+	// failed.
+	atStep  uint64
+	atCheck *atCheck
+	atOut   *bundle.At
 	// watchdog replaces the scheduler's (tests only; zero: its default).
 	watchdog time.Duration
+	// envBudget stops the run once this much wall time has passed (between
+	// steps), and caps the watchdog at it: the environment capture's
+	// replay (DSTTEST_ENVBUDGET), which wants the names, not the run's end.
+	envBudget time.Duration
 	// testName is the test's name, for T.Name ("" for RunSeed and
 	// RunPath).
 	testName string
+	// call is which call of Run, Sweep, Explore or Plants in the test this
+	// is, from 1 (calls.go): a bundle's directory, its manifest and its
+	// replay line name it.
+	call int
 	// inProcess makes a runner run in this process (the kit's tests of
 	// other things that chain sweeps: see runner).
 	inProcess bool
+	// callLog keeps Result.CallLog in every run (dst why's): a sweep's
+	// results leave it out unless the run records its events, since a
+	// lossy link fires per-call faults thousands of times.
+	callLog bool
+	// runnableFrom..runnableTo: with recordSteps, the steps whose records
+	// list every goroutine that could take them (dst why's swaps).
+	runnableFrom, runnableTo uint64
 	// heapLimit is how far a run's memory in use may grow while it runs
 	// ([heap-limit]); 0: no check. The runner sets it on the copy it runs.
 	heapLimit uint64

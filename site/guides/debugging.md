@@ -2,8 +2,8 @@
 
 A failing seed fails the same way every time you rerun it
 ([when that holds across machines](/reference/compatibility#determinism-and-replay)).
-To debug it, read the report, ask `dst explain`, and then replay the
-seed with the event log. [Chapter 6](/tutorial/6-a-failing-seed) walks
+To debug it, read the report, ask `dst explain`, look at the run's
+moments, and then replay the seed with the event log or in a debugger. [Chapter 6](/tutorial/6-a-failing-seed) walks
 through this on one failure.
 
 ## 1. Read the report
@@ -16,7 +16,7 @@ seed 2 failed: final check "every write applied once" failed: 599 writes acknowl
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 6f8f21f814d3dcee
-    replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
+    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
 
@@ -48,19 +48,31 @@ The `dst` command reads it. Install it with
 
 | Command | What it does |
 |---|---|
-| `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events, and where in your code to look first |
-| `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time |
+| `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events and wakers, and where in your code to look first |
+| `dst explain DIR MOMENT` | the same cluster at a [moment](/guides/time-travel#moments) of the run: `fault 4`, `t=12ms`, `log "applied"`, `watch total`, `prev kv/main#2` |
+| `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time (`-at MOMENT` for the events around a moment) |
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
-| `dst debug DIR -at STEP` | the `dlv` command that stops at that step (`-dst.breakat`) |
-| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
+| `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](/guides/time-travel)). `-print` prints the `dlv test` command that stops there and starts nothing |
+| `dst why DIR` | when the failure became certain (the run forked at steps, 16 futures each), the events in that window, the numbered faults it needs, and what single change (a swap of goroutines at a step, a fault left out) avoids it ([why did it fail?](/guides/time-travel#why-did-it-fail)) |
+| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around](/guides/time-travel#look-around)) |
 
 The bundle format and the output of `dst` are experimental, and may
 change in any release.
 
-## 3. Replay with the event log
+## 3. Look around, then replay
 
-The replay command in the report logs every scheduling decision, crash,
+Start with the [time-travel tools](/guides/time-travel). The run is the
+recording, so you can ask what the cluster looked like at any moment, and
+stop a debugger there:
+
+```sh
+dst explain DIR 'fault 4'    # the cluster just after fault 4
+dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
+dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
+```
+
+If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
 partition, restart and lost write, in simulated time. To add your own
 state to the log, call `dst.Logf` in your code. It prints only in a
 verbose replay, and does nothing in production. Logging and a debugger

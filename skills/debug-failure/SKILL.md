@@ -53,6 +53,23 @@ noticed later. Pages named below are under `$KIT/site/`, where
      `-around 50` events around the failure. Work backwards from the
      failure to the first wrong event.
    - `dst timeline BUNDLE` writes the fault timeline as a page.
+   - `dst why -json BUNDLE` (with the replay's environment, e.g.
+     `KV_PLANT=...`) forks the run to find when the failure became
+     certain: `"curve"."verdict"`, `"curve"."window"` (`"from"`, `"to"`:
+     the steps after `from` up to `to` decided it) with
+     `"window_events"`, and `"needs"."needed"`, the numbered faults it
+     needs (`"kind"` `event` or `call`, `"n"`: the moments `fault N`,
+     `fault cN`). Then `dst explain -json BUNDLE STEP` at the window's
+     end. "certain from the start" means no single moment decides it.
+     `"changes"` is what single change avoids it: `"verdict"`
+     (`avoids it`, `passes on this path only`, `needs more than one
+     change`), and each change tried in `"changes"` (`"kind"` `swap` or
+     `drop`, `"step"`, a swap's `"goroutine"` that ran instead of
+     `"instead"` with each one's `"goroutine_at"`/`"instead_at"` site, a
+     drop's `"fault"`, `"outcome"`, `"label"`, `"after"` and
+     `"without"` of `"k"` futures, and `"path"`, which replays it with
+     `-dst.path`). A change labelled `avoids it` names the cause; one
+     `passes on this path only` may be luck.
 
 4. **If it's stuck, ask what it's waiting for.** The report and
    `dst explain` name what each stuck goroutine waits on; a host's

@@ -55,7 +55,7 @@ func bundleSteps(log []sched.StepRecord, names map[uint64]string) []bundle.Step 
 	}
 	out := make([]bundle.Step, len(log))
 	for i, r := range log {
-		out[i] = bundle.Step{Time: int64(r.Now), Goroutine: r.Task, Resume: name(r.Resume), Handoff: name(r.Handoff), Hash: r.Hash, Streams: r.Streams, Woke: r.Woke, On: r.On}
+		out[i] = bundle.Step{Time: int64(r.Now), Goroutine: r.Task, Resume: name(r.Resume), Handoff: name(r.Handoff), Hash: r.Hash, Streams: r.Streams, Woke: bundle.WokeText(r.Woke), WokeHow: r.WokeHow, On: r.On}
 	}
 	return out
 }

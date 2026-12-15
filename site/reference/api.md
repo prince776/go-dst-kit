@@ -134,6 +134,7 @@ callers pass none.
 | failure semantics | `OnLoss`, `OnCorrupt`, `OnPanic` |
 | workload variety | `Feature` |
 | guidance signals | `State`, `Progress` |
+| following a value ([time travel](/guides/time-travel#watches), experimental) | `Watch(name, fn)`: logs each change of `fn()`'s value in a run that records events (a bundle's rerun, `dst explain`, `dst debug`, `-dst.v`); a sweep never calls it |
 | logging and notes | `Logf`, `Note` (read back with `NotesOf`, `SumNotes`) |
 | the end of a run | `OnRelease` |
 
@@ -164,8 +165,11 @@ wrapping.
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
 overrides).
 
-**Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path`
-(with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+**Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
+numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
+`Drop` and `DropCalls`, the fault events and call faults it leaves out:
+`17~3,c2`, and `Swaps`, the [swap forks](/guides/time-travel#what-single-change-avoids-it):
+`17/@4821="db/apply#12"`), `Fork`, `Swap`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`

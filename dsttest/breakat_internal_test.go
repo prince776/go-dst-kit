@@ -120,9 +120,80 @@ func TestBreakAtFlag(t *testing.T) {
 	}
 }
 
+// Verifies: [breakat-state-per-run]
+// Fails if a -dst.breakat run that traps leaves its state to the next one
+// in the process: after a second run whose step is past its end, the trap
+// still says it was reached (which hides "the run ended before step N"),
+// debugWhere still holds the first run's step, or a scheduler is kept
+// after the run ended.
+func TestBreakAtStatePerRun(t *testing.T) {
+	prev := trap
+	defer func() { trap = prev }()
+	trapped := 0
+	trap = func() { trapped++ }
+	opts := Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond}
+	o := opts
+	o.breakAt = 5
+	RunPath(Path{Seed: 7}, o, breakSetup, nil)
+	if trapped != 1 || !debugTrapped || debugWhere.Step != 5 {
+		t.Fatalf("the first run: trapped %d, debugTrapped %v, where %d (want its trap at 5)", trapped, debugTrapped, debugWhere.Step)
+	}
+	if debugSched != nil {
+		t.Errorf("the first run's scheduler is kept after it ended")
+	}
+	o.breakAt = 1 << 40 // past the run's end
+	RunPath(Path{Seed: 7}, o, breakSetup, nil)
+	if trapped != 1 || debugTrapped || debugWhere.Step != 0 || debugSched != nil {
+		t.Errorf("after a run that never reached its step: trapped %d, debugTrapped %v, where %d, scheduler kept %v", trapped, debugTrapped, debugWhere.Step, debugSched != nil)
+	}
+}
+
 func tail(s string, n int) string {
 	if len(s) > n {
 		return s[len(s)-n:]
 	}
 	return s
+}
+
+// Verifies: [debug-step-is-true]
+// Fails if, with a break at step N (a step number from the first to the
+// last), the end-of-step hook (stepEnded) doesn't run exactly once, on the
+// task that took step N, while the scheduler is still at step N (a task that
+// yields, parks or finishes ends its step once; a hook that ran at a later
+// step, for another task, or twice would stop a debugger at a step it isn't
+// at), or if debugWhere.Ended isn't set by then and clear before it.
+func TestStepEndedOncePerTrap(t *testing.T) {
+	prevT, prevE := trap, endTrap
+	defer func() { trap, endTrap = prevT, prevE }()
+	opts := Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond}
+	ref := opts
+	ref.recordSteps = true
+	r0 := RunPath(Path{Seed: 7}, ref, breakSetup, nil)
+	if r0.Err != nil || r0.Steps < 20 {
+		t.Fatalf("reference run: %v, %d steps", r0.Err, r0.Steps)
+	}
+	steps := []uint64{1, 2, 3, 4, 5, 6, 7, 8, r0.Steps / 2, r0.Steps - 1, r0.Steps}
+	for _, n := range steps {
+		var trapTask string
+		var trapEndedBefore bool
+		trap = func() {
+			trapTask = sched.CurrentTask().String()
+			trapEndedBefore = debugWhere.Ended
+		}
+		calls := 0
+		var atStep uint64
+		var task string
+		var endedSet bool
+		endTrap = func() {
+			calls++
+			// (a finishing task has left the goroutine registry: the scheduler's running task is it)
+			atStep, task, endedSet = debugSched.Steps(), debugSched.Running().String(), debugWhere.Ended
+		}
+		o := opts
+		o.breakAt = n
+		RunPath(Path{Seed: 7}, o, breakSetup, nil)
+		if calls != 1 || atStep != n || task != trapTask || task != r0.stepLog[n-1].Task || !endedSet || trapEndedBefore {
+			t.Errorf("break at %d: stepEnded ran %d times, at step %d on %q (trapped %q, the step log's %q), Ended set %v, set at the trap %v", n, calls, atStep, task, trapTask, r0.stepLog[n-1].Task, endedSet, trapEndedBefore)
+		}
+	}
 }

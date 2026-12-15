@@ -265,12 +265,12 @@ func TestBundleInTestOutputs(t *testing.T) {
 		t.Fatalf("no note about outputs.zip:\n%s", tb.errs[0])
 	}
 	*flagBundle = t.TempDir()
-	if d := bundleDir("TestX", Path{Seed: 1}); !strings.HasPrefix(d, *flagBundle) {
+	if d := bundleDir("TestX", 1, Path{Seed: 1}); !strings.HasPrefix(d, *flagBundle) {
 		t.Fatalf("-dst.bundle overridden: %s", d)
 	}
 	t.Setenv(envOutputsDir, "")
 	*flagBundle = ""
-	if d := bundleDir("TestX", Path{Seed: 1}); !strings.HasPrefix(d, os.TempDir()) {
+	if d := bundleDir("TestX", 1, Path{Seed: 1}); !strings.HasPrefix(d, os.TempDir()) {
 		t.Fatalf("without Bazel: %s", d)
 	}
 }

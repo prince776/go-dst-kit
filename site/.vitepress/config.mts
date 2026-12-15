@@ -56,6 +56,7 @@ const guide = [
     collapsed: true,
     items: [
       { text: 'When a seed fails', link: '/guides/debugging' },
+      { text: 'Time-travel debugging', link: '/guides/time-travel' },
       { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
       {
         text: 'Detectors',
@@ -149,6 +150,7 @@ export default defineConfig({
             { text: 'Leak detection', link: '/internals/leaks' },
             { text: 'Lock-order detection', link: '/internals/lockdep' },
             { text: 'Race detection', link: '/internals/race' },
+            { text: 'Time-travel debugging', link: '/internals/time-travel' },
           ],
         },
       ],

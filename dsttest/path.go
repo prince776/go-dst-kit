@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -28,6 +30,13 @@ import (
 //	17/@4821:99                 then, from step 4821, seed 99
 //	17/@4821:99!                the same, and a fault injected there (Fork.Strike)
 //	17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
+//	17~c2                       the seed without its 2nd call fault (DropCalls)
+//	17~3,c2                     both
+//	17/@4821="db/apply#12"      the seed, with goroutine db/apply#12 taking step 4821 (Swaps)
+//
+// A swap's goroutine is quoted as Go quotes a string (names hold "/",
+// "#" and spaces); a shell needs the whole path in single quotes, as
+// the replay lines the kit prints have it.
 type Path struct {
 	Seed  uint64
 	Forks []Fork
@@ -40,6 +49,42 @@ type Path struct {
 	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
 	// Experimental: may change in a minor release.
 	Drop []int
+	// DropCalls leaves call faults out, by number: every firing of a
+	// per-call fault (a component's Happens answering yes, during the
+	// fault phase) is numbered in a sequence of its own, from 1, in
+	// firing order (Result.CallLog; the event log shows "inject: call
+	// fault 2 at T: NAME on COMPONENT"), apart from Drop's fault events,
+	// whose numbers it doesn't change. A dropped one's draw is made, and
+	// Happens answers no ([call-fault-drop]).
+	// Experimental: may change in a minor release.
+	DropCalls []int
+	// Swaps each run another goroutine at a step than the one the run
+	// picks there, changing nothing else (see Swap). dst why fills it in.
+	// Experimental: may change in a minor release.
+	Swaps []Swap
+}
+
+// Swap is a swap fork: at step Step, the goroutine Goroutine takes the
+// step instead of the one the run picks there, and nothing else changes:
+// the scheduler's draw for the step is made as it would have been
+// ([swap-changes-one-pick]; under PCT, its priorities stay as they
+// were). Goroutine is as the timeline and the step list name it
+// ("host/name#id", Task.String), which on the same path up to Step
+// names one goroutine. A goroutine that can't take the step (not
+// runnable there), or a run that ends before Step, fails the run as
+// misuse, never a silent no-op ([swap-is-checked]).
+// Experimental: may change in a minor release.
+type Swap struct {
+	Step      uint64 `json:"step"`
+	Goroutine string `json:"goroutine"`
+}
+
+func (p Path) schedSwaps() []sched.Swap {
+	var out []sched.Swap
+	for _, w := range p.Swaps {
+		out = append(out, sched.Swap{Step: w.Step, Task: w.Goroutine})
+	}
+	return out
 }
 
 // Fork continues a run with fresh randomness from Seed: just after the
@@ -60,7 +105,20 @@ type Fork struct {
 
 // Then returns p with one more fork.
 func (p Path) Then(f Fork) Path {
-	return Path{Seed: p.Seed, Forks: append(append([]Fork(nil), p.Forks...), f), Drop: p.Drop}
+	q := p.clone()
+	q.Forks = append(q.Forks, f)
+	return q
+}
+
+// clone is p whole, with its own copy of each list: a path built from it
+// (a drop added, a fork cut) keeps every part of p, its swaps included,
+// and changes nothing of p's. Build a changed path from p.clone() (or a
+// copy of p), never from a literal naming p's fields one by one: a field
+// left out runs another path ([path-clone-keeps-all]).
+func (p Path) clone() Path {
+	q := p
+	q.Forks, q.Drop, q.DropCalls, q.Swaps = slices.Clone(p.Forks), slices.Clone(p.Drop), slices.Clone(p.DropCalls), slices.Clone(p.Swaps)
+	return q
 }
 
 func (p Path) String() string {
@@ -76,13 +134,19 @@ func (p Path) String() string {
 			b.WriteByte('!')
 		}
 	}
-	for i, n := range p.Drop {
-		if i == 0 {
-			b.WriteByte('~')
-		} else {
-			b.WriteByte(',')
-		}
+	for _, w := range p.Swaps {
+		fmt.Fprintf(&b, "/@%d=%s", w.Step, strconv.Quote(w.Goroutine))
+	}
+	sep := byte('~')
+	for _, n := range p.Drop {
+		b.WriteByte(sep)
+		sep = ','
 		fmt.Fprint(&b, n)
+	}
+	for _, n := range p.DropCalls {
+		b.WriteByte(sep)
+		sep = ','
+		fmt.Fprintf(&b, "c%d", n)
 	}
 	return b.String()
 }
@@ -91,16 +155,21 @@ func (p Path) String() string {
 func ParsePath(s string) (Path, error) {
 	full := s
 	bad := func(why string) (Path, error) { return Path{}, fmt.Errorf("dsttest: path %q: %s", full, why) }
-	// Drops come last: "~N,N" (a marker may hold '~' only inside quotes,
-	// where what follows isn't digits and commas alone).
-	var drop []int
-	if j := strings.LastIndexByte(s, '~'); j >= 0 && strings.Trim(s[j+1:], "0123456789,") == "" {
+	// Drops come last: "~N,N,cN" (a marker may hold '~' only inside
+	// quotes, where what follows isn't digits, commas and c alone).
+	var drop, dropCalls []int
+	if j := strings.LastIndexByte(s, '~'); j >= 0 && strings.Trim(s[j+1:], "0123456789,c") == "" {
 		for _, t := range strings.Split(s[j+1:], ",") {
-			n, err := strconv.Atoi(t)
+			call := strings.HasPrefix(t, "c")
+			n, err := strconv.Atoi(strings.TrimPrefix(t, "c"))
 			if err != nil || n < 1 {
-				return bad("a drop list is ~N,N,... of fault events numbered from 1")
+				return bad("a drop list is ~N,N,...,cN,... of fault events (N) and call faults (cN), each numbered from 1")
 			}
-			drop = append(drop, n)
+			if call {
+				dropCalls = append(dropCalls, n)
+			} else {
+				drop = append(drop, n)
+			}
 		}
 		s = s[:j]
 	}
@@ -112,7 +181,7 @@ func ParsePath(s string) (Path, error) {
 	if err != nil || seed == 0 {
 		return bad("the root seed must be a positive number")
 	}
-	p := Path{Seed: seed, Drop: drop}
+	p := Path{Seed: seed, Drop: drop, DropCalls: dropCalls}
 	rest := s[i:]
 	for rest != "" {
 		if rest[0] != '/' {
@@ -121,6 +190,26 @@ func ParsePath(s string) (Path, error) {
 		rest = rest[1:]
 		var f Fork
 		switch {
+		case strings.HasPrefix(strings.TrimLeft(strings.TrimPrefix(rest, "@"), "0123456789"), "=") && strings.HasPrefix(rest, "@"):
+			j := strings.IndexByte(rest, '=')
+			step, err := strconv.ParseUint(rest[1:j], 10, 64)
+			if err != nil || step == 0 {
+				return bad("a swap's step is a number from 1")
+			}
+			q, err := strconv.QuotedPrefix(rest[j+1:])
+			if err != nil {
+				return bad(`a swap is @STEP="GOROUTINE", the goroutine quoted`)
+			}
+			name, _ := strconv.Unquote(q)
+			if name == "" {
+				return bad("a swap names a goroutine")
+			}
+			if k := len(p.Swaps); k > 0 && p.Swaps[k-1].Step >= step {
+				return bad("swaps go in ascending order of step, one per step")
+			}
+			p.Swaps = append(p.Swaps, Swap{Step: step, Goroutine: name})
+			rest = rest[j+1+len(q):]
+			continue
 		case strings.HasPrefix(rest, "@"):
 			j := strings.IndexByte(rest, ':')
 			if j < 0 {
@@ -170,11 +259,15 @@ func ParsePath(s string) (Path, error) {
 
 // flag is the command-line flag that replays p.
 func (p Path) flag() string {
-	if len(p.Forks) == 0 && len(p.Drop) == 0 {
+	if len(p.Forks) == 0 && len(p.Drop) == 0 && len(p.DropCalls) == 0 && len(p.Swaps) == 0 {
 		return fmt.Sprintf("-dst.seed=%d", p.Seed)
 	}
-	return "-dst.path='" + p.String() + "'"
+	return "-dst.path=" + shellQuote(p.String())
 }
+
+// shellQuote is s as one shell word: in single quotes, each single quote
+// in it closed, escaped and reopened ([path-text-replays]).
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func (p Path) schedForks() []sched.Fork {
 	var out []sched.Fork
@@ -184,17 +277,23 @@ func (p Path) schedForks() []sched.Fork {
 	return out
 }
 
-// replayCommand is the command that replays p in the test named name:
-// -race when the run had race detection, the build tags the test binary
-// was built with, -run for the top-level test, -v so the event log shows,
+// runFlag is the flag that picks the k-th call of Run, Sweep, Explore or
+// Plants in a test.
+func runFlag(k int) string { return fmt.Sprintf("-dst.run=%d", k) }
+
+// replayCommand is the command that replays p in the test named name (its
+// call-th Run, Sweep, Explore or Plants call, counted from 1; -dst.run
+// when it is not the first): -race when the run had race detection, the
+// build tags the test binary was built with, -run for the test, each
+// level of a subtest's path anchored and quoted, -v so the event log shows,
 // the package, then the path, -dst.v and the detection flags the run had
 // by flag, as its record carries them (Result.detection: -dst.leaks,
 // -dst.leaksatexit, -dst.useafterclose, -dst.lockdep, -dst.lockdepmax=N,
 // -dst.race; and "-race" when race detection was on, which is the
 // build's; [replay-command]).
-func replayCommand(name string, p Path, detection []string) string {
+func replayCommand(name string, call int, p Path, detection []string) string {
 	if target := os.Getenv(envTestTarget); target != "" {
-		return bazelReplayLine(target, name, p, detection)
+		return bazelReplayLine(target, name, call, p, detection)
 	}
 	var tags, pkg string
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -205,33 +304,30 @@ func replayCommand(name string, p Path, detection []string) string {
 		}
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
-	return replayLine(name, p, tags, pkg, detection)
+	return replayLine(name, call, p, tags, pkg, detection)
 }
 
 // bazelReplayLine is the replay under Bazel, where the test binary is
 // not a go test package: the target, the test chosen with --test_filter
 // (which rules_go passes as -test.run) and the flags as --test_arg. It
 // is told by TEST_TARGET, which Bazel sets for every test.
-func bazelReplayLine(target, name string, p Path, detection []string) string {
-	if i := strings.Index(name, "/"); i >= 0 {
-		name = name[:i]
-	}
+func bazelReplayLine(target, name string, call int, p Path, detection []string) string {
 	race, detection := raceBuildFlag(detection)
 	cmd := "bazel test " + target
 	if race {
 		cmd += " --@io_bazel_rules_go//go/config:race"
 	}
-	cmd += " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	cmd += " --test_filter=" + shellQuote(execution.RunPattern(name)) + " --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	if call >= 2 {
+		cmd += " --test_arg=" + runFlag(call)
+	}
 	for _, f := range detection {
 		cmd += " --test_arg=" + f
 	}
 	return cmd + " --test_output=streamed --cache_test_results=no"
 }
 
-func replayLine(name string, p Path, tags, pkg string, detection []string) string {
-	if i := strings.Index(name, "/"); i >= 0 {
-		name = name[:i]
-	}
+func replayLine(name string, call int, p Path, tags, pkg string, detection []string) string {
 	race, detection := raceBuildFlag(detection)
 	cmd := "go test"
 	if race {
@@ -240,11 +336,14 @@ func replayLine(name string, p Path, tags, pkg string, detection []string) strin
 	if tags != "" {
 		cmd += " -tags " + tags
 	}
-	cmd += " -run '^" + name + "$' -v"
+	cmd += " -run " + shellQuote(execution.RunPattern(name)) + " -v"
 	if pkg != "" && pkg != bi0 {
 		cmd += " " + pkg
 	}
 	cmd += " " + p.flag() + " -dst.v"
+	if call >= 2 {
+		cmd += " " + runFlag(call)
+	}
 	// The detection flags the run had by flag, as its record carries
 	// them ([replay-command]): a replay is a fresh process, and without
 	// them a leak or lockorder seed's replay passes. Options' own Leaks,

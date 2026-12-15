@@ -40,12 +40,19 @@ func (t *trackNet) Listen(network, address string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newTrackedListener(t.th, address, ln), nil
+	tl := newTrackedListener(t.th, address, ln)
+	if t.th.lg != nil {
+		if cs, ok := tl.(closeStater); ok {
+			cs.closeState().ll = t.th.linkListen(address)
+		}
+	}
+	return tl, nil
 }
 
 func (t *trackNet) Dial(network, address string) (net.Conn, error) {
 	var c net.Conn
 	var err error
+	k := t.th.linkBegin()
 	if rs := t.th.race(); rs != nil {
 		c, err = devmark.Ret2x2(rs, t.Net.Dial, network, address)
 	} else {
@@ -54,12 +61,13 @@ func (t *trackNet) Dial(network, address string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newTrackedConn(t.th, address, c), nil
+	return t.th.linkDialed(newTrackedConn(t.th, address, c), network, address, k), nil
 }
 
 func (t *trackNet) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	var c net.Conn
 	var err error
+	k := t.th.linkBegin()
 	if rs := t.th.race(); rs != nil {
 		c, err = devmark.Ret3x2(rs, t.Net.DialContext, ctx, network, address)
 	} else {
@@ -68,7 +76,7 @@ func (t *trackNet) DialContext(ctx context.Context, network, address string) (ne
 	if err != nil {
 		return nil, err
 	}
-	return newTrackedConn(t.th, address, c), nil
+	return t.th.linkDialed(newTrackedConn(t.th, address, c), network, address, k), nil
 }
 
 func (t *trackNet) ListenPacket(network, address string) (net.PacketConn, error) {
@@ -82,7 +90,13 @@ func (t *trackNet) ListenPacket(network, address string) (net.PacketConn, error)
 	if err != nil {
 		return nil, err
 	}
-	return newTrackedPacketConn(t.th, address, pc), nil
+	tp := newTrackedPacketConn(t.th, address, pc)
+	if t.th.lg != nil {
+		if cs, ok := tp.(closeStater); ok {
+			cs.closeState().pl = newPCLink(t.th.lg, tp)
+		}
+	}
+	return tp, nil
 }
 
 var (

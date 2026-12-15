@@ -13,7 +13,8 @@ registered flags disagree.
 | `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
-| `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
+| `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
+| `-dst.run=K` | 0 (every call) | in a test that calls `Run`, `Sweep`, `Explore` or `Plants` more than once, play only the K-th call (counted from 1); the others return at once with a log line. A failing seed's replay line carries it when the failing call isn't the test's first |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
@@ -57,7 +58,12 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.parallel=N` | GOMAXPROCS, but no more than a quarter of physical memory holds at 512 MiB each (at least 1) | worker processes running seeds at once (`Options.Parallel`). A sweep that memory capped says so in its summary line; 16 GB runs up to 8, 8 GB up to 4, 4 GB up to 2 |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
 | `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs, or with `-dst.leaks` ([why](/internals/leaks#why-the-run-is-unchanged)) (`Options.FreshPools`) |
-| `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
+| `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N, or (experimental) at a moment such as `fault 4` or `prev kv/main#2`, with `-dst.momentsfrom`. `dst debug BUNDLE MOMENT` starts Delve with it |
+| `-dst.momentsfrom=DIR` | | with `-dst.breakat=MOMENT`: the failure bundle the moment is resolved in, by the resolver `dst explain` uses; a moment that names nothing stops at `-dst.from` with the error in `dsttest.debugWhere` |
+| `-dst.from=STEP` | | with `-dst.breakat=MOMENT`: the step that `prev G`, `waker`, `wake-step` and `+3` count from (default: the failing step) |
+| `-dst.at=N` | | with `-dst.seed` or `-dst.path` and `-dst.json=FILE` (experimental): stop at the start of step N, on the scheduler between steps, and write the cluster there (each goroutine's wait, waker and stack, the faults active, the components' descriptions) as one JSON line to the file. The run isn't failed. `dst explain BUNDLE MOMENT` runs it on a cached test binary |
+| `-dst.athash=H:S` | | with `-dst.at`: the bundle's decision and stream hashes at that step, in hex; when the run's differ, the capture carries its step log, so `dst explain` can name the first step that differs |
+| `-dst.why=FILE` | | (experimental, internal-facing) the request `dst why BUNDLE` writes: fork the failing path's run at chosen steps through the test's worker processes, find when the failure became certain, what it needs and what single change avoids it, and write the answer to the file the request names |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
 ### JSON records

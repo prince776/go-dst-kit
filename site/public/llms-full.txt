@@ -1380,7 +1380,7 @@ $ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times
     faults: none
     ...
-    replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
+    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
 ```
 
 All three clients read version 0, then slept while the others ran. With
@@ -2269,8 +2269,9 @@ failing seed with the bundle, `dst explain`, and a debugger.
 # 6. A failing seed
 
 This chapter tracks down a bug that leaves no clue in the logs. It uses
-the failure report, the failure bundle, the `dst explain` and `dst
-trace` commands, and a debugger stopped at the failing step. The code is in
+the failure report, the failure bundle, a watch, the `dst explain` and `dst
+trace` commands at moments of the run, and a debugger that goes back to
+them. The code is in
 [`examples/tutorial/ch6`](https://github.com/prince776/go-dst-kit/tree/main/examples/tutorial/ch6).
 
 ## The bug
@@ -2299,7 +2300,7 @@ $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
           workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
           workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
@@ -2334,6 +2335,82 @@ The faults stopped at 10s and the run ended at 20s, so each of these
 clients spent the whole recovery phase in one read. It had sent its
 `PUT` and was waiting for the reply. So what happened at the other end?
 
+## A watch
+
+The test follows one number through the run. A **watch** is a function
+that returns a value, and the run logs each change of it:
+
+```go
+		// A watch is logged where it changes: here, each time a request
+		// has been waiting for more than a second.
+		h.Watch("requests waiting over 1s", func() any {
+			n := 0
+			for _, t0 := range since {
+				if t0 >= 0 && h.Elapsed()-t0 > time.Second {
+					n++
+				}
+			}
+			return n
+		})
+```
+Here it is the number of requests that have waited over a second. `dst
+trace` lists its changes, in simulated time:
+
+```text
+$ dst trace /var/folders/…/TestPlanted/6 -kind watch
+   15927   5.299459746s  kv         ch6.Serve.func1      watch  requests waiting over 1s: 0 -> 3
+   15965   5.316367338s  test       workload2            watch  requests waiting over 1s: 3 -> 2
+   15981   5.322078331s  test       workload3            watch  requests waiting over 1s: 2 -> 1
+   16015   5.331410987s  test       workload1            watch  requests waiting over 1s: 1 -> 0
+   18214   6.948508403s  test       workload2            watch  requests waiting over 1s: 0 -> 3
+   18408    9.02343202s  test       workload2            watch  requests waiting over 1s: 3 -> 2
+   23068   21.27432061s  test       workload3            watch  requests waiting over 1s: 2 -> 1
+   23117  21.310847542s  test       workload1            watch  requests waiting over 1s: 1 -> 0
+```
+
+Three requests had waited a second by 5.3s, and all three finished
+within 40 ms of each other. The count went up again at 6.9s, and two of
+those requests stayed stuck until 21s. What was different at 6.9s?
+
+## A moment: `dst explain`
+
+A **moment** names a point in the run by what happened: a watch's change,
+a fault, a log line, a time. `dst explain` takes one, and runs the seed
+again to show the cluster at that point. The fifth change of the watch is
+the one at step 18214. It runs the test again, so set `KV_PLANT` as for
+the replay:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 'watch "requests waiting over 1s" #5'
+TestPlanted 6 at step 18215, 7.088372562s simulated
+  just after watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3   [moment: watch "requests waiting over 1s" #5]
+  step 18215, which starts here, is taken by test/inject/ioloss#1290
+  ...
+
+faults active:
+  down kv since 5.922345696s (disk.power-loss-in-io, call fault 4)
+
+test:
+  ...
+  test/workload1#4, workload3#6 [waiting] read from kv:7000
+      last woken by the listener on kv:7000 (opened at step 24 by kv/kv.main#2) answering
+      ch6.(*Client).try (kv.go:362)
+      ch6.(*Client).Put (kv.go:340)
+      ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)
+  test/workload2#5 [waiting] dial kv:7000 on dst.Cond#2471
+  ...
+
+watches:
+  requests waiting over 1s = 3
+```
+
+`kv` has been down since 5.9s: the disk lost power in the middle of an
+I/O call. Two clients are in a read from `kv:7000`, and the third has
+started to dial it. Each goroutine shows what woke it last. The two
+readers were last woken when `kv`'s listener answered their dial, before
+the power loss, so nothing wakes them until the host answers again. Their `PUT`s went to a
+host that is now gone.
+
 ## `dst trace`
 
 `dst trace` lists the bundle's events, filtered by host, goroutine,
@@ -2344,8 +2421,8 @@ $ dst trace /var/folders/…/TestPlanted/6 -kind fault | grep -e power -e restar
    18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
    18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 $ dst trace /var/folders/…/TestPlanted/6 | grep keep-alive
-   23042   21.24804248s                                  net    network: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
-   23071  21.282345696s                                  net    network: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+   23042   21.24804248s                                  net    keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+   23071  21.282345696s                                  net    keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
 ```
 
 `kv` lost power at 5.9s while it had requests in hand. Like a real power
@@ -2368,19 +2445,63 @@ lost power, the read waits for over 15 minutes. While data is
 unacknowledged, the kernel sends no keep-alive probes, and its
 retransmission timer gives up only after 949.7s (see [Limits](https://go-dst-kit.prince776.dev/limits.md)).
 
-## Replay and a debugger
+## A debugger at a moment
 
-When the bundle isn't enough, replay the seed with `-dst.v` to print
-every event, or stop a debugger at any step:
+When the bundle isn't enough, stop a debugger in the run. `dst debug`
+takes a moment too, and needs [Delve](https://github.com/go-delve/delve).
+The failure is the default. From there, `goto` replays to another
+moment, here the first keep-alive probe that drew a reset:
 
+<!-- session: captured from dst debug on this seed. It needs Delve, which the docs job doesn't have, so checksamples doesn't rerun it. -->
 ```text
-$ dst debug /var/folders/…/TestPlanted/6 -at 21503
-dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=21503
+$ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6
+...
+(dlv) goto mark "keep-alive probe drew a reset"
+step 23043, 21.24804248s simulated
+moment mark "keep-alive probe drew a reset": marker "keep-alive probe drew a reset" #1 reached in step 23042
+just before test/workload3#6 runs (on test)
+  last woken by a reset of ...
+recent events:
+  step 23042 21.24804248s   net: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
+  step 23042 21.24804248s   mark: keep-alive probe drew a reset #1
+where the goroutine waits:
+  ch6.(*Client).try (kv.go:362)
+  ch6.(*Client).Put (kv.go:340)
+  ch6_test.setup.func1.4 (kv_test.go:66)
+> github.com/prince776/go-dst-kit/examples/tutorial/ch6.(*Client).try() ./kv.go:362 (PC: 0x1047ef348)
+Frame 0: ./kv.go:362 (PC: 1047ef348)
+   359:		if _, err := fmt.Fprintf(conn, "PUT %s %s %s\n", id, key, val); err != nil {
+   360:			return 0, err
+   361:		}
+=> 362:		reply, err := bufio.NewReader(conn).ReadString('\n') // workload1 waits here
+   363:		// #endregion deadline
 ```
 
-`-dst.breakat=N` stops at the start of step N, with a
-`runtime.Breakpoint`. The run is deterministic, so breakpoints and prints
-don't change it.
+The stop is in the client's code: the read with no deadline, at the
+moment the first reset arrives and wakes it. `where` prints this summary
+again, `watches` prints the watch's value and changes, and `goroutines -l`
+names each simulated goroutine (`test/workload3#6`). The run is
+deterministic, so breakpoints and prints don't change it, and a `goto`
+back to an earlier moment plays the same steps again. [Time-travel
+debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md) has the rest, including VS Code.
+
+`dst debug DIR -print` prints the plain `dlv test` command, and
+`-dst.v` replays a seed with every event printed.
+
+## When did it become certain? `dst why`
+
+`dst why DIR` forks the run at steps, with fresh randomness from each,
+and finds the steps after which every future fails the same way. For this
+seed it is steps 18199-18220, and in them step 18211: `kv` loses power
+inside a disk call while the clients wait on it with no deadline. It also
+drops the run's numbered faults to find the ones the failure needs: here
+only that power loss (`call fault 4`), not the link cuts. Then it tries
+single changes, one at a time, with everything else kept: leaving that
+power loss out avoids the failure (the seed passes, and 29 of 32 futures
+forked after the change pass). It tried 64 of the 645 single changes in
+its range, and none of the 61 swaps among them, another goroutine taking
+a step instead, avoids it. [Why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)
+shows the whole output.
 
 A failure can also be the test's own fault, for example a check that
 promises more than the system does, or a workload no real client would
@@ -3765,7 +3886,13 @@ func TestMyDisk(t *testing.T) {
 ```
 The other suites:
 
-- `devicetest.Net` does the same for a network.
+- `devicetest.Net` does the same for a network. Two of its checks matter to
+  [time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md#who-woke-it-wakers-across-hosts):
+  `net/addrs-pair` (an accepted connection's `RemoteAddr` is its dialer's
+  `LocalAddr` and the reverse, as on the real network) is what lets the kit
+  name the write that woke a read, and `net/addr-getters-quiet` (the address
+  getters take no scheduling step) is what lets it ask each connection for
+  its addresses once, in the run that writes a bundle.
 - `devicetest.NetLifecycle` checks that a network handles what the
   runner tells it: partitions, power losses and kills.
 - `devicetest.RealFS` and `devicetest.RealNet` check production
@@ -4930,8 +5057,8 @@ Next: [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md).
 
 A failing seed fails the same way every time you rerun it
 ([when that holds across machines](https://go-dst-kit.prince776.dev/reference/compatibility.md#determinism-and-replay)).
-To debug it, read the report, ask `dst explain`, and then replay the
-seed with the event log. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) walks
+To debug it, read the report, ask `dst explain`, look at the run's
+moments, and then replay the seed with the event log or in a debugger. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) walks
 through this on one failure.
 
 ## 1. Read the report
@@ -4944,7 +5071,7 @@ seed 2 failed: final check "every write applied once" failed: 599 writes acknowl
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 6f8f21f814d3dcee
-    replay: go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
+    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
 
@@ -4976,19 +5103,31 @@ The `dst` command reads it. Install it with
 
 | Command | What it does |
 |---|---|
-| `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events, and where in your code to look first |
-| `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time |
+| `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events and wakers, and where in your code to look first |
+| `dst explain DIR MOMENT` | the same cluster at a [moment](https://go-dst-kit.prince776.dev/guides/time-travel.md#moments) of the run: `fault 4`, `t=12ms`, `log "applied"`, `watch total`, `prev kv/main#2` |
+| `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time (`-at MOMENT` for the events around a moment) |
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
-| `dst debug DIR -at STEP` | the `dlv` command that stops at that step (`-dst.breakat`) |
-| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL |
+| `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md)). `-print` prints the `dlv test` command that stops there and starts nothing |
+| `dst why DIR` | when the failure became certain (the run forked at steps, 16 futures each), the events in that window, the numbered faults it needs, and what single change (a swap of goroutines at a step, a fault left out) avoids it ([why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)) |
+| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around](https://go-dst-kit.prince776.dev/guides/time-travel.md#look-around)) |
 
 The bundle format and the output of `dst` are experimental, and may
 change in any release.
 
-## 3. Replay with the event log
+## 3. Look around, then replay
 
-The replay command in the report logs every scheduling decision, crash,
+Start with the [time-travel tools](https://go-dst-kit.prince776.dev/guides/time-travel.md). The run is the
+recording, so you can ask what the cluster looked like at any moment, and
+stop a debugger there:
+
+```sh
+dst explain DIR 'fault 4'    # the cluster just after fault 4
+dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
+dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
+```
+
+If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
 partition, restart and lost write, in simulated time. To add your own
 state to the log, call `dst.Logf` in your code. It prints only in a
 verbose replay, and does nothing in production. Logging and a debugger
@@ -5105,6 +5244,1110 @@ that it fails with the fix reverted. Also keep the sweep, save the
 failing path to the [corpus](https://go-dst-kit.prince776.dev/guides/ci.md) with `-dst.save`, and [hunt
 wide](https://go-dst-kit.prince776.dev/guides/proving-checks.md#validating-a-fix-hunt-wide) before you
 trust the fix.
+
+Next: [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md).
+
+---
+
+<!-- page: guides/time-travel.md -->
+
+# Time-travel debugging
+
+A failing seed tells you that something went wrong, and at which step. It
+doesn't tell you what the cluster looked like a second earlier, or which
+write left a replica behind. You want to stop in the middle of the run,
+look around, and go back.
+
+**Time-travel debugging** does that for a failing seed. The run is
+deterministic, so the run is the recording: to be at any moment of it, run
+the seed again and stop there. Nothing is recorded during the sweep, and
+nothing changes in your program.
+
+It is experimental, and works on any platform [Delve](https://github.com/go-delve/delve)
+runs on, with no recorder. [Chapter 6](https://go-dst-kit.prince776.dev/tutorial/6-a-failing-seed.md) uses it
+on one failure, and the examples below are from that chapter's seed 6. Each
+tool answers a question:
+
+| You ask | You run |
+|---|---|
+| [What did the cluster look like?](#what-did-the-cluster-look-like) | `dst explain DIR MOMENT` |
+| [Can I step through it?](#step-through-it) | `dst debug DIR [MOMENT]` |
+| [Can I look around?](#look-around) | `dst timeline DIR -serve`, `dst trace DIR -at MOMENT` |
+| [Why did it fail?](#why-did-it-fail) | `dst why DIR` |
+| [Who woke this goroutine?](#who-woke-it-wakers-across-hosts) | the waker lines of `dst explain`, the moment `waker` |
+
+`DIR` is the failing seed's bundle, and a **moment** says where in the run
+to stop: `fail`, `4812`, `watch total #2`, `fault c4`. [Moments](#moments)
+lists them all, and every command takes the same ones.
+
+## What did the cluster look like?
+
+`dst explain DIR MOMENT` runs the seed to the moment and prints the cluster
+there. Here is chapter 6's failure at the fifth change of its watch
+`requests waiting over 1s` (`#5`; [watches](#watches) says what a watch is),
+after the power loss. `dst explain` runs the test again, so it needs what
+the test reads, as the seed's replay line does. Chapter 6 plants its bug
+from the variable `KV_PLANT`:
+
+<!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 'watch "requests waiting over 1s" #5'
+TestPlanted 6 at step 18215, 7.088372562s simulated
+  just after watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3   [moment: watch "requests waiting over 1s" #5]
+  step 18215, which starts here, is taken by test/inject/ioloss#1290
+  the run fails later, at step 23122 (21.33s): workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
+  ...
+
+faults active:
+  down kv since 5.922345696s (disk.power-loss-in-io, call fault 4)
+
+kv2:
+  kv2/kv2.main#3 [waiting] accept on kv2:7000 on dst.Cond#2
+      last woken by a dial from kv:40090 (Dial at step 18180 by kv/ch6_test.TestPlanted.setup.func1.2.1#7)
+      ch6.ServeReplica (kv.go:260)
+      ch6_test.TestPlanted.setup.func1.3 (kv_test.go:51)
+
+test:
+  test/inject/ioloss#1290 runs this step
+      last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 18212, after step 18214
+  test/workload1#4, workload3#6 [waiting] read from kv:7000
+      last woken by the listener on kv:7000 (opened at step 24 by kv/kv.main#2) answering
+      ch6.(*Client).try (kv.go:362)
+      ch6.(*Client).Put (kv.go:340)
+      ch6_test.TestPlanted.setup.func1.4 (kv_test.go:66)
+  ...
+
+components:
+  network: window 76KiB
+
+watches:
+  requests waiting over 1s = 3
+```
+
+How to read it:
+
+- **The header** says which step starts here, and which goroutine takes it.
+- **The failure line** says the run fails later, at which step and time,
+  and shows the first line of the failure's message only: a check's whole
+  message (a state dump, a history) describes the end of the run, not this
+  moment. The rest is in `dst explain -json DIR`, under `message`. At or
+  after the failing step the line is "the run's failure". When a check ran
+  after the run (a `Final`) or a detector reported at its end, a second
+  line says the failing step is the check's or the report's, not the
+  cause's.
+- **Faults active** are the faults in effect at that step, with when each
+  began and what caused it: a fault event (`event 2`) or a call fault
+  (`call fault 4`, a per-call fault such as a power loss inside an I/O
+  call). The links one fault event cut (a partition) are one line, as
+  `cut kv | kv2, test, index (both ways)`, with the smaller side first.
+- **Groups.** Goroutines that wait at the same code on the same kind of
+  object are one entry, with the stack once. Each is shown by host and
+  process, and stuck ones come first. Stacks are cut to your program's
+  frames, as short sites (`ch6.(*Client).try (kv.go:362)`).
+- **Wakers.** Under each goroutine is how it last became runnable: the
+  step and goroutine that woke it, and the object it was waiting at (a
+  channel, a lock, a timer). When the wake came through the network or a
+  disk, the line names the call that caused it, on the other host or in the
+  goroutine's own disk call ([who woke it](#who-woke-it-wakers-across-hosts)).
+  A wake the kit can't name says only "a callback of the devices on" the
+  host (a device's timer, delivery or completion; the scheduler can't say
+  which device) or "a callback of" another machine
+  ([limits](https://go-dst-kit.prince776.dev/limits.md#time-travel-debugging)). A goroutine whose wake was a
+  `Sleep`'s timer reads "the timer of its own Sleep (in its code, or in a
+  device call it made, such as a disk's Sync)": a device that waits for its
+  latency with a `Sleep` wakes the caller the same way, and the scheduler
+  can't tell the two apart.
+- **Components** print their `Describe()`. **Watches** print their values.
+  A watch the runner turned off (its value differed when read twice, or it
+  panicked) shows "off since step N" and why, not a value.
+
+`-json` gives the same as one object, for an agent or a script. A waker
+with a named cause has it as `waker.cause`.
+
+Without a moment, `dst explain DIR` shows the failure itself: the check
+that failed (a linearizability report is cut to the operations around the
+one no order can place, with that operation's times as moments such as
+`t=733µs`; the whole report is in `-json`), the faults active in the last second before it, and the
+goroutines involved with their last events and wakers. It doesn't replay
+the run, so it reads each waker from the bundle's step list, which records
+whether a goroutine, a timer or a callback made it runnable, in the same
+words the replay uses. "Look first" is the failing goroutine's code, the
+code the failing step ran, and where the involved goroutines wait. For a
+failure reported at the run's end (a `Final` check, or a race, lock-order
+or leak report) the failing step is only where the check ran, so it is the
+check's own place and the sites its message names instead, in the message's
+order, and for a `Final` the last changes of the watches. Under each goroutine, a chain of
+3 or more changes of one watch (each starting at the value the last ended
+at, and nobody else changing the watch between them) is one line
+("progress: 0 -> 412 over 412 changes, steps A-B"); any other changes are
+listed as they are. (A bundle written before that record can't tell a
+goroutine's wake from a timer's right after the same step; explain says so
+under the list.) `dst explain DIR STEP` replays to a step and also names
+the network or disk cause.
+
+### When it refuses
+
+`dst explain` and `dst debug` stop with a message rather than show another
+run:
+
+- **The environment differs.** The bundle records the names of the
+  variables the run read, never their values (a value can be a secret). If
+  one that was set is unset now, or the reverse, the command says which,
+  and how to run it: `KV_PLANT=… dst explain DIR MOMENT`. A variable that
+  is set to *another value* than when the seed failed can't be told from
+  its name, so the checks below are what catch it. A variable the test
+  sets itself (`os.Setenv` or `t.Setenv`, before the `Run` or inside it)
+  is never asked of you: the bundle marks it `set_by_test`, the replay
+  line leaves it out, and nothing refuses for it.
+- **The replay doesn't fail as the bundle's run did.** A command that
+  replays to the failing step or past it (`dst explain DIR MOMENT`, `dst
+  debug DIR fail`, and the first run of `dst why`) first checks that the
+  replay of the path fails with the same kind and check. If it passes or
+  fails another way, it stops: *an env var's value or the code differs
+  (the bundle records names only: KV_PLANT)*. For a moment before the
+  failure there is nothing to check yet, so the output carries one line
+  under its header: *this replay can't confirm env values (the bundle
+  records names only)*.
+- **The code differs.** Before it prints, `dst explain` compares the
+  scheduler's decisions up to the moment's step with the bundle's. If you
+  edited the program since the seed failed, or the binary is from another
+  Go or kit, or a variable the run read has another value, it stops and
+  says where the runs part. Run A is the bundle's, run B this replay:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst explain DIR 'fault 1'
+dst explain: this code no longer plays the bundle's run (an edited program, or a binary or toolchain that isn't the one that wrote it, or a variable the run read (KV_PLANT) that has another value than when the seed failed):
+  first difference at step 75, in the scheduling decisions, the time (the code just before it decided something the seed didn't):
+    run A, the bundle's, at 17.263347ms: ran test/workload2#5 (resuming at ...setup.func1.4:78); before it: kv/ch6.Serve.func1#10, ...
+    run B, this replay, at 18.263347ms: ran test/workload2#5 (resuming at ...setup.func1.4:78); before it: kv/ch6.Serve.func1#10, ...
+```
+
+Here a `Sleep` before the failure was lengthened by 1 ms. Fix the edit, or
+run the seed again to get a new bundle.
+
+### Subtests and several `Run` calls
+
+A replay plays one `Run`'s seed. For a subtest the replay line names the
+whole path, each level anchored: `-run '^TestSub$/^limit-35$'`, so the
+sibling subtests don't run with the seed. When a test calls `Run` (or
+`Sweep`, `Explore`, `Plants`) more than once, the calls are numbered from
+1 in the order the test makes them. The first call keeps the bundle layout
+`TEST/SEED`; a later call's bundles are in `TEST#K/SEED`, the manifest's
+`run` is K, and its replay line ends with `-dst.run=K`. That flag makes
+the other calls return at once, with a log line, so the replay plays the
+one call. The commands read all of this from the bundle's replay line.
+
+- **It is run from the wrong directory.** The test must build from the
+  module that has it: run `dst` there, or pass `-dir`. `dst explain DIR`
+  says so when `go` can't find the test's package.
+
+A replay takes under a second once the test binary is built (chapter 6's
+23,000 steps), and a second or two with the build. The binary is kept in
+`DIR/.dst-at` and rebuilt when anything it is built from changes.
+
+## Step through it
+
+`dst debug DIR [MOMENT]` starts Delve on the seed and stops at the moment
+(the failure by default). The first run builds a test binary without
+optimisations (`-gcflags=all=-N`; inlining stays on, so functions keep
+their names), so a variable isn't `<optimized out>`, and keeps it in `DIR/.dst-at`. A later session starts at once.
+Delve prints "Warning: debugging optimized function" for this build
+because inlining is on; variables and stepping work as usual.
+
+Install Delve first (`go install github.com/go-delve/delve/cmd/dlv@latest`,
+version 1.27.2 or newer). `dst` finds it in `DST_DLV`, on your `PATH`, or
+in `$GOBIN`, and says so when it can't. `dst debug` exits with Delve's own
+exit code when Delve fails.
+
+At every stop, `dst debug` prints where you are, and then stops in your
+code: on the line where the step resumes, in the goroutine's own frame, so
+`next` and `step` work at once. Only the kit's code between its trap and
+that line runs to get there, so the program's state is what it was at the
+step's start. It needs the same environment as `dst explain`: set the
+variables the test read, as the seed's replay line shows them.
+
+<!-- session: captured from dst debug on chapter 6 seed 6. It needs Delve, which the docs job doesn't have, so checksamples doesn't rerun it. -->
+```text
+$ KV_PLANT=NoWriteDeadline dst debug DIR
+step 23122, 21.33s simulated
+moment fail: the failing step
+just before test/main#0 runs (on test)
+  last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 23120, after step 23121
+recent events:
+  step 23068 21.27432061s test workload3 watch: requests waiting over 1s: 2 -> 1
+  step 23071 21.282345696s   net: keep-alive probe test:40762 -> kv:7000 answered with a reset (the host rebooted)
+  ...
+> github.com/prince776/go-dst-kit/dsttest.(*Harness).unfinished() .../dsttest/checks.go:253 (PC: 0x102d9c914)
+Frame 0: .../dsttest/checks.go:253 (PC: 102d9c914)
+   250:			if left == 0 {
+   251:				break
+   252:			}
+=> 253:			w.Sleep(10 * time.Millisecond)
+   254:		}
+(dlv)
+```
+
+(The line a stop shows is where the call the goroutine waited in returns
+to, so it can be the line after the `Sleep` or the receive. Nothing on it
+has run.)
+
+The commands the kit adds:
+
+- **`where`** prints the stop again: the step, the simulated time, the
+  goroutine that takes it, its waker, the last events, and where the
+  goroutine waits. The stop prints it once. `where` is for when you want it
+  back. If you have moved on to a later step with your own breakpoint, it
+  says "stopped in your code, in step N".
+- **`goto MOMENT`** replays the seed to another moment, earlier or later,
+  and stops there. It takes the forms in [Moments](#moments). `+1`, `prev G`
+  and `waker` count from the kit's last stop, not from where a breakpoint of
+  yours has since taken you.
+- **`watches`** prints each watch's value at this step, and its changes
+  before it.
+
+Delve's own commands work as always: `goroutines -l`, `print`, `stack`,
+`break`. Each simulated goroutine carries a label with its full name, such
+as `test/workload1#4`, set only while you debug. `goroutines -l` and
+`where` show a goroutine's function as the debug build names it, so a
+function that the optimised build inlines can read differently from the
+timeline's name for it.
+
+### A short session
+
+Going back to the moment a watch changed, and then into the code:
+
+```text
+(dlv) goto watch "requests waiting over 1s" #5
+step 18215, 7.088372562s simulated
+moment watch "requests waiting over 1s" #5: watch "requests waiting over 1s" changed (#5) in step 18214: 0 -> 3
+just before test/inject/ioloss#1290 runs (on test)
+  last woken by the timer of its own Sleep (in its code, or in a device call it made, such as a disk's Sync), armed at step 18212, after step 18214
+recent events:
+  step 18211 5.922345696s kv ch6.Serve.func1 disk: disk kv/root crashed: 1 unsynced operations lost, torn=false, files with holes=0
+  ...
+  step 18214 6.948508403s test workload2 watch: requests waiting over 1s: 0 -> 3
+> github.com/prince776/go-dst-kit/dsttest.(*Harness).restartAfterPowerLoss.func1() .../dsttest/host.go:299 (PC: 0x100abcf90)
+Frame 0: .../dsttest/host.go:299 (PC: 100abcf90)
+   298:			w.Sleep(down)
+=> 299:			if h.Phase() == Faulty && m.Dead() && m.m.M.Incarnation == inc {
+   300:				h.Logf("inject: restart %s", m.Name())
+(dlv) next
+> github.com/prince776/go-dst-kit/dsttest.(*Harness).restartAfterPowerLoss.func1() .../dsttest/host.go:300 (PC: 0x100abd018)
+(dlv) watches
+step 18215:
+  requests waiting over 1s = 3
+changes so far:
+  step 15927: requests waiting over 1s: 0 -> 3
+  step 15965: requests waiting over 1s: 3 -> 2
+  ...
+  step 18214: requests waiting over 1s: 0 -> 3
+```
+
+The goroutine waits inside a function the kit calls, so Delve first stops
+there. The kit runs on from that trap to the line in your code the step
+resumes at (a breakpoint at your frame's return address, taken down again)
+and reports the stop there, so `next` and `step` work at once. A step that
+has no frame of yours, because the goroutine is the kit's own (the runner's
+check phase, as at `fail` above), says so and names that goroutine. It
+selects the innermost frame outside the kit when there is one, and
+otherwise stays in the kit's trap.
+
+The step shown is always the step the session is at: `where` and
+`print dsttest.debugSched.steps` agree. Some steps never return to your
+frame before they end. A goroutine in `bufio.(*Reader).ReadString` on a
+connection that has bytes but no complete line is woken, reads, and waits
+again inside the same call, so the line in your code is reached only many
+steps later. Running on to it would leave you in another step. The session
+notices that the step ended first, replays to the same step, stays at its
+start without running anything, and selects your frame there (`frame K`),
+so `list`, `locals` and `print` show your code:
+
+```text
+(dlv) goto 18208
+step 18208 doesn't return to your code before it ends (it waits again inside bufio.(*Reader).ReadString); this is the step's start, with your frame selected (frame 12). `next` and `step` run from the top frame; `continue` runs on.
+```
+
+`goto` to a step past the run's end says "step N is outside the run" (as
+`dst explain` does) and leaves the session where it was. The waker `where`
+prints for a step is the one `dst explain` prints at that step.
+
+### Breakpoints across `goto`
+
+Your breakpoints stay across a `goto`. During the replay they are off,
+because otherwise a breakpoint in your client code would stop the replay
+long before the moment. When the replay reaches the moment, they come back
+on, so `continue` goes on from there to your breakpoint:
+
+```text
+(dlv) break ch6.(*Client).try
+(dlv) goto t=1s
+step 3772, 1.001496293s simulated
+...
+(dlv) continue
+> [Breakpoint 3] github.com/prince776/go-dst-kit/examples/tutorial/ch6.(*Client).try() ./kv.go:349 (hits goroutine(25):1 total:1)
+(dlv) where
+stopped in your code, in step 3776 (the kit's last stop was at step 3772; `goto` replays to a moment)
+```
+
+A `goto` that names nothing leaves you where you are, with the resolver's
+error and its candidates. It costs a replay, because the script can't ask
+the running program to resolve it.
+
+### Drift, in a session
+
+A session checks the same thing as `dst explain`, at every stop. If the
+code no longer plays the bundle's run, the stop says so, in plain words,
+with the first step that differs, and `goto` is not trustworthy:
+
+```text
+step 3000, 834.880902ms simulated
+WARNING: this code no longer plays the bundle's run, so the step shown is not the bundle's.
+first difference at step 75, in the scheduling decisions, the code that ran, the time (...)
+(`goto` and the other moments are resolved in the bundle's run, not in this one.)
+```
+
+If the edit makes the run end before the step, the test binary prints
+`dst: the run ended before step N: this code no longer plays the bundle's run`
+and Delve exits.
+
+### IDEs
+
+`-vscode` prints a `launch.json` configuration that starts the debug
+binary at the moment:
+
+```sh
+dst debug DIR 'mark "keep-alive probe drew a reset" #2' -vscode
+```
+
+Paste its configuration into `.vscode/launch.json` and start it. It stops
+at the moment, and the breakpoints you set in the editor work. The
+configuration has `-dst.breakat=MOMENT` in its `args`: to go to another
+moment, change it and restart the session. Your breakpoints stay.
+
+- **The variables the test read** are in the configuration's `env`, each
+  with a placeholder where its value goes: fill them in as they were when
+  the seed failed, or the test plays another run, or skips and Delve exits
+  with no stop.
+- **`program` is the debug binary** in `DIR/.dst-at`, named by a hash of the
+  sources. Edit the code and the next `dst` rebuild deletes it, so print the
+  configuration again after an edit.
+- **VS Code's Debug Console can't run `where`, `goto` or `watches`.** Its Go
+  debugger talks to Delve through the Debug Adapter Protocol, and the
+  protocol's `evaluate` request accepts only a few Delve commands (`help`,
+  `config`, `sources`, `types`, `target` and `examinemem`, after a `dlv `
+  prefix). It has no Starlark and no `restart`. What works there is
+  evaluating the plain Go expression `dsttest.debugWhere`, which holds the
+  same facts as `where`: the step, the time, the goroutine, its waker, the
+  frames and the last events.
+
+For GoLand and other IDEs, use `dst debug DIR MOMENT -print`. It prints the
+`dlv test` command for the moment's step, starting with the `NAME=…` of each
+variable the test read (put their values where the dots are). If a variable
+the test read is set now and wasn't when the seed failed, or the reverse,
+it warns on stderr, as the commands that start the run refuse. Start a run
+configuration with the same program arguments:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6 fail -print
+KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
+```
+
+To start Delve yourself, `dst debug DIR MOMENT -script` prints the path of
+the init file that has the kit's commands.
+
+## Look around
+
+`dst timeline DIR` writes the bundle's timeline page (lanes, faults,
+events) as a file that opens from disk. With `-serve` the same page is
+served from your machine, and it can ask `dst explain` for any step:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst timeline DIR -serve -dir .
+http://127.0.0.1:52341/
+```
+
+Open the URL. The page shows a **playhead**: a line across all lanes at the
+selected step's simulated time, labelled with the step and the time. The
+whole run fits the width; the zoom slider zooms around the playhead. Click
+in a lane to put the playhead there.
+
+Next to the step slider are buttons for the start, one step back and
+forward, the previous and next fault, and the failure. The keys are the
+same: left and right arrows for one step, Shift with them for 100 steps,
+`[` and `]` for the previous and next fault, `f` for the failure. The
+playhead moves at once; the panel follows when the replay answers, and
+while it replays the old content stays, dimmed, under "replaying to N".
+
+The page follows the system's light or dark setting; the button at the top
+right switches and remembers the choice. The hosts are the first lanes; the
+network's links are one **network** lane (the partitions and cuts, labelled
+"link cut") until you click its name, which opens one lane per link. A fault's
+band carries a short label ("kv power loss") when it fits. Hover any band,
+tick or the failure marker for its text, step and time. The kind pills above
+the timeline switch event kinds on and off and are its legend.
+
+The side panel has a header that stays in view: "Step 18211 · 5.922 s", the
+moment it came from, and what runs next ("just before kv/...#1289 runs (on
+kv)"). Under it is what `dst explain -json` gives for that step: the faults,
+then one card per goroutine. The goroutine that takes the step comes first,
+open; the others are closed, and a click opens one. A card shows the
+goroutine's state and its innermost frame of your code; open, it shows about
+five lines of the source with that line marked, and the other frames, each
+of which opens its own lines. The components and the watches follow. These
+also set the panel:
+
+- click an event's tick: the cluster just after it;
+- click a fault's band: the cluster just after the fault, as `fault N` for a
+  fault event and `fault cN` for a per-call fault's (a power loss inside an
+  I/O call);
+- click the step in a goroutine's "last woken by ... at step N" line: the
+  cluster at that step.
+
+The panel header and every event row under the timeline have **debug here**:
+it copies `dst debug DIR MOMENT`, to paste in a terminal and step through the
+same moment in Delve. The panel's **copy explain command** copies
+`dst explain DIR MOMENT`. If the browser won't give the page the clipboard,
+the command appears in a box to select. The address carries the moment
+(`#m=...`), so a copied address opens the page at the same place.
+
+Things to know:
+
+- The server listens on 127.0.0.1 only, and answers only requests that
+  name it, from a page of its own. Stop it with Ctrl-C.
+- A replay takes what `dst explain DIR MOMENT` takes. Moving the slider
+  again cancels the replay in progress; replays never run side by side.
+- It replays with this shell's environment and the module in `-dir`. A
+  variable the test read that you didn't set, or a program edited since the
+  seed failed, shows the same message `dst explain` prints, in the panel.
+- The code in a card is read from the files on this machine as they are
+  now. If you edited a file since the run, the lines can be different; a
+  file that is shorter than the frame's line says so.
+- Without `-serve`, the page opens from disk with the timeline, the playhead,
+  the slider and the step and fault buttons (they move the playhead), and
+  no panel.
+
+### Events around a moment
+
+`dst trace` takes moments in `-from`, `-to` and `-at`:
+
+```text
+$ dst trace /var/folders/…/TestPlanted/6 -at 'fault c4' -around 2
+   18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: call fault 4 at 5.922345696s: disk.power-loss-in-io on kv/root
+   18211   5.922345696s  kv         ch6.Serve.func1      disk   power loss at disk kv/root inside an I/O call
+   18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: kv lost power inside an I/O call; restart in 1.166026866s
+   ...
+```
+
+`-at M` shows all the events of the moment's step, with `-around N` more
+before and after (10 by default, 0 for the step alone). The filters
+(`-host`, `-goroutine`, `-kind`) pick the events first, so `-at M -kind fault
+-around 3` is the three fault events on each side of M. A step with no
+events of its own says so and shows the nearest. `-from` and `-to` take a
+duration (`1.5s`) or a moment, and can't be combined with `-at`, which
+takes a moment: write `t=1.5s` for a time. The kinds are `sched`, `fault`,
+`disk`, `net`, `point`, `mark`, `watch`, `check` and `user`, and `log` is
+`user`. `net` is the network's own events (streams, partitions, resets), not
+datagrams: a datagram's send and delivery show as the waker of the goroutine
+it woke, in `dst explain`, and the bundle's `links.tsv.gz` has them.
+
+## Why did it fail?
+
+`dst why DIR` asks three questions of a failing seed:
+
+- **When did the failure become certain?** At a step N, it forks the run 16
+  times: each future is the seed's run up to N, then fresh randomness from
+  N on (the path `SEED/@N:r`). The share of futures that fail **the same
+  way** is p(N). Early on, few futures fail. After the step that decided
+  the failure, all of them do.
+- **What does it need?** It drops the run's numbered faults (its fault
+  events, and its call faults: every time a per-call fault fired, such as a
+  power loss inside an I/O call) and keeps each drop under which the seed
+  still fails the same way. What is left is what the failure needs. A drop
+  changes the run after it, so other faults can take effect that the seed's
+  run didn't have (a power loss that found its host already down); the
+  search looks at the reduced run's own faults, adds them as candidates and
+  goes again, up to three rounds. Faults that come only from `dst.Inject`,
+  `Buggify` or `dst.Call` points aren't numbered yet: `dst why` counts
+  them and says it can't drop them.
+- **What single change avoids it?** Where the failure became certain, it
+  tries each single change with every other random draw kept: another
+  goroutine taking a step (a **swap**), or one fault left out. It reports
+  the changes after which the seed passes, and checks each against luck.
+
+It runs the test binary that `dst explain` uses, and the runs go through
+the test's worker processes, so it needs the same environment. Before it
+searches it replays the failing path once and compares it with the bundle,
+as `dst explain` does: if the code, or a variable the test reads, changed
+so that the run is no longer the bundle's, it refuses and names the first
+step that differs, instead of explaining another failure. Chapter 6's
+seed 6:
+
+<!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NoWriteDeadline dst why /var/folders/…/TestPlanted/6
+TestPlanted 6 failed at step 23122: workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):
+the same way: kind unfinished, Signature "workload goroutines too slow (finished only after the recovery phase: lengthen RecoveryPhase if that's expected):"
+
+When it became certain: at each step, 16 futures (the run up to it, then fresh randomness)
+      step  same way  pass other
+         0  2 of 16     14     0  ##
+      1445  3 of 16     13     0  ###
+...
+     17341  0 of 16     16     0
+     18063  0 of 16     16     0
+     18153  3 of 16     13     0  ###
+>    18198  4 of 16     12     0  #####
+>    18220  16 of 16     0     0  ####################
+     18243  16 of 16     0     0  ####################
+...
+     23121  16 of 16     0     0  ####################
+from the start (step 0, only the configuration kept), 2 of 16 futures fail this way
+
+certain after steps 18199-18220: 4 of 16 the same way at step 18198, 16 of 16 at step 18220
+in steps 18199-18220:
+     18201    5.91952306s  kv         kv.main              sched  spawn kv/ch6.Serve.func1#1289
+     18211   5.922345696s  kv         ch6.Serve.func1      fault  inject: call fault 4 at 5.922345696s: disk.power-loss-in-io on kv/root
+     18211   5.922345696s  kv         ch6.Serve.func1      disk   power loss at disk kv/root inside an I/O call
+...
+     18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
+...
+look there: KV_PLANT=… dst explain … 18220; KV_PLANT=… dst debug … 18199
+
+What it needs (11 runs):
+  1 of its 8 numbered faults (some only took effect once others were dropped); with the other 7 dropped it still fails the same way, and dropping one of these too doesn't:
+    call fault 4: disk.power-loss-in-io at 5.922s, step 18211 (dst explain … 'fault c4')
+  replay it with only those: -dst.path='6~1,2,3,c1,c2,c3,c5'
+  its fault points (dst.Inject, Buggify, dst.Call points: index.add) fired 52 times; dst why can't drop those yet, so it can't say whether the failure needs them
+  per-call faults switched off by class (weaker: it moves every later draw):
+    without link.reset: fails the same way
+    without disk.power-loss-in-io: passes
+
+What single change avoids it (steps 18199-23122, rise, then on to the failure (PCT): 645 single changes in them, tried the first 64: drops, then swaps where the curve rose most; -trials 645 for all; 129 runs):
+  avoids it: without call fault 4 (disk.power-loss-in-io, step 18211)
+      futures that fail this way: 3 of 32 with the change, 32 of 32 as it was (with the fault firing)
+      replay: -dst.path='6~c4'
+  fails the same way without fault event 2 (link.cut, step 18376)
+  fails the same way without fault event 3 (link.cut, step 18381)
+  61 swaps fail the same way
+
+509 runs in …
+```
+
+How to read it:
+
+- **The curve.** Each row is a step and its 16 futures: how many failed the
+  same way, passed, or failed another way. Before step 18198, about 2 in
+  16 fail, as a fresh run of this setup would. From step 18220 on, all do.
+  The rows marked `>` are the **window**: whatever made the failure certain
+  happened in the steps between them.
+- **The window's events.** Here step 18211 is a power loss of `kv`
+  inside a disk call, while clients wait on `kv` with no deadline (the
+  bug chapter 6 plants). The goroutines that took the window's steps
+  follow, and the first fault after it when that fault is one the failure
+  needs (here it isn't, so it isn't printed). The `look there` line has the
+  commands for the window's two ends, with the variables the test read.
+- **What it needs.** Of the 8 numbered faults it considered (the run's 7,
+  and call fault 5, which fired once the others were dropped), only call
+  fault 4 is needed: the run with the other seven dropped still fails, and
+  also dropping call fault 4 passes. `-dst.path='6~1,2,3,c1,c2,c3,c5'`
+  replays that smaller run. The line about fault points counts the times
+  `dst.Inject` and `Buggify` points fired; they have no numbers, so
+  they were not tried.
+- **A window that isn't the cause.** When "what it needs" is settled and
+  none of the numbered faults that fired in the window is needed, the
+  output says so ("not the cause: fault event 2 fired in this window, but
+  ... the failure doesn't need it"), and prints neither the `look there`
+  line nor a later fault that isn't needed. A window that starts at the
+  run's first step is the setup: the output says the setup's draws decide
+  it, prints the seed's configuration (the faults and their settings, the
+  run's settings, the devices' draws), the program's own lines and the
+  faults, and leaves out the spawns and clock offsets of the setup (their
+  count and the `dst trace` command that lists them stay).
+- **When it can't say.** If dropping faults lets other faults take effect,
+  the answer names them (`fault event 9`), and a fault that only the
+  reduced run has is marked as such: it has no moment in the bundle, only
+  in the replay of the printed `-dst.path`. If three rounds don't settle
+  it, the output says so and doesn't claim "none needed". When fault points
+  fired, it says how many times and that it can't drop them; "the run had
+  no numbered faults: it fails without any" appears only when no point
+  fired either.
+- **The class probes** switch a per-call fault off for the whole run.
+  That changes every later draw, so it says that the class matters, not
+  which call. Trust the numbered drops first.
+- **What single change avoids it.** Leaving out call fault 4 alone, with
+  everything else as it was, passes, and 29 of 32 futures forked just
+  after that change pass too (it is "3 of 32 fail with the change, 32 of
+  32 as it was"): the change avoids the failure, not this path's luck. The
+  search tried 64 of the 645 single changes in its range, drops first; none
+  of the 61 swaps it tried avoids the failure, so among those, no other
+  goroutine taking a step instead does. This seed is scheduled by PCT, so
+  the range runs on past the window, to the failure (see below).
+
+The search takes 16 evenly spaced steps (plus step 0 and the step before
+the failure), then halves the gap with the biggest jump inside the last
+rise from below 0.5 to 0.9 or above, until it is 32 steps or fewer. The
+[internals](https://go-dst-kit.prince776.dev/internals/time-travel.md#the-search-dst-why) say why.
+
+### The same way
+
+A future fails **the same way** when it has the same kind of failure and,
+if the failure names a check (an `Always` or a `Final`), the same check.
+A failure that names no check (`h.Fail`, a stuck workload, a panic) is
+compared by its `dsttest.Signature`: its first line, with numbers and
+quoted values taken out. `-same sig` compares checks' failures by
+Signature too, for one symptom of a check only.
+
+Futures that fail another way are counted in the `other` column and named
+at the end, most frequent first. When most futures fail another way, the
+test fails anyway from there, by something else.
+
+### What the verdict says
+
+There are four verdicts. **Certain after a window** is the one above.
+
+**Certain from the start** means that 9 in 10 futures forked at step 0,
+where only this seed's configuration is kept (the faults and settings it
+drew), already fail this way. Almost every run with that configuration
+fails, so no single moment decides it: the cause is in the setup, or in a
+bug that any run hits. It says nothing about other seeds, which draw other
+configurations. If every future fails at every measured step, the output
+says so ("every future fails from step 0: the failure doesn't depend on
+scheduling or faults; look at the setup and the code") and tries no change.
+Chapter 2's double apply is like that:
+
+<!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
+...
+0  16 of 16     0     0  ####################
+...
+7922  9 of 16      7     0  ###########
+...
+certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
+less likely after steps 7203-7922: 1.00 -> 0.56
+not stable across futures: the share of futures that fail this way fell from 16 of 16 at step 0 to 9 of 16 at step 7922, so "certain from the start" holds for a fresh future, not for one that keeps part of this run: a later draw matters too
+
+What it needs (8 runs):
+  1 of its 10 numbered faults (some only took effect once others were dropped); with the other 9 dropped it still fails the same way, and dropping one of these too doesn't:
+    fault event 6: link.cut at 8.476s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
+  replay it with only those: -dst.path='2~1,2,3,4,5,c1,c2,c3,c4'
+```
+
+The failure needs a link cut, and every run of this setup has some, so
+every future fails. "What it needs" found that out by dropping faults: the
+seed's own five fault events and four call faults are not what it needs,
+but a link cut that only takes effect once they are dropped is. The dip ("less likely after") is a stretch of the run
+after which the failure was less likely for a while.
+
+**Not stable across futures** is said when the share of futures that fail
+falls later (by 6 of 16 or more, from a step where at least half failed).
+Then a later draw decides part of the failure, and a window is weak
+evidence. If the only rise is the recovery from such a fall, no window is
+named; the same goes for a curve that reaches 9 in 10 and ends below it
+(it is never called "never certain" then). A window whose own jump is
+under a quarter is called a gradual or noisy rise. Under race detection
+(`-race`, `-dst.race`) the detector's own reports vary between runs, so
+the futures are noisy; the output says so once.
+
+**Never certain** means that no step had 9 in 10 of its futures fail this
+way (it is not said when some step did and the curve fell again). The failing step's own draws decided it: a rare, lucky seed. The
+"from the start" line says how rare.
+
+### What single change avoids it
+
+Where the failure became certain, `dst why` tries **single changes**, each
+on its own, with every other random draw kept:
+
+- **A swap.** At a step where more than one goroutine could run, another
+  of them takes it. The scheduler still makes its draw for the step, so
+  only that step's choice differs, and the goroutines that run after it
+  are those the run's draws then pick. A path writes it `@STEP="GOROUTINE"`,
+  the goroutine named as the timeline names it.
+- **A drop.** One numbered fault that fired there is left out (`~N` or
+  `~cN`).
+
+A change after which the seed passes may still be luck: part 1 shows that
+what happens after a step is largely decided by the draws after it, and a
+change reshuffles them. So `dst why` checks each pass: 16 futures forked
+just after the change, against 16 forked just before the choice it
+changes, as it was. The change **avoids it** when at most 4 of the 16
+futures fail the same way with the change, and at least 6 fewer than as it
+was. A second 16 confirms each such change. Any other pass is **on this
+path only**.
+
+The example `examples/mistakes/workerpool` plants an ordering bug
+(`AddInWorker`): each worker calls `wg.Add(1)` itself, so the
+goroutine that waits on the group and closes the results can run before
+a worker has started, and that worker's results are lost.
+
+<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/2
+TestPlanted 2 failed at step 659: result 0 is 0, want 200
+...
+never certain: no step had 90% of its futures fail this way, so the failing step's own draws decide it (a rare, lucky seed)
+...
+What single change avoids it (steps 628-659, last steps: 34 single changes, all tried; 307 runs):
+  avoids it: at step 653 test/workerpool.Map.func1#39 runs instead of test/workerpool.Map.func3#41
+      test/workerpool.Map.func1#39 was at go workerpool.Map.func1
+      test/workerpool.Map.func3#41 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
+      futures that fail this way: 1 of 32 with the change, 22 of 32 as it was (the original pick)
+      replay: -dst.path='2/@653="test/workerpool.Map.func1#39"'
+  passes on this path only (8: futures fail about as often with the change as without it):
+    at step 653 test/workerpool.Map.func2#40 runs instead of test/workerpool.Map.func3#41 (futures that fail: 8 of 16 with the change, 10 of 16 as it was; -dst.path='2/@653="test/workerpool.Map.func2#40"')
+...
+  25 swaps fail the same way
+```
+
+At step 653 the closer (`Map.func3`) took the step and ran from its start
+through `wg.Wait()`, which returned at once, to `results.Close()` at line
+96. The worker (`Map.func1`) hadn't started: its first statement is the
+`wg.Add(1)`. Running the worker there instead avoids the failure, and 31
+of 32 futures after that pass. That pair is the bug. The replay line runs
+that path; `dst debug` and `dst explain` take it too.
+
+The other passes are on this path only: running the producer
+(`Map.func2`) there instead passes on this path, but half the futures
+after it still fail, about as many as without the change.
+
+The search looks:
+
+- **Where:** the rise of part 1's curve, from its last point below 0.5
+  to its first at 0.9 or above (not just its largest jump: a fault can
+  decide the failure in a smaller jump of the rise). For a failure that
+  was never certain, the last 32 steps. For one certain from the start,
+  nowhere: no single moment decides it.
+- **In what order:** the drops first, then the swaps where the curve rose
+  most, each stretch from its end back. `-trials` (64) caps the number;
+  the output says how many were in the range and how many it tried.
+- **Under PCT** (half the seeds): a fork keeps every goroutine's priority,
+  which was drawn when the goroutine started, so the curve rises there
+  and the order those priorities give plays out later. The search goes on
+  from the rise to the failure.
+
+What the end of the section says depends on how much it tried:
+
+- When no change passes and it tried them all, the failure **needs more
+  than one change**.
+- When no change passes among those it tried, but the cap cut the list, it
+  says "no single change among the 64 tried avoids it (645 in range)", and
+  that `-trials 645` tries them all. It doesn't say the others fail.
+- When some pass but none on more than this path, no single change avoids
+  it in random futures.
+
+A change after which the seed fails another way is listed apart: it avoids
+this failure, not every failure. The [internals](https://go-dst-kit.prince776.dev/internals/time-travel.md#swap-forks)
+say why it works this way.
+
+### Call faults
+
+Per-call faults (a power loss inside an I/O call, a reset connection, a
+lost datagram, and a fault of your own device's `env.Happens`) are
+numbered as they fire, in a sequence of their own: the event log says
+`inject: call fault 4 at 5.92s: disk.power-loss-in-io on kv/root`. The
+moment `fault c4` is just after it, and a path's `~c4` drops it: at that
+call, `Happens` draws as always and answers no. The fault events keep
+their numbers (`~3` still drops fault event 3).
+
+### Cost and flags
+
+Chapter 6's seed takes 509 runs, about 5 to 8 seconds on 8 cores: 380 to
+find when the failure became certain and what it needs, and 129 for the
+single changes. The workerpool seed takes 580 runs in a fraction of a
+second. The runs are as long as the seed's: a run of 10 million steps makes
+a default `dst why` take minutes. Fewer futures (`-k 8`), a coarser grid
+(`-grid 8`), fewer single changes (`-trials 16`, or `-trials 0` for none)
+or `-when-only` (neither "what it needs" nor single changes) trade
+precision for time. The output says how many runs it made and how long
+they took. While it works it prints, about every 5 seconds, the stage it
+is in, the runs done of the runs expected, the time elapsed and an
+estimate for the stage. It also stops at a wall budget, 3 minutes unless
+`-wall` says otherwise (`-wall 0`: none): it starts no run after that,
+finishes the few in flight, and prints what it knows. The output lists
+each part (when it became certain, what it needs, what single change avoids
+it) as complete or not, says what it had done in the part it stopped in
+("after the grid and 3 bisections: the window is 125 steps wide, not the 32
+asked for"), and gives the command with a bigger budget that starts again.
+A part that finished is the same as an unbudgeted search gives, and runs
+that fit in the budget answer exactly as before. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
+`-window`) is 1 or more; `dst why` refuses 0 rather than use the default.
+
+| Flag | Meaning |
+|---|---|
+| `-k N` | futures per step (16) |
+| `-grid N` | evenly spaced steps measured first (16) |
+| `-window N` | halve the biggest jump down to this many steps (32) |
+| `-budget N` | halvings at most (12) |
+| `-when-only` | only when it became certain |
+| `-needs N` | runs "what it needs" may make (100) |
+| `-trials N` | single changes to try at most (64; 0: none) |
+| `-wall D` | stop starting runs after this much wall time (3m; 0: none) |
+| `-same sig` | compare by Signature, even a check's failures |
+| `-json` | the answer as one object, for an agent |
+| `-dir DIR` | build and run the test from this directory |
+
+(`dst why`'s `-window` is a number of steps, the width the search stops
+halving at. `dst explain`'s `-window` is a duration: how far back before
+the failure a fault counts as active.)
+
+## Who woke it? Wakers across hosts
+
+A goroutine that waits in a `Read`, an `Accept`, a `Dial` or a disk call is
+woken by a device's delivery, and the scheduler only knows that "a callback
+of the network" ran. The World layer knows more: it sees the bytes. In the
+bundle's rerun it keeps what each `Write` wrote and nobody has read yet, and
+when a `Read` returns after the goroutine waited, it compares the bytes the
+`Read` got with the head of what was written. The `Write` whose bytes they
+are is the waker, with its step and goroutine, on the other host.
+
+Chapter 6's seed 6, at step 61 (`dst explain DIR 61`): `workload3` is about
+to run, and the line under it says which write its read returned, on `kv`:
+
+<!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
+```text
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 61
+TestPlanted 6 at step 61, 7.399126ms simulated
+  just before test/workload3#6 runs (step 61)   [moment: 61]
+  ...
+
+kv:
+  kv/ch6.Serve.func1#8 [waiting] read from test:40000 on dst.Cond#6
+      last woken by bytes 0–5 of test:40000 -> kv:7000, written at step 32 by test/workload3#6
+  kv/kv.main#2 [waiting] accept on kv:7000 on dst.Cond#5
+      last woken by a dial from test:40002 (Dial at step 18 by test/workload1#4)
+  ...
+
+test:
+  test/workload3#6 runs this step
+      last woken by bytes 0–7 of kv:7000 -> test:40000, written at step 36 by kv/ch6.Serve.func1#8
+  ...
+```
+
+The same works for datagrams. The heartbeat example's monitor reads
+datagrams its workers send; with the planted bug `NoSeq`, its failure
+bundle says which send woke it. A datagram is matched by its sender's
+address, its size and its payload's hash:
+
+<!-- recorded: examples/mistakes/heartbeat | HEARTBEAT_PLANT=NoSeq go test -run '^TestPlantedDemo$' -dst.corpus=false -->
+```text
+$ HEARTBEAT_PLANT=NoSeq dst explain /var/folders/…/TestPlantedDemo/36
+TestPlantedDemo 36 failed: fail
+  zombie: the monitor saw w0 leave, then active again
+  ...
+
+goroutines involved:
+  monitor.main on monitor: took the failing step
+    last woken by a datagram from w0:40001 (23 bytes), sent at step 609 by w0/w0.main#5
+  ...
+```
+
+What the line can say:
+
+| It names | When |
+|---|---|
+| **bytes N–M of A -> B, written at step S by G** | a `Read` that waited returned bytes. G is the goroutine whose `Write` held the first byte; "(and k more writes)" if the read got several |
+| **the end of A -> B: G closed it at step S** | a `Read` ended in EOF after the peer's `Close` or `CloseWrite` |
+| **a reset of A -> B: its peer's call at step S failed with it** | a `Read` ended in a reset, and the peer's `Write` or `Read` failed first. The call fault that fired in it is named (`call fault c4`) |
+| **a datagram from A (N bytes), sent at step S by G** | a datagram receive |
+| **a dial from A (Dial at step S by G)**, and **the listener on A answering** | an `Accept` or a `Dial` that waited |
+| **the end of its own Sync of data/wal (began at step S, took X)** | a file call that waited out its latency. Nobody else wakes a file call |
+| **its read deadline, set at step S** | a `Read` that ended in a timeout |
+
+How sure it is is part of the line. **Certain** means the connection paired
+by its two addresses and every byte compared equal. Anything less says why:
+
+- "(probably: one of 3 identical datagrams from w2:40000, sent at steps ...)"
+  when the sender sent identical payloads (a heartbeat with no counter): a
+  duplicate or a dropped one can't be told from the bytes.
+- "(probably: the bytes weren't compared ...)" when `io.Copy`'s `ReadFrom`
+  or `WriteTo` moved the bytes, which the World never sees, or when a
+  connection held more than 64 MiB unread.
+- "its call returned 14 bytes (the other side's call isn't known: the bytes
+  differ from what was written ...)" when a device changes a stream's bytes,
+  or "its network's addresses don't pair up" when an accepted connection
+  reports other addresses than its dialer's (`[::]:7000` for `kv:7000`).
+  A line like that never names a writer: a wrong cause would send you to
+  the wrong code, an unknown one only costs a search.
+
+### `waker` and `wake-step`
+
+Two moments go to a wake, and they answer different questions:
+
+- **`waker`** goes to the cause the links name: just before the other
+  side's `Write`, `Close`, datagram send or `Dial` runs, on another host. In
+  a debug session, `goto waker` at a goroutine that was woken by a write
+  restarts the run to just before the writer's step. When the bundle names
+  no cause for the wake, it is the same as `wake-step`.
+- **`wake-step`** goes to the step after which the scheduler made the
+  goroutine runnable. Either the goroutine that took that step woke it, or
+  a timer or a device's callback that ran right after it did. The step
+  list records which, and the moment's text says it ("the goroutine that
+  took step N woke it", "its own Sleep timer did", "a timer or callback
+  did"). A bundle written before the step list recorded it can't say; the
+  cluster at that step, with its "last woken by" lines, shows which.
+
+In `where` and in the timeline's panel the cause is the same line, and the
+panel's "step N" is a link to the writer's step.
+
+The links are in the bundle (`links.tsv.gz`, one line per wake that has
+one), written by the rerun that makes the bundle. A live replay (`-dst.at`,
+`-dst.breakat`) has not seen the end of a call that hasn't returned yet, so
+the cause of a goroutine that is woken but hasn't run comes from the
+bundle. A bundle written before links has none; `dst explain` says so, and
+`dst replay` writes a new one. If the rerun with links does not reproduce
+the sweep's run (a device's address getter that waits, say), the bundle is
+written without them, and its manifest says why under `extra`.
+
+## Moments
+
+A **moment** names a point in the run by what happened, not by a step
+number. Every command that takes a moment takes the same forms:
+
+| Moment | Means |
+|---|---|
+| `fail` | the failing step (the default) |
+| `4812` | step 4812 |
+| `t=12.4ms` | the first step at or after simulated 12.4 ms |
+| `fault 4` | after fault event 4 fired (the number the event log shows: `fault event 1 at 4.28s: link.cut`) |
+| `fault c4` | after call fault 4 fired: the 4th firing of a per-call fault (`call fault 4 at 5.92s: disk.power-loss-in-io on kv/root`) |
+| `log "applied"` | after the first line that contains the text, among your `dst.Logf` and `h.Logf` lines (kind `user` in `dst trace`, also `-kind log`) and the kit's own (kind `fault`: `inject: restart kv`, the faults' lines) (`#2` after it: the second) |
+| `mark "leader elected"` | after the first time the marker was reached (`#2`, and so on) |
+| `watch total` | after the first change of the watch named `total` (`#2`, and so on) |
+| `prev G`, `next G` | before the step before (or after) the current one that goroutine G took (a name with a space, such as a service's `serve get`, may be in quotes: `prev "serve get"`) |
+| `waker` | before what woke the goroutine that runs here: the other side's call, on another host, when the bundle's links name it; else the same as `wake-step` ([above](#waker-and-wake-step)) |
+| `wake-step` | before the step after which the scheduler made the goroutine that runs here runnable: that step's goroutine, or a timer or callback right after it, woke it (the text says which) |
+| `-1`, `+3` | steps before and after the current one |
+
+Any of them can be followed by an offset after a space, such as
+`fault 4 +1` or `fail -2`. A goroutine G is a name (`workload3`) or a full
+`host/name#n` (`test/workload3#6`). Write a moment that has spaces in
+quotes for your shell: `dst explain DIR 'watch "requests waiting"'`. A
+moment that is only an offset (`-1`) is read as a moment, not a flag, after
+the bundle:
+
+```text
+$ KV_PLANT=NoWriteDeadline dst explain /var/folders/…/TestPlanted/6 -1
+TestPlanted 6 at step 23121, 21.320847542s simulated
+  just before test/workload1#4 runs (-1 step from step 23122)   [moment: -1]
+  ...
+```
+
+Two words matter:
+
+- **Just after** an event (a fault, a log line, a marker, a watch change)
+  means the start of the step after the one the event happened in. The
+  cluster has the fault in effect, the line written, the value changed.
+- **Just before** a step means the start of that step, so a goroutine that
+  you name is about to run.
+
+An event in the run's last step has no step after it. Its moment then
+resolves to the start of that last step, which doesn't have the event in
+effect yet, and the output says so ("the run ends in this step, so this is
+its start"). The commands `dst why` prints work the same way.
+
+Moments resolve from the bundle's events and step list, without running
+anything. A moment that names nothing, or that is outside the run, or a
+goroutine name that several goroutines have, is an error that lists what
+was close, never a nearby step. `log` and `mark` take the first match, or
+the one a `#N` picks:
+
+```text
+$ dst explain DIR zzz
+dst explain: moment "zzz": unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log "TEXT", mark "NAME", watch "NAME", prev G, next G, waker, wake-step, and +N or -N
+```
+
+Relative moments (`prev`, `next`, `waker`, `wake-step`, `+N`) count from the
+failing step in `dst explain` and `dst trace`. In a debug session they
+count from the kit's last stop, which is where the last `goto` or the start
+put you, not where a breakpoint of yours has taken the program since.
+Outside a session there is no way to ask "who woke the goroutine at step
+61?" other than `dst explain DIR 61`, which prints it.
+
+## Watches
+
+A **watch** follows a value through the run. `h.Watch` takes a name and a
+function that returns the value now:
+
+```go
+		// A watch is logged where it changes: here, each time a request
+		// has been waiting for more than a second.
+		h.Watch("requests waiting over 1s", func() any {
+			n := 0
+			for _, t0 := range since {
+				if t0 >= 0 && h.Elapsed()-t0 > time.Second {
+					n++
+				}
+			}
+			return n
+		})
+```
+The function is called between steps, after each step, and each time its
+value differs from the step before's (compared as `fmt.Sprint` shows it),
+the run logs an event of kind `watch`: the step, the old and the new value,
+and the goroutine that ran the step. The value at the start is the
+baseline, not a change. You can use these:
+
+- `dst trace DIR -kind watch` lists every change.
+- The moment `watch NAME` (`#2` for the second) is just after a change.
+- `dst explain` shows each watch's value at its moment, and the session's
+  `watches` shows them at the stop.
+
+[`h.Progress`](https://go-dst-kit.prince776.dev/guides/guided-exploration.md) quantities and
+[`h.State`](https://go-dst-kit.prince776.dev/guides/guided-exploration.md) hashes are watches you already
+have. They are logged the same way as `progress NAME` and `state #i`.
+
+Rules for the function:
+
+- **It may read the system's state and must not use the World.** It runs
+  as an `Always` does.
+- **It must be cheap and read-only,** and return the same value each time
+  it is read at one step. A watch that doesn't is turned off with a
+  warning in the bundle's manifest (a slice built from a map's order is the
+  usual cause: sort it).
+- **A name is used once.** A second watch of a name, or a name that starts
+  with `progress ` or `state #`, fails the run.
+
+A watch costs a sweep nothing. Its function is called only in a run that
+records events: a bundle's rerun, `dst explain` and `dst debug`, or a
+`-dst.v` replay. A failing seed's bundle therefore holds the changes. A
+watch that changes in the run's first step isn't logged ([limits](https://go-dst-kit.prince776.dev/limits.md#time-travel-debugging)).
+
+## What it can't do
+
+Time travel here is a replay, not a reverse execution. The headline limits:
+
+- A `goto` replays from the start of the run, so a far moment of a long run
+  takes as long as the run does, forwards or backwards.
+- It works on a failing seed whose bundle you have, and on the code that
+  wrote the bundle: the drift check stops the rest.
+- A debug binary is built without optimisations, so a race or a timing
+  that depends on them is not the one you debug. The run's steps are the
+  same.
+- `dst why`'s curve is a share of 16 futures, so it is rough, and its
+  search tries single changes, never two, up to a cap.
+
+The [limits](https://go-dst-kit.prince776.dev/limits.md#time-travel-debugging) list these and the rest, each
+with its reason and what to do about it.
+
+## The knobs
+
+| Command or flag | Meaning |
+|---|---|
+| `dst explain DIR [MOMENT]` | the cluster at a moment (default: the failure) |
+| `dst debug DIR [MOMENT]` | a Delve session at a moment |
+| `dst debug -print` | print the `dlv test` command, and start nothing |
+| `dst debug -script` | print the init file's path, and start nothing |
+| `dst debug -vscode` | print a `launch.json` configuration |
+| `-dir DIR` | build the test binary from this directory, in the module that has the test |
+| `dst trace -at M`, `-from M`, `-to M` | events around, from and until a moment |
+| `dst timeline DIR -serve` | the timeline page with a step slider and explain panel |
+| `dst why DIR` | when the failure became certain, the faults it needs, and what single change avoids it ([flags](#cost-and-flags)) |
+| `DST_DLV` | the `dlv` to use |
+| `-dst.at=N`, `-dst.athash` | the test flags `dst explain` uses (internal) |
+| `-dst.breakat=M`, `-dst.momentsfrom=DIR`, `-dst.from=STEP` | the test flags `dst debug` uses |
+| `-dst.why=FILE` | the test flag `dst why` uses (internal) |
+
+The [flags](https://go-dst-kit.prince776.dev/reference/flags.md) have the rest.
 
 Next: [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md).
 
@@ -7039,6 +8282,94 @@ places where its silence or its report doesn't mean what you'd hope:
 - **You have to turn it on,** and build with `-race`. By default a sweep
   reports no races between simulated goroutines.
 
+## Time-travel debugging
+
+[Time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md) is experimental. A moment is
+a replay of the run, not a reverse execution, and these follow from it:
+
+- **A `goto` replays from the start.** A far moment of a long run takes
+  as long as the run, backwards or forwards. *Fix:* start the session
+  near the moment with `dst debug DIR MOMENT`, and use `goto` for the
+  nearby ones.
+- **VS Code's Debug Console can't run `where`, `goto` or `watches`.** Its
+  Go debugger talks to Delve through the Debug Adapter Protocol, whose
+  `evaluate` request runs only `dlv help`, `config`, `sources`, `types`,
+  `target` and `examinemem`. *Fix:* evaluate `dsttest.debugWhere`, or
+  change `-dst.breakat=` in `launch.json` and restart. Delve's own
+  terminal session has all the commands.
+- **What stays "a callback of the devices on `kv`".** A goroutine woken by a network
+  delivery or a disk call is named by the other side's call when the
+  bundle's I/O links have it ([wakers across hosts](https://go-dst-kit.prince776.dev/guides/time-travel.md#who-woke-it-wakers-across-hosts)).
+  The World layer can't name: a device reached with `dst.Device` (no
+  World wrapper between your code and it), a `Write` woken by a window
+  that a user-written device opens in a callback, a context deadline or
+  other timer, a file system call that isn't on a file (`Rename`,
+  `Remove`, `Mkdir`, `Stat` of a path), a `dst.Call`'s injected latency
+  and a `Select` that waits on a reply (it shows no object), and an EOF
+  after a peer's process died with no `Close` seen. Those say only
+  "a callback of" the host's devices (the kit can't say which device) or "a timer", and a link the kit can't be sure of says "unknown" or "probably"
+  with the reason, never a guessed writer. A bundle written before links
+  has none: `dst replay` writes a new one.
+- **A network whose accepted connections report other addresses than
+  their dialers' isn't paired** (`[::]:7000` for `kv:7000`), so its reads
+  are "unknown" (the Net contract suite's `net/addrs-pair` says it), and
+  a device whose `LocalAddr` or `RemoteAddr` waits breaks the rerun with
+  links (`net/addr-getters-quiet`): the bundle is then written without
+  them, and says so. `goto waker` stops at the start of the writer's
+  step, not at its `Write` line: `next` there.
+- **A watch change inside step 1 is not logged.** The first look at a
+  watch is its baseline. A watch registered late has its baseline at its
+  first look.
+- **A debug binary is built without optimisations** (`-gcflags=all=-N
+  -l`), so that variables show. The run's steps are the same, but the
+  first build recompiles the standard library, which takes seconds.
+- **An edited program is caught, not followed.** The drift check refuses
+  a replay whose decisions differ from the bundle's, and names the first
+  step that differs. You can't debug an old bundle on new code. *Fix:*
+  run the seed again to get a new bundle.
+- **It needs the bundle, Delve 1.27.2 or newer, and a module that builds
+  the test** (`-dir`).
+- **`dst why`'s curve is rough.** Each point is a share of 16 futures,
+  about ±0.12 near one half, so a slow rise wobbles. *Fix:* `-k 32`, at
+  twice the runs.
+- **`dst why` costs runs as long as the seed's.** Chapter 6's seed takes
+  504 runs in about 8 s on 8 cores; a seed of 10 million steps takes
+  minutes. *Fix:* `-k 8 -grid 8`, `-trials 16`, or `-when-only`.
+- **A single change is tried, never two.** A failure that needs two
+  changes at once (two orders, or a fault and an order) reads "needs more
+  than one change". *Fix:* replay a path that passes on this path only,
+  or one of the changes, and ask `dst why` about the run that still
+  fails.
+- **A swap doesn't pick a `select`'s case.** A select with several ready
+  cases draws its case from the same stream as the scheduler, so a case
+  override would be the same kind of change; none of the windows
+  measured had a select with two ready cases, so it isn't built yet.
+- **Goroutines woken by timers at one instant don't race.** Each runs
+  before the next timer fires, so there is no swap between them, nor a
+  fork that orders them differently.
+- **Under PCT, futures keep the priorities.** Half the seeds are
+  scheduled by PCT, whose priorities are drawn when each goroutine starts
+  and kept by a fork. The curve then rises where the goroutines start,
+  and a future after a swap keeps the order the priorities give, so "avoids
+  it" means "avoids it under these priorities". `dst why` searches from
+  the rise on to the failure for those seeds.
+- **The search is capped.** At most 64 single changes (`-trials`), drops
+  first, then swaps where the curve rose most. A long rise (PCT, or a slow
+  rise in a long run) has more; the output says how many it tried of how
+  many.
+- **The window is where the failure became certain, not always its
+  cause's step.** A fork keeps what was armed at its step (the next
+  fault's timer, a message in flight), so the event that carries the
+  failure out can come just after the window. `dst why` prints the first
+  fault after it.
+- **Dropping a call fault moves more than dropping a fault event.** The
+  fault's own draw is made, but the device never sees the firing, so the
+  draws it would have made for the effect aren't; the run after it
+  differs through those too.
+- **Fault points aren't numbered.** `dst.Inject` and `dst.Buggify`
+  decisions aren't fault events or call faults, so "what it needs" can't
+  name one. A per-call class switched off is the weaker probe it prints.
+
 ## Overhead in production
 
 In production, each dst primitive is the standard one behind an inlined
@@ -7630,6 +8961,7 @@ callers pass none.
 | failure semantics | `OnLoss`, `OnCorrupt`, `OnPanic` |
 | workload variety | `Feature` |
 | guidance signals | `State`, `Progress` |
+| following a value ([time travel](https://go-dst-kit.prince776.dev/guides/time-travel.md#watches), experimental) | `Watch(name, fn)`: logs each change of `fn()`'s value in a run that records events (a bundle's rerun, `dst explain`, `dst debug`, `-dst.v`); a sweep never calls it |
 | logging and notes | `Logf`, `Note` (read back with `NotesOf`, `SumNotes`) |
 | the end of a run | `OnRelease` |
 
@@ -7660,8 +8992,11 @@ wrapping.
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
 overrides).
 
-**Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path`
-(with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+**Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
+numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
+`Drop` and `DropCalls`, the fault events and call faults it leaves out:
+`17~3,c2`, and `Swaps`, the [swap forks](https://go-dst-kit.prince776.dev/guides/time-travel.md#what-single-change-avoids-it):
+`17/@4821="db/apply#12"`), `Fork`, `Swap`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
@@ -8400,11 +9735,15 @@ seed's path once with a recorder, and writes a directory
 | `timeline.json`, `index.html` | the run's timeline, and a page of it |
 | `stacks.txt` | the run's goroutines when it failed (at most 500) |
 | `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
+| `links.tsv.gz` | what woke each goroutine whose network or disk call returned after it waited: the other side's write, close, send or dial, or its own disk call's end, with the certainty ([wakers across hosts](https://go-dst-kit.prince776.dev/internals/time-travel.md#wakers-across-hosts)) |
 
 A passing sweep records nothing, and a failing one pays for one rerun
 ([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint.
 If it doesn't, no bundle is written and the test says why
-([bundle-replays]).
+([bundle-replays]); the exception is the rerun's link wrappers, which
+change nothing the sweep did, but ask each connection for its addresses:
+a rerun with them that differs is run again without them, and the bundle
+has no `links.tsv.gz` and a `links` note in its manifest.
 
 A **nondeterministic** seed is rerun more times (up to twelve), recording
 every step, and each rerun writes a bundle. Two runs that played differently
@@ -10459,6 +11798,726 @@ paid only with race detection on.
 
 ---
 
+<!-- page: internals/time-travel.md -->
+
+# How time-travel debugging works
+
+A failing seed can be stopped at any step, because the run that failed is
+deterministic. [Time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md) says what to
+type. This page says why it works and what it costs.
+
+## Prior art
+
+Debuggers that move backwards usually record the program. Replaying the
+recording gives every instruction again, in either direction.
+
+- **rr** records a Linux process tree and replays it under gdb, with
+  reverse-continue and reverse watchpoints. It runs on Linux, on x86 and
+  some ARM CPUs ([rr-project.org](https://rr-project.org/)). Delve can
+  replay an rr trace with `--backend=rr`
+  ([GoLand's guide](https://www.jetbrains.com/help/go/debugging-with-mozilla-rr.html)).
+- **Undo's UDB** offers reverse debugging for Go through a Delve fork,
+  `--backend=undo`, with a license key ([Undo's docs](https://docs.undo.io/GoDelve.html)).
+- **Delve** has `rewind`, `checkpoint` and the `rev` commands
+  ([its commands](https://github.com/go-delve/delve/blob/master/Documentation/cli/README.md):
+  "run backwards until breakpoint or start of recorded history"), but they
+  work only against such a recorded backend: its own debugger returns
+  `ErrNotRecorded` for them
+  ([source](https://github.com/go-delve/delve/blob/master/pkg/proc/gdbserial/gdbserver.go)).
+  Upstream Delve on macOS has none of them.
+- **Pernosco** adds dataflow queries over rr recordings
+  ([pernos.co](https://pernos.co/)).
+
+They record one process tree at instruction level, and they don't know
+that your goroutines belong to different hosts of a simulated cluster.
+
+Deterministic simulation tools replay by seed, and most stop there.
+TigerBeetle's VOPR reruns a failure from its seed and commit
+([the VOPR's doc](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md)),
+and madsim from the `MADSIM_TEST_SEED` environment variable
+([its runtime builder](https://github.com/madsim-rs/madsim/blob/main/madsim/src/sim/runtime/builder.rs)).
+Coyote's `--break` attaches the Visual Studio debugger when the replay
+reaches the bug, on Windows only ([Coyote docs](https://microsoft.github.io/coyote/get-started/using-coyote)).
+We found no tool in that group that stops at a chosen step.
+
+**Antithesis** goes furthest. It snapshots a whole system under a
+deterministic hypervisor, so you can rewind to a moment before a failure,
+attach a debugger, change something and compare ([Antithesis docs](https://antithesis.com/docs/product/debugging/)).
+It is hosted, and its unit is a container, not a goroutine's step.
+
+This kit takes the replay route, with the simulation's own structure:
+the unit is the scheduler's step, the machines are the simulation's
+hosts, and nothing needs a recorder or a platform, because the run is
+the recording.
+
+## The run is the recording
+
+A seed fixes every choice of a run: scheduling, faults, time, the
+program's randomness. The same seed on the same code plays the same
+steps ([determinism](https://go-dst-kit.prince776.dev/internals/determinism.md)). So the state at step N
+needs no snapshot: run the seed to step N and stop. A failing seed's
+bundle also holds the events of the run and its **step list**, one record
+per step: the goroutine that took it, the code it resumed at and handed
+off at, the decision's hash and the hash of the random draws.
+
+"Go back" is therefore "run again to an earlier step". It costs a replay:
+under half a second for the 23,000 steps of the tutorial's seed once the
+test binary is built. In return, nothing is recorded in a sweep, and
+stepping adds no cost to your program.
+
+## Stopping between steps
+
+The scheduler runs one goroutine at a time, and hands a baton from one
+goroutine to the next. Two stops use that.
+
+**`StopAt`, for `dst explain`.** `-dst.at=N` makes the scheduler stop at
+the start of step N, on the scheduler's own goroutine between steps,
+where the `Always` checks run. Step N's goroutine is picked, and none of
+its code has run. The run captures the cluster there and ends without
+failing ([at-stops-between-steps]): each goroutine's name, what it waits
+on, its stack cut to the program's frames, each component's `Describe()`,
+and the watches' values.
+
+**The trap, for `dst debug`.** `-dst.breakat` stops differently: the
+goroutine that takes step N calls a hook as it wakes up
+(`Task.breakHere`), on its own goroutine, so the debugger's selected
+goroutine is the one that is about to run. The hook does two things:
+
+1. It fills `dsttest.debugWhere`, a plain struct: the step, the time, the
+   moment asked and resolved, the host, the process, the goroutine, its
+   waker, its frames as full and short sites, the last events and the
+   watches.
+2. It calls `stopAtStep`, a `//go:noinline` function whose body is
+   `runtime.Breakpoint()`.
+
+Delve stops in `stopAtStep` (it skips the `runtime.Breakpoint` itself).
+The session script runs to that trap with `raw_command`, which prints no
+stop report of its own, and finds the frame by name. It reads `debugWhere`
+with `eval`, so there is no global state to match, and prints `where`.
+Then it finds the frame where the goroutine resumes in your code. That is
+its innermost program frame, the same one `where` lists first. If the
+goroutine has none (the runner's own check phase), it is the innermost
+frame outside the scheduler and the World layer.
+
+Delve can't run `next` or `step` from a frame other than the topmost, so
+the script sets a breakpoint at that frame's return address, continues to
+it, clears it, and lists the source there. Usually only the kit's code
+between the trap and your frame runs (the goroutine returning through the
+baton handoff), so the step has not begun and the program's state is the
+trap's:
+the test compares your variable and the scheduler's step in that frame
+with what the trap recorded. A breakpoint of your own at the same address
+is left alone. (`into`, a session command that once did this step by hand,
+is accepted and does nothing.) The watchdog and the stall warnings are off while the trap is
+armed, because a debugger's pause stops the simulation, not the clock.
+
+**The step-end guard.** That holds only if nothing waits between the trap
+and your frame. Standard-library or device code can sit there: with
+`bufio.(*Reader).ReadString` on a connection that has bytes but no line,
+the goroutine wakes, finds no newline and parks again inside the call, and
+your frame is reached only when the call returns, thousands of steps later.
+The session would then be in another step than the header says.
+So the scheduler also tells the debugger when the trapped task ends its
+step. `Options.OnBreak` takes a flag: `false` at the start of the step (the
+trap), `true` when the same task hands the baton on, whether it yields,
+parks or finishes (`Scheduler.handOff`). The test is the step count that
+`BreakAt` already compares, so a plain run pays one load and no field
+exists for it ([debug-step-is-true]). Under `-dst.breakat` the end calls
+`stepEnded`, an empty `//go:noinline` function next to `stopAtStep`, and
+sets `debugWhere.Ended`.
+
+The script's temporary breakpoints are your frame's PC and `stepEnded`.
+If your frame comes first, the stop is in your code as above. If
+`stepEnded` comes first, the step doesn't return to your code: the script
+restarts the run to the same step, stays at the trap, selects your frame
+with `frame K` (so `list`, `locals` and `print` work on your code, and
+`next` and `step` run from the top frame), and says so in one line. Either
+way `where`, the header and `print dsttest.debugSched.steps` name the step
+the scheduler is at. The waker `where` prints is `dst explain`'s for that
+step (`bundle.CauseFor` reads the bundle's links for both).
+
+## Moments
+
+A moment resolves to a step **offline**, from the bundle's events and
+step list (`internal/moment`). The test binary uses the same resolver for
+`-dst.breakat=MOMENT`, with `-dst.momentsfrom=DIR` to find the bundle, so
+`dst explain` and the session agree. A moment is one of two kinds:
+
+- **After an event:** a fault, a log line, a marker, a watch change. The
+  event has the step it happened in, and the moment is the start of the
+  step after. The cluster has the event's effect.
+- **Before a step:** `t=`, `prev G`, `next G`, `waker`, `wake-step`, a
+  number. The moment is the start of a step that a goroutine takes, so you
+  can watch that goroutine do it.
+
+Offsets (`+3`, `-1`) move the step; the CLI reads them as moments, not
+flags. Relative moments count from the failing step, or from
+`-dst.from=STEP`, which is the step a `goto` leaves (the kit's last stop,
+not where a breakpoint of yours has since gone). An unknown, ambiguous or
+out-of-range moment is an error with the nearest candidates
+([moment-never-guesses]).
+
+`log` looks at the events of kind `user` (`dst.Logf`, `h.Logf`) and `fault`
+(the kit's own `inject:` lines, which `h.Logf` also writes), the ones `dst
+trace` prints with `-kind log` and `-kind fault`. The two wake moments are
+the scheduler's and the World layer's answers to one question, who woke
+this goroutine: see [wakers](#wakers-and-wait-objects).
+
+## `goto`
+
+The script's `goto` does not move a running program backwards. It
+restarts the process with the new arguments (`-dst.breakat=MOMENT`,
+`-dst.from=` the current step) and continues to the trap, so a `goto` is
+a full replay. Your breakpoints are switched off for that replay and back
+on after it, because one in the client code would stop the replay before
+the moment. Delve's `restart` keeps them. If the new moment doesn't
+resolve, the replay stops at `-dst.from` with the resolver's error in
+`debugWhere.Error`, so the session stays where it was.
+
+## The drift check
+
+A replay of the bundle's seed is right only if the code is the bundle's.
+An edited program, another Go version or a binary of another build plays a
+different run, and a step number would then name the wrong step. Each
+stop checks it:
+
+- `dst explain` passes the bundle's hashes for the step as `-dst.athash`,
+  and the run compares its own. If they differ, the capture carries the
+  run's step list, and `dst explain` names the first step at which the
+  runs part, as `dst diff` does, labelled run A (the bundle's) and run B
+  (this replay), and prints nothing else. The bundle holds only whether a
+  variable was set, never its value, so a variable of another value is
+  found here, not by the environment check ([below](#the-environment-a-test-reads)),
+  and the message names the variables the run read as one possible cause.
+- A debug run compares at the trap: the hash of its decisions and of its
+  random draws at the step, against the bundle's record of that step
+  ([debug-detects-drift]). If they differ, the stop's first line says the
+  code no longer plays the bundle's run and shows the first step that
+  differs. The check compares only hashes, and takes the steps before the first different hash as equal.
+- A run that ends before the trap says so on stderr.
+
+## Wakers and wait objects
+
+A run that records its steps (`-dst.at` and `-dst.breakat`, never a sweep)
+keeps, for each goroutine, how it last became runnable
+([wakers-name-the-edge]):
+
+- the step, and the goroutine whose step did it;
+- the kind: a goroutine's wake-up (a channel send, an unlock), a spawn, or
+  a timer, with the step the timer was armed at;
+- the object it waited on, such as `dst.Cond#2470`, numbered among its
+  kind in the order the run first used them ([waits-name-their-object]);
+- for a callback, the machine whose timer or device callback it was.
+
+A device's delivery or completion arrives as a callback. All the
+scheduler knows is the machine whose callback it was: the delivery is the
+device's own code, and the bytes never pass through the kit. Every device
+of a host (its disks, its end of the network, a named device) runs its
+callbacks on one process of the host's, so the machine says "the devices
+on `app`", never which device. One function (`AtWake.Text`) words a callback
+for the failure view, which has only the step list and no machine, and for
+a moment, which has it. A `Sleep`'s timer is worded the same way for a
+goroutine in its own `Sleep` and one inside a device call that sleeps (a
+disk's `Sync` waits out its latency with the World's `Sleep`): the
+scheduler sees one `Sleep` either way, and a rule for the built-in disk
+alone would be a special case. The next
+section is how the World layer names more.
+
+What the scheduler's record can say is the step before the one that lists
+the goroutine as woken: the goroutine of that step woke it, or a timer or
+callback that ran right after it did. That step is the moment `wake-step`.
+`dst explain` without a moment doesn't replay, so it has only the step list
+and prints that answer with the hedge, and a note that `dst explain DIR
+STEP` replays and names which. The replay's answer (timer armed at step S;
+callback of machine M) and the links' answer (the other side's call) are
+finer; the moment `waker` takes the links' when it has one, else it is
+`wake-step`.
+
+**What the failure's step is.** A `Final` check runs after the run, and a
+detector (race, lock order, leaks) reports when the run ends. The failing
+step is then the check's or the report's, so `dst explain` says so, and
+takes "look first" from the check's own site and the sites its message
+names (from the stacks and `file:line` pairs a report prints, the kit's
+own frames left out) instead of from the step. At a moment before the
+failure it shows the failure's first line, step and time only: a check's
+message describes the end of the run. A linearizability report is cut to
+the operations around the violating one, and its times are moments.
+
+**Groups.** `dst explain` groups goroutines that wait at the same code on
+the same kind of object, and prints the stack once.
+
+## Wakers across hosts
+
+A goroutine woken by a device's delivery gets a causal waker: "woken by
+bytes 120–183 written at step 18190 by kv/…#1126" ([links-name-the-write]).
+The kit gets it at the one boundary every device goes through, the World's
+`Net` and `FS`, so a network or a disk of a test's own is named the same as
+the built-in ones ([links-eof-reset], [links-own-io], [links-datagrams]).
+
+**What is recorded, and when.** Only in the bundle's rerun (a run that
+records its steps and keeps its links); a sweep makes no log and wraps
+nothing ([links-zero-cost]). The rerun's World wraps each process's
+`Net` and `FS` in the tracking layer (the one leak detection and race
+detection use), with link hooks in its generated variants
+(`dst/internal/genvariants`). A hooked method forwards to the inner as
+before, and the wrapper has exactly the optional methods of the inner
+(`ReadFrom`, `WriteTo`, `CloseWrite`, ...), so `io.Copy` takes the same
+path with links on and off. A hook never waits or yields
+([links-no-schedule-change]). The unhooked path is the method's own body,
+so a device sees the frames it always saw.
+
+**The match.** Each end of a connection keeps two addresses, asked once,
+and the two ends of one connection are paired by them: an end writes into
+`L>R` and reads from `R>L`. Each `Write` is recorded at its entry (its byte
+offset, its goroutine and step) with a copy of its bytes, the *mirror*: what
+was written and not yet read, which a device holds in flight anyway (the
+most seen is a few dozen bytes; capped at 64 MiB). A `Read` that returned
+after the goroutine was woken *during the call* (the step its call began in
+is compared with the scheduler's last wake of it) is compared byte for byte
+with the head of the mirror. The `Write` that held its first byte is the
+waker. A connection that reuses an earlier one's addresses gets its own
+direction when it is made, so a late read of the dead one still links to the
+dead one's writes ([links-port-reuse]). When two connections share their
+addresses before either is accepted, a read is never "certain", and a link
+that would name a write of an end the accepts paired with another
+connection becomes "unknown" instead: the bytes alone prove no pairing.
+
+**Why not "who armed the callback".** The scheduler could remember which
+goroutine armed each timer and name that goroutine in the wake. It is
+device-independent, and wrong for a device that batches: simnet's pipe
+has one delivery timer at a time, re-armed inside the delivery callback, so
+the second `Write`'s bytes would be blamed on the first `Write`'s goroutine.
+A fact about bytes has to come from the bytes.
+
+**Why the bundle holds the links.** A goroutine that is woken but hasn't
+run yet (the common case in a debug session: the goroutine about to take the
+step) hasn't returned from its call in a live replay stopped there, so
+nothing has been compared. The bundle's rerun ran past the step, so it
+has. `links.tsv.gz` has one line per wake that has a link, keyed by the
+goroutine and the step its call returned in (and the step of the wake the
+scheduler recorded); `dst explain` and `where` look the cause up by the
+wake, the moment `waker` by the step. Linking is recorded in the rerun,
+not worked out live, and the rerun must reproduce the sweep's fingerprint
+(its wrappers ask each connection for its addresses once, a call the
+program didn't make: a device's getter that waits would move it, which
+`devicetest`'s `net/addr-getters-quiet` checks). If it doesn't, the bundle
+is written from a rerun without links, and says so.
+
+**What it says when it isn't sure** ([links-never-guess]):
+
+| The case | It says |
+|---|---|
+| A device that changes a stream's bytes (against the `net.Conn` contract) | unknown from that byte on, never a wrong writer |
+| Addresses that don't pair (`[::]:7000` for `kv:7000`) | unknown: "its network's addresses don't pair up" (`devicetest`'s `net/addrs-pair` checks it) |
+| Two `Write`s under way on one connection at once | probably |
+| `ReadFrom`/`WriteTo` fast paths (the World never sees their bytes), or more than 64 MiB unread | probably: offsets match, bytes weren't compared |
+| Identical datagrams from one sender | probably: "one of 3 identical" |
+| A reset with no failing call on the peer (a heal, a reboot) | probably, with the network's own log line |
+
+**Datagrams** are matched by the sender's address (the receiver's `from` is
+the sender's `LocalAddr`), size and an FNV hash of the payload; there is no
+sequence in UDP, and simnet reorders on purpose. A second delivery of a send
+(`link.udp-dup`) is recognised.
+
+**Disk.** A file call can't be woken by another goroutine: a disk parks its
+caller only in its own latency or a stall. So the honest waker is the call's
+own end: "the end of its own Sync of data/wal (began at step S, took X)",
+with the call fault that fired in it, if one did.
+
+**`dst.Call`.** The service's work runs as a goroutine "serve NAME" on the
+service host, and the caller's wake is already a goroutine's: the waker
+names it and the call ("the reply to its call NAME"), on the service's host.
+
+**The cost.** About 64 bytes a link in memory and 20 bytes in the bundle
+(ch6's 5,600 links are 77 KB), in the bundle's rerun only. The record mode's
+step cost is the same.
+
+## Watches
+
+`h.Watch` registers a function. In a run that records its events, the
+runner calls the function after each step, compares `fmt.Sprint` of the
+value with the last one, and logs a `watch` event on a change: the step,
+the old and the new value, and the goroutine that ran the step. Progress
+quantities and state hashes go through the same loop.
+
+- **A baseline.** The first look at a watch, whenever it is registered, is
+  its baseline. A watch registered late (a setup that waits) has changes
+  only after its first look ([watch-first-look-is-baseline]).
+- **Determinism.** The function is read twice at a step. A different
+  value the second time, or a panic, turns the watch off from that step
+  for the run. The kit says so with a warning line (`dsttest: warning:
+  Watch(NAME) ... the watch is off from there`) in the event log, the
+  seed's report and the `-dst.v` replay, and names the watch in the
+  bundle's manifest (`extra`, key `watches`). A watch that isn't
+  deterministic is no evidence, and the run it observes is never failed
+  for it, so the rerun that makes the bundle keeps the sweep's failure
+  ([watch-never-fails-the-run]). `dst explain` and `dst debug` show
+  `(panicked: ...)` for such a watch's value.
+- **Not in sweeps.** A run that doesn't record events never calls the
+  function ([watch-not-in-sweeps]).
+- **The bundle.** A failing seed's bundle is a rerun with events, so it
+  holds the changes. A change inside step 1, before the first look, is
+  not logged.
+
+## The environment a test reads
+
+A replay that doesn't get the variables the test read plays another run
+(chapter 6 plants its bug from `KV_PLANT`). Go's testing package already
+keeps a log of them: with `-test.testlogfile=FILE` it writes `getenv NAME`
+for each `os.Getenv` and `os.LookupEnv` (`os` calls `internal/testlog`, and
+`testing/internal/testdeps` writes the line), which is how `go test`
+decides what a cached result depends on. The log holds names only, and is
+written as the process's tests end.
+
+So when a sweep has a failing seed, the coordinator runs the test binary
+once more on that one path, in a process of its own (a worker never ends
+its tests), with the log on, and reads the names. For each name it records
+whether the variable is set in its own environment. The names go into the
+bundle's manifest, never values: a value can be a secret, and bundles are
+shared. Go's and the kit's own variables (`GOMAXPROCS`, `GODEBUG`,
+`GORACE`, the other `GO*` settings, `DST_*`, the test runner's `TEST_*`,
+`PATH`, `HOME`, `TMPDIR` and a few more) are left out: the runtime and the
+kit read them on every run.
+
+`dst explain` and `dst debug` compare the names with their environment
+before they build or replay, and stop at a difference. The seed's
+`replay:` line starts with `NAME=…` for each that was set, the `…`
+standing for the value it had. So do the commands the tools hand out for
+the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
+"look there" lines. `dst debug -vscode`'s configuration has the names in
+its `env`, each with a placeholder for the value, never the value. A value
+that differs can't be told from its name: the drift check finds it before
+the failure, and a replay to the failing step finds it by failing another
+way (below).
+
+A name's value can be the test's own. The coordinator keeps the
+environment its process started with (taken at package init), and
+compares: a variable that now differs from it was set by the test before
+its `Run`. The capture's replay compares again at the end of its `Run`,
+for variables set inside the run (a setup's `os.Setenv`). Such a name is
+marked `set_by_test` in the manifest (name only), left out of the
+replay line's `NAME=…`, and skipped by the environment check, since the
+test sets it again in every replay. A variable the test sets back to its
+first value, or unsets before the `Run` ends, isn't seen, and counts as
+the user's, as before.
+
+A replay to the failing step or past it (`dst explain DIR MOMENT`, `dst
+debug DIR fail`, `dst why`) first replays the bundle's path to its end, in
+the same test binary, and compares how it ends with the manifest's
+failure: its kind and check. A difference is refused, naming the
+variables the bundle records. A moment before the failing step has no
+such check (the replay hasn't reached what to compare), so `explain`
+prints that it can't confirm env values.
+
+## One replay, one Run
+
+Every test the replay line names runs from its top, so two things in a
+test could make one replay play more than one `Run`. A subtest's name
+carries its parents' (`TestSub/limit-35`, after Go's rewrites: spaces
+become `_`, a repeated name gets `#01`); the replay line's `-run` pattern
+has one element per level, each anchored and regexp-quoted
+(`execution.RunPattern`), and `--test_filter` under Bazel has the same
+pattern. And a test that calls `Run`, `Sweep`, `Explore` or `Plants`
+twice would write both calls' failing seeds under one name. The calls are
+numbered per test, in the order they are made; a call after the first
+writes its bundles in `TEST#K` (`#` is a character a test's own name loses
+in a directory name, so no test makes it) and records K as the manifest's
+`run`. `-dst.run=K` makes every call but the K-th return at once: the
+others log one line, and return an empty report, so a test that asserts on
+a skipped call's report sees an empty one. The replay line carries the flag
+when K is 2 or more, and `dst` copies it from the bundle's replay line
+into the commands it runs (`explain`, `debug`, `why`, the capture of the
+environment).
+
+## The cached binaries
+
+`dst explain` and `dst debug` build the seed's test binary once, and keep
+it in `DIR/.dst-at`. The file's name is a hash of everything the binary is
+built from:
+
+- the package, its build flags, the Go version and platform, and the
+  settings that change the binary without changing a source file
+  (`GOFLAGS`, `CGO_ENABLED`, `GOEXPERIMENT`, the `GOARCH` level variables,
+  `CC`, `CXX` and the `CGO_*FLAGS`);
+- the contents of every file a non-standard package the test depends on
+  builds from (the kit's own included): its Go, cgo, C, C++, Objective-C,
+  Fortran, assembly, syso and SWIG sources, and its embedded files;
+- the package under test's own `_test.go` files and test embeds, but no
+  dependency's: a dependency's tests are not in the binary, so editing one
+  doesn't rebuild;
+- `go.mod` and `go.sum`.
+
+Edit any of them and the next query builds again; then the drift check
+catches an edit that changes the run. The binary is built under a
+temporary name, and takes its key's name only if the sources still hash to
+the same key after the build: an edit made while it builds starts another
+build, so the file is never stored under a key its sources no longer have.
+Only the newest binary of a kind is kept, and old ones are removed only
+when they are more than ten minutes old (a query that uses a binary
+touches it), so a concurrent query with another key doesn't lose the one it
+is about to run.
+
+`dst debug` keeps a second binary, built with `-gcflags=all=-N`, so a
+debugger sees variables and lines as written. The two don't evict each
+other. The first debug build recompiles the standard library without
+optimisation, which takes seconds. The build keeps inlining on (`-l` would
+rename the closures of an inlined function, and a swap's goroutine name
+would no longer match), so every function has the name it has in the normal
+build ([debug-binary-keeps-names]). `dst debug -print` passes the same
+`--build-flags` to `dlv test`, whose own default is `-N -l`.
+
+Each query runs the binary with the seed's replay arguments in the
+package's directory, so relative paths in the test mean what they did.
+
+## The served timeline
+
+`dst timeline DIR -serve` is a small `net/http` server in `cmd/dst`. It
+serves the same page that the command writes without `-serve`, and one
+endpoint, `/api/explain?moment=M`, which runs what `dst explain DIR M -json`
+runs (the same cached binary, the same drift and environment checks) and
+returns the same JSON. `/api/info` names the bundle's directory and step
+count. The page opened from disk never calls either: it asks only when its
+address isn't `file:`, and shows the panel only if `/api/info` answers.
+The page carries each step's simulated time in its data, delta-encoded, so
+the playhead and the slider work from disk; a bundle written before the step
+log has none and the playhead then has no time.
+
+- **Source.** `/api/source?file=F&line=N` returns the lines around line N of
+  F (two each side), for the panel's code snippets. It serves only a `.go`
+  file named, byte for byte, by a frame of a capture this server has
+  answered: the server records the files of every `/api/explain` answer's
+  frames. A path no capture named, a `../` path, a relative path, a non-`.go`
+  file: 403. It never sends the file, only the lines, and the Host, Origin
+  and loopback checks below apply to it as to every endpoint.
+
+- **Loopback only.** It listens on `127.0.0.1` and a free port. A request
+  must come from a loopback address, name `127.0.0.1` or `localhost` with
+  the server's port as its Host, carry no Origin of another site, and not
+  be marked `Sec-Fetch-Site: cross-site` (a blind `<img>` GET carries no
+  Origin): a web page you have open can't use it, even by pointing a DNS
+  name here.
+- **Call-fault bands.** The timeline's entries number a fault's band by its
+  fault event; a per-call fault's band has none. The server finds the call
+  fault's number in the events (the latest line of its class on that target
+  at the band's start) and patches the page it serves with a table of them,
+  so a click goes to `fault cN`. `explain` does the same to print `call fault
+  4` where a fault event would say `event 2`.
+- **One replay at a time, the newest wins.** A request first cancels the
+  one before it (its test binary is killed), then waits for the single
+  replay slot. The cancelled request answers `409` with `superseded`, which
+  the page ignores. A closed tab cancels its request the same way.
+- **Errors are answers.** A moment that names nothing, a drift, a changed
+  environment answer `422` with `{"error": text}`, which the panel prints.
+
+## The search (`dst why`)
+
+`dst why` measures how certain the failure was at a step N. A **fork**
+`SEED/@N:r` replays the seed's run to step N, then reseeds every stream of
+choices from r: scheduling, fault timing, the hosts' and devices'
+randomness. Only the configuration the root seed drew (the fault mix,
+the clocks, the settings) and what is already armed at N (timers,
+messages in flight) carry over. Of K futures with different r, the
+share that fail the same way is p(N).
+
+**Prior art.** Antithesis's causality analysis does the same thing with
+its snapshots: it rewinds to points before a bug, explores forward from
+each, and shows which moments raise the bug's probability
+([Antithesis's write-up](https://antithesis.com/blog/2026/causality_analysis/)). Here
+a point is a scheduler step, a future is a fork, and both run in the
+test's own worker processes, so a search costs runs of your test, not of
+a cluster of containers.
+
+**The same way.** Two failures match when their kind matches and, when
+the seed's failure names a check, the check does; else their Signatures
+do. Measured on 10 failing seeds (3,248 forks: the tutorial, the
+examples' planted bugs, and two open-source systems' harnesses), no fork failed with
+another kind or check. Signature alone was too strict: one planted bug's
+forks broke the same atomicity check in the mirror direction. Kind and
+check alone were too loose: one of those harnesses reports every check through
+`h.Fail`, and 251 of 304 forks of its seed failed with other messages.
+
+**The steps.** A grid of 16 evenly spaced steps, plus step 0 and the step
+before the failure, with K = 16 futures each, in one batch through the
+worker pool. Then the **rise**: from the last step with p < 0.5 (or, when
+none is, below 0.9) to the first after it with p ≥ 0.9. Inside it, the gap
+between measured neighbours with the largest jump is halved, one batch of
+K at a time, until it spans 32 steps or fewer, or 12 batches are spent.
+The largest jump, not the 0.9 crossing: on the lease example's NoFencing
+seed the futures jump from 0 to 14 in 16 at a link cut, then drift up to
+16 of 16 through steps that only accept connections. Halving the 0.9
+crossing found those; the biggest jump found the cut.
+
+**The verdicts.** p(0) ≥ 0.9 is "certain from the start": the futures
+forked before the first step keep only the configuration, so almost every
+run under it fails, and no moment decides it. No step at 0.9 or above is
+"never certain": even a fork one step before the failure redraws it, so
+the failing step's own draws decide (a rare seed's luck). A fall of 6 in
+16 or more between neighbours is shown as a dip: real ones occur, after
+a fault that makes the failure less likely for a while.
+
+**What it needs.** Every numbered fault of the seed's run is a candidate:
+its fault events, numbered by the injector's turns ([drop-keeps-draws]),
+and its **call faults**, every firing of a per-call fault, numbered in a
+sequence of their own where every component's `env.Happens` answers. A
+dropped call fault's draw is made and `Happens` answers no, so everything
+before it plays the same ([call-fault-drop]). The search drops all of
+them at once, then each class's at once, then each one left, the last to
+fire first: a drop moves only what comes after it, so the earlier ones'
+numbers keep their meaning. It keeps a drop when the run still fails the
+same way. What is left, each one needed, is the answer, named in the
+bundle's numbers, so `fault 4` and `fault c4` go to it. Each per-call
+class that fired is also switched off once, as weaker evidence: that
+moves every later draw.
+
+A drop changes the run after it, so the reduced run can have faults of its
+own that took effect only because others were dropped. After the search the
+reduced path is run once more with its call log; any fault in it that wasn't
+a candidate is added, and the search goes again, for three rounds at most
+([why-needs-own-faults]). If faults are still new after the third, the
+answer lists them as unsettled and doesn't say "none". Fault points
+(`dst.Inject`, `Buggify`, `dst.Call`'s `Options.Points`) have no numbers, so
+the search can't drop them; it counts their firings from the run's coverage
+and says so ([why-needs-points]). Before any of this, `dst why` replays the
+failing path and compares its hashes with the bundle's step log, the check
+`dst explain` makes ([why-detects-drift]).
+
+Without call faults, half the decisive faults we measured couldn't be
+named. In the tutorial's chapter 6, in two-phase commit's "send before
+log" and in a storage engine's missing-fsync bug, the cause is a power loss inside an
+I/O call.
+
+**Wall budget and progress.** The searches run through a clock
+([why-wall-budget]) that hands the runs to the worker pool in chunks of about
+two seconds of work (a small search is one chunk), prints a progress line
+every 5 s with the stage, runs done of expected and an estimate, and once the
+budget (`-wall`, 3 minutes) is spent starts no more: the runs it didn't make
+come back marked as not run, and each stage reads them that way. A point of
+the curve counts only when all its futures ran; the verdict then comes from
+the points measured, with the window as wide as the bisection got; what it
+needs keeps the faults it hadn't tried to drop and says so; the single
+changes label no pass it hasn't checked against luck. The answer carries a
+section for each part, complete or not, and the CLI prints the command that
+runs it again with a bigger budget. `-budget` is the number of halvings, an
+older and different limit.
+
+**Not stable.** `Curve.Unstable` is the largest fall of a later step's share
+below an earlier one's, when the earlier share was at least a half and the fall
+is 6 of 16 or more ([why-not-stable]). A jump that starts at the bottom of
+such a fall is its recovery, so no window is named; a curve that reached 9 in
+10 and ends below it is not "never certain".
+
+**Cost.** Chapter 6's seed: 375 runs in about 3.5 s on 8 cores. The runs
+are as long as the seed's, and the grid's 272 run in parallel; the
+halvings run one batch of 16 at a time, and "what it needs" one run at a
+time.
+
+## Swap forks
+
+A fork redraws everything after a step. A **swap** changes one choice
+and keeps every draw: at step s, goroutine G takes the step instead of
+the one the scheduler picked, and nothing else changes
+([swap-changes-one-pick]). A path writes it `SEED/@s="G"`, G as the
+timeline names it (`host/name#id`), quoted because names hold `/`, `#`
+and spaces.
+
+**Where it goes.** In the scheduler's pick. Under uniform scheduling the
+pick draws `IntN(n)` over the n goroutines that can run; the swap lets
+the draw be made and replaces its result, so the "sched" stream has made
+the same draws when step s's code starts. The step record shows it: its
+`Streams` hash (every stream's state) equals the original's at step s,
+and its `Hash` (the decisions so far) differs. Under PCT the pick draws
+nothing: it takes the highest priority, with its drops and starve limit.
+The swap lets all of that happen as if the picked goroutine ran (its
+priority, the streak, the last pick) and runs G. In both modes it is the
+smallest change: one step's choice.
+
+**Names.** A goroutine's name is its machine, its function or label, and
+its number in the order goroutines were started. On the same path up to s
+that order is the same, so the name names the same goroutine. After a
+code change the numbers shift; a swap whose goroutine can't take its step
+fails the run as misuse, listing the ones that could, and a swap whose
+step never comes fails it too. Neither is ever a silent no-op
+([swap-is-checked]). Measured on 166 swaps over 11 seeds (the examples and the
+two open-source harnesses), every swapped run matched the original up to s.
+
+**Which goroutines could run.** A run recording its steps can list, for a
+range of steps, every goroutine that could take each step and where it
+would resume ([runnable-recorded]). `dst why` asks for its range only;
+outside it, and in every other run, nothing is listed. Programs that wait
+on time and the network have few choices: in chapter 6, 750 of 879 steps
+before the failure had one goroutine able to run. Goroutines that timers
+wake at the same instant never race: each runs before the next timer
+fires. Code that yields and uses channels is dense: the workerpool
+example has three or four choices a step.
+
+**Not a select's case.** A `select` with several ready cases draws its
+case from the same stream, so overriding that choice would be the same
+kind of single change. In the windows measured (135 selects, in the
+examples and the two open-source harnesses), no select ever had two ready
+cases, so swaps don't override them. It is a later possibility.
+
+## What single change avoids it
+
+**The range.** Part 1's rise, not only its largest jump: on the lease
+example's ClockFromReply seed the pause that decides the failure is two
+jumps before the largest one, and on two-phase commit's NoPrepareLog the
+power loss is after it. For a failure never certain, the last 32 steps.
+Under PCT, from the rise on to the failure: a fork keeps the priorities
+drawn when each goroutine started, so the curve rises at the start, and
+the order they decide plays out later.
+
+**The trials.** Each numbered fault that fired in the range, dropped
+alone, and each swap in it: up to 64, drops first, then swaps where the
+curve rose most, each stretch from its end back. They run as one batch,
+and each is a whole run of the seed.
+
+**The luck check.** A trial that passes may be luck. Part 1 shows it:
+from a step where 6 in 16 futures fail, a random change of the draws
+after it passes 10 times in 16. On the workerpool seed, 108 swaps early
+in the run passed, and the futures after them failed 6.0 in 16 on
+average, against 5.9 without. They were reshuffles, not causes. So each
+pass gets 16 futures forked at its step with the change, and is compared
+with 16 forked where the change's own choice is redrawn: for a swap at
+step s, at s-1 (how likely the failure was before the choice the swap
+changes); for a dropped fault, at the step it fired in. The change
+**avoids it** when at most a quarter of the futures with it fail the
+same way, and at least 6 in 16 fewer than without it, the same margin
+part 1 calls a dip. With 64 trials, a lucky 16 is likely somewhere, so 16
+more of each confirm it, judged on all 32 ([why-luck-check]). Anything
+else that passes is "on this path only": a real path that passes, worth
+looking at, but not shown to be the cause.
+
+The baseline matters. Futures forked at the swap's own step keep the
+pick the swap changes, so at the failing step they all fail, and any
+change there looked like it avoided the failure. A failure decided by one
+rare draw in its last step then read as caused by that step.
+
+**Measured.** On the examples' planted bugs, a change that avoids it names
+the cause in five of nine seeds: the power loss in chapter 6 and in
+two-phase commit's "send before log", the link cut and the pause in two
+lease bugs, and the workerpool's pair, the closer's `wg.Wait` before
+the worker's `wg.Add`. One more names it on this path only: two-phase
+commit's "no prepare log" passes without its power loss, but a later
+crash fails it again in most futures. The rest need more than one change.
+On one consensus library's seed, three changes pass on this path only.
+
+## What it costs
+
+- **In a sweep: nothing.** The scheduler's wake-up bookkeeping, the
+  goroutine labels and the watch functions are all off. Each is gated on
+  one compare in a place that is already slow (`spawn`, the step record),
+  and none moves a decision. The determinism golden checks it.
+- **In a debug or explain run:** the step records and waker tracking, a
+  per-goroutine pprof label under `-dst.breakat`, and the watch functions
+  after each step. The simulated time of the run is the same.
+- **A query:** a replay to the step, a fraction of a second for 23,000
+  steps once the binary is built, after a first build of a few seconds.
+- **Disk:** the two binaries in the bundle's `.dst-at`.
+
+For what it can't do, see the [limits](https://go-dst-kit.prince776.dev/limits.md#time-travel-debugging).
+
+---
+
 <!-- page: reference/api.md -->
 
 # API at a glance
@@ -10597,6 +12656,7 @@ callers pass none.
 | failure semantics | `OnLoss`, `OnCorrupt`, `OnPanic` |
 | workload variety | `Feature` |
 | guidance signals | `State`, `Progress` |
+| following a value ([time travel](https://go-dst-kit.prince776.dev/guides/time-travel.md#watches), experimental) | `Watch(name, fn)`: logs each change of `fn()`'s value in a run that records events (a bundle's rerun, `dst explain`, `dst debug`, `-dst.v`); a sweep never calls it |
 | logging and notes | `Logf`, `Note` (read back with `NotesOf`, `SumNotes`) |
 | the end of a run | `OnRelease` |
 
@@ -10627,8 +12687,11 @@ wrapping.
 exploration), `DefaultFaults()`, `ClockOptions`, `Point` (fault-point
 overrides).
 
-**Results:** `Report`, `Result` (with `NilWorlds` and `Devices`), `Path`
-(with `ParsePath`), `Fork`, `Divergence`, `Timeline` and its `Entry`s,
+**Results:** `Report`, `Result` (with `NilWorlds`, `Devices`, and the
+numbered faults `FaultLog` and `CallLog`), `Path` (with `ParsePath`, and
+`Drop` and `DropCalls`, the fault events and call faults it leaves out:
+`17~3,c2`, and `Swaps`, the [swap forks](https://go-dst-kit.prince776.dev/guides/time-travel.md#what-single-change-avoids-it):
+`17/@4821="db/apply#12"`), `Fork`, `Swap`, `Divergence`, `Timeline` and its `Entry`s,
 `Settings`, `Warning`, and the failure types `InvariantError`,
 `FinalError`, `StuckError`, `DeadlockError`, `EscapeError`, `StallError`,
 `PanicError`, `EndedError`, `MisuseError`, `LimitError`, `RaceError`
@@ -10796,7 +12859,8 @@ registered flags disagree.
 | `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
-| `-dst.path=P` | | run only this path: a seed with forks, as a guided failure prints it |
+| `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
+| `-dst.run=K` | 0 (every call) | in a test that calls `Run`, `Sweep`, `Explore` or `Plants` more than once, play only the K-th call (counted from 1); the others return at once with a log line. A failing seed's replay line carries it when the failing call isn't the test's first |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
@@ -10840,7 +12904,12 @@ reported, use `dsttest.RunPath`. `-dst.explore` and
 | `-dst.parallel=N` | GOMAXPROCS, but no more than a quarter of physical memory holds at 512 MiB each (at least 1) | worker processes running seeds at once (`Options.Parallel`). A sweep that memory capped says so in its summary line; 16 GB runs up to 8, 8 GB up to 4, 4 GB up to 2 |
 | `-dst.budget=B` | `runs:1000,parked:4000`, heap a quarter of physical memory over the workers, 128 MiB to 1 GiB | when a worker process is replaced: after so many runs, parked goroutines or heap (`k`, `m`, `g`); a part you give replaces only that part. `heap` is also the most a single seed's memory may grow while it runs: past it the seed fails as a `[limit]` `heap:` error (`heap:0` turns the limit and the replacement off) |
 | `-dst.freshpools` | off | empty the process-wide pools (`sync.Pool`s in libraries) before every seed in a worker: two GCs per seed (about a millisecond), so a seed's schedule doesn't depend on the seeds its worker ran before. Turn it on when the determinism checks report seeds whose fresh-process rerun differs, or with `-dst.leaks` ([why](https://go-dst-kit.prince776.dev/internals/leaks.md#why-the-run-is-unchanged)) (`Options.FreshPools`) |
-| `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N |
+| `-dst.breakat=N` | | with `-dst.seed` or `-dst.path`: stop in a debugger at the start of step N, or (experimental) at a moment such as `fault 4` or `prev kv/main#2`, with `-dst.momentsfrom`. `dst debug BUNDLE MOMENT` starts Delve with it |
+| `-dst.momentsfrom=DIR` | | with `-dst.breakat=MOMENT`: the failure bundle the moment is resolved in, by the resolver `dst explain` uses; a moment that names nothing stops at `-dst.from` with the error in `dsttest.debugWhere` |
+| `-dst.from=STEP` | | with `-dst.breakat=MOMENT`: the step that `prev G`, `waker`, `wake-step` and `+3` count from (default: the failing step) |
+| `-dst.at=N` | | with `-dst.seed` or `-dst.path` and `-dst.json=FILE` (experimental): stop at the start of step N, on the scheduler between steps, and write the cluster there (each goroutine's wait, waker and stack, the faults active, the components' descriptions) as one JSON line to the file. The run isn't failed. `dst explain BUNDLE MOMENT` runs it on a cached test binary |
+| `-dst.athash=H:S` | | with `-dst.at`: the bundle's decision and stream hashes at that step, in hex; when the run's differ, the capture carries its step log, so `dst explain` can name the first step that differs |
+| `-dst.why=FILE` | | (experimental, internal-facing) the request `dst why BUNDLE` writes: fork the failing path's run at chosen steps through the test's worker processes, find when the failure became certain, what it needs and what single change avoids it, and write the answer to the file the request names |
 | `-dst.inprocess` | off | debugging only: run a sweep's seeds in the test's process, for a debugger; no isolation, no rerun in another process |
 
 ### JSON records
@@ -10932,12 +13001,13 @@ is for.
 $ go install github.com/prince776/go-dst-kit/cmd/dst@latest
 $ dst
 usage:
-  dst explain BUNDLE [-json] [-window D] [-last N]
-  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D] [-to D] [-around N] [-json]
+  dst explain BUNDLE [MOMENT] [-json] [-window D] [-last N] [-dir DIR]
+  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D|MOMENT] [-to D|MOMENT] [-at MOMENT] [-around N] [-json]
   dst diff A B [-around N]
   dst replay BUNDLE [-dir DIR] [-n]
-  dst debug BUNDLE [-at STEP]
-  dst timeline BUNDLE
+  dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
+  dst timeline BUNDLE [-serve] [-dir DIR]
+  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-trials N] [-same sig] [-json] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -10948,17 +13018,45 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 
 | Flag | Of | Does |
 |---|---|---|
-| `-json` | explain, trace | machine-readable output: explain's as one object, trace's as JSON lines like `events.jsonl` |
+| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl`. A goroutine woken through the network or a disk has `waker.cause` (`kind`, `step`, `by`, `what`, `bytes`, `sure`, `why`, `text`; see [wakers across hosts](https://go-dst-kit.prince776.dev/guides/time-travel.md#who-woke-it-wakers-across-hosts)), and `no_links` is true for a bundle written before them |
 | `-window D` | explain | how long before the failure a fault counts as active around it (default 1s) |
 | `-last N` | explain | events shown per goroutine involved (default 5) |
 | `-host H` | trace | only this host's (or process's) events |
 | `-goroutine G` | trace | only goroutines whose name contains G |
-| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
-| `-from D`, `-to D` | trace | only this window of simulated time |
-| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
-| `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
+| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `mark`, `watch`, `check`, `user` (also written `log`) |
+| `-from D`, `-to D` | trace | only this window of simulated time, or from and until a [moment](https://go-dst-kit.prince776.dev/guides/time-travel.md#moments) |
+| `-at M` | trace | all the events of the moment's step, with `-around N` more before and after (default 10); the filters pick the events first; not with `-from` or `-to` |
+| `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment's step; 0 is the step alone); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
+| `MOMENT` | explain, debug | a [moment](https://go-dst-kit.prince776.dev/guides/time-travel.md#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
+| `-dir DIR` | replay, explain, debug, timeline -serve, why | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-serve` | timeline | serve the page on 127.0.0.1 (a free port, printed) with a step slider and `dst explain` at each step, until interrupted |
 | `-n` | replay | print the command instead of running it |
-| `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
+| `-at STEP` | debug | the moment, as the second argument gives it (the same as the argument) |
+| `-print` | debug | print the `dlv test` command that stops there, and start nothing |
+| `-script` | debug | print the path of the Delve init file that has the kit's commands, and start nothing |
+| `-vscode` | debug | print a VS Code `launch.json` configuration that stops at the moment |
+| `-k N` | why | futures forked at each step (default 16) |
+| `-grid N` | why | evenly spaced steps measured first (default 16), plus step 0 and the step before the failure |
+| `-window N` | why | halve the rise's biggest jump down to this many steps (default 32) |
+| `-budget N` | why | halvings at most (default 12) |
+| `-when-only` | why | only when the failure became certain: not what it needs, nor what single change avoids it |
+| `-needs N` | why | runs "what it needs" may make (default 100) |
+| `-trials N` | why | single changes (swaps and fault drops) to try at most (default 64; 0: none) |
+| `-same sig` | why | "the same way" compares Signatures, even of a check's failures |
+
+`dst why` ([why did it fail?](https://go-dst-kit.prince776.dev/guides/time-travel.md#why-did-it-fail)) runs
+the test binary `explain` keeps, once, with `-dst.why`: the forks of the
+seed's run go through the test's worker processes. Its progress goes to
+stderr, and the output says how many runs it made and how long they took.
+
+A moment makes `explain` and `debug` run the seed again, on a test
+binary they build once and keep in the bundle's `.dst-at` directory
+([time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md)). `debug` needs
+[Delve](https://github.com/go-delve/delve) 1.27.2 or newer: `DST_DLV`
+names the one to use. The bundle names the environment variables the test
+read (never their values), and both commands stop when one that was set is
+unset now, or the reverse: set it as it was, as the seed's `replay:` line
+shows (`KV_PLANT=… go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran
@@ -11880,6 +13978,7 @@ From v1.0.0, each package promises this:
 | `integration/x/...` (module `.../integration/x`) | experimental | v0: may change in any minor release |
 | `dsttest.ExploreOptions`' tuning (`Fresh`, `Strike`, `Budget`, `RootBudget`, `Batch`) | experimental | may change in any release (`Runs` and `By` are stable) |
 | `dsttest.Options`' detectors (`Leaks`, `LeaksAtExit`, `UseAfterClose`, `Lockdep`, `LockdepExcuse`, `LockdepMaxOrders`, `Race`) and their `-dst.` flags, and `dst.Callback` ([Detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)) | experimental | may change in any release |
+| [Time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md): `Harness.Watch`, moments, `dst explain DIR MOMENT`, `dst debug`'s session (`where`, `goto`, `into`, `watches`), `dst why`, call faults (`Result.CallLog`, `Path.DropCalls`, `~cN`, the moment `fault cN`), swap forks (`Path.Swaps`, `Swap`, `@S="G"`), `FaultEvent.Step`, and the test flags they use (`-dst.breakat` with a moment, `-dst.momentsfrom`, `-dst.from`, `-dst.at`, `-dst.athash`, `-dst.why`) | experimental | may change in any release, whatever the stability of the flags above |
 | `dsttest/shrink` | experimental | may change or go away in any release |
 | `cmd/dstbench` | experimental | its flags and output may change |
 | `dstmigrate`'s flags | experimental | may change; the rewrites it makes are checked by its tests |
@@ -12193,6 +14292,101 @@ over workers.
 
 ### Features
 
+- Time-travel debugging, experimental. A run is its own recording, so a
+  failing seed can be stopped at any moment, in a sweep that records
+  nothing. You get four tools and a way to name a point:
+  - **Moments** name a point by what happened: `fail`, a step, `t=12ms`,
+    `fault 4`, `fault c4` (a per-call fault), `log "text"`, `mark "name"`,
+    `watch name`, `prev G`, `next G`, `waker`, `wake-step`, `+3`, `-1`.
+    `Harness.Watch(name, fn)` follows a value and logs each change in a run
+    that records events.
+  - **`dst explain DIR MOMENT`** prints the cluster there: each goroutine's
+    wait and what woke it, the faults in effect, each component's
+    `Describe()` and the watches (`-json` for an agent). A goroutine woken
+    by the network or a disk is told the causal waker, "last woken by bytes
+    120-183 of kv:7000 -> test:40064, written at step 18190 by kv/...#1126",
+    also for an EOF, a reset (with the call fault that fired in it), a
+    datagram, an `Accept`, a `Dial`, a deadline and a file call, and says
+    "probably" or "unknown", with the reason, wherever it can't be sure.
+    `dst trace` takes `-at`, and moments in `-from` and `-to`.
+  - **`dst debug DIR [MOMENT]`** starts Delve on a debug build of the test
+    at the moment, in your code, with `where`, `goto MOMENT` and `watches`,
+    goroutine labels (`goroutines -l`), and `-print`, `-script` and
+    `-vscode` (the variables the test read are named in each).
+  - **`dst timeline DIR -serve`** serves the timeline page on 127.0.0.1
+    with a step slider and a panel that shows `dst explain` at each step;
+    click an event, a fault (a call fault's too) or a waker to go there.
+  - **`dst why DIR`** forks the run at steps (16 futures each, fresh
+    randomness from the step on) and prints when the failure became certain
+    (a curve and a window of steps, with its events), which numbered faults
+    it needs, and what single change avoids it: each drop of a fault and
+    each swap of the goroutine that takes a step, tried with every other
+    draw kept, checked against luck ("avoids it", or "passes on this path
+    only"; "needs more than one change" when it tried them all and none
+    passes, else how many it tried of how many). Each prints the path that
+    replays it. `dst why` first replays the failing path and refuses, as
+    `dst explain` does, when it isn't the bundle's run. "What it needs"
+    looks at the faults that take effect once others are dropped (up to
+    three rounds) and says "not settled" rather than "none" when they keep
+    coming; it counts the firings of fault points (`dst.Inject`, `Buggify`,
+    `dst.Call` points), which it can't drop yet, instead of saying the run
+    fails without any fault. A moment for an event in the run's last step
+    (`fault c1`) resolves to that step's start, with a note, so the
+    commands `dst why` prints always work.
+  - `dst why` says only what its runs show: a window whose faults "what it
+    needs" shows aren't needed says so and drops "look there"; a window at
+    the run's setup prints the seed's configuration, not the spawns;
+    "certain from the start" counts the futures forked at step 0 and says
+    it is about this seed's configuration; a curve that falls later is "not
+    stable across futures", names no window at a dip and calls a window
+    before a fall weak; under race detection it says the futures are noisy;
+    a run where every future fails says so and tries no change. It prints
+    progress about every 5 s, and stops at a wall budget (`-wall`, 3
+    minutes) with each part marked complete or not and the command that
+    continues.
+  - A failing seed's bundle names the environment variables its test read
+    (never their values); the seed's `replay:` line starts with `NAME=…`
+    for each that was set; `dst explain`, `dst debug` and `dst why` stop
+    with a plain message when one differs. A replay that no longer plays
+    the bundle's run (an edited program, or a variable of another value) is
+    refused, naming the first step that differs. The test binary is cached
+    in the bundle by a hash of everything it is built from (cgo and C
+    sources, embeds, `GOEXPERIMENT` and the toolchain settings included).
+  - New test flags: `-dst.at`, `-dst.athash`, `-dst.momentsfrom`,
+    `-dst.from`, `-dst.why`, and `-dst.breakat` takes a moment. The bundle
+    gets `links.tsv.gz`, which holds the wakers across hosts. `devicetest`'s
+    Net suite has `net/addrs-pair` and `net/addr-getters-quiet`. Sweeps
+    record nothing and no seed's run changes. Guide: Time-travel debugging;
+    internals: How time-travel debugging works.
+  - What `dst explain`, `trace` and `debug` say is worded to be true and
+    short: at a moment before the failure, the failure is "the run fails
+    later, at step N" with its first line; a `Final` check's or a
+    detector's step is said to be the check's; a linearizability report is
+    cut to the operations around the violation; a partition is one line;
+    a watch the runner turned off says so; a watch's run of changes is one
+    line; "look first" for a race, lock-order or leak report is the sites
+    it names; a callback's wake is worded once for both views ("a callback
+    of the devices on app"); `prev "name with space"` takes quotes;
+    `dst debug -print` warns when the environment differs; Delve's colours
+    are off when the output isn't a terminal.
+- Swap forks, experimental: a path's `@S="G"` (`Path.Swaps`, `Swap`)
+  runs goroutine G (named as the timeline names it) at step S instead of
+  the one the run picks, and changes nothing else: the scheduler's draw
+  is made as it would have been (under PCT, the priorities stay). A
+  goroutine that can't take the step, or a step that never comes, fails
+  the run as misuse. Replay lines quote such paths for a shell, a quote
+  in a name included. `FaultEvent.Step` is the step a fault event fired
+  in. A bundle's step list writes the woken goroutines' names quoted
+  (names may hold spaces); `dst` reads both forms, an earlier release's
+  bundles included. The workerpool example has `TestPlanted`
+  (`WP_PLANT=AddInWorker`).
+- Call faults: every firing of a per-call fault (a device's
+  `env.Happens` answering yes, built-in or your own) is numbered in its
+  own sequence, logged as `inject: call fault N at T: NAME on COMPONENT`,
+  listed in `Result.CallLog` (in a run that records its events, and
+  `dst why`'s; a sweep's results keep none), named by the moment `fault cN`, and dropped
+  by a path's `~cN` (`Path.DropCalls`): its draw is made and `Happens`
+  answers no. Fault events keep their numbers, and no seed's run changes.
 - Race detection, experimental and off by default (`Options.Race`,
   `-dst.race`, under `go test -race`): a simulated run's data races are
   reported as Go's race detector reports them on the real program, and
@@ -17049,11 +19243,77 @@ Verified:
     report. A seed that also failed on its own keeps both: the RaceError wraps
     the seed's own failure, so errors.As finds each and the message shows each;
     the race decides the Kind, its report poisoning the whole worker process.
-  - [path-roundtrip] A path parses back from its string as itself.
+  - [path-roundtrip] A path parses back from its string as itself (swaps
+    included, whose goroutine names hold "/", "#", spaces and quotes).
+  - [path-clone-keeps-all] A path the kit builds from another (Then, dst why's
+    "what it needs" trials and its reported path, shrink's candidates) keeps
+    every part of it not being changed: its forks, drops, call drops and swaps;
+    and changing the new one leaves the old one as it was.
+  - [path-text-replays] A path's replay flag (in a failing seed's replay line),
+    pasted into a POSIX shell, hands -dst.path the path's text exactly, and that
+    path replays the run it names (the same fingerprint).
+  - [bundle-names-env] A failing seed's bundle names the environment variables
+    the seed's replay read (os.Getenv and os.LookupEnv, from Go's test log) and
+    whether each was set, never a value; Go's and the kit's own (GOMAXPROCS,
+    GODEBUG, GORACE and the like, DST_*, the test runner's TEST_*) are left out,
+    and the seed's replay line starts with NAME=… for each one that was set.
+  - [env-per-test] A Run's replay lines name only the variables its own failing
+    seed's capture found: a later test whose capture fails, or a parallel one,
+    never shows another test's.
+  - [env-capture-bounded] The capture replays the path in a process of its own
+    (-dst.inprocess: the setup's reads are caught under race detection's workers
+    too), beside the bundle's rerun, and stops the run at its budget (twice
+    the seed's run, at least a second; a hung step at it too). Stopped early,
+    it says so in the report and the manifest (extra "env": names may be
+    incomplete), and the reads made before the stop are named.
   - [breakat-stops-there] With -dst.breakat=N (one seed), the task taking step N
     calls runtime.Breakpoint on its own goroutine as it takes the baton, before
     running any of the step; the run is otherwise the same (its fingerprint),
     a pause there is no stall, and a sweep refuses the flag.
+  - [breakat-state-per-run] A -dst.breakat run starts with no state of an
+    earlier one in the process (its trap, debugWhere, its scheduler), lets its
+    scheduler go when it ends, and such runs go one at a time.
+  - [breakat-takes-moments] -dst.breakat takes a moment as well as a step,
+    with -dst.momentsfrom=BUNDLE (and -dst.from=STEP for the relative ones):
+    the trap springs once, at the step the resolver dst explain uses gives
+    for the moment; a moment that doesn't resolve traps at -dst.from with the
+    resolver's error in debugWhere.
+  - [debug-where-is-the-step] At the trap, debugWhere is the step, its simulated
+    time, the goroutine that takes it with its host and process, its waker,
+    the bundle's last events before it and the watches' values and changes,
+    as the scheduler has them.
+  - [debug-detects-drift] At the trap, the run's decisions up to the step are
+    compared with the bundle's: debugWhere.Integrity is "same" for the bundle's
+    own code and for any step before an edit's first difference, "differs" at
+    or after it, with the first different step in Drift (the text dst explain
+    gives), and "unchecked" without a bundle.
+  - [debug-stops-in-your-code] At the trap, debugWhere.CodeFrame (the frame
+    the session selects) is the goroutine's innermost program frame, the first
+    of FramesFull; Frames are short sites; an event's text does not repeat
+    its kind. A session runs on to that frame only if the step gets there:
+    see [debug-step-is-true].
+  - [debug-step-is-true] Under -dst.breakat, when the task that took the
+    trapped step ends it (yields, parks or finishes, as it hands the baton
+    on), the scheduler calls the hook once, at that step, on that task
+    (Options.OnBreak(true), with the step count BreakAt already is as its only
+    state; the run's decisions don't move); the run's debugWhere.Ended is set
+    then and stepEnded, a function a debugger stops in, is called. A session
+    that ran from the trap toward the program's frame and stops in stepEnded
+    knows the step doesn't return there.
+  - [debug-labels-in-simulation] Under -dst.breakat only, each simulated
+    goroutine carries the pprof label dst=host/name#id beside the run's label
+    the stall watcher reads.
+  - [at-is-the-step] With -dst.at=N (one seed, and -dst.json), the run stops
+    at the start of step N, between steps, without failing, and writes what the
+    cluster looked like: the goroutines (each one's wait, waker and stack cut to
+    the program's frames), the faults active and the components' descriptions.
+    It equals what a check run between steps captures at the last call before
+    step N begins (3 seeds, 5 steps each, with a user-written device among the
+    components), and the task it names as taking the step is the step log's.
+  - [at-detects-drift] -dst.athash (the bundle's hashes at step N) makes
+    a capture of a run that differs carry the run's step log, so the first
+    differing step can be named; code edited after the bundle was written is
+    found at the first step it differs at, when that is at or before N.
   - [html-self-contained] A bundle's page loads nothing from outside and has a
     lane for every host.
   - [released-runs-hollow] Once a run's Result is complete, what the run owns
@@ -17096,15 +19356,28 @@ Verified:
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
     is a command that replays it: -race when the run had race detection
     (Options.Race or -dst.race in a -race build; Bazel's race setting under
-    Bazel), the test binary's build tags, -run for the top-level test, -v,
-    the package, the seed or path, -dst.v, and the detection flags the run
-    had by flag (-dst.lockdep when detection was on by it, -dst.lockdepmax=N
-    when the cap was set by it, -dst.race): a replay is a fresh process,
-    and without them a lockorder seed's replay passes; Options' own Lockdep and
-    LockdepMaxOrders the test sets itself. The run's record carries those flags
-    (the run's record), and every replay line -- go test, Bazel, the corpus,
-    the JSON output, the bundle -- appends what it recorded, so a new detection
-    flag plugs into the same list.
+    Bazel), the test binary's build tags, -run for the test, a subtest's
+    every level anchored and quoted (-run '^TestSub$/^limit-35$'; Bazel's
+    --test_filter the same), -v, the package, the seed or path, -dst.v, and the
+    detection flags the run had by flag (-dst.lockdep when detection was on by
+    it, -dst.lockdepmax=N when the cap was set by it, -dst.race): a replay is a
+    fresh process, and without them a lockorder seed's replay passes; Options'
+    own Lockdep and LockdepMaxOrders the test sets itself. The run's record
+    carries those flags (the run's record), and every replay line -- go test,
+    Bazel, the corpus, the JSON output, the bundle -- appends what it recorded,
+    so a new detection flag plugs into the same list.
+  - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls are
+    numbered in the order it makes them, from 1. A bundle of call k >= 2 is in a
+    directory of its own (TEST#k) and its manifest's "run" is k; the replay line
+    of such a call carries -dst.run=k, which makes the other calls return at
+    once with a log line, so one replay plays one Run's seed (its fingerprint is
+    the sweep's), and writes one record to -dst.json.
+  - [env-set-by-test] A variable the test sets itself (os.Setenv, t.Setenv,
+    before the Run or inside it) is recorded in the bundle with set_by_test,
+    by name, and left out of the replay line's NAME=…: the capture replays in a
+    process that starts with the environment this one started with and compares
+    the variables at the Run's end. A variable the user's environment decides is
+    not marked.
   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
     explores each sweep, as Run does, so a plant only guided exploration reaches
     is caught.
@@ -17179,6 +19452,83 @@ Verified:
     A path without Drop (or one dropping events that never fire) runs exactly
     as before. Result.FaultLog lists the events that injected a fault, with the
     numbers, classes and times the event log shows.
+  - [call-faults-numbered] Every firing of a per-call fault (a component's
+    Happens answering yes: a built-in device's, a user-written one's,
+    a test's own fault) is a call fault, numbered in a sequence of its own
+    from 1 in firing order, with the log line "inject: call fault N at T:
+    NAME on COMPONENT" and, in a run that records its events (or dst why's),
+    an entry of Result.CallLog (a run that doesn't keeps none: the same run,
+    with an empty list); the fault events keep their own numbers (Path.Drop's
+    are unchanged), and numbering draws and moves nothing: a path dropping a
+    call fault that never fires runs exactly as the plain path.
+  - [call-fault-drop] A path's DropCalls ("~cN") leaves call fault N's effect
+    out: its firing's draw is made, it keeps its number (its line says ",
+    dropped"), Happens answers no there, and nothing else of the runner's
+    changes (every other answer of every component's streams is the same;
+    the run is the same up to it and differs after only through the system's
+    response); it is no CallLog entry and its marker isn't counted. Unlike a
+    fault event's drop, the component's own draws for the effect aren't made
+    (the component never sees the firing).
+  - [why-same-way] dst why's "fails the same way" (-dst.why): the same failure
+    kind and, when the seed's failure names a check (Always, Final), the same
+    check; else, or with "-same sig", the same Signature. A pass never is.
+  - [why-window-holds-the-plant] For a failure planted at a fault (a
+    user-written device's per-call fault, or a scheduled fault event, that
+    poisons the run when it fires), dst why's window holds the step the fault
+    fired in, and "what it needs" names exactly that fault, by its number in its
+    own sequence (event N, call fault cN).
+  - [why-needs] "What it needs" drops the seed's numbered faults (its fault
+    events and call faults, together, by class, then one at a time from the last
+    to fire) keeping each drop under which the run still fails the same way; the
+    faults left are each needed (dropping one more doesn't fail the same way),
+    and each per-call class that fired is also switched off once, its outcome
+    reported apart. Every trial, and the path it reports, is the seed's path
+    (its forks and swaps kept) with the drops added ([path-clone-keeps-all]).
+  - [why-needs-own-faults] "What it needs" says only what its runs showed:
+    the faults that take effect in the reduced run (the path it prints) are
+    candidates too, for up to three rounds; a settled answer names exactly the
+    numbered faults that take effect when the printed path is replayed (none,
+    if none do), and an unsettled one names the ones it didn't try to drop;
+    a path that doesn't fail the same way is said so.
+  - [why-needs-points] Fault points (dst.Inject, Buggify, dst.Call's
+    Options.Points) are not numbered, so dst why can't drop them: when any fired
+    in the seed's run, "what it needs" counts and names them and never says the
+    failure needs no fault.
+  - [why-window-names-what-matters] dst why's window text says, when "what it
+    needs" is settled and shows that none of the numbered faults that fired in
+    the window is needed, that they aren't the cause, and then neither points
+    at the window nor at a later fault that isn't needed; a window that starts
+    at the run's first step prints the seed's configuration (faults, settings,
+    devices, features) and the program's own lines, not the spawns and clock
+    offsets.
+  - [why-wall-budget] dst why says about every 5 s which stage it is in, how
+    many runs are done of the expected, the time elapsed and an estimate, and
+    starts no run once its wall budget (-wall, 3 minutes by default) is spent:
+    the answer then marks each part (when it became certain, what it needs, what
+    single change avoids it) complete or not, says what it did in the part it
+    stopped in, names parts it didn't run, and gives the command that continues
+    with a bigger budget. A part that finished is the answer an unbudgeted
+    search gives, and a budget that is not reached changes no answer.
+  - [why-calllog-when-needed] Of dst why's runs, only the seed's run,
+    the recording run of part 2 and the reduced run of each round of "what it
+    needs" keep and ship their call-fault log (Result.CallLog); the futures,
+    trials and luck checks don't.
+  - [why-changes-avoid] dst why's part 2 tries single changes in the range part
+    1 gives (internal/why's [why-changes-range]): each drop of a numbered fault
+    fired there and each swap of a goroutine that could have taken a step there
+    (its path's @S="G"), every other draw kept; and labels each that passes
+    by the luck check ([why-luck-check]). For a failure planted at a fault
+    (as in [why-window-holds-the-plant]), dropping that fault avoids it; when
+    later firings of the fault would poison the run too, no single drop does,
+    and it says it needs more than one change.
+  - [why-change-names-the-pair] For a planted ordering bug (a worker that calls
+    wg.Add itself, and a closer that may Wait first), part 2 names the swap
+    that runs the worker, about to start, instead of the closer as avoiding it,
+    under uniform scheduling and under PCT, and its path replays as a pass.
+  - [why-certain-from-the-start] A failure every run under the setup has (a
+    configuration bug) is "certain from the start", with no bisection.
+  - [why-never-certain] A failure decided by a draw in the failing step itself
+    (a rare-luck seed) is "never certain".
   - [fork-strike] A fork that strikes (Fork.Strike) gets one injection of
     a scheduled fault that is on (any of them, a test's own too), within
     strikePoll of the fork, during the fault phase; a strike fork applied after
@@ -17196,6 +19546,10 @@ Verified:
     slow links, lossy links losing segments, connections reset at a heal,
     slow hosts stalling, and slow disks all occur; none of the stalls, losses or
     resets happen after the fault phase.
+  - [timeline-names-call-fault] A bundle's timeline entry begun by a per-call
+    fault (a component's power loss inside its call, a user's component
+    included) carries that firing's call fault number (its "call", the moment
+    "fault cN"), the number the event log gives it.
   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries are
     exactly the crashes and kills to their restarts, the pauses to their resumes
     (or the crash that ended them), and the blocks to their heal, at the true
@@ -17736,6 +20090,8 @@ type Entry struct {
 	What     string
 	Target   string
 	From, To time.Time
+
+	// Has unexported fields.
 }
     An Entry is a stretch of the run when one thing in it misbehaved: What went
     wrong, on what (Target), because of which fault, and when.
@@ -17793,6 +20149,10 @@ type FaultEvent struct {
 	N     int
 	Class string
 	At    time.Duration
+	// Step is the scheduler's step it fired in (or, from a timer, the
+	// step before it): where dst why looks for single changes.
+	// Experimental: may change in a minor release.
+	Step uint64 `json:",omitempty"`
 }
     FaultEvent is one fault the injector injected: its number N (as Path.Drop
     counts), its class (the fault's name, or "strike"), and when, from the fault
@@ -18139,6 +20499,60 @@ func (h *Harness) Timeline() Timeline
     reports (a stall, a full disk, a slow or lossy link), and each injection
     that left none of these (an instant). Called in a Final check it is the
     whole run's.
+
+func (h *Harness) Watch(name string, fn func() any)
+    Watch registers a value to follow through the run: fn returns it now
+    (the system's state, a number the test's invariants are about, "applied
+    - acked"), and each time it changes, a run that records its events (dst
+    explain DIR, a bundle's rerun, a -dst.v replay) logs an event of kind
+    "watch" with the step, the old and new value, and the goroutine that ran
+    the step. The moment `watch NAME` is just after the first of them (`watch
+    NAME #3`: the third), `dst trace -kind watch` lists them, and `dst explain
+    DIR MOMENT` shows each watch's value at the moment. Progress quantities and
+    State hashes are logged the same way, as "progress NAME" and "state #i".
+
+    fn is called between steps, as an Always is (it may read the system's
+    state but must not use the World, and it must be cheap and read-only),
+    and only in a run that records events. A sweep calls it never, so a watch
+    costs a sweep nothing, and a failing seed's bundle holds the changes
+    ([watch-not-in-sweeps]). A watch that panics, or whose value differs when
+    read twice at one step (a slice built from a map's order), is turned off
+    for the rest of the run with a warning: watches are observability, and never
+    change a run's outcome ([watch-never-fails-the-run]). Changes are found by
+    comparing fmt.Sprint of the value, as it is after each step; the value after
+    the first step is where the run starts, not a change. A value longer than
+    200 characters is cut in the event's message, whole in its attributes.
+
+    The name must be new: a second Watch of a name, or one that starts with
+    "progress " or "state #" (those are the runner's), fails the run with a
+    message naming it (the setup panics). A nil fn is none.
+
+    Experimental: may change in a minor release.
+
+    Verified:
+      - [watch-changes] The events of one watch are its changes: one for each
+        step after which the value differs from the step before's, with that
+        step, the old and new value, and the goroutine that ran it, as a log of
+        every step's value shows, and no other.
+      - [watch-first-look-is-baseline] A watch's first look, whenever it is
+        registered, is its baseline: its events are its changes after it,
+        never a change from nothing.
+      - [watch-names-are-checked] A second Watch of a name, or a name starting
+        "progress " or "state #", fails the run, naming it.
+      - [watch-is-deterministic] A watch whose value differs when read twice at
+        the same step logs no change from there, rather than log changes that
+        did not happen: it is turned off, with a warning naming it and both
+        values.
+      - [watch-never-fails-the-run] A watch that misbehaves (its value differs
+        when read twice at one step, or it panics) never changes the run's
+        outcome: the watch is turned off at that step, the run goes on, and
+        the failing seed's bundle is written with the sweep's failure and its
+        fingerprint, a warning naming the watch in the bundle's manifest (extra
+        "watches"), its event log and the seed's report, and a -dst.v replay
+        ends as the sweep's run did.
+      - [watch-not-in-sweeps] A sweep never calls a watch function, nor logs a
+        marker or a watch; a replay of a seed with -dst.v and a bundle's rerun
+        do.
 
 func (h *Harness) World() *dst.World
     World is the World of the test's host, which never crashes and is where
@@ -18690,6 +21104,19 @@ type Path struct {
 	// "inject: fault event 3: crash"). dsttest/shrink fills it in.
 	// Experimental: may change in a minor release.
 	Drop []int
+	// DropCalls leaves call faults out, by number: every firing of a
+	// per-call fault (a component's Happens answering yes, during the
+	// fault phase) is numbered in a sequence of its own, from 1, in
+	// firing order (Result.CallLog; the event log shows "inject: call
+	// fault 2 at T: NAME on COMPONENT"), apart from Drop's fault events,
+	// whose numbers it doesn't change. A dropped one's draw is made, and
+	// Happens answers no ([call-fault-drop]).
+	// Experimental: may change in a minor release.
+	DropCalls []int
+	// Swaps each run another goroutine at a step than the one the run
+	// picks there, changing nothing else (see Swap). dst why fills it in.
+	// Experimental: may change in a minor release.
+	Swaps []Swap
 }
     Path names a run: a root seed and, optionally, forks. The root seed decides
     the run's configuration (fault mix, features, fault-point settings,
@@ -18708,6 +21135,13 @@ type Path struct {
         17/@4821:99                 then, from step 4821, seed 99
         17/@4821:99!                the same, and a fault injected there (Fork.Strike)
         17/@4821:99~3,7             the same run without its 3rd and 7th fault events (Drop)
+        17~c2                       the seed without its 2nd call fault (DropCalls)
+        17~3,c2                     both
+        17/@4821="db/apply#12"      the seed, with goroutine db/apply#12 taking step 4821 (Swaps)
+
+    A swap's goroutine is quoted as Go quotes a string (names hold "/", "#" and
+    spaces); a shell needs the whole path in single quotes, as the replay lines
+    the kit prints have it.
 
 func ParsePath(s string) (Path, error)
     ParsePath parses a path's text form.
@@ -18981,6 +21415,16 @@ type Result struct {
 	// (dsttest/shrink).
 	FaultEvents int
 	FaultLog    []FaultEvent
+	// CallLog is the call faults that fired: a per-call fault a
+	// component's Happens answered yes to (a built-in device's or a
+	// test's own), numbered in a sequence of their own from 1, in firing
+	// order, as Path.DropCalls counts them (the event log shows "inject:
+	// call fault N at T: NAME on COMPONENT"); the dropped ones left out.
+	// It is kept in a run that records its events (a -dst.v replay, a
+	// bundle's rerun) and in dst why's runs; a sweep's results leave it
+	// empty, since a lossy link fires per-call faults thousands of times.
+	// Experimental: may change in a minor release.
+	CallLog []FaultEvent
 	// Devices are the test's own devices' descriptions of their per-seed
 	// draws (sim.Describer), "db1 disk: ...", "network: ...".
 	Devices []string
@@ -19140,6 +21584,20 @@ type SummaryRecord struct {
     SummaryRecord is the last line a Run, Sweep, Explore or Plants call writes
     to -dst.json. Failures counts the "fail" seed records; OK is true when the
     call found nothing wrong (Report.OK).
+
+type Swap struct {
+	Step      uint64 `json:"step"`
+	Goroutine string `json:"goroutine"`
+}
+    Swap is a swap fork: at step Step, the goroutine Goroutine takes the
+    step instead of the one the run picks there, and nothing else changes:
+    the scheduler's draw for the step is made as it would have been
+    ([swap-changes-one-pick]; under PCT, its priorities stay as they were).
+    Goroutine is as the timeline and the step list name it ("host/name#id",
+    Task.String), which on the same path up to Step names one goroutine.
+    A goroutine that can't take the step (not runnable there), or a run
+    that ends before Step, fails the run as misuse, never a silent no-op
+    ([swap-is-checked]). Experimental: may change in a minor release.
 
 type T struct {
 	// Has unexported fields.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,40 +10,92 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
 	"github.com/prince776/go-dst-kit/internal/bundle/htmlpage"
+	"github.com/prince776/go-dst-kit/internal/moment"
 )
 
 // parse splits args into the positional ones (n of them, first) and the
 // flags of fs, in any order.
 func parse(fs *flag.FlagSet, args []string, n int) ([]string, error) {
+	return parseN(fs, args, n, n)
+}
+
+// parseN is parse for lo to hi positional arguments.
+func parseN(fs *flag.FlagSet, args []string, lo, hi int) ([]string, error) {
 	fs.SetOutput(io.Discard)
 	var pos []string
 	for {
-		if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
-			return nil, helpError{fs}
-		} else if err != nil {
-			return nil, usageError{fs, err}
+		// A relative moment (-1, +3) is a positional argument, not a flag:
+		// parse up to the first one, unless it is a flag's value.
+		chunk, rel, rest := args, "", []string(nil)
+		if i := relMomentAt(fs, args); i >= 0 {
+			chunk, rel, rest = args[:i], args[i], args[i+1:]
 		}
-		args = fs.Args()
-		if len(args) == 0 {
+		for {
+			if err := fs.Parse(chunk); errors.Is(err, flag.ErrHelp) {
+				return nil, helpError{fs}
+			} else if err != nil {
+				return nil, usageError{fs, err}
+			}
+			chunk = fs.Args()
+			if len(chunk) == 0 {
+				break
+			}
+			pos = append(pos, chunk[0])
+			chunk = chunk[1:]
+		}
+		if rel != "" {
+			pos = append(pos, rel)
+		}
+		args = rest
+		if rel == "" {
 			break
 		}
-		pos = append(pos, args[0])
-		args = args[1:]
 	}
-	if len(pos) != n {
-		return nil, usageError{fs, fmt.Errorf("want %d bundle(s), got %d arguments: %q", n, len(pos), pos)}
+	if len(pos) < lo || len(pos) > hi {
+		want := fmt.Sprintf("%d bundle(s)", lo)
+		if hi != lo {
+			want = fmt.Sprintf("a bundle and at most %d moment", hi-lo)
+		}
+		return nil, usageError{fs, fmt.Errorf("want %s, got %d arguments: %q", want, len(pos), pos)}
 	}
 	return pos, nil
+}
+
+var relMomentRe = regexp.MustCompile(`^[-+][0-9]+$`)
+
+// relMomentAt is the index of the first argument that is a relative moment
+// (-1, +3) and not the value of a flag before it, or -1.
+func relMomentAt(fs *flag.FlagSet, args []string) int {
+	for i, a := range args {
+		if a == "--" {
+			return -1
+		}
+		if !relMomentRe.MatchString(a) {
+			continue
+		}
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") {
+			name := strings.TrimLeft(args[i-1], "-")
+			if f := fs.Lookup(name); f != nil {
+				if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+					continue // the flag's value
+				}
+			}
+		}
+		return i
+	}
+	return -1
 }
 
 func line(e bundle.Event) string {
@@ -50,8 +103,12 @@ func line(e bundle.Event) string {
 	if e.Process != "" && e.Process != e.Host {
 		where = e.Process
 	}
-	return fmt.Sprintf("%8d %14v  %-10s %-20s %-6s %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Msg)
+	return fmt.Sprintf("%8d %14v  %-10s %-20s %-6s %s", e.Step, time.Duration(e.Time), where, e.Goroutine, e.Kind, e.Text())
 }
+
+// recentLine is line for a goroutine's recent events (the same: each kind
+// is printed once, with the message without the prefix that repeats it).
+func recentLine(e bundle.Event) string { return line(e) }
 
 // failureIndex is the failure event's index (the last "check" event), or
 // len(events).
@@ -70,10 +127,11 @@ func traceCmd(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	host := fs.String("host", "", "only this host's (or process's) events")
 	g := fs.String("goroutine", "", "only this goroutine's events (a substring)")
-	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,check,user)")
-	from := fs.Duration("from", 0, "from this simulated time")
-	to := fs.Duration("to", 0, "until this simulated time (0: the end)")
-	around := fs.Int("around", 0, "only the N events before and after the failure")
+	kind := fs.String("kind", "", "only these kinds (comma-separated: sched,fault,disk,net,point,mark,watch,check,user; log is user). net is the network's own events (streams, partitions, resets); datagrams' sends and deliveries are not events here: a goroutine woken by one says so in dst explain, and the bundle's links.tsv.gz has them")
+	from := fs.String("from", "", "from this simulated time (a duration) or moment (fault 4, log \"applied\", a step)")
+	to := fs.String("to", "", "until this simulated time (a duration) or moment (default: the end)")
+	at := fs.String("at", "", "around this moment (fault 4, t=12ms, log \"applied\", a step): the events of its step (all of them), with -around N more before and after (default 10); the filters pick the events first; not with -from/-to")
+	around := fs.Int("around", -1, "only the N events before and after the failure (or the -at moment; 0 is just its step)")
 	asJSON := fs.Bool("json", false, "JSONL, as events.jsonl")
 	pos, err := parse(fs, args, 1)
 	if err != nil {
@@ -84,32 +142,118 @@ func traceCmd(args []string, out io.Writer) error {
 		return err
 	}
 	evs := b.Events
-	if *around > 0 {
-		i := failureIndex(evs)
-		evs = evs[max(0, i-*around):min(len(evs), i+*around+1)]
+	// A bound is a duration (simulated time) or a moment (a step).
+	bound := func(flagName, v string) (d time.Duration, step uint64, err error) {
+		if v == "" {
+			return 0, 0, nil
+		}
+		if d, err := time.ParseDuration(v); err == nil {
+			return d, 0, nil
+		}
+		r, err := moment.Resolve(b, v, 0)
+		if err != nil {
+			return 0, 0, fmt.Errorf("-%s: %w", flagName, err)
+		}
+		return 0, eventOrStep(r), nil
+	}
+	fromD, fromStep, err := bound("from", *from)
+	if err != nil {
+		return err
+	}
+	toD, toStep, err := bound("to", *to)
+	if err != nil {
+		return err
 	}
 	kinds := map[string]bool{}
 	for _, k := range strings.Split(*kind, ",") {
+		if k == "log" { // the moment kind's name for the program's own lines
+			k = "user"
+		}
 		if k != "" {
 			kinds[k] = true
 		}
 	}
-	enc := json.NewEncoder(out)
-	for _, e := range evs {
+	// wanted is the event filters (not the window).
+	wanted := func(e bundle.Event) bool {
 		switch {
 		case *host != "" && e.Host != *host && e.Process != *host:
 		case *g != "" && !strings.Contains(e.Goroutine, *g):
 		case len(kinds) > 0 && !kinds[e.Kind]:
-		case time.Duration(e.Time) < *from, *to > 0 && time.Duration(e.Time) > *to:
+		case time.Duration(e.Time) < fromD, toD > 0 && time.Duration(e.Time) > toD:
+		case e.Step < fromStep, toStep > 0 && e.Step > toStep:
 		default:
-			if *asJSON {
-				enc.Encode(e)
-			} else {
-				fmt.Fprintln(out, line(e))
+			return true
+		}
+		return false
+	}
+	note := ""
+	switch {
+	case *at != "":
+		if *from != "" || *to != "" {
+			return fmt.Errorf("-at centres the trace on a moment: it can't be combined with -from or -to")
+		}
+		if _, err := time.ParseDuration(*at); err == nil {
+			return fmt.Errorf("-at takes a moment, not a time: write t=%s for a simulated time (-from and -to take durations)", *at)
+		}
+		r, err := moment.Resolve(b, *at, 0)
+		if err != nil {
+			return fmt.Errorf("-at: %w", err)
+		}
+		n := *around
+		if n < 0 {
+			n = 10
+		}
+		// The filters pick the events first, so -at X -kind fault -around 3
+		// is the three fault events each side of X.
+		var kept []bundle.Event
+		for _, e := range evs {
+			if wanted(e) {
+				kept = append(kept, e)
 			}
+		}
+		evs = kept
+		step := eventOrStep(r)
+		i := 0
+		for i < len(evs) && evs[i].Step < step {
+			i++
+		}
+		j := i // one past the moment's own step's events
+		for j < len(evs) && evs[j].Step == step {
+			j++
+		}
+		if i == j {
+			note = fmt.Sprintf("step %d has no events of its own (the ones shown are the nearest)", step)
+		}
+		evs = evs[max(0, i-n):min(len(evs), j+n)]
+	case *around >= 0:
+		i := failureIndex(evs)
+		evs = evs[max(0, i-*around):min(len(evs), i+*around+1)]
+	}
+	enc := json.NewEncoder(out)
+	if note != "" && !*asJSON {
+		fmt.Fprintf(out, "(%s)\n", note)
+	}
+	for _, e := range evs {
+		if !wanted(e) {
+			continue
+		}
+		if *asJSON {
+			enc.Encode(e)
+		} else {
+			fmt.Fprintln(out, line(e))
 		}
 	}
 	return nil
+}
+
+// eventOrStep is the step to look for a moment's events at: the step of
+// the event an event moment is just after (so -from 'fault 4' starts at
+// the fault event itself), else the moment's step.
+func eventOrStep(r moment.Resolved) uint64 {
+	if r.Event != 0 || r.After {
+		return r.Event
+	}
+	return r.Step
 }
 
 // ---- diff ----
@@ -312,13 +456,20 @@ func mismatches(m bundle.Manifest) []string {
 }
 
 // splitCommand splits a replay command into its words: spaces separate,
-// single quotes group.
+// single quotes group, and outside them a backslash takes the next
+// character as it is (how a replay line writes a single quote inside a
+// quoted path).
 func splitCommand(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
-	in, any := false, false
+	in, any, esc := false, false, false
 	for _, r := range s {
 		switch {
+		case esc:
+			cur.WriteRune(r)
+			esc, any = false, true
+		case r == '\\' && !in:
+			esc = true
 		case r == '\'':
 			in, any = !in, true
 		case r == ' ' && !in:
@@ -346,46 +497,38 @@ func splitCommand(s string) ([]string, error) {
 
 // ---- debug ----
 
-func debugCmd(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet("debug", flag.ContinueOnError)
-	at := fs.Uint64("at", 0, "the step to stop at (dst trace shows each event's)")
-	pos, err := parse(fs, args, 1)
-	if err != nil {
-		return err
-	}
-	b, err := bundle.Read(pos[0])
-	if err != nil {
-		return err
-	}
-	if *at == 0 {
-		*at = b.Manifest.Failure.Step
-	}
-	fmt.Fprintln(out, debugCommand(b.Manifest, *at))
-	return nil
-}
-
 // debugCommand is the dlv command that replays m's run and stops at step
 // at ([breakat-stops-there]).
 func debugCommand(m bundle.Manifest, at uint64) string {
 	words, _ := splitCommand(m.Replay)
-	var path, run string
+	var path, run, call string
 	for i, w := range words {
 		switch {
+		case strings.HasPrefix(w, "-dst.run="):
+			call = " " + w // the test's later call: one replay reaches one Run
 		case strings.HasPrefix(w, "-dst.seed="), strings.HasPrefix(w, "-dst.path="):
 			path = w
 		case w == "-run" && i+1 < len(words):
 			run = words[i+1]
 		}
 	}
-	cmd := "dlv test " + m.Package
+	// The variables the run read, as the replay line has them ("NAME=… "):
+	// without them a test that plants a bug or picks a configuration from
+	// the environment plays another run, or skips.
+	cmd := bundle.EnvPrefix(m.Env) + "dlv test " + m.Package
+	// Delve builds with -gcflags=all=-N -l by default; -l (no inlining)
+	// renames closures, so the line passes the debug build's flags (a
+	// later -gcflags overrides Delve's) to agree with dst debug.
+	flags := debugBuild
 	if m.Tags != "" {
-		cmd += " --build-flags='-tags=" + m.Tags + "'"
+		flags = "-tags=" + m.Tags + " " + flags
 	}
-	return fmt.Sprintf("%s -- -test.run '%s' %s -dst.breakat=%d", cmd, run, quoteIf(path), at)
+	cmd += " --build-flags='" + flags + "'"
+	return fmt.Sprintf("%s -- -test.run %s %s%s -dst.breakat=%d", cmd, quoteIf(run), quoteIf(path), call, at)
 }
 
 func quoteIf(s string) string {
-	if strings.ContainsAny(s, `"'# `) {
+	if s == "" || strings.ContainsAny(s, "\"'# \t^$()*;&|<>\\!~{}[]?`") {
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 	}
 	return s
@@ -395,14 +538,38 @@ func quoteIf(s string) string {
 
 // timelineCmd writes the bundle's timeline page (index.html) from its
 // manifest and events, and prints its file:// URL; it opens nothing.
+//
+// With -serve it serves the page instead, on 127.0.0.1 and a free port,
+// until interrupted: the page then has a step slider and a panel that
+// shows dst explain at a step ([timeline-serves-explain]).
 func timelineCmd(args []string, out io.Writer) error {
-	pos, err := parse(flag.NewFlagSet("timeline", flag.ContinueOnError), args, 1)
+	fs := flag.NewFlagSet("timeline", flag.ContinueOnError)
+	serve := fs.Bool("serve", false, "serve the page on 127.0.0.1, with a step slider and dst explain at each step")
+	dir := fs.String("dir", ".", "with -serve: build and run the test from here (in the module that has the test)")
+	pos, err := parse(fs, args, 1)
 	if err != nil {
 		return err
 	}
 	b, err := bundle.Read(pos[0])
 	if err != nil {
 		return err
+	}
+	if *serve {
+		abs, err := filepath.Abs(pos[0])
+		if err != nil {
+			return err
+		}
+		ln, err := listenLoopback()
+		if err != nil {
+			return err
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		fmt.Fprintf(out, "http://%s/\n", ln.Addr())
+		if f, ok := out.(interface{ Sync() error }); ok {
+			f.Sync()
+		}
+		return serveTimeline(ctx, ln, newTimelineServer(b, abs, *dir, os.Stderr))
 	}
 	p, err := filepath.Abs(filepath.Join(pos[0], "index.html"))
 	if err != nil {

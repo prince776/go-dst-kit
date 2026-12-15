@@ -33,9 +33,17 @@ const (
 type variant struct {
 	Off        []string
 	FaultPhase time.Duration
+	// RunnableFrom..RunnableTo: the steps a recording run lists the
+	// goroutines that could take (dst why's swaps); 0: none.
+	RunnableFrom, RunnableTo uint64 `json:",omitempty"`
+	// CallLog keeps the run's Result.CallLog (dst why's seed run and its
+	// recording run: the others' lists aren't read, [why-calllog-when-needed]).
+	CallLog bool `json:",omitempty"`
 }
 
 func (v variant) apply(o Options) Options {
+	o.runnableFrom, o.runnableTo = v.RunnableFrom, v.RunnableTo
+	o.callLog = o.callLog || v.CallLog
 	if len(v.Off) > 0 {
 		o.Faults = o.Faults.Off(v.Off...)
 	}
@@ -50,6 +58,7 @@ type request struct {
 	Want      want
 	BundleDir string // wantBundle: where
 	Test      string // wantBundle: the test's name, for the bundle
+	Call      int    // wantBundle: which Run call of the test it is (calls.go)
 	// Fingerprint is the run being bundled's: a rerun that doesn't
 	// reproduce it writes no bundle.
 	Fingerprint uint64
@@ -318,11 +327,12 @@ type runRecord struct {
 	Via         string
 	Downed      []string
 	Detection   []string
+	Watches     []string // watchProblems
 }
 
 func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
-	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection}
+	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection, r.watchProblems}
 	rr.Leaks, rr.UAC = r.leaks, r.uac
 	rr.Lockdep = r.lockdep
 	rr.Race = r.race
@@ -361,7 +371,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	r.lockdepStale = rr.Stale
 	r.lockdepUsed = rr.Used
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
-	r.detection, r.leaks, r.uac = x.Detection, rr.Leaks, rr.UAC
+	r.detection, r.leaks, r.uac, r.watchProblems = x.Detection, rr.Leaks, rr.UAC, x.Watches
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {
 		var box noteBox

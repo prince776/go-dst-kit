@@ -43,6 +43,7 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 ## Finding bugs
 
 - [When a seed fails](https://go-dst-kit.prince776.dev/guides/debugging.md): A failing seed fails the same way every time you rerun it (when that holds across machines).
+- [Time-travel debugging](https://go-dst-kit.prince776.dev/guides/time-travel.md): A failing seed tells you that something went wrong, and at which step.
 - [Finding rare bugs](https://go-dst-kit.prince776.dev/guides/guided-exploration.md): Most bugs show up in a sweep's first few hundred seeds.
 - [Leaks](https://go-dst-kit.prince776.dev/guides/leaks.md): A file, a connection or a listener that is opened and never closed holds a descriptor, a lock or a port for as long as the process lives.
 - [Lock order](https://go-dst-kit.prince776.dev/guides/lockdep.md): Two goroutines that take the same two locks in opposite orders can deadlock.
@@ -85,13 +86,14 @@ Module `github.com/prince776/go-dst-kit` (Go 1.25+, no dependencies). Every page
 - [Leak detection](https://go-dst-kit.prince776.dev/internals/leaks.md): A handle the program can no longer name can never be closed.
 - [Lock-order detection](https://go-dst-kit.prince776.dev/internals/lockdep.md): Linux's lockdep learns the order in which locks are taken.
 - [Race detection](https://go-dst-kit.prince776.dev/internals/race.md): Go's race detector is ThreadSanitizer (TSan) built into the runtime.
+- [Time-travel debugging](https://go-dst-kit.prince776.dev/internals/time-travel.md): A failing seed can be stopped at any step, because the run that failed is deterministic.
 
 ## API
 
 - [API at a glance](https://go-dst-kit.prince776.dev/reference/api.md): This page lists the packages, each with one job, and the names you'll use from each.
 - [Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md): Everything that waits or is nondeterministic, and its World form.
 - [Flags and options](https://go-dst-kit.prince776.dev/reference/flags.md): A test that calls `dsttest.Run` takes `-dst` flags after the package (`go test ./store -run TestStore -dst.seed=7 -dst.v`).
-- [CLI tools](https://go-dst-kit.prince776.dev/reference/tools.md): The bundle's format and the command's output are experimental.
+- [CLI tools](https://go-dst-kit.prince776.dev/reference/tools.md): A moment makes `explain` and `debug` run the seed again, on a test binary they build once and keep in the bundle's `.dst-at` directory (time-travel debugging).
 
 ## Faults
 

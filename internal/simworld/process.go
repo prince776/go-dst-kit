@@ -35,7 +35,7 @@ func (m *Machine) newProcess(sm *sched.Machine, name, startDir string) *Process 
 	// (dst.Chdir), so a user-written device gets it for free.
 	fsys := worldhook.CwdFS(m.fs, startDir).(dst.FS)
 	p.resetCwd = fsys.(interface{ ResetCwd() }).ResetCwd
-	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus, Resources: s.resources}).(*dst.World)
+	p.World = worldhook.NewWorld(worldhook.Spec{Sched: s.S, Machine: sm, Epoch: s.start, FS: fsys, Net: m.Net, Devices: m.devices, Procs: s.procs, CPUs: s.cpus, Resources: s.resources, Links: linksOf(s)}).(*dst.World)
 	sm.OnCrash(func() {
 		if !sm.Killed() {
 			return // a power loss: the host's devices hear of it from Crash

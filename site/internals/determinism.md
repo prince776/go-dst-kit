@@ -135,11 +135,15 @@ seed's path once with a recorder, and writes a directory
 | `timeline.json`, `index.html` | the run's timeline, and a page of it |
 | `stacks.txt` | the run's goroutines when it failed (at most 500) |
 | `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
+| `links.tsv.gz` | what woke each goroutine whose network or disk call returned after it waited: the other side's write, close, send or dial, or its own disk call's end, with the certainty ([wakers across hosts](/internals/time-travel#wakers-across-hosts)) |
 
 A passing sweep records nothing, and a failing one pays for one rerun
 ([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint.
 If it doesn't, no bundle is written and the test says why
-([bundle-replays]).
+([bundle-replays]); the exception is the rerun's link wrappers, which
+change nothing the sweep did, but ask each connection for its addresses:
+a rerun with them that differs is run again without them, and the bundle
+has no `links.tsv.gz` and a `links` note in its manifest.
 
 A **nondeterministic** seed is rerun more times (up to twelve), recording
 every step, and each rerun writes a bundle. Two runs that played differently

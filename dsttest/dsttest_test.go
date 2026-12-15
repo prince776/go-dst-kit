@@ -159,7 +159,10 @@ func TestNondeterminismReported(t *testing.T) {
 	}
 	located := 0
 	for _, d := range rep.Nondeterministic {
-		if d.At == "" {
+		// Every pinpoint rerun may iterate the map in the same order (12
+		// reruns, about once in a thousand sweeps): the report then says so
+		// instead of locating, which is right, so that seed isn't counted.
+		if d.At == "" || strings.Contains(d.At, "the pinpoint reruns all played the same") {
 			continue
 		}
 		located++
@@ -310,7 +313,7 @@ func TestRunReportsReplay(t *testing.T) {
 		t.Fatal("no failure reported")
 	}
 	msg := rec.errs[0]
-	for _, want := range []string{"failed: final check", "faults: host.power-loss (every ~", "replay: go test ", "-run '^TestStore$' -v github.com/prince776/go-dst-kit/dsttest -dst.seed="} {
+	for _, want := range []string{"failed: final check", "faults: host.power-loss (every ~", "replay: go test ", "-run '^TestStore$/^sub$' -v github.com/prince776/go-dst-kit/dsttest -dst.seed="} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("report lacks %q:\n%s", want, msg)
 		}

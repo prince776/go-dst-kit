@@ -9,6 +9,10 @@
 //   - steps.tsv.gz: one Step per line, every step of the run (2.1 on;
 //     absent in an older bundle): what the fingerprint hashes, so two
 //     bundles whose fingerprints differ differ at a step.
+//   - links.tsv.gz: one Link per line (a run with wakers across hosts;
+//     absent in an older bundle): what woke each goroutine whose network
+//     or disk call returned after it waited, keyed by the goroutine and
+//     the step its call returned in.
 //   - index.html: the timeline as a page (internal/bundle's HTML).
 //
 // The format is experimental. A reader accepts any "dst-bundle/2.x"
@@ -22,7 +26,21 @@
 //   - [steps-locate-difference] Two step logs that differ anywhere
 //     (the scheduler's decisions, the code that ran, the random draws or
 //     the time at a step, or their lengths) are reported as differing
-//     at the first such step, never as the same.
+//     at the first such step, never as the same. The goroutines woken
+//     are compared as the names WokeNames reads, so a bundle of an
+//     earlier release (space-separated) and one of this release (quoted)
+//     of the same run are the same.
+//   - [woke-names-read-back] WokeNames reads WokeText's field back as
+//     the names written, whatever they hold (spaces, quotes, "+", "#"),
+//     through a bundle's write and read; and reads an earlier release's
+//     space-separated field as its names.
+//   - [reset-named-once] A reset's cause names it once: "a reset of A ->
+//     B", whether its What holds the ends (as the links write it) or the
+//     unknown's phrase (an unknown reset the network's log made
+//     "probably", in a bundle written before that was fixed).
+//   - [call-reply-named] A goroutine woken by the goroutine a dst.Call to
+//     a service host started ("serve NAME" on the service's host) says so:
+//     "the reply to its call NAME".
 //
 // Depends on: std only
 package bundle
@@ -37,6 +55,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,12 +76,20 @@ type Manifest struct {
 	GOARCH string `json:"goarch"`
 	Tags   string `json:"tags,omitempty"` // the build's -tags
 
-	Package     string `json:"package"`
-	Test        string `json:"test"`
+	Package string `json:"package"`
+	Test    string `json:"test"`
+	// Run is which call of Run, Sweep, Explore or Plants in the test made
+	// the bundle, counted from 1 (0 in a bundle from before the field).
+	Run         int    `json:"run,omitempty"`
 	Path        string `json:"path"` // the run's Path ("seed" or "seed/forks...")
 	Seed        uint64 `json:"seed"`
 	Fingerprint string `json:"fingerprint"` // the trace's, %016x
 	Replay      string `json:"replay"`      // the command that replays it
+	// Env are the environment variables the test read in the failing
+	// seed's replay, by name, and whether each was set when the seed
+	// failed. Never a value: a value can be a secret, and bundles are
+	// shared. A replay needs them as they were.
+	Env []EnvVar `json:"env,omitempty"`
 
 	Failure Failure `json:"failure"`
 
@@ -75,6 +102,30 @@ type Manifest struct {
 	Coverage map[string]int    `json:"coverage,omitempty"`
 	Hosts    []string          `json:"hosts"` // in creation order, the test's own node "test" first
 	Extra    map[string]string `json:"extra,omitempty"`
+}
+
+// EnvVar is an environment variable's name and whether it was set.
+type EnvVar struct {
+	Name string `json:"name"`
+	Set  bool   `json:"set"`
+	// SetByTest says the test (or its program) set the variable itself,
+	// before or inside the run: its value is the test's, so a replay needs
+	// nothing from the environment for it and the commands never ask for
+	// it. Names only, as ever.
+	SetByTest bool `json:"set_by_test,omitempty"`
+}
+
+// EnvPrefix is the replay command's start for the variables that were set:
+// "NAME=… " each, the … standing for the value it had (never recorded). A
+// variable the test sets itself is left out.
+func EnvPrefix(env []EnvVar) string {
+	var b strings.Builder
+	for _, e := range env {
+		if e.Set && !e.SetByTest {
+			b.WriteString(e.Name + "=… ")
+		}
+	}
+	return b.String()
 }
 
 // Failure is what failed.
@@ -132,16 +183,22 @@ type Event struct {
 	Host      string `json:"host,omitempty"`
 	Process   string `json:"process,omitempty"`
 	Goroutine string `json:"goroutine,omitempty"`
-	// Kind is "sched", "fault", "disk", "net", "point", "check" (the
-	// failure), or "user" (w.Logf, h.Logf, and the runner's other notes).
+	// Kind is "sched", "fault", "disk", "net", "point", "mark" (a marker
+	// reached: Attrs name, count), "watch" (a watch's change: Attrs
+	// name, old, new, whole), "check" (the failure), or "user" (w.Logf,
+	// h.Logf, and the runner's other notes).
 	Kind  string            `json:"kind"`
 	Msg   string            `json:"msg"`
 	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
-// Entry is one timeline entry.
+// Entry is one timeline entry. N is its fault event's number; Call, when
+// a per-call fault began it (a power loss inside an I/O call), that call
+// fault's number (the moment "fault cN"); a bundle written before has
+// none, and reads with 0.
 type Entry struct {
 	N      int    `json:"n,omitempty"`
+	Call   int    `json:"call,omitempty"`
 	Fault  string `json:"fault,omitempty"`
 	What   string `json:"what"`
 	Target string `json:"target"`
@@ -156,6 +213,11 @@ type Bundle struct {
 	Timeline []Entry
 	Stacks   string
 	Steps    []Step // nil in a bundle written before 2.1
+	// Links are the causes of the goroutines' network and disk wakes, from
+	// links.tsv.gz: nil in a bundle written before wakers across hosts (or
+	// whose rerun with links didn't reproduce: Manifest.Extra["links"]
+	// says so), empty when the run had none.
+	Links []Link
 }
 
 // Step is one step of a run, the Nth in its log: when it ran, the
@@ -163,8 +225,9 @@ type Bundle struct {
 // goroutine before it handed off at and the object it was at there (a
 // lock or channel, "dst.Mutex#3", numbered as the run first met it; ""
 // if none), the goroutines made runnable since
-// the step before (in order, space-separated, "+" before one started),
-// and hashes of the scheduler's decisions (the fingerprint so far) and
+// the step before (in order, "+" before one started: WokeText's form,
+// read with WokeNames; a bundle an earlier release wrote has them
+// space-separated), and hashes of the scheduler's decisions (the fingerprint so far) and
 // of every random stream's state.
 type Step struct {
 	Time      int64 // sim_ns
@@ -173,8 +236,43 @@ type Step struct {
 	Handoff   string
 	On        string
 	Woke      string
-	Hash      uint64
-	Streams   uint64
+	// WokeHow is how each of Woke's names became runnable, a letter each
+	// in their order (sched.WakeLetter: 't' the step before's goroutine,
+	// '+' started, 'z' its own Sleep's timer, 'y' a Yield's release, 'c' a
+	// callback: another timer, a device's delivery, a deadline); "" in a
+	// bundle written before it (steps.tsv.gz's optional ninth column).
+	// WokeKind reads it.
+	WokeHow string
+	Hash    uint64
+	Streams uint64
+}
+
+// WokeKind is how task (a name Woke lists, "+" or not) became runnable
+// before this step: "task" (the step before's goroutine woke it), "spawn",
+// "timer" (its own Sleep's), "spinner", "callback" (a timer or a device's
+// delivery the loop ran after the step before: that goroutine didn't wake
+// it), or "" when the bundle doesn't say (an earlier one) or task isn't
+// listed ([woke-how-recorded]).
+func (s Step) WokeKind(task string) string {
+	task = strings.TrimPrefix(task, "+")
+	for i, n := range WokeNames(s.Woke) {
+		if strings.TrimPrefix(n, "+") != task || i >= len(s.WokeHow) {
+			continue
+		}
+		switch s.WokeHow[i] {
+		case 't':
+			return "task"
+		case '+':
+			return "spawn"
+		case 'z':
+			return "timer"
+		case 'y':
+			return "spinner"
+		case 'c':
+			return "callback"
+		}
+	}
+	return ""
 }
 
 // Write writes b to dir (created), with html as index.html when not nil.
@@ -212,6 +310,11 @@ func Write(dir string, b *Bundle, html []byte) error {
 	}
 	if b.Steps != nil {
 		if err := writeSteps(filepath.Join(dir, "steps.tsv.gz"), b.Steps); err != nil {
+			return err
+		}
+	}
+	if b.Links != nil {
+		if err := writeLinks(filepath.Join(dir, "links.tsv.gz"), b.Links); err != nil {
 			return err
 		}
 	}
@@ -267,7 +370,56 @@ func Read(dir string) (*Bundle, error) {
 			return nil, fmt.Errorf("bundle: %s: steps.tsv.gz: %v", dir, err)
 		}
 	}
+	if z, err := os.ReadFile(filepath.Join(dir, "links.tsv.gz")); err == nil {
+		if b.Links, err = readLinks(z); err != nil {
+			return nil, fmt.Errorf("bundle: %s: links.tsv.gz: %v", dir, err)
+		}
+	}
 	return b, nil
+}
+
+// WokeText is a step's Woke field for names, the goroutines woken in
+// order, each a Task.String with "+" before one started: each name
+// quoted as Go quotes a string, "+" outside the quotes, space-separated
+// (`"h/g#3" +"h/serve a.b#4"`), since a name may hold spaces.
+func WokeText(names []string) string {
+	var b strings.Builder
+	for i, n := range names {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		if rest, ok := strings.CutPrefix(n, "+"); ok {
+			b.WriteByte('+')
+			n = rest
+		}
+		b.WriteString(strconv.Quote(n))
+	}
+	return b.String()
+}
+
+// WokeNames is the names a Woke field lists, "+" kept before a started
+// one: WokeText's form, or the space-separated form of a bundle an
+// earlier release wrote (where a name holding a space reads as two).
+func WokeNames(woke string) []string {
+	if woke == "" {
+		return nil
+	}
+	var out []string
+	rest := woke
+	for rest != "" {
+		plus := ""
+		if r, ok := strings.CutPrefix(rest, "+"); ok {
+			plus, rest = "+", r
+		}
+		q, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return strings.Fields(woke) // an earlier release's form
+		}
+		n, _ := strconv.Unquote(q)
+		out = append(out, plus+n)
+		rest = strings.TrimPrefix(rest[len(q):], " ")
+	}
+	return out
 }
 
 // writeSteps writes steps to file, gzipped, a tab-separated line each:
@@ -279,7 +431,11 @@ func writeSteps(file string, steps []Step) error {
 	w := bufio.NewWriter(z)
 	clean := strings.NewReplacer("\t", " ", "\n", " ")
 	for _, s := range steps {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%x\t%x\t%s\t%s\n", s.Time, clean.Replace(s.Goroutine), clean.Replace(s.Resume), clean.Replace(s.Handoff), s.Hash, s.Streams, clean.Replace(s.Woke), clean.Replace(s.On))
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%x\t%x\t%s\t%s", s.Time, clean.Replace(s.Goroutine), clean.Replace(s.Resume), clean.Replace(s.Handoff), s.Hash, s.Streams, clean.Replace(s.Woke), clean.Replace(s.On))
+		if s.WokeHow != "" { // a ninth column, optional: an earlier reader takes eight
+			fmt.Fprintf(w, "\t%s", clean.Replace(s.WokeHow))
+		}
+		w.WriteByte('\n')
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -314,9 +470,31 @@ func readSteps(data []byte) ([]Step, error) {
 		if err := errors.Join(e1, e2, e3); err != nil {
 			return nil, fmt.Errorf("line %d: %v", n+1, err)
 		}
-		steps = append(steps, Step{Time: t, Goroutine: f[1], Resume: f[2], Handoff: f[3], Hash: h, Streams: st, Woke: f[6], On: f[7]})
+		s := Step{Time: t, Goroutine: f[1], Resume: f[2], Handoff: f[3], Hash: h, Streams: st, Woke: f[6], On: f[7]}
+		if len(f) > 8 {
+			s.WokeHow = f[8]
+		}
+		steps = append(steps, s)
 	}
 	return steps, nil
+}
+
+// sameStep reports whether a and b are the same step: every field equal,
+// the woken goroutines as names (sameWoke).
+func sameStep(a, b Step) bool {
+	wa, wb := a.Woke, b.Woke
+	a.Woke, b.Woke = "", ""
+	if a.WokeHow == "" || b.WokeHow == "" { // an earlier bundle has none: not a difference
+		a.WokeHow, b.WokeHow = "", ""
+	}
+	return a == b && sameWoke(wa, wb)
+}
+
+// sameWoke reports whether two Woke fields list the same names in the
+// same order, whichever form each was written in (WokeText's quoted one,
+// or an earlier release's space-separated one).
+func sameWoke(a, b string) bool {
+	return a == b || slices.Equal(WokeNames(a), WokeNames(b))
 }
 
 // FirstDifference describes the first step at which step logs a and b
@@ -326,11 +504,12 @@ func readSteps(data []byte) ([]Step, error) {
 // run the goroutine that took it and the code that ran just before it
 // (the goroutine before, from the site it resumed at to the site it
 // handed off at, and what it woke). same is true, and the text empty,
-// only if the logs are equal ([steps-locate-difference]).
+// only if the logs are equal ([steps-locate-difference]): equal field by
+// field, the woken goroutines as the names they list (sameWoke).
 func FirstDifference(a, b []Step) (text string, same bool) {
 	n := min(len(a), len(b))
 	i := 0
-	for i < n && a[i] == b[i] {
+	for i < n && sameStep(a[i], b[i]) {
 		i++
 	}
 	if i == n {
@@ -349,7 +528,7 @@ func FirstDifference(a, b []Step) (text string, same bool) {
 			}
 		}
 		if r.Woke != "" {
-			prev += ", waking " + r.Woke
+			prev += ", waking " + strings.Join(WokeNames(r.Woke), ", ")
 		}
 		return fmt.Sprintf("    run %s at %v: ran %s (resuming at %s); before it: %s", name, time.Duration(r.Time), r.Goroutine, r.Resume, prev)
 	}
@@ -363,7 +542,7 @@ func FirstDifference(a, b []Step) (text string, same bool) {
 	if a[i].On != b[i].On {
 		what = append(what, "the object it waited at (another lock or channel at the same code: a map's order?)")
 	}
-	if a[i].Woke != b[i].Woke {
+	if !sameWoke(a[i].Woke, b[i].Woke) {
 		what = append(what, "the goroutines woken before it (or their order)")
 	}
 	if a[i].Streams != b[i].Streams {
@@ -373,6 +552,21 @@ func FirstDifference(a, b []Step) (text string, same bool) {
 		what = append(what, "the time")
 	}
 	return fmt.Sprintf("  first difference at step %d, in %s (the code just before it decided something the seed didn't):\n%s\n%s", i+1, strings.Join(what, ", "), side("A", a), side("B", b)), false
+}
+
+// Text is the event's message as a line shows it beside its kind: the
+// prefix that only repeats the kind ("network: " under net, "mark: " under
+// mark, "watch: " under watch) is left off.
+func (e Event) Text() string {
+	switch e.Kind {
+	case "net":
+		return strings.TrimPrefix(e.Msg, "network: ")
+	case "mark":
+		return strings.TrimPrefix(e.Msg, "mark: ")
+	case "watch":
+		return strings.TrimPrefix(e.Msg, "watch: ")
+	}
+	return e.Msg
 }
 
 // Kind classifies a runner log line by its prefix (the message without
@@ -387,6 +581,10 @@ func Kind(msg string) string {
 		return "disk"
 	case strings.HasPrefix(msg, "fault point "):
 		return "point"
+	case strings.HasPrefix(msg, "mark: "):
+		return "mark"
+	case strings.HasPrefix(msg, "watch: "):
+		return "watch"
 	case strings.HasPrefix(msg, "spawn "), strings.HasPrefix(msg, "kill "), strings.HasPrefix(msg, "restart "),
 		strings.HasPrefix(msg, "pause "), strings.HasPrefix(msg, "resume "), strings.HasPrefix(msg, "goroutine "),
 		strings.HasPrefix(msg, "host "), strings.HasPrefix(msg, "fork "):

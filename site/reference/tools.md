@@ -15,12 +15,13 @@ is for.
 $ go install github.com/prince776/go-dst-kit/cmd/dst@latest
 $ dst
 usage:
-  dst explain BUNDLE [-json] [-window D] [-last N]
-  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D] [-to D] [-around N] [-json]
+  dst explain BUNDLE [MOMENT] [-json] [-window D] [-last N] [-dir DIR]
+  dst trace BUNDLE [-host H] [-goroutine G] [-kind K] [-from D|MOMENT] [-to D|MOMENT] [-at MOMENT] [-around N] [-json]
   dst diff A B [-around N]
   dst replay BUNDLE [-dir DIR] [-n]
-  dst debug BUNDLE [-at STEP]
-  dst timeline BUNDLE
+  dst debug BUNDLE [MOMENT] [-print] [-script] [-vscode] [-dir DIR]
+  dst timeline BUNDLE [-serve] [-dir DIR]
+  dst why BUNDLE [-k N] [-grid N] [-window N] [-budget N] [-when-only] [-needs N] [-trials N] [-same sig] [-json] [-dir DIR]
   dst help [COMMAND]
 ```
 
@@ -31,17 +32,45 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 
 | Flag | Of | Does |
 |---|---|---|
-| `-json` | explain, trace | machine-readable output: explain's as one object, trace's as JSON lines like `events.jsonl` |
+| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl`. A goroutine woken through the network or a disk has `waker.cause` (`kind`, `step`, `by`, `what`, `bytes`, `sure`, `why`, `text`; see [wakers across hosts](/guides/time-travel#who-woke-it-wakers-across-hosts)), and `no_links` is true for a bundle written before them |
 | `-window D` | explain | how long before the failure a fault counts as active around it (default 1s) |
 | `-last N` | explain | events shown per goroutine involved (default 5) |
 | `-host H` | trace | only this host's (or process's) events |
 | `-goroutine G` | trace | only goroutines whose name contains G |
-| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `check`, `user` |
-| `-from D`, `-to D` | trace | only this window of simulated time |
-| `-around N` | trace, diff | trace: only the N events before and after the failure; diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
-| `-dir DIR` | replay | run `go test` from here, in the module that has the test (default `.`) |
+| `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `mark`, `watch`, `check`, `user` (also written `log`) |
+| `-from D`, `-to D` | trace | only this window of simulated time, or from and until a [moment](/guides/time-travel#moments) |
+| `-at M` | trace | all the events of the moment's step, with `-around N` more before and after (default 10); the filters pick the events first; not with `-from` or `-to` |
+| `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment's step; 0 is the step alone); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
+| `MOMENT` | explain, debug | a [moment](/guides/time-travel#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
+| `-dir DIR` | replay, explain, debug, timeline -serve, why | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
+| `-serve` | timeline | serve the page on 127.0.0.1 (a free port, printed) with a step slider and `dst explain` at each step, until interrupted |
 | `-n` | replay | print the command instead of running it |
-| `-at STEP` | debug | the step the printed `dlv` command stops at (default: the failing step) |
+| `-at STEP` | debug | the moment, as the second argument gives it (the same as the argument) |
+| `-print` | debug | print the `dlv test` command that stops there, and start nothing |
+| `-script` | debug | print the path of the Delve init file that has the kit's commands, and start nothing |
+| `-vscode` | debug | print a VS Code `launch.json` configuration that stops at the moment |
+| `-k N` | why | futures forked at each step (default 16) |
+| `-grid N` | why | evenly spaced steps measured first (default 16), plus step 0 and the step before the failure |
+| `-window N` | why | halve the rise's biggest jump down to this many steps (default 32) |
+| `-budget N` | why | halvings at most (default 12) |
+| `-when-only` | why | only when the failure became certain: not what it needs, nor what single change avoids it |
+| `-needs N` | why | runs "what it needs" may make (default 100) |
+| `-trials N` | why | single changes (swaps and fault drops) to try at most (default 64; 0: none) |
+| `-same sig` | why | "the same way" compares Signatures, even of a check's failures |
+
+`dst why` ([why did it fail?](/guides/time-travel#why-did-it-fail)) runs
+the test binary `explain` keeps, once, with `-dst.why`: the forks of the
+seed's run go through the test's worker processes. Its progress goes to
+stderr, and the output says how many runs it made and how long they took.
+
+A moment makes `explain` and `debug` run the seed again, on a test
+binary they build once and keep in the bundle's `.dst-at` directory
+([time-travel debugging](/guides/time-travel)). `debug` needs
+[Delve](https://github.com/go-delve/delve) 1.27.2 or newer: `DST_DLV`
+names the one to use. The bundle names the environment variables the test
+read (never their values), and both commands stop when one that was set is
+unset now, or the reverse: set it as it was, as the seed's `replay:` line
+shows (`KV_PLANT=… go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran

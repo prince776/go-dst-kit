@@ -51,6 +51,10 @@ type Entry struct {
 	What     string
 	Target   string
 	From, To time.Time
+	// call is a per-call fault's number among the call faults
+	// (Result.CallLog, Path.DropCalls), for the bundle's timeline (its
+	// "call"); 0 for anything else ([timeline-names-call-fault]).
+	call int
 }
 
 // Timeline is the run's entries so far, in order of From (then Target,
@@ -171,6 +175,7 @@ func (h *Harness) Timeline() Timeline {
 	tagged := func(what, target string, sp sim.Span) {
 		c := h.tags[tagKey{target, sp.From}]
 		add(c.N, c.Fault, what, target, sp)
+		out[len(out)-1].call = c.Call
 	}
 	for _, m := range h.hosts {
 		for _, sp := range m.m.M.Downtime() {
