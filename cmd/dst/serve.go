@@ -170,4 +170,3 @@ func listenLoopback() (net.Listener, error) {
 	}
 	return ln, nil
 }
-

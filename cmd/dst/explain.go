@@ -253,7 +253,10 @@ func wakerFromSteps(steps []bundle.Step, task string, here uint64) *bundle.AtWak
 	if !ok {
 		return nil
 	}
-	w := &bundle.AtWake{Step: s, How: "step", By: steps[s-1].Goroutine}
+	// WakeFromSteps words it as the replay does when the record has WokeHow
+	// (task, spawn, timer, spinner, callback); an earlier bundle hedges.
+	a := bundle.WakeFromSteps(steps, int(s), task)
+	w := &a
 	if s < uint64(len(steps)) {
 		w.Via = steps[s].On
 	}
@@ -515,7 +518,7 @@ func writeExplanation(out io.Writer, x Explanation) {
 		}
 	}
 	if readFromSteps(x.Workers) {
-		fmt.Fprintf(out, "\n(the wakers above are read from the step list, which can't tell a goroutine's wake from a timer's or a callback's right after its step: `dst explain DIR STEP` replays the run to a step and says which)\n")
+		fmt.Fprintf(out, "\n(this bundle's step list was written before it recorded how each goroutine was woken, so a wake above may be a timer's or a callback's right after the step: rewrite the bundle with this kit, or `dst explain DIR STEP` replays the run to a step and says which)\n")
 	}
 	fmt.Fprintf(out, "\nlook first:\n")
 	if len(x.Sources) == 0 {

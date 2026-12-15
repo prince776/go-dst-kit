@@ -62,14 +62,42 @@ func TestOfflineWakersSayWhatTheyCannotTell(t *testing.T) {
 		Workers: []Goroutine{{Name: "g", Where: "h", Waker: &bundle.AtWake{Step: 5, How: "step", By: "h/g#1"}}}}
 	var out bytes.Buffer
 	writeExplanation(&out, x)
-	if s := out.String(); !strings.Contains(s, "read from the step list") || !strings.Contains(s, "dst explain DIR STEP") {
+	if s := out.String(); !strings.Contains(s, "written before it recorded how") || !strings.Contains(s, "dst explain DIR STEP") {
 		t.Errorf("no note:\n%s", s)
 	}
 	x.Workers[0].Waker.How = "timer"
 	out.Reset()
 	writeExplanation(&out, x)
-	if strings.Contains(out.String(), "read from the step list") {
+	if strings.Contains(out.String(), "written before it recorded how") {
 		t.Errorf("a note for a timer waker:\n%s", out.String())
+	}
+}
+
+// Verifies: [explain-says-just-after]
+// Fails if: the offline explain's waker, read from a step list that
+// records how goroutines were woken, words a callback's wake as the step
+// goroutine's own (it must say a callback, with no waker named), or a
+// goroutine's wake as anything but "by" that goroutine, or hedges ("step")
+// for a bundle that has the record.
+func TestOfflineWakerUsesWokeHow(t *testing.T) {
+	steps := []bundle.Step{
+		{Goroutine: "h/a#1", Woke: "+h/a#1 +h/b#2", WokeHow: "++"},
+		{Goroutine: "h/b#2", Woke: "h/a#1", WokeHow: "t"},
+		{Goroutine: "h/a#1", Woke: "h/b#2", WokeHow: "c"},
+	}
+	if w := wakerFromSteps(steps, "h/a#1", 2); w == nil || w.How != "task" || w.By != "h/a#1" || w.Step != 1 {
+		t.Errorf("a goroutine's wake: %+v", w)
+	}
+	w := wakerFromSteps(steps, "h/b#2", 3)
+	if w == nil || w.How != "callback" || w.By != "" || w.Step != 2 {
+		t.Fatalf("a callback's wake: %+v", w)
+	}
+	if got := w.Text(); strings.Contains(got, "or a timer or callback right after it") {
+		t.Errorf("the offline text still hedges: %s", got)
+	}
+	steps[2].WokeHow = ""
+	if w := wakerFromSteps(steps, "h/b#2", 3); w == nil || w.How != "step" {
+		t.Errorf("an earlier bundle: %+v", w)
 	}
 }
 

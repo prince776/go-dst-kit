@@ -594,5 +594,22 @@ func wakerMoment(b *bundle.Bundle, here uint64, fail failFn, cause bool) (Resolv
 	if !ok {
 		return fail(fmt.Sprintf("%s, which takes step %d: %s", task, here, why))
 	}
-	return before(step, fmt.Sprintf("the scheduler made %s runnable after step %d (it takes step %d): the goroutine that took step %d, or a timer or callback that ran right after it, did; the step list doesn't say which (`waker` names a network cause when the bundle has one)", task, step, here, step)), nil
+	// The record that lists the task (index step) says who woke it when the
+	// bundle has WokeHow; an earlier bundle can't tell.
+	var who string
+	switch k := b.Steps[step].WokeKind(task); k {
+	case "task":
+		who = fmt.Sprintf("the goroutine that took step %d woke it", step)
+	case "spawn":
+		who = fmt.Sprintf("the goroutine that took step %d started it", step)
+	case "timer":
+		who = fmt.Sprintf("its own Sleep timer did, right after step %d; the goroutine of step %d didn't wake it", step, step)
+	case "spinner":
+		who = fmt.Sprintf("it was spinning, and was run again after step %d; the goroutine of step %d didn't wake it", step, step)
+	case "callback":
+		who = fmt.Sprintf("a timer or callback did, right after step %d; the goroutine of step %d didn't wake it", step, step)
+	default:
+		who = fmt.Sprintf("the goroutine that took step %d, or a timer or callback that ran right after it, did; this bundle's step list doesn't say which", step)
+	}
+	return before(step, fmt.Sprintf("the scheduler made %s runnable after step %d (it takes step %d): %s (`waker` names a network cause when the bundle has one)", task, step, here, who)), nil
 }

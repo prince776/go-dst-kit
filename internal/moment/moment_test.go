@@ -204,6 +204,29 @@ func TestWakeStepSaysItCannotTellWho(t *testing.T) {
 	}
 }
 
+// Verifies: [moment-names-its-step]
+// Fails if: wake-step, on a bundle whose steps record how each goroutine
+// was woken, still says it can't tell, or says the step's goroutine woke
+// it when a callback, timer or spin did, or doesn't say so when it did.
+func TestWakeStepUsesWokeHow(t *testing.T) {
+	for how, want := range map[string]string{
+		"t": "the goroutine that took step 3 woke it",
+		"c": "a timer or callback did, right after step 3; the goroutine of step 3 didn't wake it",
+		"z": "its own Sleep timer did, right after step 3",
+		"y": "it was spinning",
+	} {
+		b := run()
+		b.Steps[3].WokeHow = how
+		r, err := Resolve(b, "wake-step", 4)
+		if err != nil || r.Step != 3 {
+			t.Fatalf("%q: step %d, %v", how, r.Step, err)
+		}
+		if !strings.Contains(r.How, want) || strings.Contains(r.How, "doesn't say which") {
+			t.Errorf("WokeHow %q: %q, want %q", how, r.How, want)
+		}
+	}
+}
+
 // Verifies: [moment-never-guesses]
 // Fails if: a negative simulated time resolves; #0 blames the name; or an
 // offset's text says "1 steps" or loses its sign.
