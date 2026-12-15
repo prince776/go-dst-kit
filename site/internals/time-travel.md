@@ -230,7 +230,10 @@ is compared with the scheduler's last wake of it) is compared byte for byte
 with the head of the mirror. The `Write` that held its first byte is the
 waker. A connection that reuses an earlier one's addresses gets its own
 direction when it is made, so a late read of the dead one still links to the
-dead one's writes ([links-port-reuse]).
+dead one's writes ([links-port-reuse]). When two connections share their
+addresses before either is accepted, a read is never "certain", and a link
+that would name a write of an end the accepts paired with another
+connection becomes "unknown" instead: the bytes alone prove no pairing.
 
 **Why not "who armed the callback".** The scheduler could remember which
 goroutine armed each timer and name that goroutine in the wake. It is

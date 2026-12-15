@@ -28,7 +28,10 @@
 //     began before it returned, never a later one. When identity is
 //     ambiguous (a device that reuses a local address for a second
 //     connection before the first was accepted) its accepts, reads, EOFs
-//     and resets are "probably" with the reason, never "certain".
+//     and resets are "probably" with the reason, never "certain"; and a
+//     link naming a write of an end that the accepts paired with another
+//     connection (a third dial from the address, accepted between) is
+//     "unknown": equal bytes never prove a pairing.
 //   - [links-eof-reset] A read that ended in EOF is linked to the first
 //     Close or CloseWrite of the peer's end, a read that ended in a reset
 //     to the peer's call that failed first (with the call fault that fired
@@ -139,6 +142,9 @@ type End struct {
 	// address, unaccepted (found when the log is read): its peer was
 	// paired by address alone.
 	ambiguous bool
+	// peer: the end its accept or dial was resolved to when the log was
+	// read (nil until then, and for an end whose accept found no dial).
+	peer *End
 }
 
 type send struct {
@@ -442,8 +448,8 @@ func (l *Log) row(task string, wk Wake, c bundle.Cause) {
 func (e *End) row(task string, wk Wake, c bundle.Cause) {
 	l := e.l
 	l.row(task, wk, c)
-	if c.Sure == "certain" {
-		l.endRows = append(l.endRows, endRow{len(l.rows) - 1, e})
+	if c.Sure == "certain" || (c.Sure == "probably" && e.in != nil && (c.Kind == "bytes" || c.Kind == "eof" || c.Kind == "reset")) {
+		l.endRows = append(l.endRows, endRow{len(l.rows) - 1, e, e.in.writer})
 	}
 }
 
@@ -451,6 +457,7 @@ func (e *End) row(task string, wk Wake, c bundle.Cause) {
 type endRow struct {
 	row int
 	e   *End
+	w   *End // the end that wrote the direction e read (nil when unbound)
 }
 
 // ReadDone records a Read's result and, if the task was woken during the
@@ -812,6 +819,9 @@ func (l *Log) Rows() []bundle.Link {
 	defer l.mu.Unlock()
 	for _, p := range l.pending {
 		d, sure, why := l.acceptedDial(p)
+		if d != nil {
+			p.end.peer, d.end.peer = d.end, p.end
+		}
 		if p.row < 0 {
 			continue // took its dial, links nothing
 		}
@@ -827,7 +837,15 @@ func (l *Log) Rows() []bundle.Link {
 	// An end whose connection's dial overlapped another from its address
 	// was paired with its peer by address alone ([links-port-reuse]).
 	for _, er := range l.endRows {
-		if r := &l.rows[er.row]; er.e.ambiguous && r.Sure == "certain" {
+		r := &l.rows[er.row]
+		// A row that names a write of an end the accepts resolved to
+		// another connection than the reader's names a write that can't
+		// be the cause.
+		if w := er.w; w != nil && (er.e.peer != nil && er.e.peer != w || w.peer != nil && w.peer != er.e) && r.Sure != "unknown" {
+			r.Cause = unknown(r.Cause, r.What, "the end that wrote these bytes was paired with another connection's end: two connections shared these addresses (a device that reuses local addresses)")
+			continue
+		}
+		if er.e.ambiguous && r.Sure == "certain" {
 			r.Sure, r.Why = "probably", whyAmbiguous
 		}
 	}
