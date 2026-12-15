@@ -263,7 +263,7 @@ function bandLabel(e){
 }
 function bandTip(e){
  const to=e.to_ns<0?'the end':fmtT(e.to_ns);
- return bandLabel(e)+(e.fault?'  ('+e.fault+(e.call?', call fault c'+e.call:e.n?', fault '+e.n:'')+')':'')+'\n'+e.what+' on '+e.target+'\nfrom '+fmtT(e.from_ns)+' to '+to+(e.n||e.call?'\nclick: the cluster just after it':'');
+ return bandLabel(e)+(e.fault?'  ('+e.fault+(e.call?' call fault c'+e.call:e.n?' #'+e.n:'')+')':'')+'\n'+e.what+' on '+e.target+'\nfrom '+fmtT(e.from_ns)+' to '+to+(e.n||e.call?'\nclick: the cluster just after it':'');
 }
 function eventTip(e){
  return '['+e.kind+'] '+(e.msg||'')+'\n'+stepTime(e.step)+' · '+fmtT(e.sim_ns)+(e.host||e.process||e.goroutine?'\n'+[e.host,e.process&&e.process!==e.host?e.process:'',e.goroutine].filter(Boolean).join(' · '):'')+'\nclick: the cluster just after it';
@@ -300,18 +300,18 @@ function draw(){
  const drawn=new Set();
  for(const e of D.timeline){
   const i=rowOf[e.target];if(i===undefined)continue;
-  const r=rows[i], to=e.to_ns<0?end:e.to_ns;
-  if(r.net){const k=e.what+'|'+e.from_ns+'|'+e.to_ns+'|'+(e.n||'')+'|'+(e.call||'');if(drawn.has(k))continue;drawn.add(k)}
+  const rw=rows[i], to=e.to_ns<0?end:e.to_ns;
+  if(rw.net){const k=e.what+'|'+e.from_ns+'|'+e.to_ns+'|'+(e.n||'')+'|'+(e.call||'');if(drawn.has(k))continue;drawn.add(k)}
   const c=({down:'var(--b-down)',paused:'var(--b-pause)',cut:'var(--b-cut)'})[e.what]||'var(--b-slow)';
-  const bx=x(e.from_ns), bw=Math.max(2,x(to)-bx), by=r.y+4, bh=r.h-8;
-  const g=el('g',{style:(e.call||e.n)?'cursor:pointer':''});
-  g.append(el('rect',{x:bx,y:by,width:bw,height:bh,rx:3,fill:c,'fill-opacity':.25,stroke:c,'stroke-width':1.5}));
-  const lab=r.net&&!netOpen?(e.fault?e.fault.split('.')[0]+' '+e.fault.replace(/^[^.]*\./,'').replace(/-/g,' '):'link '+e.what):bandLabel(e);
+  const bx=x(e.from_ns), bw=Math.max(2,x(to)-bx), by=rw.y+4, bh=rw.h-8;
+  const r=el('g',{style:(e.call||e.n)?'cursor:pointer':''});
+  r.append(el('rect',{x:bx,y:by,width:bw,height:bh,rx:3,fill:c,'fill-opacity':.25,stroke:c,'stroke-width':1.5}));
+  const lab=rw.net&&!netOpen?(e.fault?e.fault.split('.')[0]+' '+e.fault.replace(/^[^.]*\./,'').replace(/-/g,' '):'link '+e.what):bandLabel(e);
   const fit=Math.floor((bw-10)/7);
-  if(fit>=4){const t=el('text',{x:bx+6,y:by+bh/2+4.5,'font-size':12.5,fill:'var(--fg)','pointer-events':'none'});t.textContent=lab.length<=fit?lab:lab.slice(0,fit-1)+'\u2026';g.append(t)}
-  tipOn(g,bandTip(e));
-  if(e.call)g.onclick=()=>go('fault c'+e.call);else if(e.n)g.onclick=()=>go('fault '+e.n);
-  root.append(g);
+  if(fit>=4){const t=el('text',{x:bx+6,y:by+bh/2+4.5,'font-size':12.5,fill:'var(--fg)','pointer-events':'none'});t.textContent=lab.length<=fit?lab:lab.slice(0,fit-1)+'\u2026';r.append(t)}
+  tipOn(r,bandTip(e));
+  if(e.call)r.onclick=()=>go('fault c'+e.call);else if(e.n)r.onclick=()=>go('fault '+e.n);
+  root.append(r);
  }
  // event ticks: tall, coloured by kind
  D.events.forEach((e,j)=>{

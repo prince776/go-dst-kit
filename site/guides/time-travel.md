@@ -426,6 +426,14 @@ same: left and right arrows for one step, Shift with them for 100 steps,
 playhead moves at once; the panel follows when the replay answers, and
 while it replays the old content stays, dimmed, under "replaying to N".
 
+The page follows the system's light or dark setting; the button at the top
+right switches and remembers the choice. The hosts are the first lanes; the
+network's links are one **network** lane (the partitions and cuts, labelled
+"link cut") until you click its name, which opens one lane per link. A fault's
+band carries a short label ("kv power loss") when it fits. Hover any band,
+tick or the failure marker for its text, step and time. The kind pills above
+the timeline switch event kinds on and off and are its legend.
+
 The side panel has a header that stays in view: "Step 18211 · 5.922 s", the
 moment it came from, and what runs next ("just before kv/...#1289 runs (on
 kv)"). Under it is what `dst explain -json` gives for that step: the faults,

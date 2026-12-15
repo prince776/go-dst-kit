@@ -432,3 +432,32 @@ func TestTimelinePageFitsItsRoom(t *testing.T) {
 		t.Error("the page sizes the axis from the window, not its own room")
 	}
 }
+
+// Verifies: [timeline-serves-explain]
+// Fails if: the page lacks either theme (light as the base, dark for the
+// system's dark mode and for the toggle) driven by one set of variables
+// for the background, panels, ink, lines, accent and each event kind; the
+// toggle that overrides the system and is remembered (in a try/catch); the
+// network's links collapsed into one lane that a click expands; the
+// labelled fault bands; a tooltip on the marks; or a hard-coded colour in
+// the drawing (which one theme would get wrong).
+func TestTimelinePageHasThemesAndTheClearerTimeline(t *testing.T) {
+	page := string(newTimelineServer(&bundle.Bundle{}, "/x", ".", io.Discard).page)
+	for _, want := range []string{
+		"prefers-color-scheme:dark", ":root[data-theme=dark]", ":root:not([data-theme=light])",
+		"--bg:#ffffff", "--panel:#f7f8fa", "--fg:#1d2433", "--mut:#5b6475", "--line:#e3e6eb", "--acc:#2563eb",
+		"--k-fault:#e5484d", "--k-net:#0ea5e9", "--k-mark:#16a34a", "--k-watch:", "--k-disk:", "--k-check:", "--k-user:", "--k-point:",
+		`id="theme"`, "localStorage.setItem('dst-theme'", "localStorage.getItem('dst-theme'", "catch(e){}",
+		"let netOpen=false", "netOpen=!netOpen;draw()", "'network'", "function bandLabel(e)", "function tipOn(node,text)", `id="tip"`, "function eventTip(e)",
+		"function niceStep(span)", "' s'", "'failure'",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// The drawing takes its colours from the variables.
+	js := page[strings.Index(page, "function draw()"):strings.Index(page, "function placePlayhead()")]
+	if strings.Contains(js, "'#") && strings.Contains(strings.ReplaceAll(js, "fill:'#fff'", ""), "'#") {
+		t.Errorf("a colour in the drawing isn't a variable")
+	}
+}
