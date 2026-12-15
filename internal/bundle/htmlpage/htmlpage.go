@@ -307,7 +307,7 @@ function draw(){
  // bands: a fault's bands, tinted, with a solid edge. The label goes inside when all of it
  // fits, else just outside: right of the band, else left, else above or below with a thin
  // leader. The collapsed network draws each distinct band once.
- const drawn=new Set(), occ=rows.map(()=>[]), todo=[];
+ const drawn=new Set(), occ=rows.map(()=>[]), ticks=rows.map(()=>[]), todo=[];
  for(const e of D.timeline){
   const i=rowOf[e.target];if(i===undefined)continue;
   const rw=rows[i], to=e.to_ns<0?end:e.to_ns;
@@ -329,14 +329,18 @@ function draw(){
   const i=laneFor(e), r=i<0?null:rows[i];if(!r)return;
   const th=r.h*.7, c=el('rect',{x:x(e.sim_ns)-1.25,y:r.y+(r.h-th)/2,width:2.5,height:th,fill:colors[e.kind]||'var(--k-user)',style:'cursor:pointer'});
   c.onclick=()=>{show(j);go(momentFor(D.events[j]))};tipOn(c,eventTip(e));root.append(c);
+  ticks[i].push([x(e.sim_ns)-1.25,x(e.sim_ns)+1.25,r.y+(r.h-th)/2,r.y+(r.h+th)/2]);
  });
- // the band labels, above the ticks: inside if all of it fits, else just outside
- const free=(i,x0,x1,y0,y1)=>{const r=rows[i];return x0>=LW+2&&x1<=W+LW+6&&y0>=r.y-8&&y1<=r.y+r.h+8&&!occ[i].some(o=>x0<o[1]+3&&x1>o[0]-3&&y0<o[3]&&y1>o[2])};
+ // the band labels, above the ticks: inside if all of it fits, else just outside; never over
+ // another band or label, and over event ticks only when no place clear of them is left
+ const hit=(l,x0,x1,y0,y1)=>l.some(o=>x0<o[1]+3&&x1>o[0]-3&&y0<o[3]&&y1>o[2]);
+ const free=(i,x0,x1,y0,y1,overTicks)=>{const r=rows[i];return x0>=LW+2&&x1<=W+LW+6&&y0>=r.y-8&&y1<=r.y+r.h+8&&!hit(occ[i],x0,x1,y0,y1)&&(overTicks||!hit(ticks[i],x0,x1,y0,y1))};
  for(const b of todo){
   const tw=b.lab.length*7.2, mid=b.by+b.bh/2, cy=mid+4.5, ab=b.by-5, be=b.by+b.bh+15;
-  const put=(tx,ty,anchor,leader)=>{
+  const put=(tx,ty,anchor,leader,pill)=>{
    const t=el('text',{x:tx,y:ty,'text-anchor':anchor,'font-size':12.5,fill:'var(--fg)','pointer-events':'none',stroke:'var(--bg)','stroke-width':4,'paint-order':'stroke','stroke-linejoin':'round'});
    t.textContent=b.lab;root.append(t);
+   if(pill){let w=tw;try{w=t.getComputedTextLength()||tw}catch(_){}const px=anchor==='end'?tx-w:tx;t.before(el('rect',{x:px-5,y:ty-13,width:w+10,height:18,rx:4,fill:'var(--bg)','fill-opacity':.94,stroke:b.c,'stroke-width':1,'pointer-events':'none'}))}
    const x0=anchor==='end'?tx-tw:tx;occ[b.i].push([x0,x0+tw,ty-13,ty+4]);
    if(leader)root.append(el('line',{x1:leader[0],y1:leader[1],x2:leader[0],y2:leader[2],stroke:b.c,'stroke-width':1.5,'pointer-events':'none'}));
   };
@@ -347,8 +351,15 @@ function draw(){
    [b.bx,'start',be,[b.bx+2,b.by+b.bh,be-12]],[ex,'end',be,[ex-2,b.by+b.bh,be-12]],
    [b.bx,'start',ab-16,[b.bx+2,b.by,ab-12]],[b.bx,'start',be+16,[b.bx+2,b.by+b.bh,be+4]]];
   let done=false;
-  for(const [tx,an,ty,ld] of tries){const x0=an==='end'?tx-tw:tx;if(free(b.i,x0,x0+tw,ty-13,ty+4)){put(tx,ty,an,ld);done=true;break}}
-  // (with no free place the label is left out rather than drawn over another; the tooltip has it)
+  for(const [tx,an,ty,ld] of tries){const x0=an==='end'?tx-tw:tx;if(free(b.i,x0,x0+tw,ty-13,ty+4,false)){put(tx,ty,an,ld);done=true;break}}
+  if(!done){
+   // no place clear of the ticks: the place crossing the fewest, on a small card so it reads
+   let best=null,bn=1e9;
+   for(const tr of tries){const [tx,an,ty]=tr,x0=an==='end'?tx-tw:tx;if(!free(b.i,x0,x0+tw,ty-13,ty+4,true))continue;
+    const n=ticks[b.i].filter(o=>x0<o[1]+3&&x0+tw>o[0]-3&&ty-13<o[3]&&ty+4>o[2]).length;if(n<bn){bn=n;best=tr}}
+   if(best)put(best[0],best[2],best[1],best[3],true);
+  }
+  // (with no place clear of bands and labels the label is left out; the tooltip has it)
  }
  // the failure: a red marker at its time, labelled
  if(M.failure.message){

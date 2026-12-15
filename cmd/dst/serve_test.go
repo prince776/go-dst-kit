@@ -466,6 +466,8 @@ func TestTimelinePageHasThemesAndTheClearerTimeline(t *testing.T) {
 // Fails if: a fault band's label is cut short (an ellipsis in the drawing)
 // instead of being put outside the band when it doesn't fit; the label
 // has no places to try (right, left, above, below, each with its leader);
+// a label is put over event ticks while a place clear of them is left, or
+// over ticks without a card behind it;
 // the rows don't share the height between the toolbar and the window's
 // bottom (30 to 88px, set again on a resize and when the event detail
 // opens); or the event detail shows before an event is clicked.
@@ -473,7 +475,8 @@ func TestTimelinePageFillsTheHeightAndNeverCutsLabels(t *testing.T) {
 	page := string(newTimelineServer(&bundle.Bundle{}, "/x", ".", io.Discard).page)
 	for _, want := range []string{
 		"function fitRows()", "innerHeight-top", "MINH=30, MAXH=88", "fitRows();rows=[]",
-		"const tries=[", "const free=(i,x0,x1,y0,y1)=>", "text-anchor':anchor", "paint-order",
+		"const tries=[", "const free=(i,x0,x1,y0,y1,overTicks)=>", "text-anchor':anchor", "paint-order",
+		"ticks[i].push(", "(overTicks||!hit(ticks[i],x0,x1,y0,y1))", "free(b.i,x0,x0+tw,ty-13,ty+4,false)", "if(pill){", "put(best[0],best[2],best[1],best[3],true)",
 		`id="detail" class="mut" hidden`, "document.getElementById('detail').hidden=false;", "d.hidden?0:d.offsetHeight",
 	} {
 		if !strings.Contains(page, want) {
