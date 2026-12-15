@@ -913,6 +913,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			if *flagJSON == "" {
 				t.Fatalf("dsttest: -dst.at needs -dst.json: where the state at the step is written")
 			}
+			opts.atOut.Test = t.Name()
 			if err := writeAt(*flagJSON, opts.atOut); err != nil {
 				t.Fatalf("dsttest: -dst.at: %v", err)
 			}

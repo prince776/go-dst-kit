@@ -10,6 +10,9 @@ import (
 // it as one JSON line to -dst.json; the format is as experimental as the
 // bundle's.
 type At struct {
+	// Test is the test whose Run wrote it: a replay of a subtest also runs
+	// its parent's Run calls, and each writes one.
+	Test string `json:"test,omitempty"`
 	Step uint64 `json:"step"`
 	// Reached is false if the run ended before step Step (Steps then
 	// holds the steps it did take, as a drift report needs).

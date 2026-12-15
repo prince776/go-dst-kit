@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -392,9 +391,22 @@ func capture(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, n 
 			"for example: SOME_VAR=value dst explain DIR MOMENT. An edited program can also end sooner.\n"+
 			"The test binary printed:\n%s", lastBytes(buf.String(), 2000))
 	}
+	// One line per Run that reached -dst.at: a subtest's replay runs its
+	// parent's Run calls first. The state is the bundle's test's.
 	var at bundle.At
-	if err := json.Unmarshal(bytes.TrimSpace(data), &at); err != nil {
-		return nil, fmt.Errorf("the test binary's state: %v", err)
+	found := false
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
+		var one bundle.At
+		if err := json.Unmarshal(line, &one); err != nil {
+			return nil, fmt.Errorf("the test binary's state: %v", err)
+		}
+		if b.Manifest.Test == "" || one.Test == b.Manifest.Test {
+			at, found = one, true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("the test binary wrote no state for %s", b.Manifest.Test)
 	}
 	switch {
 	case at.Checked == "differs":
@@ -489,8 +501,10 @@ func momentEnvNote(m bundle.Manifest, step uint64) string {
 
 // replayOutcome runs the bundle's test binary on the bundle's path, as
 // its replay line does and without stopping, and returns how the run
-// ends: failed, its kind and check.
-func replayOutcome(ctx context.Context, bin, pkgDir string, a replayArgs) (failed bool, kind, check string, err error) {
+// ends: failed, its kind and check. A replay of a subtest also runs the
+// Run calls of its parent that come before it, so the record is the one of
+// test (the bundle's test), not the first.
+func replayOutcome(ctx context.Context, bin, pkgDir, test string, a replayArgs) (failed bool, kind, check string, err error) {
 	tmp, err := os.MkdirTemp("", "dst-outcome")
 	if err != nil {
 		return false, "", "", err
@@ -510,13 +524,14 @@ func replayOutcome(ctx context.Context, bin, pkgDir string, a replayArgs) (faile
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		var rec struct {
 			Kind    string `json:"kind"`
+			Test    string `json:"test"`
 			Outcome string `json:"outcome"`
 			Failure *struct {
 				Kind  string `json:"kind"`
 				Check string `json:"check"`
 			} `json:"failure"`
 		}
-		if json.Unmarshal(line, &rec) != nil || rec.Kind != "seed" {
+		if json.Unmarshal(line, &rec) != nil || rec.Kind != "seed" || test != "" && rec.Test != test {
 			continue
 		}
 		if rec.Outcome == "fail" && rec.Failure != nil {
@@ -524,7 +539,7 @@ func replayOutcome(ctx context.Context, bin, pkgDir string, a replayArgs) (faile
 		}
 		return false, "", "", nil
 	}
-	return false, "", "", errors.New("the replay of the bundle's run wrote no seed record")
+	return false, "", "", fmt.Errorf("the replay of the bundle's run wrote no seed record of %s", test)
 }
 
 // confirmFails is the check a command that replays to the failing step
@@ -532,7 +547,7 @@ func replayOutcome(ctx context.Context, bin, pkgDir string, a replayArgs) (faile
 // bundle's run did. If it doesn't, an env var's value or the code differs,
 // and the state at the step would belong to another run.
 func confirmFails(ctx context.Context, b *bundle.Bundle, bin, pkgDir string, a replayArgs) error {
-	failed, kind, check, err := replayOutcome(ctx, bin, pkgDir, a)
+	failed, kind, check, err := replayOutcome(ctx, bin, pkgDir, b.Manifest.Test, a)
 	if err != nil {
 		return err
 	}

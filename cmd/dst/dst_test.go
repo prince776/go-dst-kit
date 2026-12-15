@@ -161,6 +161,25 @@ func TestFixtureCounter(t *testing.T) { fixture(t, counter) }
 func TestFixtureLines(t *testing.T)   { fixture(t, lines) }
 func TestFixtureStuck(t *testing.T)   { fixture(t, stuck) }
 func TestFixturePlanted(t *testing.T) { fixture(t, planted) }
+
+// TestFixtureParentSub is a test whose own Run (one that passes) comes
+// before a subtest's Run (the ledger, which fails): a replay of the
+// subtest alone (-run '^TestFixtureParentSub$/^sub$') still plays the
+// parent's Run.
+func TestFixtureParentSub(t *testing.T) {
+	if !fixtureOn() {
+		t.Skip("a fixture for the subtest replay (DST_FIXTURE=1)")
+	}
+	dsttest.Run(t, fixtureOpts, func(h *dsttest.Harness) {
+		h.Host("a", func(w *dst.World) {
+			for {
+				w.Sleep(10 * time.Millisecond)
+			}
+		})
+	})
+	t.Run("sub", func(t *testing.T) { dsttest.Run(t, fixtureOpts, ledger) })
+}
+
 func TestFixturePoison(t *testing.T) {
 	if !fixtureOn() {
 		t.Skip("a fixture for dst why (DST_FIXTURE=1)")
@@ -1147,4 +1166,38 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
+}
+
+// Verifies: [replay-fails-as-bundle]
+// Fails if dst explain at the failing step, or at a step before it, of a
+// bundle of a subtest's Run (here the ledger's panic) is judged by the
+// outcome of its parent's Run, which the subtest's replay plays first (it
+// passes): it refuses the replay as one that doesn't fail as the
+// bundle's run did, or can't read the state at the step.
+func TestSubtestReplayJudgesItsOwnRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs a test binary")
+	}
+	// The bundle of a real run of the fixture (a worker reruns the test up
+	// to the call, so the subtest's call must come from the test itself).
+	tmp := t.TempDir()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestFixtureParentSub$", "-dst.bundle="+tmp)
+	cmd.Env = append(os.Environ(), "DST_FIXTURE=1")
+	_ = cmd.Run() // it fails by design
+	found, _ := filepath.Glob(filepath.Join(tmp, "*", "TestFixtureParentSub_sub", "1"))
+	if len(found) != 1 {
+		t.Fatalf("the fixture left no bundle for its subtest: %v", found)
+	}
+	dir := found[0]
+	b, err := bundle.Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := strconv.FormatUint(b.Manifest.Failure.Step, 10)
+	if x, msg, code := explainJSON(t, dir, fail); code != 0 || x.Step != b.Manifest.Failure.Step {
+		t.Errorf("explain at the failing step: exit %d\n%s", code, msg)
+	}
+	if x, msg, code := explainJSON(t, dir, "7"); code != 0 || x.Step != 7 {
+		t.Errorf("explain before the failure: exit %d\n%s", code, msg)
+	}
 }
