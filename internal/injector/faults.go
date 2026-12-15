@@ -171,6 +171,10 @@ func (r *Faults) Fired(c *Call, on string) (dropped bool) {
 	return dropped
 }
 
+// Count is how many call faults have fired: right after Fired, the
+// firing's own number.
+func (r *Faults) Count() int { return r.fired }
+
 // Exactly is m with the fault name enabled at exactly chance in every
 // run (the swarm never turns it off), and p's settings: for a device's
 // own tests.

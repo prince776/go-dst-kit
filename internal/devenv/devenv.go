@@ -40,8 +40,9 @@ type Hooks struct {
 	Spared func(host string) bool
 	// PowerLoss is asked before a component cuts its host's power inside
 	// its own call (CrashSelf), fault being the per-call fault that last
-	// fired in it: false refuses (a limit). PowerOff then cuts it.
-	PowerLoss func(host, fault string) bool
+	// fired in it, call its number among the call faults (0: none):
+	// false refuses (a limit). PowerOff then cuts it.
+	PowerLoss func(host, fault string, call int) bool
 	PowerOff  func(host string)
 }
 
@@ -59,6 +60,7 @@ type Env struct {
 	calls  map[*fault.CallFault]*envCall
 	props  map[string]*envProp
 	fired  string // the per-call fault that last fired (CrashSelf's cause)
+	firedN int    // its number among the call faults
 	// Defaults is what dsttest's default constructor for this component
 	// builds from (simdisk.Options, simnet.Options).
 	Defaults any
@@ -167,7 +169,7 @@ func (e *Env) Happens(f *fault.CallFault) bool {
 	if e.h.Faults.Fired(c.c, e.name) {
 		return false
 	}
-	e.fired = c.c.Name
+	e.fired, e.firedN = c.c.Name, e.h.Faults.Count()
 	return true
 }
 
@@ -198,9 +200,9 @@ func (e *Env) CrashSelf() {
 	}
 	// The cause is the per-call fault that fired last in this Env, once:
 	// a later CrashSelf without one isn't blamed on it.
-	cause := e.fired
-	e.fired = ""
-	if e.h.PowerLoss != nil && !e.h.PowerLoss(e.host, cause) {
+	cause, n := e.fired, e.firedN
+	e.fired, e.firedN = "", 0
+	if e.h.PowerLoss != nil && !e.h.PowerLoss(e.host, cause, n) {
 		return
 	}
 	e.h.PowerOff(e.host)

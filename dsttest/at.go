@@ -94,7 +94,7 @@ func (h *Harness) capture(next *sched.Task) *bundle.At {
 	base := h.start()
 	for _, e := range h.Timeline() {
 		if e.To.IsZero() {
-			at.Faults = append(at.Faults, bundle.Entry{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(base)), To: -1})
+			at.Faults = append(at.Faults, bundle.Entry{N: e.N, Call: e.call, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(base)), To: -1})
 		}
 	}
 	var live []*sched.Task

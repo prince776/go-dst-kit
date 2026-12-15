@@ -183,9 +183,13 @@ type Event struct {
 	Attrs map[string]string `json:"attrs,omitempty"`
 }
 
-// Entry is one timeline entry.
+// Entry is one timeline entry. N is its fault event's number; Call, when
+// a per-call fault began it (a power loss inside an I/O call), that call
+// fault's number (the moment "fault cN"); a bundle written before has
+// none, and reads with 0.
 type Entry struct {
 	N      int    `json:"n,omitempty"`
+	Call   int    `json:"call,omitempty"`
 	Fault  string `json:"fault,omitempty"`
 	What   string `json:"what"`
 	Target string `json:"target"`

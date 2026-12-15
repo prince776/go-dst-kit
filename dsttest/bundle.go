@@ -416,7 +416,7 @@ func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
 	}
 	var tl []bundle.Entry
 	for _, e := range rec.timeline {
-		x := bundle.Entry{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(rec.start)), To: -1}
+		x := bundle.Entry{N: e.N, Call: e.call, Fault: e.Fault, What: e.What, Target: e.Target, From: int64(e.From.Sub(rec.start)), To: -1}
 		if !e.To.IsZero() {
 			x.To = int64(e.To.Sub(rec.start))
 		}

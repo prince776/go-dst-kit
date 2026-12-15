@@ -373,7 +373,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	hooks := &devenv.Hooks{
 		Mark:   func(marker string) { h.Mark(marker) },
 		Spared: func(name string) bool { return h.spared[name] },
-		PowerLoss: func(host, fault string) bool {
+		PowerLoss: func(host, fault string, call int) bool {
 			m := h.hostNamed(host)
 			if m == nil {
 				return true
@@ -389,7 +389,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 				h.Logf("inject: %s would lose power inside an I/O call: refused (MaxDown)", m.Name())
 				return false
 			}
-			h.inject.As(injector.Cause{Fault: fault}, func() { h.tagHost(m) })
+			h.inject.As(injector.Cause{Fault: fault, Call: call}, func() { h.tagHost(m) })
 			h.restartAfterPowerLoss(m)
 			return true
 		},

@@ -691,6 +691,10 @@
 //     slow links, lossy links losing segments, connections reset at a
 //     heal, slow hosts stalling, and slow disks all occur; none of the
 //     stalls, losses or resets happen after the fault phase.
+//   - [timeline-names-call-fault] A bundle's timeline entry begun by a
+//     per-call fault (a component's power loss inside its call, a user's
+//     component included) carries that firing's call fault number (its
+//     "call", the moment "fault cN"), the number the event log gives it.
 //   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries
 //     are exactly the crashes and kills to their restarts, the pauses to
 //     their resumes (or the crash that ended them), and the blocks to

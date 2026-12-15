@@ -51,6 +51,7 @@ const strikePoll = 10 * time.Millisecond
 type Cause struct {
 	Fault string
 	N     int
+	Call  int // a call fault's number, in its own sequence (Faults.Fired); 0 for a fault event
 }
 
 // Injection is one injection that acted.
