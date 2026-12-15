@@ -17,8 +17,10 @@
 //	waker                just before the call that woke the current one's goroutine: the
 //	                     other side's Write, Close, send or Dial when the bundle's links
 //	                     name it (on another host), else the step that woke it
-//	woken                just before the step that woke the current one's goroutine
-//	                     (a callback or goroutine), whatever the links say
+//	wake-step            just before the step after which the current one's goroutine
+//	                     became runnable: the scheduler's answer, whatever the links
+//	                     say. That step's goroutine, or a timer or callback that ran
+//	                     right after it, made it runnable (woken is the same moment)
 //	-1, +3               steps before and after the current one
 //
 // and any of them may be followed by an offset after a space ("fault 4
@@ -49,7 +51,7 @@
 //   - [waker-crosses-hosts] "waker" at the step a goroutine's network call
 //     returned in, when the bundle's links name the other side's call
 //     (certain or probably), is the step that call began in: a step of
-//     another goroutine, usually on another host. "woken" is the
+//     another goroutine, usually on another host. "wake-step" is the
 //     scheduler's own answer, and a link the kit isn't sure of is never
 //     followed.
 //
@@ -76,7 +78,11 @@ type Error struct {
 func (e *Error) Error() string {
 	s := fmt.Sprintf("moment %q: %s", e.Moment, e.Msg)
 	if len(e.Candidates) > 0 {
-		s += "; close:\n  " + strings.Join(e.Candidates, "\n  ")
+		if strings.HasSuffix(e.Msg, ":") { // the message introduces the list itself
+			s += "\n  " + strings.Join(e.Candidates, "\n  ")
+		} else {
+			s += "; close:\n  " + strings.Join(e.Candidates, "\n  ")
+		}
 	}
 	return s
 }
@@ -158,7 +164,11 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		if err != nil {
 			return fail("not a step offset")
 		}
-		return before(uint64(int64(here)+n), fmt.Sprintf("%d steps from step %d", n, here)), nil
+		unit := "steps"
+		if n == 1 || n == -1 {
+			unit = "step"
+		}
+		return before(uint64(int64(here)+n), fmt.Sprintf("%+d %s from step %d", n, unit, here)), nil
 	case m[0] >= '0' && m[0] <= '9':
 		n, err := strconv.ParseUint(m, 10, 64)
 		if err != nil {
@@ -169,6 +179,9 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		d, err := time.ParseDuration(m[2:])
 		if err != nil {
 			return fail("not a duration: " + err.Error())
+		}
+		if d < 0 {
+			return fail("a simulated time can't be negative (the run starts at t=0)")
 		}
 		if len(b.Steps) == 0 {
 			return fail("the bundle has no step list (written before dst-bundle/2.1): rewrite it with this kit")
@@ -192,10 +205,10 @@ func resolveBase(b *bundle.Bundle, m string, here uint64, fail failFn) (Resolved
 		return goroutineMoment(b, verb, arg, here, fail)
 	case m == "waker":
 		return wakerMoment(b, here, fail, true)
-	case m == "woken":
+	case m == "wake-step", m == "woken":
 		return wakerMoment(b, here, fail, false)
 	}
-	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, woken, and +N or -N")
+	return fail("unknown moment; the kinds are fail, a step number, t=DURATION, fault N, fault cN, log \"TEXT\", mark \"NAME\", watch \"NAME\", prev G, next G, waker, wake-step, and +N or -N")
 }
 
 var (
@@ -328,7 +341,11 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 	k := 0
 	var user []string
 	for _, e := range b.Events {
-		if e.Kind != "user" {
+		// The program's lines (dst.Logf, h.Logf: kind "user") and the kit's
+		// own (kind "fault": "inject: restart kv", the faults' lines), the
+		// ones trace prints. Other kinds (scheduler, net, disk) are not log
+		// lines.
+		if e.Kind != "user" && e.Kind != "fault" {
 			continue
 		}
 		if strings.Contains(e.Msg, text) {
@@ -346,7 +363,7 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 	if len(user) == 0 {
 		return fail("the run logged no lines (dst.Logf, h.Logf)")
 	}
-	return fail(fmt.Sprintf("no log line contains %q; the first ones are", text), user...)
+	return fail(fmt.Sprintf("no log line contains %q; the first ones are:", text), user...)
 }
 
 // namedMoment is the moment just after the nth event of kind kind (the
@@ -354,7 +371,10 @@ func logMoment(b *bundle.Bundle, arg string, fail failFn) (Resolved, error) {
 // given.
 func namedMoment(b *bundle.Bundle, kind, what, arg string, fail failFn) (Resolved, error) {
 	name, nth := textArg(arg)
-	if name == "" || nth < 1 {
+	if name != "" && nth < 1 {
+		return fail(fmt.Sprintf("%s %q: occurrences count from #1, not #%d", kind, name, nth))
+	}
+	if name == "" {
 		return fail(fmt.Sprintf("want a %s's name (%s \"name\", %s \"name\" #2)", what, kind, kind))
 	}
 	k := 0
@@ -386,7 +406,7 @@ func namedMoment(b *bundle.Bundle, kind, what, arg string, fail failFn) (Resolve
 	if len(names) == 0 {
 		return fail(fmt.Sprintf("the bundle holds no %s events (a bundle written before this kit recorded them: rewrite it)", what))
 	}
-	return fail(fmt.Sprintf("no %s is named %q; this run's are", what, name), firstN(names, 8)...)
+	return fail(fmt.Sprintf("no %s is named %q; this run's are:", what, name), firstN(names, 8)...)
 }
 
 // matches reports whether a task ("host/name#id") is what g names: all of
@@ -574,5 +594,5 @@ func wakerMoment(b *bundle.Bundle, here uint64, fail failFn, cause bool) (Resolv
 	if !ok {
 		return fail(fmt.Sprintf("%s, which takes step %d: %s", task, here, why))
 	}
-	return before(step, fmt.Sprintf("the step before %s took step %d: its goroutine woke it (or a timer or callback right after it)", task, here)), nil
+	return before(step, fmt.Sprintf("the scheduler made %s runnable after step %d (it takes step %d): the goroutine that took step %d, or a timer or callback that ran right after it, did; the step list doesn't say which (`waker` names a network cause when the bundle has one)", task, step, here, step)), nil
 }

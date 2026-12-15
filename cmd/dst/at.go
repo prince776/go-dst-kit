@@ -115,6 +115,24 @@ func goOut(ctx context.Context, dir string, args ...string) (string, error) {
 	return so.String(), nil
 }
 
+func absDir(dir string) string {
+	if a, err := filepath.Abs(dir); err == nil {
+		return a
+	}
+	return dir
+}
+
+// goListReason is the first line of go's own complaint (not its "go
+// list ...: exit status 1" header, and not its "go get" advice).
+func goListReason(err error) string {
+	_, rest, ok := strings.Cut(err.Error(), "\n")
+	if !ok {
+		return err.Error()
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+	return first
+}
+
 // sourceKey hashes what a test binary of pkg is built from: the package
 // and build flags, the Go version and platform, and the contents of the Go
 // files (and go.mod, go.sum) of every non-standard package it depends on,
@@ -122,12 +140,21 @@ func goOut(ctx context.Context, dir string, args ...string) (string, error) {
 // binary must run.
 func sourceKey(ctx context.Context, dir string, a replayArgs) (key, pkgDir string, err error) {
 	args := append([]string{"list", "-deps", "-test"}, a.build...)
-	args = append(args, "-f", `{{if not .Standard}}{{.ImportPath}}|{{.Dir}}|{{join .GoFiles ","}},{{join .CgoFiles ","}},{{join .SFiles ","}},{{join .EmbedFiles ","}},{{join .TestGoFiles ","}},{{join .XTestGoFiles ","}}{{end}}`, a.pkg)
+	// Per package: the files its build reads (Go, cgo and the C family,
+	// assembly, syso, embeds); and, after a second "|", the files only the
+	// package under test's own test build reads (its _test.go files and
+	// test embeds). A dependency's _test.go files are not part of the
+	// binary, so only the package under test's are hashed.
+	args = append(args, "-f", `{{if not .Standard}}{{.ImportPath}}|{{.Dir}}|{{join .GoFiles ","}},{{join .CgoFiles ","}},{{join .CFiles ","}},{{join .CXXFiles ","}},{{join .HFiles ","}},{{join .MFiles ","}},{{join .FFiles ","}},{{join .SFiles ","}},{{join .SysoFiles ","}},{{join .SwigFiles ","}},{{join .SwigCXXFiles ","}},{{join .EmbedFiles ","}}|{{join .TestGoFiles ","}},{{join .XTestGoFiles ","}},{{join .TestEmbedFiles ","}},{{join .XTestEmbedFiles ","}}{{end}}`, a.pkg)
 	out, err := goOut(ctx, dir, args...)
 	if err != nil {
-		return "", "", err
+		// Most often dst runs outside the module that has the test.
+		return "", "", fmt.Errorf("go can't list the test's package %s from %s: run dst from the module that has the test, or pass -dir DIR (the module's directory)\n(go list said: %s)", a.pkg, absDir(dir), goListReason(err))
 	}
-	env, err := goOut(ctx, dir, "env", "GOVERSION", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED")
+	// The settings that change the binary without changing a source file.
+	env, err := goOut(ctx, dir, "env", "GOVERSION", "GOOS", "GOARCH", "GOFLAGS", "CGO_ENABLED", "GOEXPERIMENT",
+		"GOARM", "GOARM64", "GOAMD64", "GO386", "GOMIPS", "GOPPC64", "GORISCV64", "GOWASM",
+		"CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS")
 	if err != nil {
 		return "", "", err
 	}
@@ -137,8 +164,8 @@ func sourceKey(ctx context.Context, dir string, a replayArgs) (key, pkgDir strin
 	seen := map[string]bool{}
 	dirs := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		parts := strings.SplitN(line, "|", 3)
-		if len(parts) != 3 {
+		parts := strings.SplitN(line, "|", 4)
+		if len(parts) != 4 {
 			continue
 		}
 		path, d := strings.TrimSpace(strings.Split(parts[0], " ")[0]), parts[1]
@@ -146,7 +173,11 @@ func sourceKey(ctx context.Context, dir string, a replayArgs) (key, pkgDir strin
 			pkgDir = d
 		}
 		dirs[d] = true
-		for _, f := range strings.Split(parts[2], ",") {
+		names := parts[2]
+		if path == a.pkg || path == a.pkg+"_test" || path == a.pkg+".test" {
+			names += "," + parts[3]
+		}
+		for _, f := range strings.Split(names, ",") {
 			if f != "" && !filepath.IsAbs(f) && !seen[filepath.Join(d, f)] {
 				seen[filepath.Join(d, f)] = true
 				files = append(files, filepath.Join(d, f))
@@ -197,35 +228,103 @@ func testBinary(ctx context.Context, bundleDir, modDir string, a replayArgs) (bi
 	}
 	bin = filepath.Join(cache, key+suffix)
 	if _, err := os.Stat(bin); err == nil {
+		now := time.Now()
+		os.Chtimes(bin, now, now) // in use: a concurrent dst's pruneOld spares it
 		return bin, pkgDir, false, nil
 	}
 	if err := os.MkdirAll(cache, 0o755); err != nil {
 		return "", "", false, err
 	}
-	abs, err := filepath.Abs(bin)
-	if err != nil {
-		return "", "", false, err
-	}
-	args := append([]string{"test", "-c", "-o", abs}, a.build...)
-	args = append(args, a.pkg)
-	if _, err := goOut(ctx, modDir, args...); err != nil {
-		return "", "", false, err
-	}
-	// Only the newest binary is kept: they are tens of megabytes.
-	old, _ := filepath.Glob(filepath.Join(cache, "*"+suffix))
-	for _, o := range old {
-		if o != abs && strings.HasSuffix(o, suffix) && (suffix == ".debug.test" || !strings.HasSuffix(o, ".debug.test")) {
-			os.Remove(o)
+	// The binary is built under a temporary name; it takes its key's name
+	// only if the sources still hash to that key after the build (an edit
+	// during the build would otherwise be stored under the old key).
+	for attempt := 0; ; attempt++ {
+		tmp := filepath.Join(cache, fmt.Sprintf("%s.building-%d", key, os.Getpid()))
+		args := append([]string{"test", "-c", "-o", tmp}, a.build...)
+		args = append(args, a.pkg)
+		if _, err := goOut(ctx, modDir, args...); err != nil {
+			os.Remove(tmp)
+			return "", "", false, err
+		}
+		if afterBuild != nil {
+			afterBuild()
+		}
+		key2, _, err := sourceKey(ctx, modDir, a)
+		if err != nil {
+			os.Remove(tmp)
+			return "", "", false, err
+		}
+		if key2 == key {
+			if err := os.Rename(tmp, bin); err != nil {
+				os.Remove(tmp)
+				return "", "", false, err
+			}
+			break
+		}
+		os.Remove(tmp)
+		if attempt == 2 {
+			return "", "", false, fmt.Errorf("the sources of %s kept changing while dst built its test binary: run dst again when the edits are done", a.pkg)
+		}
+		key = key2
+		bin = filepath.Join(cache, key+suffix)
+		if _, err := os.Stat(bin); err == nil {
+			return bin, pkgDir, false, nil
 		}
 	}
+	pruneOld(cache, suffix, bin, time.Now())
 	return bin, pkgDir, true, nil
 }
 
+// afterBuild is a test hook: called after the test binary is built, before
+// its key is checked again.
+var afterBuild func()
+
+// pruneOld removes the cache's binaries (of this suffix, not keep) that
+// are older than ten minutes: they are tens of megabytes each, but a
+// binary another dst has just chosen (and is about to run) is newer than
+// that, so a concurrent run with another key is not undercut.
+func pruneOld(cache, suffix, keep string, now time.Time) {
+	old, _ := filepath.Glob(filepath.Join(cache, "*"+suffix))
+	for _, o := range old {
+		if o == keep || !strings.HasSuffix(o, suffix) || suffix == ".test" && strings.HasSuffix(o, ".debug.test") {
+			continue
+		}
+		if fi, err := os.Stat(o); err == nil && now.Sub(fi.ModTime()) > 10*time.Minute {
+			os.Remove(o)
+		}
+	}
+}
+
 // DriftError is a replay that no longer plays the bundle's run.
-type DriftError struct{ Text string }
+type DriftError struct {
+	Text string
+	// Env names the variables the run read and that are set now: one of
+	// them can have another value than when the seed failed (the bundle
+	// keeps whether a variable was set, not its value).
+	Env []string
+}
 
 func (e *DriftError) Error() string {
-	return "this code no longer plays the bundle's run (an edited program, or a binary or toolchain that isn't the one that wrote it):\n" + e.Text
+	cause := "an edited program, or a binary or toolchain that isn't the one that wrote it"
+	if len(e.Env) > 0 {
+		cause += ", or a variable the run read (" + strings.Join(e.Env, ", ") + ") that has another value than when the seed failed"
+	}
+	return "this code no longer plays the bundle's run (" + cause + "):\n" + e.Text
+}
+
+// driftLabels says which run is which in FirstDifference's text, which
+// calls the two A and B (diff's bundles).
+var driftLabels = strings.NewReplacer("    run A at", "    run A, the bundle's, at", "    run B at", "    run B, this replay, at")
+
+// envNow lists the manifest's variables that are set now.
+func envNow(m bundle.Manifest) []string {
+	var out []string
+	for _, e := range m.Env {
+		if _, ok := os.LookupEnv(e.Name); ok && e.Set {
+			out = append(out, e.Name)
+		}
+	}
+	return out
 }
 
 // capture replays the bundle's run to the start of step n and returns
@@ -296,7 +395,7 @@ func capture(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, n 
 		if same {
 			text = "  the hashes differ at the step, but the step logs up to it agree"
 		}
-		return nil, &DriftError{text}
+		return nil, &DriftError{Text: driftLabels.Replace(text), Env: envNow(b.Manifest)}
 	case !at.Reached:
 		return nil, fmt.Errorf("the run ended after %d steps, before step %d", at.TotalSteps, n)
 	case !checked:

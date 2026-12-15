@@ -436,8 +436,8 @@ a replay of the run, not a reverse execution, and these follow from it:
   other timer, a file system call that isn't on a file (`Rename`,
   `Remove`, `Mkdir`, `Stat` of a path), a `dst.Call`'s injected latency
   and a `Select` that waits on a reply (it shows no object), and an EOF
-  after a peer's process died with no `Close` seen. Those keep the old
-  words, and a link the kit can't be sure of says "unknown" or "probably"
+  after a peer's process died with no `Close` seen. Those say only
+  "a callback of" the machine or "a timer", and a link the kit can't be sure of says "unknown" or "probably"
   with the reason, never a guessed writer. A bundle written before links
   has none: `dst replay` writes a new one.
 - **A network whose accepted connections report other addresses than

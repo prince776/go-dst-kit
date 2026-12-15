@@ -292,7 +292,7 @@ func TestDebugSessionRealDelve(t *testing.T) {
 	if len(steps) < len(want) || !slices.Equal(steps[:len(want)], want) {
 		t.Fatalf("steps the session reported: %v, want it to begin %v\n%s", steps, want, tail(text))
 	}
-	if !strings.Contains(text, "did not resolve") || !strings.Contains(text, "the run logged no lines") {
+	if !strings.Contains(text, "did not resolve") || !(strings.Contains(text, "the run logged no lines") || strings.Contains(text, "no log line contains")) {
 		t.Errorf("an unresolved moment gave no error:\n%s", tail(text))
 	}
 	if !strings.Contains(text, "n = ") {

@@ -166,3 +166,58 @@ func TestMomentNeverGuesses(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [moment-names-its-step]
+// Fails if: log "TEXT" doesn't find the kit's own lines (a fault's
+// "inject: ..." line, the ones trace prints) as well as the program's, or
+// matches a line of another kind (a scheduler event); or its not-found
+// error reads "the first ones are; close:" (two lead-ins for one list).
+func TestLogMomentMatchesTheKitsLines(t *testing.T) {
+	b := run()
+	if got := step(t, b, `log "link.cut"`, 0); got != 5 {
+		t.Errorf(`log "link.cut" is step %d, want 5 (just after the fault line of step 4)`, got)
+	}
+	if _, err := Resolve(b, `log "spawn"`, 0); err == nil {
+		t.Errorf(`log "spawn" matched a scheduler event`)
+	}
+	_, err := Resolve(b, `log "zzz"`, 0)
+	if err == nil || strings.Contains(err.Error(), "are; close:") || !strings.Contains(err.Error(), "the first ones are:\n") {
+		t.Errorf("the not-found error: %v", err)
+	}
+}
+
+// Verifies: [moment-names-its-step]
+// Fails if: wake-step (and woken, which is the same moment) doesn't
+// resolve to the step before the record that lists the goroutine as woken,
+// or its text claims that the goroutine of that step woke it, where a timer
+// or callback right after it could have.
+func TestWakeStepSaysItCannotTellWho(t *testing.T) {
+	b := run()
+	for _, m := range []string{"wake-step", "woken"} {
+		r, err := Resolve(b, m, 4)
+		if err != nil || r.Step != 3 {
+			t.Fatalf("%s at 4: step %d, %v", m, r.Step, err)
+		}
+		if !strings.Contains(r.How, "or a timer or callback that ran right after it") || !strings.Contains(r.How, "doesn't say which") {
+			t.Errorf("%s says %q", m, r.How)
+		}
+	}
+}
+
+// Verifies: [moment-never-guesses]
+// Fails if: a negative simulated time resolves; #0 blames the name; or an
+// offset's text says "1 steps" or loses its sign.
+func TestMomentEdgeMessages(t *testing.T) {
+	b := run()
+	for m, in := range map[string]string{"t=-1s": "can't be negative", `watch "total" #0`: "count from #1"} {
+		if _, err := Resolve(b, m, 0); err == nil || !strings.Contains(err.Error(), in) {
+			t.Errorf("%q: %v, want %q", m, err, in)
+		}
+	}
+	for m, in := range map[string]string{"+1": "+1 step from step 5", "-2": "-2 steps from step 5"} {
+		r, err := Resolve(b, m, 5)
+		if err != nil || r.How != in {
+			t.Errorf("%q: %q, %v; want %q", m, r.How, err, in)
+		}
+	}
+}

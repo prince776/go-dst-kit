@@ -106,7 +106,7 @@ TestPlanted 6 at step 18215, 7.088372562s simulated
   ...
 
 faults active:
-  down kv since 5.922345696s (disk.power-loss-in-io, event 0)
+  down kv since 5.922345696s (disk.power-loss-in-io, call fault 4)
 
 test:
   ...
@@ -125,8 +125,8 @@ watches:
 `kv` has been down since 5.9s: the disk lost power in the middle of an
 I/O call. Two clients are in a read from `kv:7000`, and the third has
 started to dial it. Each goroutine shows what woke it last. The two
-readers were last woken by network callbacks, before the power loss, so
-nothing wakes them until the host answers again. Their `PUT`s went to a
+readers were last woken when `kv`'s listener answered their dial, before
+the power loss, so nothing wakes them until the host answers again. Their `PUT`s went to a
 host that is now gone.
 
 ## `dst trace`
@@ -171,6 +171,7 @@ takes a moment too, and needs [Delve](https://github.com/go-delve/delve).
 The failure is the default. From there, `goto` replays to another
 moment, here the first keep-alive probe that drew a reset:
 
+<!-- session: captured from dst debug on this seed. It needs Delve, which the docs job doesn't have, so checksamples doesn't rerun it. -->
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6
 ...
@@ -178,7 +179,7 @@ $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6
 step 23043, 21.24804248s simulated
 moment mark "keep-alive probe drew a reset": marker "keep-alive probe drew a reset" #1 reached in step 23042
 just before test/workload3#6 runs (on test)
-  last woken from its wait on dst.Cond#2456 by a callback of network (a timer or a device's delivery or completion) after step 23042
+  last woken by a reset of ...
 recent events:
   step 23042 21.24804248s   net: keep-alive probe test:40758 -> kv:7000 answered with a reset (the host rebooted)
   step 23042 21.24804248s   mark: keep-alive probe drew a reset #1
@@ -186,8 +187,8 @@ where the goroutine waits:
   ch6.(*Client).try (kv.go:362)
   ch6.(*Client).Put (kv.go:340)
   ch6_test.setup.func1.4 (kv_test.go:66)
-> ch6.(*Client).try() ./kv.go:362 (PC: 0x1044b0af8)
-Frame 0: ./kv.go:362 (PC: 1044b0af8)
+> github.com/prince776/go-dst-kit/examples/tutorial/ch6.(*Client).try() ./kv.go:362 (PC: 0x1047ef348)
+Frame 0: ./kv.go:362 (PC: 1047ef348)
    359:		if _, err := fmt.Fprintf(conn, "PUT %s %s %s\n", id, key, val); err != nil {
    360:			return 0, err
    361:		}
@@ -203,7 +204,7 @@ deterministic, so breakpoints and prints don't change it, and a `goto`
 back to an earlier moment plays the same steps again. [Time-travel
 debugging](/guides/time-travel) has the rest, including VS Code.
 
-`dst debug DIR -print` still prints the plain `dlv test` command, and
+`dst debug DIR -print` prints the plain `dlv test` command, and
 `-dst.v` replays a seed with every event printed.
 
 ## When did it become certain? `dst why`
@@ -216,8 +217,9 @@ drops the run's numbered faults to find the ones the failure needs: here
 only that power loss (`call fault 4`), not the link cuts. Then it tries
 single changes, one at a time, with everything else kept: leaving that
 power loss out avoids the failure (the seed passes, and 29 of 32 futures
-forked after the change pass), while no other goroutine taking a step
-instead does. [Why did it fail?](/guides/time-travel#why-did-it-fail)
+forked after the change pass). It tried 64 of the 645 single changes in
+its range, and none of the 61 swaps among them, another goroutine taking
+a step instead, avoids it. [Why did it fail?](/guides/time-travel#why-did-it-fail)
 shows the whole output.
 
 A failure can also be the test's own fault, for example a check that

@@ -13,12 +13,15 @@ recording gives every instruction again, in either direction.
   reverse-continue and reverse watchpoints. It runs on Linux, on x86 and
   some ARM CPUs ([rr-project.org](https://rr-project.org/)). Delve can
   replay an rr trace with `--backend=rr`
-  ([GoLand's guide](https://www.jetbrains.com/help/go/debugging-with-mozilla-rr.html.md)).
+  ([GoLand's guide](https://www.jetbrains.com/help/go/debugging-with-mozilla-rr.html)).
 - **Undo's UDB** offers reverse debugging for Go through a Delve fork,
   `--backend=undo`, with a license key ([Undo's docs](https://docs.undo.io/GoDelve.html)).
-- **Delve** has `rewind`, `checkpoint` and the `rev` commands, but they
-  work only against such a recorded backend
-  ([source](https://raw.githubusercontent.com/go-delve/delve/master/pkg/proc/gdbserial/gdbserver.go)).
+- **Delve** has `rewind`, `checkpoint` and the `rev` commands
+  ([its commands](https://github.com/go-delve/delve/blob/master/Documentation/cli/README.md):
+  "run backwards until breakpoint or start of recorded history"), but they
+  work only against such a recorded backend: its own debugger returns
+  `ErrNotRecorded` for them
+  ([source](https://github.com/go-delve/delve/blob/master/pkg/proc/gdbserial/gdbserver.go)).
   Upstream Delve on macOS has none of them.
 - **Pernosco** adds dataflow queries over rr recordings
   ([pernos.co](https://pernos.co/)).
@@ -28,9 +31,11 @@ that your goroutines belong to different hosts of a simulated cluster.
 
 Deterministic simulation tools replay by seed, and most stop there.
 TigerBeetle's VOPR reruns a failure from its seed and commit
-([docs](https://docs.tigerbeetle.com/about/vopr)), and madsim from
-`MADSIM_TEST_SEED`. Coyote's `--break` attaches the Visual Studio debugger when the
-replay reaches the bug ([Coyote docs](https://microsoft.github.io/coyote/get-started/using-coyote)).
+([the VOPR's doc](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/internals/vopr.md)),
+and madsim from the `MADSIM_TEST_SEED` environment variable
+([its runtime builder](https://github.com/madsim-rs/madsim/blob/main/madsim/src/sim/runtime/builder.rs)).
+Coyote's `--break` attaches the Visual Studio debugger when the replay
+reaches the bug, on Windows only ([Coyote docs](https://microsoft.github.io/coyote/get-started/using-coyote)).
 We found no tool in that group that stops at a chosen step.
 
 **Antithesis** goes furthest. It snapshots a whole system under a
@@ -53,10 +58,10 @@ bundle also holds the events of the run and its **step list**, one record
 per step: the goroutine that took it, the code it resumed at and handed
 off at, the decision's hash and the hash of the random draws.
 
-"Go back" is therefore "run again to an earlier step". It costs a replay,
-about two seconds for the 23,000 steps of the tutorial's seed. In return,
-nothing is recorded in a sweep, and stepping adds no cost to your
-program.
+"Go back" is therefore "run again to an earlier step". It costs a replay:
+under half a second for the 23,000 steps of the tutorial's seed once the
+test binary is built. In return, nothing is recorded in a sweep, and
+stepping adds no cost to your program.
 
 ## Stopping between steps
 
@@ -99,8 +104,8 @@ trap and your frame runs (the goroutine returning through the baton
 handoff), so the step has not begun and the program's state is the trap's:
 the test compares your variable and the scheduler's step in that frame
 with what the trap recorded. A breakpoint of your own at the same address
-is left alone. `into` is kept as a command that does nothing, for old
-habits. The watchdog and the stall warnings are off while the trap is
+is left alone. (`into`, a session command that once did this step by hand,
+is accepted and does nothing.) The watchdog and the stall warnings are off while the trap is
 armed, because a debugger's pause stops the simulation, not the clock.
 
 ## Moments
@@ -113,14 +118,22 @@ step list (`internal/moment`). The test binary uses the same resolver for
 - **After an event:** a fault, a log line, a marker, a watch change. The
   event has the step it happened in, and the moment is the start of the
   step after. The cluster has the event's effect.
-- **Before a step:** `t=`, `prev G`, `next G`, `waker`, a number. The
-  moment is the start of a step that a goroutine takes, so you can watch
-  that goroutine do it.
+- **Before a step:** `t=`, `prev G`, `next G`, `waker`, `wake-step`, a
+  number. The moment is the start of a step that a goroutine takes, so you
+  can watch that goroutine do it.
 
-Offsets (`+3`) move the step. Relative moments count from the failing
-step, or from `-dst.from=STEP`, which is the step a `goto` leaves. An
-unknown, ambiguous or out-of-range moment is an error with the nearest
-candidates ([moment-never-guesses]).
+Offsets (`+3`, `-1`) move the step; the CLI reads them as moments, not
+flags. Relative moments count from the failing step, or from
+`-dst.from=STEP`, which is the step a `goto` leaves (the kit's last stop,
+not where a breakpoint of yours has since gone). An unknown, ambiguous or
+out-of-range moment is an error with the nearest candidates
+([moment-never-guesses]).
+
+`log` looks at the events of kind `user` (`dst.Logf`, `h.Logf`) and `fault`
+(the kit's own `inject:` lines, which `h.Logf` also writes), the ones `dst
+trace` prints with `-kind log` and `-kind fault`. The two wake moments are
+the scheduler's and the World layer's answers to one question, who woke
+this goroutine: see [wakers](#wakers-and-wait-objects).
 
 ## `goto`
 
@@ -143,7 +156,11 @@ stop checks it:
 - `dst explain` passes the bundle's hashes for the step as `-dst.athash`,
   and the run compares its own. If they differ, the capture carries the
   run's step list, and `dst explain` names the first step at which the
-  runs part, as `dst diff` does, and prints nothing else.
+  runs part, as `dst diff` does, labelled run A (the bundle's) and run B
+  (this replay), and prints nothing else. The bundle holds only whether a
+  variable was set, never its value, so a variable of another value is
+  found here, not by the environment check ([below](#the-environment-a-test-reads)),
+  and the message names the variables the run read as one possible cause.
 - A debug run compares at the trap: the hash of its decisions and of its
   random draws at the step, against the bundle's record of that step
   ([debug-detects-drift]). If they differ, the stop's first line says the
@@ -170,6 +187,16 @@ A device's delivery or completion arrives as a callback. All the
 scheduler knows is the machine whose callback it was: the delivery is the
 device's own code, and the bytes never pass through the kit. The next
 section is how the World layer names more.
+
+What the scheduler's record can say is the step before the one that lists
+the goroutine as woken: the goroutine of that step woke it, or a timer or
+callback that ran right after it did. That step is the moment `wake-step`.
+`dst explain` without a moment doesn't replay, so it has only the step list
+and prints that answer with the hedge, and a note that `dst explain DIR
+STEP` replays and names which. The replay's answer (timer armed at step S;
+callback of machine M) and the links' answer (the other side's call) are
+finer; the moment `waker` takes the links' when it has one, else it is
+`wake-step`.
 
 **Groups.** `dst explain` groups goroutines that wait at the same code on
 the same kind of object, and prints the stack once.
@@ -269,7 +296,9 @@ quantities and state hashes go through the same loop.
   its baseline. A watch registered late (a setup that waits) has changes
   only after its first look ([watch-first-look-is-baseline]).
 - **Determinism.** The function is read twice at a step. A different
-  value the second time fails the run, naming the watch.
+  value the second time turns the watch off for the run, with a warning
+  that names it in the bundle's manifest (`extra`): a watch that isn't
+  deterministic is no evidence, and the run it observes isn't failed for it.
 - **Not in sweeps.** A run that doesn't record events never calls the
   function ([watch-not-in-sweeps]).
 - **The bundle.** A failing seed's bundle is a rerun with events, so it
@@ -299,22 +328,46 @@ kit read them on every run.
 `dst explain` and `dst debug` compare the names with their environment
 before they build or replay, and stop at a difference. The seed's
 `replay:` line starts with `NAME=…` for each that was set, the `…`
-standing for the value it had.
+standing for the value it had. So do the commands the tools hand out for
+the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
+"look there" lines. `dst debug -vscode`'s configuration has the names in
+its `env`, each with a placeholder for the value, never the value. A value
+that differs can't be told from its name: the drift check finds it.
 
 ## The cached binaries
 
 `dst explain` and `dst debug` build the seed's test binary once, and keep
-it in `DIR/.dst-at`. The file's name is a hash of the package, its build
-flags, the Go version and platform, and the contents of the Go files of
-every non-standard package the test depends on (the kit's own included),
-with `go.mod` and `go.sum`. Edit any of them and the next query builds
-again. Then the drift check catches an edit that changes the run.
+it in `DIR/.dst-at`. The file's name is a hash of everything the binary is
+built from:
+
+- the package, its build flags, the Go version and platform, and the
+  settings that change the binary without changing a source file
+  (`GOFLAGS`, `CGO_ENABLED`, `GOEXPERIMENT`, the `GOARCH` level variables,
+  `CC`, `CXX` and the `CGO_*FLAGS`);
+- the contents of every file a non-standard package the test depends on
+  builds from (the kit's own included): its Go, cgo, C, C++, Objective-C,
+  Fortran, assembly, syso and SWIG sources, and its embedded files;
+- the package under test's own `_test.go` files and test embeds, but no
+  dependency's: a dependency's tests are not in the binary, so editing one
+  doesn't rebuild;
+- `go.mod` and `go.sum`.
+
+Edit any of them and the next query builds again; then the drift check
+catches an edit that changes the run. The binary is built under a
+temporary name, and takes its key's name only if the sources still hash to
+the same key after the build: an edit made while it builds starts another
+build, so the file is never stored under a key its sources no longer have.
+Only the newest binary of a kind is kept, and old ones are removed only
+when they are more than ten minutes old (a query that uses a binary
+touches it), so a concurrent query with another key doesn't lose the one it
+is about to run.
 
 `dst debug` keeps a second binary, built with `-gcflags=all=-N -l`, so a
 debugger sees variables and lines as written. The two don't evict each
 other. The first debug build recompiles the standard library without
-optimisation, which took about 12 seconds with a cold build cache and
-one to three seconds after.
+optimisation, which takes seconds. A function that the optimised build
+inlines has another name there, so `goroutines -l` can name a goroutine
+by a different function than the timeline does.
 
 Each query runs the binary with the seed's replay arguments in the
 package's directory, so relative paths in the test mean what they did.
@@ -332,8 +385,16 @@ answers.
 
 - **Loopback only.** It listens on `127.0.0.1` and a free port. A request
   must come from a loopback address, name `127.0.0.1` or `localhost` with
-  the server's port as its Host, and carry no Origin of another site: a web
-  page you have open can't use it, even by pointing a DNS name here.
+  the server's port as its Host, carry no Origin of another site, and not
+  be marked `Sec-Fetch-Site: cross-site` (a blind `<img>` GET carries no
+  Origin): a web page you have open can't use it, even by pointing a DNS
+  name here.
+- **Call-fault bands.** The timeline's entries number a fault's band by its
+  fault event; a per-call fault's band has none. The server finds the call
+  fault's number in the events (the latest line of its class on that target
+  at the band's start) and patches the page it serves with a table of them,
+  so a click goes to `fault cN`. `explain` does the same to print `call fault
+  4` where a fault event would say `event 2`.
 - **One replay at a time, the newest wins.** A request first cancels the
   one before it (its test binary is killed), then waits for the single
   replay slot. The cancelled request answers `409` with `superseded`, which
@@ -354,7 +415,7 @@ share that fail the same way is p(N).
 **Prior art.** Antithesis's causality analysis does the same thing with
 its snapshots: it rewinds to points before a bug, explores forward from
 each, and shows which moments raise the bug's probability
-([Antithesis docs](https://antithesis.com/docs/product/debugging/)). Here
+([Antithesis's write-up](https://antithesis.com/blog/2026/causality_analysis/)). Here
 a point is a scheduler step, a future is a fork, and both run in the
 test's own worker processes, so a search costs runs of your test, not of
 a cluster of containers.
@@ -510,8 +571,8 @@ On hashicorp/raft's seed, three changes pass on this path only.
 - **In a debug or explain run:** the step records and waker tracking, a
   per-goroutine pprof label under `-dst.breakat`, and the watch functions
   after each step. The simulated time of the run is the same.
-- **A query:** a replay to the step, about two seconds for 23,000 steps,
-  after a first build of one to twelve seconds.
+- **A query:** a replay to the step, a fraction of a second for 23,000
+  steps once the binary is built, after a first build of a few seconds.
 - **Disk:** the two binaries in the bundle's `.dst-at`.
 
 For what it can't do, see the [limits](/limits#time-travel-debugging).
