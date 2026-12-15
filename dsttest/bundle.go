@@ -226,7 +226,7 @@ func failureOf(err error) bundle.Failure {
 // bundleDir is where a failing seed's bundle goes: -dst.bundle's
 // directory, else under Bazel's TEST_UNDECLARED_OUTPUTS_DIR (kept in outputs.zip),
 // else the temp dir's dst-bundles/PKG/TEST/PATH ("" for off).
-func bundleDir(test string, p Path) string {
+func bundleDir(test string, call int, p Path) string {
 	base := *flagBundle
 	if base == "off" {
 		return ""
@@ -236,7 +236,7 @@ func bundleDir(test string, p Path) string {
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
 	safe := regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-	rel := filepath.Join(safe.ReplaceAllString(pkg, "_"), safe.ReplaceAllString(test, "_"), safe.ReplaceAllString(p.String(), "_"))
+	rel := filepath.Join(safe.ReplaceAllString(pkg, "_"), safe.ReplaceAllString(test, "_")+callSuffix(call), safe.ReplaceAllString(p.String(), "_"))
 	if base == "" {
 		if out := outputsDir(); out != "" { // Bazel keeps only this directory's files
 			return filepath.Join(out, "dst-bundles", rel)
@@ -250,7 +250,7 @@ func bundleDir(test string, p Path) string {
 // bundle: its directory, or why there is none. (Run writes bundles with
 // its runner, where its runs run: runner.bundle.)
 func writeBundle(test string, opts Options, setup func(h *Harness), r Result) (string, error) {
-	dir := bundleDir(test, r.Path)
+	dir := bundleDir(test, opts.call, r.Path)
 	if dir == "" {
 		return "", nil
 	}
@@ -286,7 +286,7 @@ func bundleAt(test string, opts Options, setup func(h *Harness), path Path, fp u
 	if rr.Err == nil && raceErr != nil {
 		rr.Err = raceErr // the sweep's race detection failed it, at the run's end ([race-bundle-failure])
 	}
-	b := buildBundle(test, rr, rec)
+	b := buildBundle(test, opts.call, rr, rec)
 	if linksNote != "" {
 		if b.Manifest.Extra == nil {
 			b.Manifest.Extra = map[string]string{}
@@ -373,11 +373,11 @@ func annotateLinks(links []bundle.Link, events []bundle.Event) {
 }
 
 // buildBundle is a recorded run's bundle.
-func buildBundle(test string, r Result, rec *recorder) *bundle.Bundle {
+func buildBundle(test string, call int, r Result, rec *recorder) *bundle.Bundle {
 	m := bundle.Manifest{
 		Kit: "(devel)", Go: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		Test: test, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-		Replay: replayCommand(test, r.Path, r.detection), Steps: r.Steps, SimTime: int64(r.SimTime),
+		Test: test, Run: call, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
+		Replay: replayCommand(test, call, r.Path, r.detection), Steps: r.Steps, SimTime: int64(r.SimTime),
 		Settings: fmt.Sprint(r.Settings), Features: r.Features, Devices: r.Devices, Coverage: r.Coverage,
 		Hosts: rec.hosts,
 	}

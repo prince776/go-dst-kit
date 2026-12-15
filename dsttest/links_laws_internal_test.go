@@ -27,7 +27,7 @@ func recordedRun(t *testing.T, p Path, o Options, setup func(h *Harness)) (Resul
 	o.recordSteps, o.links = true, true
 	rec := newRecorder()
 	res := runPathRec(p, o, setup, nil, rec)
-	return res, buildBundle("TestLinks", res, rec)
+	return res, buildBundle("TestLinks", 1, res, rec)
 }
 
 // datagramProgram: workers w1 and w2 send numbered datagrams ("w1 00012")

@@ -76,8 +76,11 @@ type Manifest struct {
 	GOARCH string `json:"goarch"`
 	Tags   string `json:"tags,omitempty"` // the build's -tags
 
-	Package     string `json:"package"`
-	Test        string `json:"test"`
+	Package string `json:"package"`
+	Test    string `json:"test"`
+	// Run is which call of Run, Sweep, Explore or Plants in the test made
+	// the bundle, counted from 1 (0 in a bundle from before the field).
+	Run         int    `json:"run,omitempty"`
 	Path        string `json:"path"` // the run's Path ("seed" or "seed/forks...")
 	Seed        uint64 `json:"seed"`
 	Fingerprint string `json:"fingerprint"` // the trace's, %016x
@@ -105,14 +108,20 @@ type Manifest struct {
 type EnvVar struct {
 	Name string `json:"name"`
 	Set  bool   `json:"set"`
+	// SetByTest says the test (or its program) set the variable itself,
+	// before or inside the run: its value is the test's, so a replay needs
+	// nothing from the environment for it and the commands never ask for
+	// it. Names only, as ever.
+	SetByTest bool `json:"set_by_test,omitempty"`
 }
 
 // EnvPrefix is the replay command's start for the variables that were set:
-// "NAME=… " each, the … standing for the value it had (never recorded).
+// "NAME=… " each, the … standing for the value it had (never recorded). A
+// variable the test sets itself is left out.
 func EnvPrefix(env []EnvVar) string {
 	var b strings.Builder
 	for _, e := range env {
-		if e.Set {
+		if e.Set && !e.SetByTest {
 			b.WriteString(e.Name + "=… ")
 		}
 	}

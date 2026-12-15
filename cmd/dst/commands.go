@@ -501,9 +501,11 @@ func splitCommand(s string) ([]string, error) {
 // at ([breakat-stops-there]).
 func debugCommand(m bundle.Manifest, at uint64) string {
 	words, _ := splitCommand(m.Replay)
-	var path, run string
+	var path, run, call string
 	for i, w := range words {
 		switch {
+		case strings.HasPrefix(w, "-dst.run="):
+			call = " " + w // the test's later call: one replay reaches one Run
 		case strings.HasPrefix(w, "-dst.seed="), strings.HasPrefix(w, "-dst.path="):
 			path = w
 		case w == "-run" && i+1 < len(words):
@@ -522,7 +524,7 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 		flags = "-tags=" + m.Tags + " " + flags
 	}
 	cmd += " --build-flags='" + flags + "'"
-	return fmt.Sprintf("%s -- -test.run '%s' %s -dst.breakat=%d", cmd, run, quoteIf(path), at)
+	return fmt.Sprintf("%s -- -test.run %s %s%s -dst.breakat=%d", cmd, quoteIf(run), quoteIf(path), call, at)
 }
 
 func quoteIf(s string) string {

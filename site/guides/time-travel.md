@@ -114,7 +114,19 @@ run:
   one that was set is unset now, or the reverse, the command says which,
   and how to run it: `KV_PLANT=… dst explain DIR MOMENT`. A variable that
   is set to *another value* than when the seed failed can't be told from
-  its name, so the drift check below is what catches it.
+  its name, so the checks below are what catch it. A variable the test
+  sets itself (`os.Setenv` or `t.Setenv`, before the `Run` or inside it)
+  is never asked of you: the bundle marks it `set_by_test`, the replay
+  line leaves it out, and nothing refuses for it.
+- **The replay doesn't fail as the bundle's run did.** A command that
+  replays to the failing step or past it (`dst explain DIR MOMENT`, `dst
+  debug DIR fail`, and the first run of `dst why`) first checks that the
+  replay of the path fails with the same kind and check. If it passes or
+  fails another way, it stops: *an env var's value or the code differs
+  (the bundle records names only: KV_PLANT)*. For a moment before the
+  failure there is nothing to check yet, so the output carries one line
+  under its header: *this replay can't confirm env values (the bundle
+  records names only)*.
 - **The code differs.** Before it prints, `dst explain` compares the
   scheduler's decisions up to the moment's step with the bundle's. If you
   edited the program since the seed failed, or the binary is from another
@@ -131,6 +143,18 @@ dst explain: this code no longer plays the bundle's run (an edited program, or a
 
 Here a `Sleep` before the failure was lengthened by 1 ms. Fix the edit, or
 run the seed again to get a new bundle.
+
+### Subtests and several `Run` calls
+
+A replay plays one `Run`'s seed. For a subtest the replay line names the
+whole path, each level anchored: `-run '^TestSub$/^limit-35$'`, so the
+sibling subtests don't run with the seed. When a test calls `Run` (or
+`Sweep`, `Explore`, `Plants`) more than once, the calls are numbered from
+1 in the order the test makes them. The first call keeps the bundle layout
+`TEST/SEED`; a later call's bundles are in `TEST#K/SEED`, the manifest's
+`run` is K, and its replay line ends with `-dst.run=K`. That flag makes
+the other calls return at once, with a log line, so the replay plays the
+one call. The commands read all of this from the bundle's replay line.
 
 - **It is run from the wrong directory.** The test must build from the
   module that has it: run `dst` there, or pass `-dir`. `dst explain DIR`

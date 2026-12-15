@@ -171,8 +171,14 @@ func askWhy(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, q w
 	if err := json.Unmarshal(data, &a); err != nil {
 		return why.Answer{}, fmt.Errorf("the test binary's answer: %v", err)
 	}
+	if a.Passes {
+		return why.Answer{}, replayDiffers(b.Manifest, "it passes")
+	}
 	if a.Error != "" {
 		return why.Answer{}, fmt.Errorf("%s", a.Error)
+	}
+	if !sameFailure(b.Manifest, a.Kind, a.Check) {
+		return why.Answer{}, replayDiffers(b.Manifest, "it fails as "+failureName(a.Kind, a.Check))
 	}
 	return a, nil
 }

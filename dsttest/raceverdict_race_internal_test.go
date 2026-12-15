@@ -335,7 +335,7 @@ func TestRaceEndedReplayLine(t *testing.T) {
 	if !errors.As(res.Err, &end) {
 		t.Fatalf("the seed: %v, want an EndedError", res.Err)
 	}
-	if line := replayCommand(t.Name(), res.Path, res.detection); !strings.Contains(line, "go test -race ") {
+	if line := replayCommand(t.Name(), 1, res.Path, res.detection); !strings.Contains(line, "go test -race ") {
 		t.Errorf("the ended seed's replay line %q has no -race", line)
 	}
 }

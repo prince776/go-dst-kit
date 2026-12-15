@@ -54,6 +54,17 @@
 //     environment before they replay: one set then and unset now, or the
 //     reverse, stops the command with a message that names it and says how
 //     to run it again. Without recorded names nothing is checked.
+//   - [env-set-by-test-not-asked] A variable the bundle records as set by the test
+//     itself (set_by_test: the test's own os.Setenv or t.Setenv, before or
+//     inside the run) is never asked of the user: no refusal, no NAME=…
+//     in a command or a configuration it hands out.
+//   - [replay-fails-as-bundle] dst explain at the failing step or after
+//     it, dst debug there and dst why's baseline refuse when the replay of
+//     the bundle's path doesn't fail the way the bundle's run did (it
+//     passes, or fails with another kind or check): an environment
+//     variable's value (the bundle records names only) or the code
+//     differs, and the refusal names the variables. A moment before the
+//     failure carries one line saying the replay can't confirm values.
 //   - [explain-moment-detects-drift] A replay whose decisions or random
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built

@@ -36,10 +36,13 @@ var pathFlags = map[string]bool{
 // reads what the replay reads (the test's start, its setup and the run).
 // A run that fails still ends its tests, and its log is complete; a
 // process that is killed or can't start has none, and EnvReads says so.
-// env is added to the replay's environment (dsttest's budget for it). A
+// base is the environment the replay starts with (nil: this process's;
+// dsttest gives the one this process started with, so what a test set
+// itself is not already set when its replay starts); env is added to it
+// (dsttest's budget for the replay). A
 // replay that stopped its run early prints a line starting with
 // EnvStoppedMark; stopped is that line, "" when the run went to its end.
-func EnvReads(test string, args, env []string, limit time.Duration) (names []string, stopped string, err error) {
+func EnvReads(test string, args, base, env []string, limit time.Duration) (names []string, stopped string, err error) {
 	dir, err := os.MkdirTemp("", "dst-testlog-")
 	if err != nil {
 		return nil, "", err
@@ -59,7 +62,10 @@ func EnvReads(test string, args, env []string, limit time.Duration) (names []str
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], argv...)
-	cmd.Env = append(os.Environ(), env...)
+	if base == nil {
+		base = os.Environ()
+	}
+	cmd.Env = append(slices.Clone(base), env...)
 	mark := &markLine{}
 	cmd.Stdout, cmd.Stderr = mark, mark
 	// The replay fails when the seed fails: its exit status says nothing.

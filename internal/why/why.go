@@ -304,5 +304,6 @@ type Answer struct {
 	Runs      int      `json:"runs"`
 	WallNS    int64    `json:"wall_ns"`
 	Workers   int      `json:"workers,omitempty"`
-	Error     string   `json:"error,omitempty"` // the seed doesn't fail, or a run broke
+	Error     string   `json:"error,omitempty"`  // the seed doesn't fail, or a run broke
+	Passes    bool     `json:"passes,omitempty"` // the seed passes: Error says so
 }

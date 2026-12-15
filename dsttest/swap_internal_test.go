@@ -62,7 +62,7 @@ func TestPathTextReplays(t *testing.T) {
 	if want.Err != nil {
 		t.Fatalf("%v: %v", p, want.Err)
 	}
-	line := replayLine("TestX", p, "", "example.com/p", nil)
+	line := replayLine("TestX", 1, p, "", "example.com/p", nil)
 	out, err := exec.Command("bash", "-c", "set -- "+line+"\nprintf '%s\\n' \"$@\"").Output()
 	if err != nil {
 		t.Fatalf("bash on %s: %v", line, err)

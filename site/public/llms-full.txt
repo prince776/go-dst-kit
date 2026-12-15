@@ -5367,7 +5367,19 @@ run:
   one that was set is unset now, or the reverse, the command says which,
   and how to run it: `KV_PLANT=… dst explain DIR MOMENT`. A variable that
   is set to *another value* than when the seed failed can't be told from
-  its name, so the drift check below is what catches it.
+  its name, so the checks below are what catch it. A variable the test
+  sets itself (`os.Setenv` or `t.Setenv`, before the `Run` or inside it)
+  is never asked of you: the bundle marks it `set_by_test`, the replay
+  line leaves it out, and nothing refuses for it.
+- **The replay doesn't fail as the bundle's run did.** A command that
+  replays to the failing step or past it (`dst explain DIR MOMENT`, `dst
+  debug DIR fail`, and the first run of `dst why`) first checks that the
+  replay of the path fails with the same kind and check. If it passes or
+  fails another way, it stops: *an env var's value or the code differs
+  (the bundle records names only: KV_PLANT)*. For a moment before the
+  failure there is nothing to check yet, so the output carries one line
+  under its header: *this replay can't confirm env values (the bundle
+  records names only)*.
 - **The code differs.** Before it prints, `dst explain` compares the
   scheduler's decisions up to the moment's step with the bundle's. If you
   edited the program since the seed failed, or the binary is from another
@@ -5384,6 +5396,18 @@ dst explain: this code no longer plays the bundle's run (an edited program, or a
 
 Here a `Sleep` before the failure was lengthened by 1 ms. Fix the edit, or
 run the seed again to get a new bundle.
+
+### Subtests and several `Run` calls
+
+A replay plays one `Run`'s seed. For a subtest the replay line names the
+whole path, each level anchored: `-run '^TestSub$/^limit-35$'`, so the
+sibling subtests don't run with the seed. When a test calls `Run` (or
+`Sweep`, `Explore`, `Plants`) more than once, the calls are numbered from
+1 in the order the test makes them. The first call keeps the bundle layout
+`TEST/SEED`; a later call's bundles are in `TEST#K/SEED`, the manifest's
+`run` is K, and its replay line ends with `-dst.run=K`. That flag makes
+the other calls return at once, with a log line, so the replay plays the
+one call. The commands read all of this from the bundle's replay line.
 
 - **It is run from the wrong directory.** The test must build from the
   module that has it: run `dst` there, or pass `-dir`. `dst explain DIR`
@@ -11963,7 +11987,48 @@ standing for the value it had. So do the commands the tools hand out for
 the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
 "look there" lines. `dst debug -vscode`'s configuration has the names in
 its `env`, each with a placeholder for the value, never the value. A value
-that differs can't be told from its name: the drift check finds it.
+that differs can't be told from its name: the drift check finds it before
+the failure, and a replay to the failing step finds it by failing another
+way (below).
+
+A name's value can be the test's own. The coordinator keeps the
+environment its process started with (taken at package init), and
+compares: a variable that now differs from it was set by the test before
+its `Run`. The capture's replay compares again at the end of its `Run`,
+for variables set inside the run (a setup's `os.Setenv`). Such a name is
+marked `set_by_test` in the manifest (name only), left out of the
+replay line's `NAME=…`, and skipped by the environment check, since the
+test sets it again in every replay. A variable the test sets back to its
+first value, or unsets before the `Run` ends, isn't seen, and counts as
+the user's, as before.
+
+A replay to the failing step or past it (`dst explain DIR MOMENT`, `dst
+debug DIR fail`, `dst why`) first replays the bundle's path to its end, in
+the same test binary, and compares how it ends with the manifest's
+failure: its kind and check. A difference is refused, naming the
+variables the bundle records. A moment before the failing step has no
+such check (the replay hasn't reached what to compare), so `explain`
+prints that it can't confirm env values.
+
+## One replay, one Run
+
+Every test the replay line names runs from its top, so two things in a
+test could make one replay play more than one `Run`. A subtest's name
+carries its parents' (`TestSub/limit-35`, after Go's rewrites: spaces
+become `_`, a repeated name gets `#01`); the replay line's `-run` pattern
+has one element per level, each anchored and regexp-quoted
+(`execution.RunPattern`), and `--test_filter` under Bazel has the same
+pattern. And a test that calls `Run`, `Sweep`, `Explore` or `Plants`
+twice would write both calls' failing seeds under one name. The calls are
+numbered per test, in the order they are made; a call after the first
+writes its bundles in `TEST#K` (`#` is a character a test's own name loses
+in a directory name, so no test makes it) and records K as the manifest's
+`run`. `-dst.run=K` makes every call but the K-th return at once: the
+others log one line, and return an empty report, so a test that asserts on
+a skipped call's report sees an empty one. The replay line carries the flag
+when K is 2 or more, and `dst` copies it from the bundle's replay line
+into the commands it runs (`explain`, `debug`, `why`, the capture of the
+environment).
 
 ## The cached binaries
 
@@ -12554,6 +12619,7 @@ registered flags disagree.
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
 | `-dst.seed=N` | | run only this seed |
 | `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
+| `-dst.run=K` | 0 (every call) | in a test that calls `Run`, `Sweep`, `Explore` or `Plants` more than once, play only the K-th call (counted from 1); the others return at once with a log line. A failing seed's replay line carries it when the failing call isn't the test's first |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
 | `-dst.exploreby=K` | all | what guided runs steer by: a comma-separated set of `markers`, `order`, `pairs`, `states`, `progress` (`Options.Explore.By`) |
 
@@ -19010,15 +19076,28 @@ Verified:
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
     is a command that replays it: -race when the run had race detection
     (Options.Race or -dst.race in a -race build; Bazel's race setting under
-    Bazel), the test binary's build tags, -run for the top-level test, -v,
-    the package, the seed or path, -dst.v, and the detection flags the run
-    had by flag (-dst.lockdep when detection was on by it, -dst.lockdepmax=N
-    when the cap was set by it, -dst.race): a replay is a fresh process,
-    and without them a lockorder seed's replay passes; Options' own Lockdep and
-    LockdepMaxOrders the test sets itself. The run's record carries those flags
-    (the run's record), and every replay line -- go test, Bazel, the corpus,
-    the JSON output, the bundle -- appends what it recorded, so a new detection
-    flag plugs into the same list.
+    Bazel), the test binary's build tags, -run for the test, a subtest's
+    every level anchored and quoted (-run '^TestSub$/^limit-35$'; Bazel's
+    --test_filter the same), -v, the package, the seed or path, -dst.v, and the
+    detection flags the run had by flag (-dst.lockdep when detection was on by
+    it, -dst.lockdepmax=N when the cap was set by it, -dst.race): a replay is a
+    fresh process, and without them a lockorder seed's replay passes; Options'
+    own Lockdep and LockdepMaxOrders the test sets itself. The run's record
+    carries those flags (the run's record), and every replay line -- go test,
+    Bazel, the corpus, the JSON output, the bundle -- appends what it recorded,
+    so a new detection flag plugs into the same list.
+  - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls are
+    numbered in the order it makes them, from 1. A bundle of call k >= 2 is in a
+    directory of its own (TEST#k) and its manifest's "run" is k; the replay line
+    of such a call carries -dst.run=k, which makes the other calls return at
+    once with a log line, so one replay plays one Run's seed (its fingerprint is
+    the sweep's), and writes one record to -dst.json.
+  - [env-set-by-test] A variable the test sets itself (os.Setenv, t.Setenv,
+    before the Run or inside it) is recorded in the bundle with set_by_test,
+    by name, and left out of the replay line's NAME=…: the capture replays in a
+    process that starts with the environment this one started with and compares
+    the variables at the Run's end. A variable the user's environment decides is
+    not marked.
   - [plants-explore] With Options.Explore.Runs (or -dst.explore), Plants
     explores each sweep, as Run does, so a plant only guided exploration reaches
     is caught.

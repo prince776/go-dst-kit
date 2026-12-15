@@ -48,11 +48,14 @@ type Explanation struct {
 	// MomentAfter is true for an event moment (a fault, a log line, a
 	// marker, a watch): the state is just after the event, at the start
 	// of the step after its (MomentEvent). False: just before Step runs.
-	MomentAfter bool              `json:"moment_after,omitempty"`
-	MomentEvent uint64            `json:"moment_event_step,omitempty"`
-	Next        string            `json:"next,omitempty"`
-	Components  []string          `json:"components,omitempty"`
-	Watches     map[string]string `json:"watches,omitempty"`
+	MomentAfter bool   `json:"moment_after,omitempty"`
+	MomentEvent uint64 `json:"moment_event_step,omitempty"`
+	// EnvNote is set for a moment before the failing step when the run
+	// read environment variables: the replay can't confirm their values.
+	EnvNote    string            `json:"env_note,omitempty"`
+	Next       string            `json:"next,omitempty"`
+	Components []string          `json:"components,omitempty"`
+	Watches    map[string]string `json:"watches,omitempty"`
 }
 
 // ActiveFault is a fault active in the window before the failure.
@@ -584,7 +587,7 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 	f := b.Manifest.Failure
 	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: bundle.EnvPrefix(b.Manifest.Env) + b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
-		Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches}
+		EnvNote: momentEnvNote(b.Manifest, r.Step), Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches}
 	for _, e := range at.Faults {
 		a := ActiveFault{N: e.N, Fault: e.Fault, What: e.What, Target: e.Target, From: time.Duration(e.From).String(), To: "still"}
 		a.Call = e.Call
@@ -675,6 +678,9 @@ func momentHeader(x Explanation) string {
 func writeCluster(out io.Writer, x Explanation) {
 	fmt.Fprintf(out, "%s %s at step %d, %s simulated\n", x.Test, x.Path, x.Step, x.Time)
 	fmt.Fprintf(out, "  %s   [moment: %s]\n", momentHeader(x), x.Moment)
+	if x.EnvNote != "" {
+		fmt.Fprintf(out, "  %s\n", x.EnvNote)
+	}
 	if x.MomentAfter {
 		fmt.Fprintf(out, "  step %d, which starts here, is taken by %s\n", x.Step, x.Next)
 	}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/sched"
 )
 
@@ -276,17 +277,23 @@ func (p Path) schedForks() []sched.Fork {
 	return out
 }
 
-// replayCommand is the command that replays p in the test named name:
-// -race when the run had race detection, the build tags the test binary
-// was built with, -run for the top-level test, -v so the event log shows,
+// runFlag is the flag that picks the k-th call of Run, Sweep, Explore or
+// Plants in a test.
+func runFlag(k int) string { return fmt.Sprintf("-dst.run=%d", k) }
+
+// replayCommand is the command that replays p in the test named name (its
+// call-th Run, Sweep, Explore or Plants call, counted from 1; -dst.run
+// when it is not the first): -race when the run had race detection, the
+// build tags the test binary was built with, -run for the test, each
+// level of a subtest's path anchored and quoted, -v so the event log shows,
 // the package, then the path, -dst.v and the detection flags the run had
 // by flag, as its record carries them (Result.detection: -dst.leaks,
 // -dst.leaksatexit, -dst.useafterclose, -dst.lockdep, -dst.lockdepmax=N,
 // -dst.race; and "-race" when race detection was on, which is the
 // build's; [replay-command]).
-func replayCommand(name string, p Path, detection []string) string {
+func replayCommand(name string, call int, p Path, detection []string) string {
 	if target := os.Getenv(envTestTarget); target != "" {
-		return bazelReplayLine(target, name, p, detection)
+		return bazelReplayLine(target, name, call, p, detection)
 	}
 	var tags, pkg string
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -297,33 +304,30 @@ func replayCommand(name string, p Path, detection []string) string {
 		}
 		pkg = strings.TrimSuffix(bi.Path, ".test")
 	}
-	return replayLine(name, p, tags, pkg, detection)
+	return replayLine(name, call, p, tags, pkg, detection)
 }
 
 // bazelReplayLine is the replay under Bazel, where the test binary is
 // not a go test package: the target, the test chosen with --test_filter
 // (which rules_go passes as -test.run) and the flags as --test_arg. It
 // is told by TEST_TARGET, which Bazel sets for every test.
-func bazelReplayLine(target, name string, p Path, detection []string) string {
-	if i := strings.Index(name, "/"); i >= 0 {
-		name = name[:i]
-	}
+func bazelReplayLine(target, name string, call int, p Path, detection []string) string {
 	race, detection := raceBuildFlag(detection)
 	cmd := "bazel test " + target
 	if race {
 		cmd += " --@io_bazel_rules_go//go/config:race"
 	}
-	cmd += " --test_filter='^" + name + "$' --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	cmd += " --test_filter=" + shellQuote(execution.RunPattern(name)) + " --test_arg=" + p.flag() + " --test_arg=-dst.v"
+	if call >= 2 {
+		cmd += " --test_arg=" + runFlag(call)
+	}
 	for _, f := range detection {
 		cmd += " --test_arg=" + f
 	}
 	return cmd + " --test_output=streamed --cache_test_results=no"
 }
 
-func replayLine(name string, p Path, tags, pkg string, detection []string) string {
-	if i := strings.Index(name, "/"); i >= 0 {
-		name = name[:i]
-	}
+func replayLine(name string, call int, p Path, tags, pkg string, detection []string) string {
 	race, detection := raceBuildFlag(detection)
 	cmd := "go test"
 	if race {
@@ -332,11 +336,14 @@ func replayLine(name string, p Path, tags, pkg string, detection []string) strin
 	if tags != "" {
 		cmd += " -tags " + tags
 	}
-	cmd += " -run '^" + name + "$' -v"
+	cmd += " -run " + shellQuote(execution.RunPattern(name)) + " -v"
 	if pkg != "" && pkg != bi0 {
 		cmd += " " + pkg
 	}
 	cmd += " " + p.flag() + " -dst.v"
+	if call >= 2 {
+		cmd += " " + runFlag(call)
+	}
 	// The detection flags the run had by flag, as its record carries
 	// them ([replay-command]): a replay is a fresh process, and without
 	// them a leak or lockorder seed's replay passes. Options' own Leaks,

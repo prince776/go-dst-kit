@@ -147,6 +147,7 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 	t.Helper()
 	opts.defaults()
 	opts.testName = t.Name()
+	opts.call = callOf(t)
 	if err := lockdepConfigErr(opts); err != nil {
 		t.Fatalf("dsttest: %v (checked before any seed or worker starts)", err)
 	}
@@ -712,7 +713,7 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 			kinds = append(kinds, kind{what, k.of, f.BundleDir})
 		}
 		addPins := func(p Path) {
-			base := nondetDir(r.t.Name(), p)
+			base := nondetDir(r.t.Name(), r.opts.call, p)
 			n := len(pinDirs[k.of]) // the batch's runs number on from the pins so far
 			for range batch {
 				n++
@@ -754,11 +755,11 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 			at, a, b := pinpoint(pins[k.of])
 			switch {
 			case b >= 0: // two reruns played differently: located
-				divs[k.of].At = at + keepPinBundles(nondetDir(r.t.Name(), res.Path), pinDirs[k.of], a, b)
+				divs[k.of].At = at + keepPinBundles(nondetDir(r.t.Name(), r.opts.call, res.Path), pinDirs[k.of], a, b)
 			case len(pins[k.of]) < pinRuns: // all agreed so far: try another batch
 				addPins(res.Path)
 			default: // every rerun agreed: nothing to locate
-				divs[k.of].At = retried + keepPinBundles(nondetDir(r.t.Name(), res.Path), pinDirs[k.of], 0, -1)
+				divs[k.of].At = retried + keepPinBundles(nondetDir(r.t.Name(), r.opts.call, res.Path), pinDirs[k.of], 0, -1)
 			}
 		}
 		return more, false
@@ -770,7 +771,7 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 // with a recorder where the runs run: its directory, or why there is
 // none.
 func (r *runner) bundle(res Result) (string, error) {
-	dir := bundleDir(r.t.Name(), res.Path)
+	dir := bundleDir(r.t.Name(), r.opts.call, res.Path)
 	if dir == "" || r.skip {
 		return "", nil
 	}
@@ -852,8 +853,8 @@ func pinpoint(runs []Result) (string, int, int) {
 
 // nondetDir is where a nondeterministic seed's runs' bundles go: beside
 // its failure bundle's directory ("" if bundles are off).
-func nondetDir(test string, p Path) string {
-	dir := bundleDir(test, p)
+func nondetDir(test string, call int, p Path) string {
+	dir := bundleDir(test, call, p)
 	if dir == "" {
 		return ""
 	}

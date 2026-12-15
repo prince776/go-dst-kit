@@ -31,6 +31,9 @@ cmd/dst/dst_test.go TestFixtureCounter
 cmd/dst/dst_test.go TestFixtureStuck
 cmd/dst/dst_test.go TestFixturePlanted
 cmd/dst/dst_test.go TestFixturePoison
+cmd/dst/dst_test.go TestFixtureSelfEnv
+# TestMain starts the tests in a process whose environment has FIXTURE_PLANT.
+cmd/dst/dst_test.go TestMain
 cmd/dst/debugnames_test.go TestFixtureInlined
 dsttest/envreads_internal_test.go TestFixtureEnvReads
 dsttest/dsttest_test.go TestFirstSeedHelper

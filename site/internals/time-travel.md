@@ -336,7 +336,48 @@ standing for the value it had. So do the commands the tools hand out for
 the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
 "look there" lines. `dst debug -vscode`'s configuration has the names in
 its `env`, each with a placeholder for the value, never the value. A value
-that differs can't be told from its name: the drift check finds it.
+that differs can't be told from its name: the drift check finds it before
+the failure, and a replay to the failing step finds it by failing another
+way (below).
+
+A name's value can be the test's own. The coordinator keeps the
+environment its process started with (taken at package init), and
+compares: a variable that now differs from it was set by the test before
+its `Run`. The capture's replay compares again at the end of its `Run`,
+for variables set inside the run (a setup's `os.Setenv`). Such a name is
+marked `set_by_test` in the manifest (name only), left out of the
+replay line's `NAME=…`, and skipped by the environment check, since the
+test sets it again in every replay. A variable the test sets back to its
+first value, or unsets before the `Run` ends, isn't seen, and counts as
+the user's, as before.
+
+A replay to the failing step or past it (`dst explain DIR MOMENT`, `dst
+debug DIR fail`, `dst why`) first replays the bundle's path to its end, in
+the same test binary, and compares how it ends with the manifest's
+failure: its kind and check. A difference is refused, naming the
+variables the bundle records. A moment before the failing step has no
+such check (the replay hasn't reached what to compare), so `explain`
+prints that it can't confirm env values.
+
+## One replay, one Run
+
+Every test the replay line names runs from its top, so two things in a
+test could make one replay play more than one `Run`. A subtest's name
+carries its parents' (`TestSub/limit-35`, after Go's rewrites: spaces
+become `_`, a repeated name gets `#01`); the replay line's `-run` pattern
+has one element per level, each anchored and regexp-quoted
+(`execution.RunPattern`), and `--test_filter` under Bazel has the same
+pattern. And a test that calls `Run`, `Sweep`, `Explore` or `Plants`
+twice would write both calls' failing seeds under one name. The calls are
+numbered per test, in the order they are made; a call after the first
+writes its bundles in `TEST#K` (`#` is a character a test's own name loses
+in a directory name, so no test makes it) and records K as the manifest's
+`run`. `-dst.run=K` makes every call but the K-th return at once: the
+others log one line, and return an empty report, so a test that asserts on
+a skipped call's report sees an empty one. The replay line carries the flag
+when K is 2 or more, and `dst` copies it from the bundle's replay line
+into the commands it runs (`explain`, `debug`, `why`, the capture of the
+environment).
 
 ## The cached binaries
 

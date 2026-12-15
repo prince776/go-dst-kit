@@ -640,11 +640,11 @@ func TestLeaksJoinSeedFailure(t *testing.T) {
 		t.Errorf("the findings hijacked the Signature: %q", sig)
 	}
 	// The replay line: the detection flags a run had by flag.
-	got := replayLine("TestX", Path{Seed: 7}, "", "", []string{"-dst.leaks", "-dst.leaksatexit"})
+	got := replayLine("TestX", 1, Path{Seed: 7}, "", "", []string{"-dst.leaks", "-dst.leaksatexit"})
 	if !strings.HasSuffix(got, "-dst.v -dst.leaks -dst.leaksatexit") {
 		t.Errorf("the replay line drops the detection flags: %q", got)
 	}
-	if got := bazelReplayLine("//x:y", "TestX", Path{Seed: 7}, []string{"-dst.leaks"}); !strings.Contains(got, "--test_arg=-dst.leaks") {
+	if got := bazelReplayLine("//x:y", "TestX", 1, Path{Seed: 7}, []string{"-dst.leaks"}); !strings.Contains(got, "--test_arg=-dst.leaks") {
 		t.Errorf("the Bazel replay line drops the detection flags: %q", got)
 	}
 }

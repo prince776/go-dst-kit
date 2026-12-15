@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +29,9 @@ import (
 func checkEnv(m bundle.Manifest, command string) error {
 	var gone, came []string // set then and unset now; unset then and set now
 	for _, e := range m.Env {
+		if e.SetByTest {
+			continue // the test sets it itself: nothing to ask of the user
+		}
 		_, now := os.LookupEnv(e.Name)
 		switch {
 		case e.Set && !now:
@@ -320,7 +325,7 @@ var driftLabels = strings.NewReplacer("    run A at", "    run A, the bundle's, 
 func envNow(m bundle.Manifest) []string {
 	var out []string
 	for _, e := range m.Env {
-		if _, ok := os.LookupEnv(e.Name); ok && e.Set {
+		if _, ok := os.LookupEnv(e.Name); ok && e.Set && !e.SetByTest {
 			out = append(out, e.Name)
 		}
 	}
@@ -335,6 +340,8 @@ func envNow(m bundle.Manifest) []string {
 // The replay stops when ctx is done (a server's request gone or
 // superseded): the test binary is killed.
 func capture(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, n uint64, note io.Writer) (*bundle.At, error) {
+	// A moment at the failing step or after it belongs to the bundle's run
+	// only if the replay fails as it did (see confirmFails).
 	a, err := parseReplay(b.Manifest)
 	if err != nil {
 		return nil, err
@@ -351,6 +358,11 @@ func capture(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, n 
 	}
 	if built {
 		fmt.Fprintf(note, "built the test binary in %v (kept in %s)\n", time.Since(t0).Round(time.Millisecond), filepath.Dir(bin))
+	}
+	if f := b.Manifest.Failure; f.Step > 0 && n >= f.Step {
+		if err := confirmFails(ctx, b, bin, pkgDir, a); err != nil {
+			return nil, err
+		}
 	}
 	tmp, err := os.MkdirTemp("", "dst-at")
 	if err != nil {
@@ -410,4 +422,125 @@ func lastBytes(s string, n int) string {
 		return "..." + s[len(s)-n:]
 	}
 	return s
+}
+
+// envNames is the variables the run read that the user's environment
+// decides: those the test doesn't set itself.
+func envNames(m bundle.Manifest) []string {
+	var out []string
+	for _, e := range m.Env {
+		if !e.SetByTest {
+			out = append(out, e.Name)
+		}
+	}
+	return out
+}
+
+// failureName is how a failure reads in a sentence: its kind, and the
+// check's name when it has one.
+func failureName(kind, check string) string {
+	if check != "" {
+		return kind + " " + strconv.Quote(check)
+	}
+	return kind
+}
+
+// sameFailure reports whether a replay that failed with kind and check
+// failed the way the bundle's run did. A bundle with no failure kind
+// (written before the field) is taken to agree.
+func sameFailure(m bundle.Manifest, kind, check string) bool {
+	f := m.Failure
+	return f.Kind == "" || f.Kind == kind && f.Check == check
+}
+
+// replayDiffers is the refusal for a replay that reaches the failing
+// step and doesn't fail as the bundle's run did (got says how it ends).
+// The bundle keeps the names of the variables the run read, never their
+// values, so the kit can't tell a variable's value from the code
+// (Truth first: both are named).
+func replayDiffers(m bundle.Manifest, got string) error {
+	cause := "the code differs (the bundle names no environment variable the run read)"
+	if names := envNames(m); len(names) > 0 {
+		cause = "an env var's value or the code differs (the bundle records names only: " + strings.Join(names, ", ") + ")"
+	}
+	return fmt.Errorf("the replay doesn't fail as the bundle's run did (%s, the bundle's run: %s): %s",
+		got, failureName(m.Failure.Kind, m.Failure.Check), cause)
+}
+
+// envValuesNote is the line a replay to a moment before the failure
+// carries when the run read variables the user's environment decides: the
+// replay can't tell whether their values are the ones the seed failed
+// with ("" when there are none).
+func envValuesNote(m bundle.Manifest) string {
+	if len(envNames(m)) == 0 {
+		return ""
+	}
+	return "this replay can't confirm env values (the bundle records names only)"
+}
+
+// momentEnvNote is envValuesNote for a moment before the failing step
+// (one at or after it is confirmed by the failure itself: confirmFails).
+func momentEnvNote(m bundle.Manifest, step uint64) string {
+	if m.Failure.Step > 0 && step >= m.Failure.Step {
+		return ""
+	}
+	return envValuesNote(m)
+}
+
+// replayOutcome runs the bundle's test binary on the bundle's path, as
+// its replay line does and without stopping, and returns how the run
+// ends: failed, its kind and check.
+func replayOutcome(ctx context.Context, bin, pkgDir string, a replayArgs) (failed bool, kind, check string, err error) {
+	tmp, err := os.MkdirTemp("", "dst-outcome")
+	if err != nil {
+		return false, "", "", err
+	}
+	defer os.RemoveAll(tmp)
+	jsonFile := filepath.Join(tmp, "run.json")
+	args := append(append([]string{}, a.test...), "-dst.json="+jsonFile, "-dst.bundle=off")
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = pkgDir
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	_ = cmd.Run() // a failing seed exits non-zero: the record says how it ended
+	data, rerr := os.ReadFile(jsonFile)
+	if rerr != nil {
+		return false, "", "", fmt.Errorf("the replay of the bundle's run left no record: the test skipped, or ended before its Run.\nThe test binary printed:\n%s", lastBytes(buf.String(), 2000))
+	}
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		var rec struct {
+			Kind    string `json:"kind"`
+			Outcome string `json:"outcome"`
+			Failure *struct {
+				Kind  string `json:"kind"`
+				Check string `json:"check"`
+			} `json:"failure"`
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Kind != "seed" {
+			continue
+		}
+		if rec.Outcome == "fail" && rec.Failure != nil {
+			return true, rec.Failure.Kind, rec.Failure.Check, nil
+		}
+		return false, "", "", nil
+	}
+	return false, "", "", errors.New("the replay of the bundle's run wrote no seed record")
+}
+
+// confirmFails is the check a command that replays to the failing step
+// makes first: the replay of the bundle's path, to its end, fails as the
+// bundle's run did. If it doesn't, an env var's value or the code differs,
+// and the state at the step would belong to another run.
+func confirmFails(ctx context.Context, b *bundle.Bundle, bin, pkgDir string, a replayArgs) error {
+	failed, kind, check, err := replayOutcome(ctx, bin, pkgDir, a)
+	if err != nil {
+		return err
+	}
+	if !failed {
+		return replayDiffers(b.Manifest, "it passes")
+	}
+	if !sameFailure(b.Manifest, kind, check) {
+		return replayDiffers(b.Manifest, "it fails as "+failureName(kind, check))
+	}
+	return nil
 }
