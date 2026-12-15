@@ -105,10 +105,30 @@ func futurePath(p Path, applied []uint64, n, seed uint64) Path {
 	return q
 }
 
-// answerWhy runs the search q asks for on run.
-func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.Answer {
-	t0 := time.Now()
-	a := why.Answer{Path: q.Path}
+// workersOf is how many runs a runner makes at once.
+func workersOf(run whyRunner) int {
+	if r, ok := run.(*runner); ok {
+		return r.opts.Parallel
+	}
+	return 0
+}
+
+// expiredOf reports whether run has a wall budget and it is spent.
+func expiredOf(run whyRunner) bool {
+	e, ok := run.(interface{ expired() bool })
+	return ok && e.expired()
+}
+
+// answerWhy runs the search q asks for on run, within q.WallNS of wall
+// time ([why-wall-budget]).
+func answerWhy(inner whyRunner, q why.Request, progress func(string, ...any)) why.Answer {
+	return answerWhyAt(inner, q, progress, time.Now)
+}
+
+// answerWhyAt is answerWhy on the clock now (a test's own).
+func answerWhyAt(inner whyRunner, q why.Request, progress func(string, ...any), now func() time.Time) why.Answer {
+	t0 := now()
+	a := why.Answer{Path: q.Path, WallBudgetNS: q.WallNS}
 	p, err := ParsePath(q.Path)
 	if err != nil {
 		a.Error = err.Error()
@@ -133,13 +153,16 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 		q.Trials = why.DefaultTrials
 	}
 	bySig := q.Same == "sig"
-	o := run.Run([]Path{p}, variant{CallLog: true})[0] // what it needs drops its call faults
+	o := inner.Run([]Path{p}, variant{CallLog: true})[0] // what it needs drops its call faults
 	a.Runs = 1
 	if o.Err == nil {
 		a.Passes = true
 		a.Error = fmt.Sprintf("path %v passes now: there is no failure to explain (the code changed since the bundle, or it needs the environment it ran in)", p)
 		return a
 	}
+	clk := newWhyClock(inner, time.Duration(q.WallNS), workersOf(inner), progress, now)
+	clk.t0 = t0
+	var run whyRunner = clk
 	f := failureOf(o.Err)
 	a.Kind, a.Check, a.Signature = f.Kind, f.Check, Signature(o.Err)
 	a.Message, _, _ = strings.Cut(o.Err.Error(), "\n")
@@ -154,7 +177,9 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 		a.Faults = append(a.Faults, why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At)})
 	}
 	c := why.Curve{F: o.Steps}
-	measure := func(steps []uint64) {
+	// measure runs q.K futures at each step and adds a point for each step
+	// whose futures all ran; false when the wall budget ended before them all.
+	measure := func(steps []uint64) bool {
 		var paths []Path
 		for _, n := range steps {
 			for i := range q.K {
@@ -162,11 +187,19 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 			}
 		}
 		rs := run.Run(paths, variant{})
-		a.Runs += len(rs)
+		for _, r := range rs {
+			if !r.notRun {
+				a.Runs++
+			}
+		}
 		for j, n := range steps {
 			pt := why.Point{Step: n, K: q.K}
 			others := map[string]int{}
-			for _, r := range rs[j*q.K : (j+1)*q.K] {
+			group := rs[j*q.K : (j+1)*q.K]
+			if slices.ContainsFunc(group, func(r Result) bool { return r.notRun }) {
+				return false
+			}
+			for _, r := range group {
 				switch {
 				case r.Err == nil:
 					pt.Pass++
@@ -187,34 +220,90 @@ func answerWhy(run whyRunner, q why.Request, progress func(string, ...any)) why.
 			})
 			c.Add(pt)
 		}
+		return true
 	}
+	wallText := func() string { return time.Duration(q.WallNS).String() }
 	grid := why.Grid(o.Steps, q.Grid)
 	tg := time.Now()
-	measure(grid)
-	progress("the grid: %d steps x %d futures = %d runs in %v", len(grid), q.K, len(grid)*q.K, time.Since(tg).Round(time.Millisecond))
-	for batches := 0; ; batches++ {
-		n, done := c.Next(q.Window, q.Budget, batches)
-		if done {
-			break
+	clk.begin("the grid", len(grid)*q.K)
+	whenDone := measure(grid)
+	whenNote, bisections := "", 0
+	if !whenDone {
+		whenNote = fmt.Sprintf("stopped at the wall budget (%s) in the grid: %d of %d steps measured, so there is no verdict yet", wallText(), len(c.Points), len(grid))
+	} else {
+		progress("the grid: %d steps x %d futures = %d runs in %v", len(grid), q.K, len(grid)*q.K, time.Since(tg).Round(time.Millisecond))
+		for ; ; bisections++ {
+			n, done := c.Next(q.Window, q.Budget, bisections)
+			if done {
+				break
+			}
+			if expiredOf(run) {
+				c.Next(q.Window, q.Budget, q.Budget) // the verdict with the window as wide as it is
+				whenDone = false
+				break
+			}
+			tb := time.Now()
+			clk.begin(fmt.Sprintf("bisection %d (at most %d)", bisections+1, q.Budget), q.K)
+			if !measure([]uint64{n}) {
+				c.Next(q.Window, q.Budget, q.Budget)
+				whenDone = false
+				break
+			}
+			progress("bisection %d: step %d, %d of %d the same way (%v)", bisections+1, n, c.Points[slices.IndexFunc(c.Points, func(pt why.Point) bool { return pt.Step == n })].Same, q.K, time.Since(tb).Round(time.Millisecond))
 		}
-		tb := time.Now()
-		measure([]uint64{n})
-		progress("bisection %d: step %d, %d of %d the same way (%v)", batches+1, n, c.Points[slices.IndexFunc(c.Points, func(pt why.Point) bool { return pt.Step == n })].Same, q.K, time.Since(tb).Round(time.Millisecond))
+		if !whenDone {
+			width := uint64(0)
+			if c.Window != nil {
+				width = c.Window.To - c.Window.From
+			}
+			whenNote = fmt.Sprintf("stopped at the wall budget (%s) after the grid and %d bisections: the window is %d steps wide, not the %d asked for", wallText(), bisections, width, q.Window)
+		}
 	}
 	a.Curve = c
+	a.Sections = append(a.Sections, why.Section{Name: "when", Complete: whenDone, Note: whenNote})
 	if !q.WhenOnly {
-		tn := time.Now()
-		a.Needs = whyNeeds(run, p, o, bySig, q.Needs)
-		a.Runs += a.Needs.Runs
-		progress("what it needs: %d runs in %v", a.Needs.Runs, time.Since(tn).Round(time.Millisecond))
-		if !q.NoChanges {
-			a.Changes = whyChanges(run, p, o, c, q, bySig)
-			a.Runs += a.Changes.Runs
-			progress("what single change avoids it: %d of %d changes tried, %d runs in %v", a.Changes.Tried, a.Changes.InRange, a.Changes.Runs, time.Duration(a.Changes.WallNS).Round(time.Millisecond))
+		switch {
+		case !whenDone || expiredOf(run):
+			a.Sections = append(a.Sections, why.Section{Name: "needs", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText())})
+			if !q.NoChanges {
+				a.Sections = append(a.Sections, why.Section{Name: "changes", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText())})
+			}
+		default:
+			tn := time.Now()
+			clk.begin("what it needs", q.Needs)
+			a.Needs = whyNeeds(run, p, o, bySig, q.Needs)
+			a.Runs += a.Needs.Runs
+			progress("what it needs: %d runs in %v", a.Needs.Runs, time.Since(tn).Round(time.Millisecond))
+			a.Sections = append(a.Sections, why.Section{Name: "needs", Complete: !a.Needs.Wall && !a.Needs.Budget, Note: needsNote(a.Needs, wallText())})
+			if !q.NoChanges {
+				if expiredOf(run) {
+					a.Sections = append(a.Sections, why.Section{Name: "changes", Note: fmt.Sprintf("not run: the wall budget (%s) was spent", wallText())})
+				} else {
+					clk.begin("single changes", 0)
+					a.Changes = whyChanges(run, p, o, c, q, bySig)
+					a.Runs += a.Changes.Runs
+					progress("what single change avoids it: %d of %d changes tried, %d runs in %v", a.Changes.Tried, a.Changes.InRange, a.Changes.Runs, time.Duration(a.Changes.WallNS).Round(time.Millisecond))
+					note := ""
+					if a.Changes.Wall {
+						note = fmt.Sprintf("stopped at the wall budget (%s): %d of %d single changes tried", wallText(), a.Changes.Tried, a.Changes.InRange)
+					}
+					a.Sections = append(a.Sections, why.Section{Name: "changes", Complete: !a.Changes.Wall, Note: note})
+				}
+			}
 		}
 	}
-	a.WallNS = int64(time.Since(t0))
+	a.WallNS = int64(now().Sub(t0))
 	return a
+}
+
+func needsNote(n *why.Needs, wall string) string {
+	switch {
+	case n.Wall:
+		return fmt.Sprintf("stopped at the wall budget (%s): some of the faults left may not be needed", wall)
+	case n.Budget:
+		return "the run budget (-needs) ran out: some of the faults left may not be needed"
+	}
+	return ""
 }
 
 // whyNeeds finds the numbered faults the failure needs ([why-needs]):
@@ -232,14 +321,19 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		gone bool
 	}
 	var items []*item
+	known := map[string]bool{} // "event 3", "call 2": the faults taken as candidates
+	add := func(f why.Fault) {
+		items = append(items, &item{f: f})
+		known[f.Kind+" "+fmt.Sprint(f.N)] = true
+	}
 	for _, e := range o.FaultLog {
-		items = append(items, &item{f: why.Fault{Kind: "event", N: e.N, Class: e.Class, At: int64(e.At)}})
+		add(why.Fault{Kind: "event", N: e.N, Class: e.Class, At: int64(e.At)})
 	}
 	for _, e := range o.CallLog {
-		items = append(items, &item{f: why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At)}})
+		add(why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At)})
 	}
-	slices.SortStableFunc(items, func(x, y *item) int { return cmp.Compare(y.f.At, x.f.At) }) // the last to fire first
-	n := &why.Needs{Of: len(items)}
+	n := &why.Needs{}
+	n.Points, n.PointNames = pointFirings(o.Coverage)
 	with := func(extra []*item) Path {
 		q := p.clone() // its forks and swaps kept ([path-clone-keeps-all])
 		for _, it := range items {
@@ -267,8 +361,17 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 			n.Budget = true
 			return false
 		}
+		if expiredOf(run) {
+			n.Wall = true
+			return false
+		}
 		n.Runs++
 		r := run.Run([]Path{with(extra)}, variant{})[0]
+		if r.notRun {
+			n.Runs--
+			n.Wall = true
+			return false
+		}
 		if !sameWay(o, r, bySig) {
 			return false
 		}
@@ -277,31 +380,75 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		}
 		return true
 	}
-	if len(items) > 0 && !try(items) {
-		// By class (in order of each class's last firing), then one at a time.
-		var classes []string
-		for _, it := range items {
-			if !slices.Contains(classes, it.f.Kind+" "+it.f.Class) {
-				classes = append(classes, it.f.Kind+" "+it.f.Class)
-			}
-		}
-		for _, cl := range classes {
-			var of []*item
+	// A drop changes the run after it, so faults the seed's run didn't
+	// have can take effect (a power loss that found its host already
+	// down): the reduced run's own faults are candidates too, for a few
+	// rounds ([why-needs-own-faults]).
+	for round := 1; ; round++ {
+		n.Rounds = round
+		slices.SortStableFunc(items, func(x, y *item) int { return cmp.Compare(y.f.At, x.f.At) }) // the last to fire first
+		if len(items) > 0 && !try(items) {
+			// By class (in order of each class's last firing), then one at a time.
+			var classes []string
 			for _, it := range items {
-				if !it.gone && it.f.Kind+" "+it.f.Class == cl {
-					of = append(of, it)
+				if !slices.Contains(classes, it.f.Kind+" "+it.f.Class) {
+					classes = append(classes, it.f.Kind+" "+it.f.Class)
 				}
 			}
-			if len(of) > 1 && len(of) < len(items) {
-				try(of)
+			for _, cl := range classes {
+				var of []*item
+				for _, it := range items {
+					if !it.gone && it.f.Kind+" "+it.f.Class == cl {
+						of = append(of, it)
+					}
+				}
+				if len(of) > 1 && len(of) < len(items) {
+					try(of)
+				}
+			}
+			for _, it := range items {
+				if !it.gone {
+					try([]*item{it})
+				}
 			}
 		}
-		for _, it := range items {
-			if !it.gone {
-				try([]*item{it})
+		if !slices.ContainsFunc(items, func(it *item) bool { return it.gone }) {
+			break // nothing dropped: the reduced run is the seed's, whose faults are all candidates
+		}
+		n.Runs++ // the reduced run's own faults
+		r := run.Run([]Path{with(nil)}, variant{CallLog: true})[0]
+		if r.notRun {
+			n.Runs--
+			n.Wall = true
+			break
+		}
+		if !sameWay(o, r, bySig) {
+			n.Unreplayed = true
+			break
+		}
+		var fresh []why.Fault
+		for _, e := range r.FaultLog {
+			if !known["event "+fmt.Sprint(e.N)] {
+				fresh = append(fresh, why.Fault{Kind: "event", N: e.N, Class: e.Class, At: int64(e.At), New: true})
 			}
+		}
+		for _, e := range r.CallLog {
+			if !known["call "+fmt.Sprint(e.N)] {
+				fresh = append(fresh, why.Fault{Kind: "call", N: e.N, Class: e.Class, At: int64(e.At), New: true})
+			}
+		}
+		if len(fresh) == 0 {
+			break
+		}
+		if round >= why.NeedsRounds || n.Budget || n.Wall {
+			n.Unsettled = fresh
+			break
+		}
+		for _, f := range fresh {
+			add(f)
 		}
 	}
+	n.Of = len(items)
 	for _, it := range items {
 		if it.gone {
 			n.Dropped++
@@ -321,8 +468,17 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		}
 	}
 	for _, cl := range classes {
+		if expiredOf(run) {
+			n.Wall = true
+			break
+		}
 		n.Runs++
 		r := run.Run([]Path{p}, variant{Off: []string{cl}})[0]
+		if r.notRun {
+			n.Runs--
+			n.Wall = true
+			break
+		}
 		out := "passes"
 		switch {
 		case sameWay(o, r, bySig):
@@ -333,6 +489,39 @@ func whyNeeds(run whyRunner, p Path, o Result, bySig bool, budget int) *why.Need
 		n.Classes = append(n.Classes, why.ClassOff{Class: cl, Outcome: out})
 	}
 	return n
+}
+
+// pointFirings counts the times fault points (dst.Inject, Buggify, and
+// dst.Call's Options.Points) failed or stopped something in a run, from
+// its coverage, and names the points that did, sorted. These aren't
+// numbered, so dst why can't drop them.
+func pointFirings(cov map[string]int) (int, []string) {
+	total := 0
+	var names []string
+	for k, c := range cov {
+		name := ""
+		switch {
+		case strings.HasPrefix(k, "buggify "):
+			name = strings.TrimPrefix(k, "buggify ")
+		case strings.HasPrefix(k, "point "):
+			rest := strings.TrimPrefix(k, "point ")
+			for _, suf := range []string{": fail-after", ": fail", ": outage", ": stopped"} {
+				if strings.HasSuffix(rest, suf) {
+					name = strings.TrimSuffix(rest, suf)
+					break
+				}
+			}
+		}
+		if name == "" || c == 0 {
+			continue
+		}
+		total += c
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return total, names
 }
 
 // whyChanges is part 2, what single change avoids the failure
@@ -351,11 +540,22 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 	defer func() { cs.WallNS = int64(time.Since(t0)) }()
 	from, to, how, ok := why.ChangeRange(c, q.Window, drawSettings(p.Seed, 0).PCTDepth > 0)
 	if !ok {
-		cs.Verdict = why.NotSearched
+		switch {
+		case c.Verdict == why.NotStable:
+			cs.Verdict = why.NotSearchedUnstable
+		case c.Scripted():
+			cs.Verdict = why.NotSearchedScripted
+		default:
+			cs.Verdict = why.NotSearched
+		}
 		return cs
 	}
 	cs.From, cs.To, cs.Range = from, to, how
 	rec := run.RunSteps([]Path{p}, variant{RunnableFrom: from + 1, RunnableTo: to, CallLog: true})[0] // its call faults in the range are drops to try
+	if rec.notRun {
+		cs.Wall = true
+		return cs
+	}
 	cs.Runs++
 	if rec.Fingerprint != o.Fingerprint || uint64(len(rec.stepLog)) < to {
 		cs.Error = fmt.Sprintf("the recording run of %v isn't the seed's run (fingerprint %016x, %d steps; the seed's %016x, %d)", p, rec.Fingerprint, len(rec.stepLog), o.Fingerprint, o.Steps)
@@ -418,8 +618,14 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 		tp[i] = paths[x.Index]
 	}
 	rs := run.Run(tp, variant{})
-	cs.Runs += len(rs)
+	cs.Tried = 0
 	for i, r := range rs {
+		if r.notRun {
+			cs.Wall = true
+			continue
+		}
+		cs.Tried++
+		cs.Runs++
 		ch := all[order[i].Index]
 		switch {
 		case r.Err == nil:
@@ -467,6 +673,12 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 			jobs = append(jobs, job{i, ch.Step})
 		}
 		frs := run.Run(fp, variant{})
+		for _, r := range frs {
+			if r.notRun {
+				cs.Wall = true
+				return
+			}
+		}
 		cs.Runs += len(frs)
 		for j, jb := range jobs {
 			same := 0
@@ -496,7 +708,7 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 			passed = append(passed, i)
 		}
 	}
-	if len(passed) > 0 {
+	if len(passed) > 0 && !cs.Wall {
 		round(passed, 0)
 	}
 	for _, i := range passed {
@@ -504,7 +716,7 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 			avoided = append(avoided, i)
 		}
 	}
-	if len(avoided) > 0 {
+	if len(avoided) > 0 && !cs.Wall {
 		round(avoided, q.K)
 	}
 	cs.SetVerdict()

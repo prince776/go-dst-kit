@@ -683,9 +683,38 @@
 //     fired is also switched off once, its outcome reported apart. Every
 //     trial, and the path it reports, is the seed's path (its forks and
 //     swaps kept) with the drops added ([path-clone-keeps-all]).
-//   - [why-calllog-when-needed] Of dst why's runs, only the seed's run and
-//     the recording run of part 2 keep and ship their call-fault log
-//     (Result.CallLog); the futures, trials and luck checks don't.
+//   - [why-needs-own-faults] "What it needs" says only what its runs
+//     showed: the faults that take effect in the reduced run (the path it
+//     prints) are candidates too, for up to three rounds; a settled
+//     answer names exactly the numbered faults that take effect when the
+//     printed path is replayed (none, if none do), and an unsettled one
+//     names the ones it didn't try to drop; a path that doesn't fail the
+//     same way is said so.
+//   - [why-needs-points] Fault points (dst.Inject, Buggify, dst.Call's
+//     Options.Points) are not numbered, so dst why can't drop them: when
+//     any fired in the seed's run, "what it needs" counts and names them
+//     and never says the failure needs no fault.
+//   - [why-window-names-what-matters] dst why's window text says, when
+//     "what it needs" is settled and shows that none of the numbered
+//     faults that fired in the window is needed, that they aren't the
+//     cause, and then neither points at the window nor at a later fault
+//     that isn't needed; a window that starts at the run's first step
+//     prints the seed's configuration (faults, settings, devices,
+//     features) and the program's own lines, not the spawns and clock
+//     offsets.
+//   - [why-wall-budget] dst why says about every 5 s which stage it is in,
+//     how many runs are done of the expected, the time elapsed and an
+//     estimate, and starts no run once its wall budget (-wall, 3 minutes
+//     by default) is spent: the answer then marks each part (when it
+//     became certain, what it needs, what single change avoids it)
+//     complete or not, says what it did in the part it stopped in, names
+//     parts it didn't run, and gives the command that continues with a
+//     bigger budget. A part that finished is the answer an unbudgeted
+//     search gives, and a budget that is not reached changes no answer.
+//   - [why-calllog-when-needed] Of dst why's runs, only the seed's run,
+//     the recording run of part 2 and the reduced run of each round of
+//     "what it needs" keep and ship their call-fault log (Result.CallLog);
+//     the futures, trials and luck checks don't.
 //   - [why-changes-avoid] dst why's part 2 tries single changes in the
 //     range part 1 gives (internal/why's [why-changes-range]): each drop
 //     of a numbered fault fired there and each swap of a goroutine that

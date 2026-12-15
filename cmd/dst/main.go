@@ -99,6 +99,10 @@
 //     draws at that step differ from the bundle's is refused, naming the
 //     first step at which the run differs: the code was edited or built
 //     differently since the bundle was written.
+//   - [why-detects-drift] dst why replays the failing path once before
+//     it searches, and refuses as explain does (the same text, naming the
+//     first step that differs) when it isn't the bundle's run, and when
+//     the replay fails as another kind or check than the bundle's.
 //   - [debug-starts-delve] debug starts `dlv exec` on the bundle's test
 //     binary (built without optimisation, kept beside the bundle) with
 //     the kit's script as its init file, the replay's arguments,

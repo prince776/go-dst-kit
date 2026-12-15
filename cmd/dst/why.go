@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,6 +41,21 @@ type WhyOutput struct {
 	// NeededAt is the step each needed fault fired in, by "event N" or
 	// "call N".
 	NeededAt map[string]uint64 `json:"needed_at,omitempty"`
+	// Rerun is the command that continues a search that stopped at its
+	// wall budget, with a bigger one.
+	Rerun string `json:"rerun,omitempty"`
+	// WindowSetup is set when the window starts at the run's first step:
+	// the failure was decided by the setup's draws, and Config holds
+	// them as the failure report prints them (faults, settings, devices,
+	// features).
+	// Race is set for a run under race detection (-race, -dst.race), whose
+	// detector reports vary between runs.
+	Race        bool     `json:"race,omitempty"`
+	WindowSetup bool     `json:"window_setup,omitempty"`
+	Config      []string `json:"config,omitempty"`
+	// WindowFaultsUnneeded names the numbered faults that fired in the
+	// window when "what it needs" shows none of them is needed.
+	WindowFaultsUnneeded []string `json:"window_faults_unneeded,omitempty"`
 	// RanTo is, for each step a tried swap was at, where the goroutine the
 	// run picked there handed off (what it ran in that step: from its
 	// resume site to this), from the bundle's step list.
@@ -67,6 +83,7 @@ func whyCmd(args []string, out io.Writer) error {
 	whenOnly := fs.Bool("when-only", false, "only when it became certain: not what it needs, nor what single change avoids it")
 	needs := fs.Int("needs", 100, "runs \"what it needs\" may make")
 	trials := fs.Int("trials", why.DefaultTrials, "single changes to try at most (0: none)")
+	wall := fs.Duration("wall", 3*time.Minute, "wall-clock budget: stop starting runs after this long and print what is known (0: none)")
 	same := fs.String("same", "", `"sig": the same way means the same Signature, even for a check's failure`)
 	dir := fs.String("dir", ".", "build and run the test from here (in the module that has the test)")
 	pos, err := parseN(fs, args, 1, 1)
@@ -94,12 +111,16 @@ func whyCmd(args []string, out io.Writer) error {
 	if *trials < 0 {
 		return usageError{fs, fmt.Errorf("-trials is 0 or more, not %d", *trials)}
 	}
-	q := why.Request{Path: b.Manifest.Path, K: *k, Grid: *grid, Window: *window, Budget: *budget, WhenOnly: *whenOnly, Needs: *needs, Same: *same, Trials: *trials, NoChanges: *trials == 0}
+	if *wall < 0 {
+		return usageError{fs, fmt.Errorf("-wall is 0 (no limit) or a duration such as 10m, not %v", *wall)}
+	}
+	q := why.Request{WallNS: int64(*wall), Path: b.Manifest.Path, K: *k, Grid: *grid, Window: *window, Budget: *budget, WhenOnly: *whenOnly, Needs: *needs, Same: *same, Trials: *trials, NoChanges: *trials == 0}
 	a, err := askWhy(context.Background(), b, pos[0], *dir, q, os.Stderr)
 	if err != nil {
 		return err
 	}
 	o := annotate(b, pos[0], a)
+	o.Rerun = rerunCommand(fs, o, *wall)
 	if *asJSON {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
@@ -115,6 +136,20 @@ func askWhy(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, q w
 	ra, err := parseReplay(b.Manifest)
 	if err != nil {
 		return why.Answer{}, err
+	}
+	// The failing path replays as the bundle's run, or nothing here is
+	// about the failure the bundle holds: the same check explain makes
+	// ([why-detects-drift]).
+	if len(b.Steps) > 0 {
+		f := b.Manifest.Failure.Step
+		if f < 1 || f > uint64(len(b.Steps)) {
+			f = uint64(len(b.Steps))
+		}
+		if _, err := capture(ctx, b, bundleDir, modDir, f, note); err != nil {
+			return why.Answer{}, err
+		}
+	} else {
+		fmt.Fprintln(note, "warning: the bundle has no step log (before dst-bundle/2.1): the replay isn't checked against it")
 	}
 	t0 := time.Now()
 	bin, pkgDir, built, err := testBinary(ctx, bundleDir, modDir, ra)
@@ -183,6 +218,14 @@ func askWhy(ctx context.Context, b *bundle.Bundle, bundleDir, modDir string, q w
 	return a, nil
 }
 
+// failureWords says a failure's kind, and its check when it names one.
+func failureWords(kind, check string) string {
+	if check != "" {
+		return fmt.Sprintf("%s (check %q)", kind, check)
+	}
+	return kind
+}
+
 var (
 	whyEventRe = regexp.MustCompile(`^inject: fault event (\d+) at `)
 	whyCallRe  = regexp.MustCompile(`^inject: call fault (\d+) at `)
@@ -202,8 +245,19 @@ func annotate(b *bundle.Bundle, dir string, a why.Answer) WhyOutput {
 		}
 		return evs
 	}
+	if ra, err := parseReplay(b.Manifest); err == nil {
+		o.Race = slices.Contains(ra.build, "-race") || slices.ContainsFunc(ra.test, func(x string) bool {
+			return x == "-dst.race" || strings.HasPrefix(x, "-dst.race=") && !strings.HasSuffix(x, "=false")
+		})
+	}
+	o.Race = o.Race || a.Kind == "race"
 	if w := a.Curve.Window; w != nil {
 		o.WindowEvents = in(*w)
+		if w.From == 0 {
+			o.WindowSetup = true
+			o.Config = setupConfig(b.Manifest)
+		}
+		o.WindowFaultsUnneeded = unneededIn(o.WindowEvents, a.Needs)
 		for s := w.From + 1; s <= w.To && int(s) <= len(b.Steps); s++ {
 			g := b.Steps[s-1].Goroutine
 			if n := len(o.WindowSteps); n > 0 && o.WindowSteps[n-1].Goroutine == g && o.WindowSteps[n-1].To == s-1 {
@@ -258,6 +312,100 @@ func annotate(b *bundle.Bundle, dir string, a why.Answer) WhyOutput {
 	return o
 }
 
+// setupConfig is the seed's configuration as the failure report prints it:
+// the faults that are on with their settings, the run's settings, the
+// test's devices' draws and the features.
+func setupConfig(m bundle.Manifest) []string {
+	var on []string
+	off := 0
+	for _, f := range m.Faults {
+		if f.On {
+			on = append(on, f.Name+" ("+f.Settings+")")
+		} else {
+			off++
+		}
+	}
+	slices.Sort(on)
+	faults := strings.Join(on, "; ")
+	switch {
+	case faults == "" && off == 0:
+		faults = "none"
+	case faults == "":
+		faults = fmt.Sprintf("all %d off", off)
+	case off > 0:
+		faults += fmt.Sprintf("; %d off", off)
+	}
+	out := []string{"faults: " + faults, "settings: " + m.Settings}
+	for _, d := range m.Devices {
+		out = append(out, "device: "+d)
+	}
+	if len(m.Features) > 0 {
+		var fs []string
+		for _, k := range slices.Sorted(maps.Keys(m.Features)) {
+			v := "off"
+			if m.Features[k] {
+				v = "on"
+			}
+			fs = append(fs, k+" "+v)
+		}
+		out = append(out, "features: "+strings.Join(fs, ", "))
+	}
+	return out
+}
+
+// unneededIn names the numbered faults among the window's events when
+// "what it needs" is settled and none of them is needed: the failure
+// happens without them, so the window isn't their doing. Empty when there
+// is no such answer (-when-only, a budget that ran out, an unsettled
+// search), no fault in the window, or one of them is needed.
+func unneededIn(evs []bundle.Event, n *why.Needs) []string {
+	if n == nil || n.Budget || n.Unreplayed || len(n.Unsettled) > 0 {
+		return nil
+	}
+	var names []string
+	for _, e := range evs {
+		if e.Kind != "fault" || strings.HasSuffix(e.Msg, ", dropped") {
+			continue
+		}
+		kind, num := "", ""
+		if g := whyEventRe.FindStringSubmatch(e.Msg); g != nil {
+			kind, num = "event", g[1]
+		} else if g := whyCallRe.FindStringSubmatch(e.Msg); g != nil {
+			kind, num = "call", g[1]
+		} else {
+			continue
+		}
+		if slices.ContainsFunc(n.Needed, func(f why.Fault) bool { return f.Kind == kind && fmt.Sprint(f.N) == num }) {
+			return nil
+		}
+		if kind == "call" {
+			names = append(names, "call fault "+num)
+		} else {
+			names = append(names, "fault event "+num)
+		}
+	}
+	return names
+}
+
+// rerunCommand is dst why again with a bigger wall budget and the flags
+// given, when some part of the answer stopped at the budget.
+func rerunCommand(fs *flag.FlagSet, o WhyOutput, wall time.Duration) string {
+	partial := false
+	for _, s := range o.Sections {
+		partial = partial || !s.Complete
+	}
+	if !partial {
+		return ""
+	}
+	cmd := o.Env + "dst why " + quoteIf(o.Bundle)
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name != "wall" {
+			cmd += " -" + f.Name + "=" + quoteIf(f.Value.String())
+		}
+	})
+	return cmd + " -wall " + (3 * wall).String()
+}
+
 // of16 is "4 of 16".
 func ofK(n, k int) string { return fmt.Sprintf("%d of %d", n, k) }
 
@@ -283,6 +431,10 @@ func writeWhy(w io.Writer, o WhyOutput) {
 	} else {
 		fmt.Fprintf(w, "the same way: kind %s, Signature %q\n", a.Kind, a.Signature)
 	}
+	writeSections(w, o)
+	if o.Race {
+		fmt.Fprintf(w, "note: this run is under race detection (-race, -dst.race): the detector's own reports vary between runs (its shadow memory evicts old accesses), so the futures below are noisy, and a share that is neither all nor none may be the detector's doing, not the program's\n")
+	}
 	fmt.Fprintf(w, "\nWhen it became certain: at each step, %d futures (the run up to it, then fresh randomness)\n", k)
 	fmt.Fprintf(w, "%10s  %-9s %4s %5s\n", "step", "same way", "pass", "other")
 	mark := func(s uint64) string {
@@ -299,7 +451,14 @@ func writeWhy(w io.Writer, o WhyOutput) {
 	}
 	switch c.Verdict {
 	case why.CertainFromStart:
-		fmt.Fprintf(w, "\ncertain from the start: almost every run under this setup fails this way, so no single moment decides it\n")
+		if c.Scripted() {
+			fmt.Fprintf(w, "\nevery future fails from step 0: the failure doesn't depend on scheduling or faults; look at the setup and the code\n")
+		} else {
+			fmt.Fprintf(w, "\ncertain from the start: %s futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them\n", ofK(c.Points[0].Same, k))
+		}
+	case why.NotStable:
+		u := c.Unstable
+		fmt.Fprintf(w, "\nnot stable across futures: the share of futures that fail this way fell from %s at step %d to %s at step %d and rose again, so no window is named (a window at the rise would be the recovery from the fall, not the cause)\n", ofK(int(u.PFrom*float64(k)+0.5), k), u.From, ofK(int(u.PTo*float64(k)+0.5), k), u.To)
 	case why.NeverCertain:
 		fmt.Fprintf(w, "\nnever certain: no step had %.0f%% of its futures fail this way, so the failing step's own draws decide it (a rare, lucky seed)\n", why.High*100)
 	case why.CertainAfter:
@@ -312,31 +471,40 @@ func writeWhy(w io.Writer, o WhyOutput) {
 			}
 			fmt.Fprintln(w)
 		}
-		fmt.Fprintf(w, "in steps %d-%d:\n", win.From+1, win.To)
-		for i, e := range o.WindowEvents {
-			if i == 40 {
-				fmt.Fprintf(w, "  ... and %d more (dst trace %s -from %d -to %d)\n", len(o.WindowEvents)-40, quoteIf(o.Bundle), win.From+1, win.To)
-				break
+		if o.WindowSetup {
+			writeSetupWindow(w, o, win)
+		} else {
+			fmt.Fprintf(w, "in steps %d-%d:\n", win.From+1, win.To)
+			for i, e := range o.WindowEvents {
+				if i == 40 {
+					fmt.Fprintf(w, "  ... and %d more (dst trace %s -from %d -to %d)\n", len(o.WindowEvents)-40, quoteIf(o.Bundle), win.From+1, win.To)
+					break
+				}
+				fmt.Fprintf(w, "  %s\n", line(e))
 			}
-			fmt.Fprintf(w, "  %s\n", line(e))
-		}
-		if len(o.WindowEvents) == 0 {
-			fmt.Fprintf(w, "  no events: only scheduling\n")
-		}
-		fmt.Fprintf(w, "steps taken:")
-		for i, r := range o.WindowSteps {
-			if i == 12 {
-				fmt.Fprintf(w, " ...")
-				break
+			if len(o.WindowEvents) == 0 {
+				fmt.Fprintf(w, "  no events: only scheduling\n")
 			}
-			if r.From == r.To {
-				fmt.Fprintf(w, " %d %s;", r.From, r.Goroutine)
-			} else {
-				fmt.Fprintf(w, " %d-%d %s;", r.From, r.To, r.Goroutine)
+			fmt.Fprintf(w, "steps taken:")
+			for i, r := range o.WindowSteps {
+				if i == 12 {
+					fmt.Fprintf(w, " ...")
+					break
+				}
+				if r.From == r.To {
+					fmt.Fprintf(w, " %d %s;", r.From, r.Goroutine)
+				} else {
+					fmt.Fprintf(w, " %d-%d %s;", r.From, r.To, r.Goroutine)
+				}
 			}
+			fmt.Fprintln(w)
 		}
-		fmt.Fprintln(w)
-		if o.NextFault != nil {
+		unneeded := len(o.WindowFaultsUnneeded) > 0
+		if unneeded {
+			fmt.Fprintf(w, "not the cause: %s fired in this window, but \"what it needs\" below shows the failure doesn't need %s (it still fails with %s dropped)\n",
+				strings.Join(o.WindowFaultsUnneeded, ", "), pluralThem(len(o.WindowFaultsUnneeded)), pluralThem(len(o.WindowFaultsUnneeded)))
+		}
+		if o.NextFault != nil && !unneededNext(o) {
 			fmt.Fprintf(w, "next fault after it: step %d: %s\n", o.NextFault.Step, o.NextFault.Text())
 		}
 		for _, j := range c.Jumps {
@@ -353,10 +521,25 @@ func writeWhy(w io.Writer, o WhyOutput) {
 				fmt.Fprintf(w, "  %s\n", line(e))
 			}
 		}
-		fmt.Fprintf(w, "look there: %sdst explain %s %d; %sdst debug %s %d\n", o.Env, quoteIf(o.Bundle), win.To, o.Env, quoteIf(o.Bundle), win.From+1)
+		if !unneeded && !o.WindowSetup {
+			fmt.Fprintf(w, "look there: %sdst explain %s %d; %sdst debug %s %d\n", o.Env, quoteIf(o.Bundle), win.To, o.Env, quoteIf(o.Bundle), win.From+1)
+		}
 	}
 	for _, d := range c.Dips {
 		fmt.Fprintf(w, "less likely after steps %d-%d: %.2f -> %.2f\n", d.From+1, d.To, d.PFrom, d.PTo)
+	}
+	if u := c.Unstable; u != nil && c.Verdict != why.NotStable {
+		what := "the verdict is weak evidence"
+		switch c.Verdict {
+		case why.CertainAfter:
+			what = "the window is weak evidence"
+		case why.CertainFromStart:
+			what = "\"certain from the start\" holds for a fresh future, not for one that keeps part of this run: a later draw matters too"
+		}
+		fmt.Fprintf(w, "not stable across futures: the share of futures that fail this way fell from %s at step %d to %s at step %d, so %s\n", ofK(int(u.PFrom*float64(k)+0.5), k), u.From, ofK(int(u.PTo*float64(k)+0.5), k), u.To, what)
+	}
+	if c.WeakWindow && c.Window != nil {
+		fmt.Fprintf(w, "the window's own jump is small (%.2f -> %.2f): a gradual or noisy rise, so the window is weak evidence\n", c.Window.PFrom, c.Window.PTo)
 	}
 	others := map[string]int{}
 	total := 0
@@ -378,28 +561,12 @@ func writeWhy(w io.Writer, o WhyOutput) {
 	}
 	if n := a.Needs; n != nil {
 		fmt.Fprintf(w, "\nWhat it needs (%d runs):\n", n.Runs)
-		switch {
-		case n.Of == 0:
-			fmt.Fprintf(w, "  the run had no numbered faults: it fails without any\n")
-		case len(n.Needed) == 0:
-			fmt.Fprintf(w, "  none of its %d numbered faults: with all of them dropped it still fails the same way (%s)\n", n.Of, n.Path)
-		default:
-			fmt.Fprintf(w, "  %d of its %d numbered faults; with the other %d dropped it still fails the same way, and dropping one of these too doesn't:\n", len(n.Needed), n.Of, n.Dropped)
-			for _, f := range n.Needed {
-				name, moment := fmt.Sprintf("fault event %d", f.N), fmt.Sprintf("fault %d", f.N)
-				if f.Kind == "call" {
-					name, moment = fmt.Sprintf("call fault %d", f.N), fmt.Sprintf("fault c%d", f.N)
-				}
-				where := ""
-				if s, ok := o.NeededAt[f.Kind+" "+fmt.Sprint(f.N)]; ok {
-					where = fmt.Sprintf(", step %d", s)
-				}
-				fmt.Fprintf(w, "    %s: %s at %v%s (dst explain %s %s)\n", name, f.Class, time.Duration(f.At).Round(time.Millisecond), where, quoteIf(o.Bundle), quoteIf(moment))
-			}
-			fmt.Fprintf(w, "  replay it with only those: -dst.path=%s\n", quoteIf(n.Path))
-		}
+		writeNeeds(w, o, n)
 		if n.Budget {
 			fmt.Fprintf(w, "  (the run budget ran out: some of these may not be needed; -needs raises it)\n")
+		}
+		if n.Wall {
+			fmt.Fprintf(w, "  (the wall budget ran out: some of these may not be needed; -wall raises it)\n")
 		}
 		if len(n.Classes) > 0 {
 			fmt.Fprintf(w, "  per-call faults switched off by class (weaker: it moves every later draw):\n")
@@ -414,15 +581,152 @@ func writeWhy(w io.Writer, o WhyOutput) {
 	fmt.Fprintf(w, "\n%d runs in %v\n", a.Runs, time.Duration(a.WallNS).Round(10*time.Millisecond))
 }
 
+func pluralThem(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
+}
+
+// unneededNext reports whether "what it needs" is settled and the first
+// fault after the window isn't one of the faults it needs: pointing the
+// reader at it would send them to something the failure doesn't need.
+func unneededNext(o WhyOutput) bool {
+	n := o.Answer.Needs
+	if n == nil || n.Budget || n.Unreplayed || len(n.Unsettled) > 0 || o.NextFault == nil {
+		return false
+	}
+	kind, num := "event", ""
+	if g := whyEventRe.FindStringSubmatch(o.NextFault.Msg); g != nil {
+		num = g[1]
+	} else if g := whyCallRe.FindStringSubmatch(o.NextFault.Msg); g != nil {
+		kind, num = "call", g[1]
+	} else {
+		return false
+	}
+	return !slices.ContainsFunc(n.Needed, func(f why.Fault) bool { return f.Kind == kind && fmt.Sprint(f.N) == num })
+}
+
+// writeSetupWindow prints a window at the run's start: what the setup
+// drew, not the spawns and clock offsets that happen there.
+func writeSetupWindow(w io.Writer, o WhyOutput, win *why.Gap) {
+	fmt.Fprintf(w, "steps %d-%d are the run's setup: the failure is decided by the setup's draws (the configuration and settings):\n", win.From+1, win.To)
+	for _, l := range o.Config {
+		fmt.Fprintf(w, "  %s\n", l)
+	}
+	left := 0
+	for _, e := range o.WindowEvents {
+		if e.Kind == "user" || e.Kind == "fault" {
+			fmt.Fprintf(w, "  %s\n", line(e))
+		} else {
+			left++
+		}
+	}
+	if left > 0 {
+		fmt.Fprintf(w, "  (%d setup events left out: spawns, clock offsets; dst trace %s -to %d lists them)\n", left, quoteIf(o.Bundle), win.To)
+	}
+}
+
+// writeSections says which parts of the answer the search finished, when
+// the wall budget ended it.
+func writeSections(w io.Writer, o WhyOutput) {
+	if o.Rerun == "" {
+		return
+	}
+	names := map[string]string{"when": "when it became certain", "needs": "what it needs", "changes": "what single change avoids it"}
+	fmt.Fprintf(w, "\nStopped at the wall budget: this answer is partial.\n")
+	for _, s := range o.Sections {
+		state := "complete"
+		if !s.Complete {
+			state = "NOT complete"
+		}
+		if s.Note != "" {
+			state += ": " + s.Note
+		}
+		fmt.Fprintf(w, "  %s: %s\n", names[s.Name], state)
+	}
+	fmt.Fprintf(w, "to continue with a bigger budget: %s\n", o.Rerun)
+}
+
+// faultName is how a numbered fault is called.
+func faultName(f why.Fault) string {
+	if f.Kind == "call" {
+		return fmt.Sprintf("call fault %d", f.N)
+	}
+	return fmt.Sprintf("fault event %d", f.N)
+}
+
+// faultNames lists faults, "fault event 9, call fault 11".
+func faultNames(fs []why.Fault) string {
+	var names []string
+	for _, f := range fs {
+		names = append(names, faultName(f))
+	}
+	return strings.Join(names, ", ")
+}
+
+// writeNeeds prints the numbered faults the failure needs, and says only
+// what the search's runs showed ([why-needs-own-faults]): the reduced
+// run's own faults are named, and fault points, which aren't numbered,
+// are counted, never called "none".
+func writeNeeds(w io.Writer, o WhyOutput, n *why.Needs) {
+	extra := ""
+	if n.Of > 0 && n.Rounds > 1 {
+		extra = " (some only took effect once others were dropped)"
+	}
+	switch {
+	case n.Of == 0 && n.Points == 0:
+		fmt.Fprintf(w, "  the run had no numbered faults: it fails without any\n")
+	case n.Of == 0:
+		fmt.Fprintf(w, "  the run had no numbered faults\n")
+	case n.Unreplayed:
+		fmt.Fprintf(w, "  dropping %d of its %d numbered faults did not replay as the same failure (%s): what it needs is not settled\n", n.Dropped, n.Of, n.Path)
+	case len(n.Needed) == 0 && len(n.Unsettled) == 0:
+		fmt.Fprintf(w, "  none of its %d numbered faults%s: with all of them dropped it still fails the same way, and no fault of its own takes effect (%s)\n", n.Of, extra, n.Path)
+	case len(n.Needed) == 0:
+		fmt.Fprintf(w, "  not settled: dropping its %d numbered faults lets other faults take effect (%s), and after %d rounds those were not dropped, so whether the failure needs them is not known (replay: -dst.path=%s)\n", n.Of, faultNames(n.Unsettled), n.Rounds, quoteIf(n.Path))
+	default:
+		fmt.Fprintf(w, "  %d of its %d numbered faults%s; with the other %d dropped it still fails the same way, and dropping one of these too doesn't:\n", len(n.Needed), n.Of, extra, n.Dropped)
+		for _, f := range n.Needed {
+			if f.New {
+				fmt.Fprintf(w, "    %s: %s at %v (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)\n", faultName(f), f.Class, time.Duration(f.At).Round(time.Millisecond))
+				continue
+			}
+			moment := fmt.Sprintf("fault %d", f.N)
+			if f.Kind == "call" {
+				moment = fmt.Sprintf("fault c%d", f.N)
+			}
+			where := ""
+			if s, ok := o.NeededAt[f.Kind+" "+fmt.Sprint(f.N)]; ok {
+				where = fmt.Sprintf(", step %d", s)
+			}
+			fmt.Fprintf(w, "    %s: %s at %v%s (dst explain %s %s)\n", faultName(f), f.Class, time.Duration(f.At).Round(time.Millisecond), where, quoteIf(o.Bundle), quoteIf(moment))
+		}
+		fmt.Fprintf(w, "  replay it with only those: -dst.path=%s\n", quoteIf(n.Path))
+	}
+	if len(n.Needed) > 0 && len(n.Unsettled) > 0 {
+		fmt.Fprintf(w, "  not settled: dropping more lets other faults take effect (%s); after %d rounds those were not dropped\n", faultNames(n.Unsettled), n.Rounds)
+	}
+	if n.Points > 0 {
+		fmt.Fprintf(w, "  its fault points (dst.Inject, Buggify, dst.Call points: %s) fired %d times; dst why can't drop those yet, so it can't say whether the failure needs them\n", strings.Join(n.PointNames, ", "), n.Points)
+	}
+}
+
 // writeChanges prints part 2: what single change avoids it.
 func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 	fmt.Fprintf(w, "\nWhat single change avoids it")
 	if cs.Range == "" {
+		if cs.Verdict == why.NotSearchedScripted || cs.Verdict == why.NotSearchedUnstable {
+			fmt.Fprintf(w, ": not searched: %s\n", cs.Verdict)
+			return
+		}
 		fmt.Fprintf(w, ": nothing to try (%s)\n", cs.Verdict)
 		return
 	}
 	fmt.Fprintf(w, " (steps %d-%d, %s: ", cs.From+1, cs.To, cs.Range)
-	if cs.Tried < cs.InRange {
+	if cs.Wall {
+		fmt.Fprintf(w, "%d single changes in them, %d tried before the wall budget ended the search; -wall raises it", cs.InRange, cs.Tried)
+	} else if cs.Tried < cs.InRange {
 		fmt.Fprintf(w, "%d single changes in them, tried the first %d: drops, then swaps where the curve rose most; -trials %d for all", cs.InRange, cs.Tried, cs.InRange)
 	} else {
 		fmt.Fprintf(w, "%d single changes, all tried", cs.InRange)
@@ -509,6 +813,8 @@ func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 	switch {
 	case cs.InRange == 0:
 		fmt.Fprintf(w, "  nothing to change in steps %d-%d: one goroutine could run at each step, and no numbered fault fired there\n", cs.From+1, cs.To)
+	case cs.Verdict == why.Unsettled:
+		fmt.Fprintf(w, "  not settled: the wall budget ended the search before every pass was checked against luck, or every change was tried\n")
 	case cs.Verdict == why.NeedsMore:
 		if cs.Tried < cs.InRange {
 			fmt.Fprintf(w, "  no single change among the %d tried avoids it (%d in range; -trials %d tries them all)\n", cs.Tried, cs.InRange, cs.InRange)

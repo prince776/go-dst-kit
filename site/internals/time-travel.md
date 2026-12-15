@@ -567,10 +567,42 @@ bundle's numbers, so `fault 4` and `fault c4` go to it. Each per-call
 class that fired is also switched off once, as weaker evidence: that
 moves every later draw.
 
+A drop changes the run after it, so the reduced run can have faults of its
+own that took effect only because others were dropped. After the search the
+reduced path is run once more with its call log; any fault in it that wasn't
+a candidate is added, and the search goes again, for three rounds at most
+([why-needs-own-faults]). If faults are still new after the third, the
+answer lists them as unsettled and doesn't say "none". Fault points
+(`dst.Inject`, `Buggify`, `dst.Call`'s `Options.Points`) have no numbers, so
+the search can't drop them; it counts their firings from the run's coverage
+and says so ([why-needs-points]). Before any of this, `dst why` replays the
+failing path and compares its hashes with the bundle's step log, the check
+`dst explain` makes ([why-detects-drift]).
+
 Without call faults, half the decisive faults we measured couldn't be
 named. In the tutorial's chapter 6, in two-phase commit's "send before
 log" and in a storage engine's missing-fsync bug, the cause is a power loss inside an
 I/O call.
+
+**Wall budget and progress.** The searches run through a clock
+([why-wall-budget]) that hands the runs to the worker pool in chunks of about
+two seconds of work (a small search is one chunk), prints a progress line
+every 5 s with the stage, runs done of expected and an estimate, and once the
+budget (`-wall`, 3 minutes) is spent starts no more: the runs it didn't make
+come back marked as not run, and each stage reads them that way. A point of
+the curve counts only when all its futures ran; the verdict then comes from
+the points measured, with the window as wide as the bisection got; what it
+needs keeps the faults it hadn't tried to drop and says so; the single
+changes label no pass it hasn't checked against luck. The answer carries a
+section for each part, complete or not, and the CLI prints the command that
+runs it again with a bigger budget. `-budget` is the number of halvings, an
+older and different limit.
+
+**Not stable.** `Curve.Unstable` is the largest fall of a later step's share
+below an earlier one's, when the earlier share was at least a half and the fall
+is 6 of 16 or more ([why-not-stable]). A jump that starts at the bottom of
+such a fall is its recovery, so no window is named; a curve that reached 9 in
+10 and ends below it is not "never certain".
 
 **Cost.** Chapter 6's seed: 375 runs in about 3.5 s on 8 cores. The runs
 are as long as the seed's, and the grid's 272 run in parallel; the

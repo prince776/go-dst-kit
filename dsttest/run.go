@@ -137,8 +137,10 @@ func ownWarnings(ws []sched.Warning) []Warning {
 
 // Result is one seed's run.
 type Result struct {
-	Seed uint64
-	Err  error
+	// notRun: dst why's wall budget ended before the run started.
+	notRun bool
+	Seed   uint64
+	Err    error
 	// Warnings are possible escapes the run went on past: a goroutine
 	// blocked outside the World, or busy, for StallWarn or BusyAfter of
 	// wall time (each site once).

@@ -17,9 +17,14 @@
 //     window.
 //
 // The verdict: "certain from the start" when p(0) >= 0.9 (almost every
-// run under this setup fails this way: no single moment decides it);
-// "never certain" when no point reaches 0.9 (the failing step's own
-// draws decide it); else "certain after the window".
+// future forked at step 0, this seed's configuration with fresh
+// randomness, fails this way: no single moment decides it); "never
+// certain" when no point reaches 0.9 (the failing step's own draws
+// decide it); "not stable across futures" when a point reached 0.9 but the
+// curve ends below it, or when the window's jump starts at the bottom of a
+// fall (it would be the recovery from the fall); else "certain after the
+// window". A fall of DipDelta or more of a later step's share below an
+// earlier one's is recorded in Unstable whatever the verdict.
 //
 // Verified:
 //   - [why-grid] Grid is step 0, G-1 evenly spaced steps and F-1,
@@ -32,6 +37,14 @@
 //     bisection), a curve that never reaches 0.9 "never certain", and a
 //     rise from 0.5..0.9 with nothing below 0.5 starts at the last point
 //     below 0.9.
+//   - [why-not-stable] A curve whose later step has a share at least
+//     DipDelta below an earlier one's records the fall (Unstable), is
+//     "not stable across futures" with no window when the window's jump
+//     only recovers from a fall or the curve ends below a step that
+//     reached 0.9 (never "never certain" then), and names no window at a
+//     dip; a window whose own jump is under JumpMin is marked weak. A
+//     failure that fails in every future at every measured step is
+//     Scripted.
 //   - [why-dips] A fall between measured neighbours of at least
 //     DipDelta is reported as a dip, with its two steps.
 //
@@ -81,6 +94,9 @@ type Request struct {
 	Needs    int    `json:"needs"`     // runs "what it needs" may make
 	Same     string `json:"same"`      // "" (check, else Signature) or "sig"
 	Out      string `json:"out"`       // the answer's file
+	// WallNS is the wall-clock budget in nanoseconds (0: none): the search
+	// starts no run after it, and says which parts it finished.
+	WallNS int64 `json:"wall_ns,omitempty"`
 	// Trials is how many single changes part 2 may try (0: DefaultTrials);
 	// NoChanges skips part 2.
 	Trials    int  `json:"trials"`
@@ -125,6 +141,10 @@ const (
 	CertainAfter     = "certain after the window"
 	CertainFromStart = "certain from the start"
 	NeverCertain     = "never certain"
+	// NotStable: the curve rises after a fall (a window would be the
+	// recovery from a dip, not what decided the failure), so no window is
+	// named.
+	NotStable = "not stable across futures"
 )
 
 // Curve is the search's state and answer.
@@ -139,6 +159,31 @@ type Curve struct {
 	Window  *Gap   `json:"window,omitempty"`
 	Jumps   []Gap  `json:"jumps,omitempty"`
 	Dips    []Gap  `json:"dips,omitempty"`
+	// Unstable is the largest fall of a later step's share below an
+	// earlier one's, at least DipDelta (the failure isn't stable across
+	// futures), if any: From is the earlier step, To the later.
+	Unstable *Gap `json:"unstable,omitempty"`
+	// WeakWindow: the window's own jump is smaller than JumpMin, a
+	// gradual or noisy rise.
+	WeakWindow bool `json:"weak_window,omitempty"`
+}
+
+// largestFall is the biggest drop of a point's share below an earlier
+// point's, if it is at least DipDelta and the earlier share was at least
+// Low (a failure that was rare and got rarer decided nothing).
+func (c *Curve) largestFall() *Gap {
+	var best *Gap
+	peak := 0
+	for i := 1; i < len(c.Points); i++ {
+		if d := c.Points[peak].P() - c.Points[i].P(); c.Points[peak].P() >= Low && d >= DipDelta && (best == nil || d > best.PFrom-best.PTo) {
+			g := gap(c.Points[peak], c.Points[i])
+			best = &g
+		}
+		if c.Points[i].P() > c.Points[peak].P() {
+			peak = i
+		}
+	}
+	return best
 }
 
 // Grid is the first batch's steps for a run failing at step f: 0, then
@@ -210,10 +255,11 @@ func gap(a, b Point) Gap { return Gap{From: a.Step, To: b.Step, PFrom: a.P(), PT
 // are then set ([why-finds-the-jump], [why-verdicts]). batches is how
 // many bisection batches were made.
 func (c *Curve) Next(window uint64, budget, batches int) (step uint64, done bool) {
-	c.Verdict, c.Rise, c.Window, c.Jumps, c.Dips = "", nil, nil, nil, nil
+	c.Verdict, c.Rise, c.Window, c.Jumps, c.Dips, c.Unstable, c.WeakWindow = "", nil, nil, nil, nil, nil, false
 	if len(c.Points) == 0 {
 		return 0, false
 	}
+	c.Unstable = c.largestFall()
 	for i := 1; i < len(c.Points); i++ {
 		if c.Points[i-1].P()-c.Points[i].P() >= DipDelta {
 			c.Dips = append(c.Dips, gap(c.Points[i-1], c.Points[i]))
@@ -225,7 +271,23 @@ func (c *Curve) Next(window uint64, budget, batches int) (step uint64, done bool
 	}
 	lo, hi, ok := c.rise()
 	if !ok {
-		c.Verdict = NeverCertain
+		// Some step was certain, but the curve ends below it: it fell again,
+		// so "never certain" would be false.
+		peak := -1
+		for i, pt := range c.Points {
+			if pt.P() >= High && (peak < 0 || pt.P() > c.Points[peak].P()) {
+				peak = i
+			}
+		}
+		if peak < 0 {
+			c.Verdict = NeverCertain
+			return 0, true
+		}
+		c.Verdict = NotStable
+		if last := c.Points[len(c.Points)-1]; c.Unstable == nil || c.Unstable.To < last.Step {
+			f := gap(c.Points[peak], last)
+			c.Unstable = &f
+		}
 		return 0, true
 	}
 	g := lo
@@ -238,7 +300,22 @@ func (c *Curve) Next(window uint64, budget, batches int) (step uint64, done bool
 	if b.Step-a.Step > window && batches < budget {
 		return (a.Step + b.Step) / 2, false
 	}
+	// A jump that starts at the bottom of a fall is the recovery from it,
+	// not what decided the failure: no window is named.
+	peak := -1
+	for i, pt := range c.Points {
+		if pt.Step < a.Step && (peak < 0 || pt.P() > c.Points[peak].P()) {
+			peak = i
+		}
+	}
+	if peak >= 0 && c.Points[peak].P() >= Low && c.Points[peak].P()-a.P() >= DipDelta {
+		c.Verdict = NotStable
+		f := gap(c.Points[peak], a) // the fall the jump recovers from
+		c.Unstable = &f
+		return 0, true
+	}
 	c.Verdict = CertainAfter
+	c.WeakWindow = b.P()-a.P() < JumpMin
 	r := gap(c.Points[lo], c.Points[hi])
 	w := gap(a, b)
 	c.Rise, c.Window = &r, &w
@@ -267,7 +344,13 @@ type Fault struct {
 	N     int    `json:"n"`
 	Class string `json:"class"`
 	At    int64  `json:"at_ns"` // from the fault phase's start
+	// New: the seed's run didn't have it; it took effect in a reduced run.
+	New bool `json:"new,omitempty"`
 }
+
+// NeedsRounds is how many times "what it needs" looks at a reduced run's
+// own faults at most.
+const NeedsRounds = 3
 
 // ClassOff is the weaker probe: the run with a per-call class switched
 // off (which moves every later draw), and how it ended.
@@ -280,13 +363,37 @@ type ClassOff struct {
 // could take away (Needed), the path that drops every other one (it still
 // fails the same way), and the class probes.
 type Needs struct {
-	Runs    int        `json:"runs"`
-	Path    string     `json:"path"`
-	Needed  []Fault    `json:"needed"`
-	Dropped int        `json:"dropped"` // numbered faults the path drops
-	Of      int        `json:"of"`      // numbered faults of the seed's run
-	Budget  bool       `json:"budget_spent,omitempty"`
-	Classes []ClassOff `json:"classes,omitempty"`
+	Runs    int     `json:"runs"`
+	Path    string  `json:"path"`
+	Needed  []Fault `json:"needed"`
+	Dropped int     `json:"dropped"` // numbered faults the path drops
+	Of      int     `json:"of"`      // numbered faults of the seed's run
+	Budget  bool    `json:"budget_spent,omitempty"`
+	// Wall: the wall budget ended the search (some of the faults left may
+	// not be needed).
+	Wall bool `json:"wall_spent,omitempty"`
+	// Rounds is how many times the search ran (each after adding the faults
+	// the previous reduced run had of its own); Unsettled the faults still
+	// taking effect in the last reduced run that the search didn't try to
+	// drop (empty: settled); Unreplayed that the reduced path didn't fail
+	// the same way when replayed.
+	Rounds     int     `json:"rounds,omitempty"`
+	Unsettled  []Fault `json:"unsettled,omitempty"`
+	Unreplayed bool    `json:"unreplayed,omitempty"`
+	// Points is how many times fault points (dst.Inject, Buggify, dst.Call's
+	// Options.Points) fired in the seed's run, and PointNames which: they
+	// are not numbered, so the search can't drop them.
+	Points     int        `json:"points,omitempty"`
+	PointNames []string   `json:"point_names,omitempty"`
+	Classes    []ClassOff `json:"classes,omitempty"`
+}
+
+// Section is a part of the answer ("when", "needs", "changes") and whether
+// the search finished it; Note says what it did when it didn't.
+type Section struct {
+	Name     string `json:"name"`
+	Complete bool   `json:"complete"`
+	Note     string `json:"note,omitempty"`
 }
 
 // Answer is the test binary's answer to a Request.
@@ -304,6 +411,10 @@ type Answer struct {
 	Runs      int      `json:"runs"`
 	WallNS    int64    `json:"wall_ns"`
 	Workers   int      `json:"workers,omitempty"`
-	Error     string   `json:"error,omitempty"`  // the seed doesn't fail, or a run broke
-	Passes    bool     `json:"passes,omitempty"` // the seed passes: Error says so
+	// WallBudgetNS is the wall budget the search ran under, and Sections
+	// which of its parts finished.
+	WallBudgetNS int64     `json:"wall_budget_ns,omitempty"`
+	Sections     []Section `json:"sections,omitempty"`
+	Error        string    `json:"error,omitempty"`  // the seed doesn't fail, or a run broke
+	Passes       bool      `json:"passes,omitempty"` // the seed passes: Error says so
 }

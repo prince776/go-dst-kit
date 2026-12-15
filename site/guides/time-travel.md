@@ -503,14 +503,24 @@ it woke, in `dst explain`, and the bundle's `links.tsv.gz` has them.
 - **What does it need?** It drops the run's numbered faults (its fault
   events, and its call faults: every time a per-call fault fired, such as a
   power loss inside an I/O call) and keeps each drop under which the seed
-  still fails the same way. What is left is what the failure needs.
+  still fails the same way. What is left is what the failure needs. A drop
+  changes the run after it, so other faults can take effect that the seed's
+  run didn't have (a power loss that found its host already down); the
+  search looks at the reduced run's own faults, adds them as candidates and
+  goes again, up to three rounds. Faults that come only from `dst.Inject`,
+  `Buggify` or `dst.Call` points aren't numbered yet: `dst why` counts
+  them and says it can't drop them.
 - **What single change avoids it?** Where the failure became certain, it
   tries each single change with every other random draw kept: another
   goroutine taking a step (a **swap**), or one fault left out. It reports
   the changes after which the seed passes, and checks each against luck.
 
 It runs the test binary that `dst explain` uses, and the runs go through
-the test's worker processes, so it needs the same environment. Chapter 6's
+the test's worker processes, so it needs the same environment. Before it
+searches it replays the failing path once and compares it with the bundle,
+as `dst explain` does: if the code, or a variable the test reads, changed
+so that the run is no longer the bundle's, it refuses and names the first
+step that differs, instead of explaining another failure. Chapter 6's
 seed 6:
 
 <!-- recorded: examples/tutorial/ch6 | KV_PLANT=NoWriteDeadline go test -run '^TestPlanted$' -dst.corpus=false -->
@@ -542,13 +552,13 @@ in steps 18199-18220:
 ...
      18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 ...
-next fault after it: step 18376: inject: fault event 2 at 7.603128462s: link.cut
 look there: KV_PLANT=… dst explain … 18220; KV_PLANT=… dst debug … 18199
 
-What it needs (6 runs):
-  1 of its 7 numbered faults; with the other 6 dropped it still fails the same way, and dropping one of these too doesn't:
+What it needs (11 runs):
+  1 of its 8 numbered faults (some only took effect once others were dropped); with the other 7 dropped it still fails the same way, and dropping one of these too doesn't:
     call fault 4: disk.power-loss-in-io at 5.922s, step 18211 (dst explain … 'fault c4')
-  replay it with only those: -dst.path='6~1,2,3,c1,c2,c3'
+  replay it with only those: -dst.path='6~1,2,3,c1,c2,c3,c5'
+  its fault points (dst.Inject, Buggify, dst.Call points: index.add) fired 52 times; dst why can't drop those yet, so it can't say whether the failure needs them
   per-call faults switched off by class (weaker: it moves every later draw):
     without link.reset: fails the same way
     without disk.power-loss-in-io: passes
@@ -561,7 +571,7 @@ What single change avoids it (steps 18199-23122, rise, then on to the failure (P
   fails the same way without fault event 3 (link.cut, step 18381)
   61 swaps fail the same way
 
-504 runs in …
+509 runs in …
 ```
 
 How to read it:
@@ -574,12 +584,34 @@ How to read it:
 - **The window's events.** Here step 18211 is a power loss of `kv`
   inside a disk call, while clients wait on `kv` with no deadline (the
   bug chapter 6 plants). The goroutines that took the window's steps
-  follow, and the first fault after it. The `look there` line has the
+  follow, and the first fault after it when that fault is one the failure
+  needs (here it isn't, so it isn't printed). The `look there` line has the
   commands for the window's two ends, with the variables the test read.
-- **What it needs.** Of the run's 7 numbered faults, only call fault 4 is
-  needed: the run with the other six dropped still fails, and also
-  dropping call fault 4 passes. `-dst.path='6~1,2,3,c1,c2,c3'` replays that
-  smaller run.
+- **What it needs.** Of the 8 numbered faults it considered (the run's 7,
+  and call fault 5, which fired once the others were dropped), only call
+  fault 4 is needed: the run with the other seven dropped still fails, and
+  also dropping call fault 4 passes. `-dst.path='6~1,2,3,c1,c2,c3,c5'`
+  replays that smaller run. The line about fault points counts the times
+  `dst.Inject` and `Buggify` points fired; they have no numbers, so
+  they were not tried.
+- **A window that isn't the cause.** When "what it needs" is settled and
+  none of the numbered faults that fired in the window is needed, the
+  output says so ("not the cause: fault event 2 fired in this window, but
+  ... the failure doesn't need it"), and prints neither the `look there`
+  line nor a later fault that isn't needed. A window that starts at the
+  run's first step is the setup: the output says the setup's draws decide
+  it, prints the seed's configuration (the faults and their settings, the
+  run's settings, the devices' draws), the program's own lines and the
+  faults, and leaves out the spawns and clock offsets of the setup (their
+  count and the `dst trace` command that lists them stay).
+- **When it can't say.** If dropping faults lets other faults take effect,
+  the answer names them (`fault event 9`), and a fault that only the
+  reduced run has is marked as such: it has no moment in the bundle, only
+  in the replay of the printed `-dst.path`. If three rounds don't settle
+  it, the output says so and doesn't claim "none needed". When fault points
+  fired, it says how many times and that it can't drop them; "the run had
+  no numbered faults: it fails without any" appears only when no point
+  fired either.
 - **The class probes** switch a per-call fault off for the whole run.
   That changes every later draw, so it says that the class matters, not
   which call. Trust the numbered drops first.
@@ -612,13 +644,17 @@ test fails anyway from there, by something else.
 
 ### What the verdict says
 
-There are three verdicts. **Certain after a window** is the one above.
+There are four verdicts. **Certain after a window** is the one above.
 
 **Certain from the start** means that 9 in 10 futures forked at step 0,
-where only the configuration is kept, already fail this way. Almost every
-run under this setup fails, so no single moment decides it: the cause is
-in the setup, or in a bug that any run hits. Chapter 2's double apply is
-like that:
+where only this seed's configuration is kept (the faults and settings it
+drew), already fail this way. Almost every run with that configuration
+fails, so no single moment decides it: the cause is in the setup, or in a
+bug that any run hits. It says nothing about other seeds, which draw other
+configurations. If every future fails at every measured step, the output
+says so ("every future fails from step 0: the failure doesn't depend on
+scheduling or faults; look at the setup and the code") and tries no change.
+Chapter 2's double apply is like that:
 
 <!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -->
 ```text
@@ -628,19 +664,34 @@ $ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
 ...
 7922  9 of 16      7     0  ###########
 ...
-certain from the start: almost every run under this setup fails this way, so no single moment decides it
+certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
 less likely after steps 7203-7922: 1.00 -> 0.56
+not stable across futures: the share of futures that fail this way fell from 16 of 16 at step 0 to 9 of 16 at step 7922, so "certain from the start" holds for a fresh future, not for one that keeps part of this run: a later draw matters too
 
-What it needs (2 runs):
-  none of its 7 numbered faults: with all of them dropped it still fails the same way (2~1,2,3,4,c1,c2,c3)
+What it needs (8 runs):
+  1 of its 10 numbered faults (some only took effect once others were dropped); with the other 9 dropped it still fails the same way, and dropping one of these too doesn't:
+    fault event 6: link.cut at 8.476s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
+  replay it with only those: -dst.path='2~1,2,3,4,5,c1,c2,c3,c4'
 ```
 
-Even with every fault dropped, the client's retries with a new id apply
-some write twice. The dip ("less likely after") is a stretch of the run
+The failure needs a link cut, and every run of this setup has some, so
+every future fails. "What it needs" found that out by dropping faults: the
+seed's own five fault events and four call faults are not what it needs,
+but a link cut that only takes effect once they are dropped is. The dip ("less likely after") is a stretch of the run
 after which the failure was less likely for a while.
 
+**Not stable across futures** is said when the share of futures that fail
+falls later (by 6 of 16 or more, from a step where at least half failed).
+Then a later draw decides part of the failure, and a window is weak
+evidence. If the only rise is the recovery from such a fall, no window is
+named; the same goes for a curve that reaches 9 in 10 and ends below it
+(it is never called "never certain" then). A window whose own jump is
+under a quarter is called a gradual or noisy rise. Under race detection
+(`-race`, `-dst.race`) the detector's own reports vary between runs, so
+the futures are noisy; the output says so once.
+
 **Never certain** means that no step had 9 in 10 of its futures fail this
-way. The failing step's own draws decided it: a rare, lucky seed. The
+way (it is not said when some step did and the curve fell again). The failing step's own draws decided it: a rare, lucky seed. The
 "from the start" line says how rare.
 
 ### What single change avoids it
@@ -741,7 +792,7 @@ their numbers (`~3` still drops fault event 3).
 
 ### Cost and flags
 
-Chapter 6's seed takes 504 runs, about 5 to 8 seconds on 8 cores: 375 to
+Chapter 6's seed takes 509 runs, about 5 to 8 seconds on 8 cores: 380 to
 find when the failure became certain and what it needs, and 129 for the
 single changes. The workerpool seed takes 580 runs in a fraction of a
 second. The runs are as long as the seed's: a run of 10 million steps makes
@@ -749,7 +800,17 @@ a default `dst why` take minutes. Fewer futures (`-k 8`), a coarser grid
 (`-grid 8`), fewer single changes (`-trials 16`, or `-trials 0` for none)
 or `-when-only` (neither "what it needs" nor single changes) trade
 precision for time. The output says how many runs it made and how long
-they took. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
+they took. While it works it prints, about every 5 seconds, the stage it
+is in, the runs done of the runs expected, the time elapsed and an
+estimate for the stage. It also stops at a wall budget, 3 minutes unless
+`-wall` says otherwise (`-wall 0`: none): it starts no run after that,
+finishes the few in flight, and prints what it knows. The output lists
+each part (when it became certain, what it needs, what single change avoids
+it) as complete or not, says what it had done in the part it stopped in
+("after the grid and 3 bisections: the window is 125 steps wide, not the 32
+asked for"), and gives the command with a bigger budget that starts again.
+A part that finished is the same as an unbudgeted search gives, and runs
+that fit in the budget answer exactly as before. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
 `-window`) is 1 or more; `dst why` refuses 0 rather than use the default.
 
 | Flag | Meaning |
@@ -761,6 +822,7 @@ they took. A flag that sets a count (`-k`, `-grid`, `-budget`, `-needs`,
 | `-when-only` | only when it became certain |
 | `-needs N` | runs "what it needs" may make (100) |
 | `-trials N` | single changes to try at most (64; 0: none) |
+| `-wall D` | stop starting runs after this much wall time (3m; 0: none) |
 | `-same sig` | compare by Signature, even a check's failures |
 | `-json` | the answer as one object, for an agent |
 | `-dir DIR` | build and run the test from this directory |
@@ -919,6 +981,11 @@ Two words matter:
   cluster has the fault in effect, the line written, the value changed.
 - **Just before** a step means the start of that step, so a goroutine that
   you name is about to run.
+
+An event in the run's last step has no step after it. Its moment then
+resolves to the start of that last step, which doesn't have the event in
+effect yet, and the output says so ("the run ends in this step, so this is
+its start"). The commands `dst why` prints work the same way.
 
 Moments resolve from the bundle's events and step list, without running
 anything. A moment that names nothing, or that is outside the run, or a
