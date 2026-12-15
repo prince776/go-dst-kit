@@ -5350,10 +5350,12 @@ with a named cause has it as `waker.cause`.
 Without a moment, `dst explain DIR` shows the failure itself: the check
 that failed, the faults active in the last second before it, and the
 goroutines involved with their last events and wakers. It doesn't replay
-the run, so it reads each waker from the bundle's step list, which can't
-tell a goroutine's wake from a timer's or a callback's right after the same
-step; it says so under the list. `dst explain DIR STEP` replays to a step
-and names which.
+the run, so it reads each waker from the bundle's step list, which records
+whether a goroutine, a timer or a callback made it runnable, in the same
+words the replay uses. (A bundle written before that record can't tell a
+goroutine's wake from a timer's right after the same step; explain says so
+under the list.) `dst explain DIR STEP` replays to a step and also names
+the network or disk cause.
 
 ### When it refuses
 
@@ -5395,8 +5397,8 @@ A replay takes under a second once the test binary is built (chapter 6's
 
 `dst debug DIR [MOMENT]` starts Delve on the seed and stops at the moment
 (the failure by default). The first run builds a test binary without
-optimisations (`-gcflags=all=-N -l`), so a variable isn't `<optimized
-out>`, and keeps it in `DIR/.dst-at`. A later session starts at once.
+optimisations (`-gcflags=all=-N`; inlining stays on, so functions keep
+their names), so a variable isn't `<optimized out>`, and keeps it in `DIR/.dst-at`. A later session starts at once.
 
 Install Delve first (`go install github.com/go-delve/delve/cmd/dlv@latest`,
 version 1.27.2 or newer). `dst` finds it in `DST_DLV`, on your `PATH`, or
@@ -5571,7 +5573,7 @@ configuration with the same program arguments:
 
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6 fail -print
-KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
+KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
 ```
 
 To start Delve yourself, `dst debug DIR MOMENT -script` prints the path of
@@ -6006,10 +6008,11 @@ Two moments go to a wake, and they answer different questions:
   no cause for the wake, it is the same as `wake-step`.
 - **`wake-step`** goes to the step after which the scheduler made the
   goroutine runnable. Either the goroutine that took that step woke it, or
-  a timer or a device's callback that ran right after it did, and the step
-  list can't say which. If the goroutine of that step did nothing to it, the
-  waker was a timer or a callback; the cluster at that step, with its
-  "last woken by" lines, shows which.
+  a timer or a device's callback that ran right after it did. The step
+  list records which, and the moment's text says it ("the goroutine that
+  took step N woke it", "its own Sleep timer did", "a timer or callback
+  did"). A bundle written before the step list recorded it can't say; the
+  cluster at that step, with its "last woken by" lines, shows which.
 
 In `where` and in the timeline's panel the cause is the same line, and the
 panel's "step N" is a link to the writer's step.
@@ -6040,7 +6043,7 @@ number. Every command that takes a moment takes the same forms:
 | `watch total` | after the first change of the watch named `total` (`#2`, and so on) |
 | `prev G`, `next G` | before the step before (or after) the current one that goroutine G took |
 | `waker` | before what woke the goroutine that runs here: the other side's call, on another host, when the bundle's links name it; else the same as `wake-step` ([above](#waker-and-wake-step)) |
-| `wake-step` | before the step after which the scheduler made the goroutine that runs here runnable: that step's goroutine, or a timer or callback right after it, woke it |
+| `wake-step` | before the step after which the scheduler made the goroutine that runs here runnable: that step's goroutine, or a timer or callback right after it, woke it (the text says which) |
 | `-1`, `+3` | steps before and after the current one |
 
 Any of them can be followed by an offset after a space, such as
@@ -11787,9 +11790,7 @@ stop checks it:
   random draws at the step, against the bundle's record of that step
   ([debug-detects-drift]). If they differ, the stop's first line says the
   code no longer plays the bundle's run and shows the first step that
-  differs. A debug binary is built without optimisations, so a function
-  may have another name there (an inlined one). The check compares only
-  hashes, and takes the steps before the first different hash as equal.
+  differs. The check compares only hashes, and takes the steps before the first different hash as equal.
 - A run that ends before the trap says so on stderr.
 
 ## Wakers and wait objects
@@ -11918,9 +11919,15 @@ quantities and state hashes go through the same loop.
   its baseline. A watch registered late (a setup that waits) has changes
   only after its first look ([watch-first-look-is-baseline]).
 - **Determinism.** The function is read twice at a step. A different
-  value the second time turns the watch off for the run, with a warning
-  that names it in the bundle's manifest (`extra`): a watch that isn't
-  deterministic is no evidence, and the run it observes isn't failed for it.
+  value the second time, or a panic, turns the watch off from that step
+  for the run. The kit says so with a warning line (`dsttest: warning:
+  Watch(NAME) ... the watch is off from there`) in the event log, the
+  seed's report and the `-dst.v` replay, and names the watch in the
+  bundle's manifest (`extra`, key `watches`). A watch that isn't
+  deterministic is no evidence, and the run it observes is never failed
+  for it, so the rerun that makes the bundle keeps the sweep's failure
+  ([watch-never-fails-the-run]). `dst explain` and `dst debug` show
+  `(panicked: ...)` for such a watch's value.
 - **Not in sweeps.** A run that doesn't record events never calls the
   function ([watch-not-in-sweeps]).
 - **The bundle.** A failing seed's bundle is a rerun with events, so it
@@ -11984,12 +11991,14 @@ when they are more than ten minutes old (a query that uses a binary
 touches it), so a concurrent query with another key doesn't lose the one it
 is about to run.
 
-`dst debug` keeps a second binary, built with `-gcflags=all=-N -l`, so a
+`dst debug` keeps a second binary, built with `-gcflags=all=-N`, so a
 debugger sees variables and lines as written. The two don't evict each
 other. The first debug build recompiles the standard library without
-optimisation, which takes seconds. A function that the optimised build
-inlines has another name there, so `goroutines -l` can name a goroutine
-by a different function than the timeline does.
+optimisation, which takes seconds. The build keeps inlining on (`-l` would
+rename the closures of an inlined function, and a swap's goroutine name
+would no longer match), so every function has the name it has in the normal
+build ([debug-binary-keeps-names]). `dst debug -print` passes the same
+`--build-flags` to `dlv test`, whose own default is `-N -l`.
 
 Each query runs the binary with the seed's replay arguments in the
 package's directory, so relative paths in the test mean what they did.
@@ -18897,6 +18906,10 @@ Verified:
     the race decides the Kind, its report poisoning the whole worker process.
   - [path-roundtrip] A path parses back from its string as itself (swaps
     included, whose goroutine names hold "/", "#", spaces and quotes).
+  - [path-clone-keeps-all] A path the kit builds from another (Then, dst why's
+    "what it needs" trials and its reported path, shrink's candidates) keeps
+    every part of it not being changed: its forks, drops, call drops and swaps;
+    and changing the new one leaves the old one as it was.
   - [path-text-replays] A path's replay flag (in a failing seed's replay line),
     pasted into a POSIX shell, hands -dst.path the path's text exactly, and that
     path replays the run it names (the same fingerprint).
@@ -18905,10 +18918,22 @@ Verified:
     whether each was set, never a value; Go's and the kit's own (GOMAXPROCS,
     GODEBUG, GORACE and the like, DST_*, the test runner's TEST_*) are left out,
     and the seed's replay line starts with NAME=… for each one that was set.
+  - [env-per-test] A Run's replay lines name only the variables its own failing
+    seed's capture found: a later test whose capture fails, or a parallel one,
+    never shows another test's.
+  - [env-capture-bounded] The capture replays the path in a process of its own
+    (-dst.inprocess: the setup's reads are caught under race detection's workers
+    too), beside the bundle's rerun, and stops the run at its budget (twice
+    the seed's run, at least a second; a hung step at it too). Stopped early,
+    it says so in the report and the manifest (extra "env": names may be
+    incomplete), and the reads made before the stop are named.
   - [breakat-stops-there] With -dst.breakat=N (one seed), the task taking step N
     calls runtime.Breakpoint on its own goroutine as it takes the baton, before
     running any of the step; the run is otherwise the same (its fingerprint),
     a pause there is no stall, and a sweep refuses the flag.
+  - [breakat-state-per-run] A -dst.breakat run starts with no state of an
+    earlier one in the process (its trap, debugWhere, its scheduler), lets its
+    scheduler go when it ends, and such runs go one at a time.
   - [breakat-takes-moments] -dst.breakat takes a moment as well as a step,
     with -dst.momentsfrom=BUNDLE (and -dst.from=STEP for the relative ones):
     the trap springs once, at the step the resolver dst explain uses gives
@@ -19096,7 +19121,11 @@ Verified:
     to fire) keeping each drop under which the run still fails the same way; the
     faults left are each needed (dropping one more doesn't fail the same way),
     and each per-call class that fired is also switched off once, its outcome
-    reported apart.
+    reported apart. Every trial, and the path it reports, is the seed's path
+    (its forks and swaps kept) with the drops added ([path-clone-keeps-all]).
+  - [why-calllog-when-needed] Of dst why's runs, only the seed's run and the
+    recording run of part 2 keep and ship their call-fault log (Result.CallLog);
+    the futures, trials and luck checks don't.
   - [why-changes-avoid] dst why's part 2 tries single changes in the range part
     1 gives (internal/why's [why-changes-range]): each drop of a numbered fault
     fired there and each swap of a goroutine that could have taken a step there
@@ -19130,6 +19159,10 @@ Verified:
     slow links, lossy links losing segments, connections reset at a heal,
     slow hosts stalling, and slow disks all occur; none of the stalls, losses or
     resets happen after the fault phase.
+  - [timeline-names-call-fault] A bundle's timeline entry begun by a per-call
+    fault (a component's power loss inside its call, a user's component
+    included) carries that firing's call fault number (its "call", the moment
+    "fault cN"), the number the event log gives it.
   - [timeline-is-faithful] The timeline's Down, Paused and Cut entries are
     exactly the crashes and kills to their restarts, the pauses to their resumes
     (or the crash that ended them), and the blocks to their heal, at the true
@@ -19670,6 +19703,8 @@ type Entry struct {
 	What     string
 	Target   string
 	From, To time.Time
+
+	// Has unexported fields.
 }
     An Entry is a stretch of the run when one thing in it misbehaved: What went
     wrong, on what (Target), because of which fault, and when.
@@ -20093,10 +20128,13 @@ func (h *Harness) Watch(name string, fn func() any)
     state but must not use the World, and it must be cheap and read-only),
     and only in a run that records events. A sweep calls it never, so a watch
     costs a sweep nothing, and a failing seed's bundle holds the changes
-    ([watch-not-in-sweeps]). Changes are found by comparing fmt.Sprint of the
-    value, as it is after each step; the value after the first step is where the
-    run starts, not a change. A value longer than 200 characters is cut in the
-    event's message, whole in its attributes.
+    ([watch-not-in-sweeps]). A watch that panics, or whose value differs when
+    read twice at one step (a slice built from a map's order), is turned off
+    for the rest of the run with a warning: watches are observability, and never
+    change a run's outcome ([watch-never-fails-the-run]). Changes are found by
+    comparing fmt.Sprint of the value, as it is after each step; the value after
+    the first step is where the run starts, not a change. A value longer than
+    200 characters is cut in the event's message, whole in its attributes.
 
     The name must be new: a second Watch of a name, or one that starts with
     "progress " or "state #" (those are the runner's), fails the run with a
@@ -20115,8 +20153,16 @@ func (h *Harness) Watch(name string, fn func() any)
       - [watch-names-are-checked] A second Watch of a name, or a name starting
         "progress " or "state #", fails the run, naming it.
       - [watch-is-deterministic] A watch whose value differs when read twice at
-        the same step fails the run, naming the watch, rather than log changes
-        that did not happen.
+        the same step logs no change from there, rather than log changes that
+        did not happen: it is turned off, with a warning naming it and both
+        values.
+      - [watch-never-fails-the-run] A watch that misbehaves (its value differs
+        when read twice at one step, or it panics) never changes the run's
+        outcome: the watch is turned off at that step, the run goes on, and
+        the failing seed's bundle is written with the sweep's failure and its
+        fingerprint, a warning naming the watch in the bundle's manifest (extra
+        "watches"), its event log and the seed's report, and a -dst.v replay
+        ends as the sweep's run did.
       - [watch-not-in-sweeps] A sweep never calls a watch function, nor logs a
         marker or a watch; a replay of a seed with -dst.v and a bundle's rerun
         do.
