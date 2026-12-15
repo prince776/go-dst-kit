@@ -67,6 +67,9 @@ type Change struct {
 	After   int    `json:"after"`
 	Without int    `json:"without"`
 	Label   string `json:"label,omitempty"`
+	// Unconfirmed: Label is AvoidsIt from the first K futures, and the
+	// wall budget ended the search before the K more that confirm it.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 // Changes is part 2's answer.
@@ -227,11 +230,12 @@ func (cs *Changes) SetVerdict() {
 	cs.Verdict = NeedsMore
 	if cs.Wall {
 		// Stopped at the wall budget: a pass not yet checked against luck
-		// settles nothing, and "needs more than one change" needs them all
-		// tried.
+		// settles nothing (an "avoids it" the confirming futures didn't
+		// confirm is not a verdict), and "needs more than one change"
+		// needs them all tried.
 		cs.Verdict = Unsettled
 		for _, c := range cs.Changes {
-			if c.Label == AvoidsIt {
+			if c.Label == AvoidsIt && !c.Unconfirmed {
 				cs.Verdict = AvoidsIt
 			}
 		}

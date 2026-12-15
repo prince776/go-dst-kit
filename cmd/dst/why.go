@@ -808,7 +808,11 @@ func writeChanges(w io.Writer, o WhyOutput, cs *why.Changes) {
 		}
 	}
 	for _, ch := range avoids {
-		fmt.Fprintf(w, "  avoids it: %s\n", name(ch))
+		if ch.Unconfirmed {
+			fmt.Fprintf(w, "  looks like it avoids it, not confirmed (the wall budget ended the search before the second set of futures): %s\n", name(ch))
+		} else {
+			fmt.Fprintf(w, "  avoids it: %s\n", name(ch))
+		}
 		detail(ch)
 	}
 	if len(path) > 0 {

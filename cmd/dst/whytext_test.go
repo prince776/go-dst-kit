@@ -44,6 +44,15 @@ func TestWhyChangesWording(t *testing.T) {
 	if !strings.Contains(b.String(), "needs more than one change: none of the 64 single changes") {
 		t.Errorf("a full search lost its verdict:\n%s", b.String())
 	}
+	// An "avoids it" the wall budget left unconfirmed is not worded as settled.
+	b.Reset()
+	unconf := drop
+	unconf.Unconfirmed = true
+	cs = &why.Changes{From: 5, To: 20, Range: "rise", InRange: 1, Tried: 1, Wall: true, Verdict: why.Unsettled, Changes: []why.Change{unconf}}
+	writeChanges(&b, WhyOutput{}, cs)
+	if txt := b.String(); strings.Contains(txt, "  avoids it:") || !strings.Contains(txt, "not confirmed") || !strings.Contains(txt, "not settled") {
+		t.Errorf("an unconfirmed avoids it:\n%s", txt)
+	}
 	// A drop's futures.
 	b.Reset()
 	cs = &why.Changes{From: 5, To: 20, Range: "rise", InRange: 1, Tried: 1, Verdict: why.AvoidsIt, Changes: []why.Change{drop}}

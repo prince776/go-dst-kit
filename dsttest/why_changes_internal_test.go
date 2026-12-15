@@ -153,3 +153,66 @@ func TestWhyLuckyPass(t *testing.T) {
 		t.Fatalf("seed %d: %d passes, verdict %q", seed, passes, cs.Verdict)
 	}
 }
+
+// stopsAtRun is a runner whose n-th Run call (from 1) comes back notRun
+// for every path, as when the wall budget runs out during it.
+type stopsAtRun struct {
+	whyRunner
+	n, calls int
+}
+
+func (s *stopsAtRun) Run(paths []Path, v variant) []Result {
+	s.calls++
+	if s.calls != s.n {
+		return s.whyRunner.Run(paths, v)
+	}
+	out := make([]Result, len(paths))
+	for i := range out {
+		out[i].notRun = true
+	}
+	return out
+}
+
+// Verifies: [why-luck-check]
+// The planted ordering bug, with the wall budget ending the search in the
+// luck check's second round (the K futures that confirm an "avoids it"):
+// Fails if the verdict says "avoids it" though its confirming futures
+// never ran, if a change labelled "avoids it" is not marked unconfirmed,
+// or if the same search with no budget loses the verdict (the negative
+// case: the confirmed verdict is "avoids it" and nothing is unconfirmed).
+func TestWhyChangesUnconfirmedAvoidsIt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("about 800 runs")
+	}
+	seed, full := changesFor(t, addInWorker, false)
+	if full.Changes.Verdict != why.AvoidsIt {
+		t.Fatalf("seed %d: the full search's verdict is %q", seed, full.Changes.Verdict)
+	}
+	for _, ch := range full.Changes.Changes {
+		if ch.Unconfirmed {
+			t.Errorf("a finished search has an unconfirmed change: %+v", ch)
+		}
+	}
+	o := Options{FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1, inProcess: true}
+	run := newRunner(t, o, addInWorker)
+	defer run.Close()
+	p, _ := ParsePath(fmt.Sprint(seed))
+	r := run.Run([]Path{p}, variant{CallLog: true})[0]
+	// Run calls inside whyChanges: the trials, the first futures, the confirming ones.
+	cs := whyChanges(&stopsAtRun{whyRunner: run, n: 3}, p, r, full.Curve, why.Request{K: 32, Window: 8, Trials: why.DefaultTrials}, false)
+	if !cs.Wall {
+		t.Fatalf("the budget didn't end the confirming round: %+v", cs)
+	}
+	unconfirmed := 0
+	for _, ch := range cs.Changes {
+		if ch.Label == why.AvoidsIt != ch.Unconfirmed {
+			t.Errorf("change %+v: label and unconfirmed disagree", ch)
+		}
+		if ch.Unconfirmed {
+			unconfirmed++
+		}
+	}
+	if unconfirmed == 0 || cs.Verdict == why.AvoidsIt {
+		t.Errorf("verdict %q with %d unconfirmed changes: want a verdict that isn't \"avoids it\" and at least one", cs.Verdict, unconfirmed)
+	}
+}

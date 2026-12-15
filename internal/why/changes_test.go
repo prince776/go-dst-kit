@@ -108,4 +108,14 @@ func TestWhyLuckCheck(t *testing.T) {
 	if cs.SetVerdict(); cs.Verdict != AvoidsIt {
 		t.Errorf("one avoids it: %q", cs.Verdict)
 	}
+	// Stopped at the wall budget: an "avoids it" the second round didn't
+	// confirm is not the verdict; a confirmed one is.
+	ws := Changes{Wall: true, Changes: []Change{{Outcome: Passes, Label: AvoidsIt, Unconfirmed: true}}}
+	if ws.SetVerdict(); ws.Verdict != Unsettled {
+		t.Errorf("unconfirmed avoids it, stopped at the wall budget: %q", ws.Verdict)
+	}
+	ws.Changes = append(ws.Changes, Change{Outcome: Passes, Label: AvoidsIt})
+	if ws.SetVerdict(); ws.Verdict != AvoidsIt {
+		t.Errorf("a confirmed avoids it, stopped at the wall budget: %q", ws.Verdict)
+	}
 }

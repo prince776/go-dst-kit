@@ -739,6 +739,11 @@ func whyChanges(run whyRunner, p Path, o Result, c why.Curve, q why.Request, byS
 	}
 	if len(avoided) > 0 && !cs.Wall {
 		round(avoided, q.K)
+		if cs.Wall { // the confirming futures didn't finish: the first K's label stands unconfirmed
+			for _, i := range avoided {
+				cs.Changes[i].Unconfirmed = true
+			}
+		}
 	}
 	cs.SetVerdict()
 	return cs
