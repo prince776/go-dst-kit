@@ -159,7 +159,10 @@ func TestNondeterminismReported(t *testing.T) {
 	}
 	located := 0
 	for _, d := range rep.Nondeterministic {
-		if d.At == "" {
+		// Every pinpoint rerun may iterate the map in the same order (12
+		// reruns, about once in a thousand sweeps): the report then says so
+		// instead of locating, which is right, so that seed isn't counted.
+		if d.At == "" || strings.Contains(d.At, "the pinpoint reruns all played the same") {
 			continue
 		}
 		located++
