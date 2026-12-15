@@ -227,8 +227,43 @@ type Step struct {
 	Handoff   string
 	On        string
 	Woke      string
-	Hash      uint64
-	Streams   uint64
+	// WokeHow is how each of Woke's names became runnable, a letter each
+	// in their order (sched.WakeLetter: 't' the step before's goroutine,
+	// '+' started, 'z' its own Sleep's timer, 'y' a Yield's release, 'c' a
+	// callback: another timer, a device's delivery, a deadline); "" in a
+	// bundle written before it (steps.tsv.gz's optional ninth column).
+	// WokeKind reads it.
+	WokeHow string
+	Hash    uint64
+	Streams uint64
+}
+
+// WokeKind is how task (a name Woke lists, "+" or not) became runnable
+// before this step: "task" (the step before's goroutine woke it), "spawn",
+// "timer" (its own Sleep's), "spinner", "callback" (a timer or a device's
+// delivery the loop ran after the step before: that goroutine didn't wake
+// it), or "" when the bundle doesn't say (an earlier one) or task isn't
+// listed ([woke-how-recorded]).
+func (s Step) WokeKind(task string) string {
+	task = strings.TrimPrefix(task, "+")
+	for i, n := range WokeNames(s.Woke) {
+		if strings.TrimPrefix(n, "+") != task || i >= len(s.WokeHow) {
+			continue
+		}
+		switch s.WokeHow[i] {
+		case 't':
+			return "task"
+		case '+':
+			return "spawn"
+		case 'z':
+			return "timer"
+		case 'y':
+			return "spinner"
+		case 'c':
+			return "callback"
+		}
+	}
+	return ""
 }
 
 // Write writes b to dir (created), with html as index.html when not nil.
@@ -387,7 +422,11 @@ func writeSteps(file string, steps []Step) error {
 	w := bufio.NewWriter(z)
 	clean := strings.NewReplacer("\t", " ", "\n", " ")
 	for _, s := range steps {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%x\t%x\t%s\t%s\n", s.Time, clean.Replace(s.Goroutine), clean.Replace(s.Resume), clean.Replace(s.Handoff), s.Hash, s.Streams, clean.Replace(s.Woke), clean.Replace(s.On))
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%x\t%x\t%s\t%s", s.Time, clean.Replace(s.Goroutine), clean.Replace(s.Resume), clean.Replace(s.Handoff), s.Hash, s.Streams, clean.Replace(s.Woke), clean.Replace(s.On))
+		if s.WokeHow != "" { // a ninth column, optional: an earlier reader takes eight
+			fmt.Fprintf(w, "\t%s", clean.Replace(s.WokeHow))
+		}
+		w.WriteByte('\n')
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -422,7 +461,11 @@ func readSteps(data []byte) ([]Step, error) {
 		if err := errors.Join(e1, e2, e3); err != nil {
 			return nil, fmt.Errorf("line %d: %v", n+1, err)
 		}
-		steps = append(steps, Step{Time: t, Goroutine: f[1], Resume: f[2], Handoff: f[3], Hash: h, Streams: st, Woke: f[6], On: f[7]})
+		s := Step{Time: t, Goroutine: f[1], Resume: f[2], Handoff: f[3], Hash: h, Streams: st, Woke: f[6], On: f[7]}
+		if len(f) > 8 {
+			s.WokeHow = f[8]
+		}
+		steps = append(steps, s)
 	}
 	return steps, nil
 }
@@ -432,6 +475,9 @@ func readSteps(data []byte) ([]Step, error) {
 func sameStep(a, b Step) bool {
 	wa, wb := a.Woke, b.Woke
 	a.Woke, b.Woke = "", ""
+	if a.WokeHow == "" || b.WokeHow == "" { // an earlier bundle has none: not a difference
+		a.WokeHow, b.WokeHow = "", ""
+	}
 	return a == b && sameWoke(wa, wb)
 }
 

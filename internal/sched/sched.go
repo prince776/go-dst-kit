@@ -131,6 +131,17 @@
 //     armed at), and the object it waited on. A run that doesn't record
 //     keeps nothing: no field of Task or Scheduler, no branch in the step
 //     loop.
+//   - [wake-names-its-object] A wake's Via is the object the task waits on
+//     now: none for a Yield's spin (not its last Park's object); and a
+//     wake-up a kill hands on (the killed waiter's, to the next) keeps the
+//     original's waker (the Unlock's step and task, the lock), not the
+//     killer's.
+//   - [woke-how-recorded] Each step record's WokeHow has one letter per
+//     Woke name saying how it became runnable (WakeLetter: a task's step,
+//     a start, its own Sleep's timer, a Yield's release, a callback), and
+//     a bundle keeps it (steps.tsv.gz's ninth column, Step.WokeKind) while
+//     reading one without it: a reader of the log alone tells "the step
+//     before woke it" from "a timer or callback after that step".
 //   - [waits-name-their-object] In a run that records its steps, a task
 //     parked on a Cond, a WaitGroup, a Once's lock or a channel reports
 //     that object's kind and its number among that kind's
@@ -299,7 +310,13 @@ type recState struct {
 	atStep uint64
 	onAt   func(t *Task)
 	waking string // how the loop's wake-ups come now ("spinner"), "" if a timer's
-	tasks  map[*Task]*taskRec
+	// passing is the wake-up a crash hands on (a killed task's, which it
+	// won't take): the task it goes to was woken by that one's waker.
+	passing *Wake
+	// wokeHow is how each of the Scheduler's woke became runnable, a
+	// letter each (WakeLetter), for the next step's record.
+	wokeHow []byte
+	tasks   map[*Task]*taskRec
 	// named are the objects ParkOn waits named, by key, with a number per
 	// kind; alias is the kind a key's waits are named by instead (NameObj).
 	named map[any]string
@@ -384,6 +401,13 @@ type StepRecord struct {
 	// here, at the step after the one that woke them. A list, not a
 	// joined string: a name may hold spaces ("index/serve index.add#12").
 	Woke []string
+	// WokeHow is how each of Woke became runnable, a letter each, in
+	// Woke's order (WakeLetter: 't' a task's step, '+' started, 'z' its own
+	// Sleep's timer, 'y' a Yield's release, 'c' a callback: another timer,
+	// a device's delivery, a deadline), so a reader of the log alone can
+	// tell "the step before woke it" from "a timer or callback right after
+	// it" ([woke-how-recorded]).
+	WokeHow string
 	// On is the object the handoff before the step was at (YieldOn's:
 	// "dst.Mutex#3", numbered as the run first met it), "" if none.
 	On string
@@ -2400,6 +2424,9 @@ func (s *Scheduler) YieldToOthers() {
 	}
 	t.state = parked
 	t.blocked = "Yield (spinning: waiting for another goroutine to make progress)"
+	if s.opts.RecordSteps {
+		s.recOf(t).waitOn = "" // a spin waits on no object: not its last Park's ([wake-names-its-object])
+	}
 	s.spinners = append(s.spinners, t)
 	s.spinStep = true
 	s.noteSite(t)
@@ -2474,8 +2501,34 @@ func (s *Scheduler) noteWoke(how string, t *Task) {
 		if w.How == "callback" && s.cbOwner.m != nil {
 			w.Owner = s.cbOwner.m.Name
 		}
+		if p := s.rec().passing; p != nil && how != "+" {
+			// A wake-up a crash handed on: its waker is the one that woke
+			// the killed task (the Unlock), not the killer.
+			w = *p
+			if r.waitOn != "" {
+				w.Via = r.waitOn
+			}
+		}
 		r.woken = w
+		rs := s.rec()
+		rs.wokeHow = append(rs.wokeHow, WakeLetter(w.How))
 	}
+}
+
+// WakeLetter is a Wake's How as StepRecord.WokeHow writes it: 't' task,
+// '+' spawn, 'z' timer (its own Sleep's), 'y' spinner, 'c' callback.
+func WakeLetter(how string) byte {
+	switch how {
+	case "task":
+		return 't'
+	case "spawn":
+		return '+'
+	case "timer":
+		return 'z'
+	case "spinner":
+		return 'y'
+	}
+	return 'c'
 }
 
 // Woken is how the task last became runnable, when the run records
@@ -2806,13 +2859,21 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		s.Logf("crash %s", m.Name)
 		s.Trace(0xc7a5, uint64(m.ID))
 	}
-	var passOn []any // wake-ups handed to m's tasks that they won't take
+	type passed struct {
+		key  any
+		wake Wake // how the killed task was woken (a run that records its steps)
+	}
+	var passOn []passed // wake-ups handed to m's tasks that they won't take
 	s.runnable = slices.DeleteFunc(s.runnable, func(t *Task) bool {
 		if t.Machine != m {
 			return false
 		}
 		if t.wokenBy != nil {
-			passOn = append(passOn, t.wokenBy)
+			p := passed{key: t.wokenBy}
+			if s.opts.RecordSteps {
+				p.wake = s.recOf(t).woken
+			}
+			passOn = append(passOn, p)
 			t.wokenBy = nil
 		}
 		return true
@@ -2823,8 +2884,14 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 			s.killedN.Add(1)
 		}
 	}
-	for _, key := range passOn { // [wakeup-survives-kill]
-		s.WakeOne(key)
+	for _, p := range passOn { // [wakeup-survives-kill]
+		if s.opts.RecordSteps && p.wake.How != "" {
+			s.rec().passing = &p.wake // the waker is the original's ([wake-names-its-object])
+		}
+		s.WakeOne(p.key)
+		if s.opts.RecordSteps {
+			s.rec().passing = nil
+		}
 	}
 	s.runHooks(m.onCrash)
 	if s.cur != nil && s.cur.Machine == m && s.cur.state != finished {
@@ -3014,10 +3081,12 @@ func (s *Scheduler) loop(done func() bool) error {
 				}
 			}
 			if s.opts.RecordSteps {
-				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: slices.Clone(s.woke), On: s.lastOn, Runnable: s.runnableNow})
+				rs := s.rec()
+				s.stepLog = append(s.stepLog, StepRecord{Hash: s.hash, Now: s.now, Task: t.String(), Resume: t.site, Handoff: s.lastSite, Streams: s.streamsHash(), Woke: slices.Clone(s.woke), WokeHow: string(rs.wokeHow), On: s.lastOn, Runnable: s.runnableNow})
 				s.runnableNow = nil
 				s.woke = s.woke[:0]
-				if rs := s.rec(); rs.atStep == s.steps { // [at-stops-between-steps]
+				rs.wokeHow = rs.wokeHow[:0]
+				if rs.atStep == s.steps { // [at-stops-between-steps]
 					if rs.onAt != nil {
 						s.callback("the capture at -dst.at", Inc{}, func() { rs.onAt(t) })
 					}

@@ -47,6 +47,37 @@ func TestWokeNamesReadBack(t *testing.T) {
 	}
 }
 
+// Verifies: [woke-how-recorded]
+// Fails if a step's WokeHow doesn't write and read back through a bundle,
+// WokeKind doesn't name each listed goroutine's kind (and "" for one not
+// listed), or the v0.3.0 bundle (eight columns) doesn't read with WokeHow
+// empty and WokeKind "".
+func TestWokeHowReadBack(t *testing.T) {
+	s := Step{Goroutine: "g#1", Woke: WokeText([]string{"+a/x#1", "a/y b#2", "a/z#3"}), WokeHow: "+tc"}
+	dir := filepath.Join(t.TempDir(), "b")
+	if err := Write(dir, &Bundle{Steps: []Step{s}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(dir)
+	if err != nil || len(b.Steps) != 1 || b.Steps[0] != s {
+		t.Fatalf("read back: %v %+v", err, b.Steps)
+	}
+	for name, want := range map[string]string{"a/x#1": "spawn", "+a/x#1": "spawn", "a/y b#2": "task", "a/z#3": "callback", "a/q#9": ""} {
+		if got := b.Steps[0].WokeKind(name); got != want {
+			t.Errorf("WokeKind(%q) = %q, want %q", name, got, want)
+		}
+	}
+	old, err := Read(filepath.Join("..", "compat", "testdata", "v0.3.0", "bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range old.Steps {
+		if st.WokeHow != "" || st.WokeKind("+test/main#0") != "" {
+			t.Fatalf("the v0.3.0 bundle's step: %+v", st)
+		}
+	}
+}
+
 // Verifies: [steps-locate-difference]
 // Fails if: a step log differing from another in any one field of one
 // step (the decisions' hash, the goroutine, either site, the draws, the
