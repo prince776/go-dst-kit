@@ -38,6 +38,15 @@
 // and the rest of http.Server, and everything on http.Transport but
 // the dial.
 //
+// Two differences to watch for. Shutdown in a simulation waits for a
+// kept-alive connection that is idle, where net/http closes it; the
+// simulated client keeps none, so only a connection the program dials
+// itself does this. And a client's own RoundTripper is caught using an
+// *http.Transport only on the request it was given (or one with its
+// context): one that builds a request with a fresh context and sends it
+// through http.DefaultTransport reaches the operating system's network
+// unnoticed.
+//
 // Verified:
 //   - [handlers-run-unchanged] The same handlers and client calls work
 //     in both Worlds (status, headers, bodies, methods).
