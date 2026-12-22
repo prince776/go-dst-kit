@@ -114,7 +114,10 @@ has the originals):
 
 The module must require go-dst-kit first (`go get
 github.com/prince776/go-dst-kit`), or the check can't get past the import.
-With `-n` the same check runs and nothing is written.
+With `-n` the same check runs and nothing is written. A cgo package
+that cgo can't run on (a package it imports doesn't compile, or there is no
+C compiler for that platform) is named as not checked; the exit status
+doesn't count it.
 
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass

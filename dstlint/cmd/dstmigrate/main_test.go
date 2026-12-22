@@ -1759,3 +1759,61 @@ func TestMigrateOutsideChanType(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [cgo-unchecked]
+// Fails if: a cgo package that cgo couldn't run on (it imports a package
+// the migration left broken, or there is no C compiler for the platform)
+// is reported as an error the migration made ("could not import C"), or as
+// broken before, or goes unmentioned; or a result that otherwise compiles
+// exits non-zero for it.
+func TestMigrateCgoUnchecked(t *testing.T) {
+	out, err := exec.Command("go", "env", "CGO_ENABLED").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "1" {
+		t.Skip("no cgo here")
+	}
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	bin := filepath.Join(t.TempDir(), "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	migrate := func(lib map[string]string) (string, int) {
+		t.Helper()
+		dir := t.TempDir()
+		files := map[string]string{
+			"go.mod":      "module example.com/cg\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n",
+			"cmd/main.go": "package main\n\n// #include <stdlib.h>\nimport \"C\"\n\nimport \"example.com/cg/lib\"\n\nfunc main() {\n\tC.free(C.malloc(1))\n\tlib.New(nil).Nap()\n}\n",
+		}
+		for name, src := range lib {
+			files["lib/"+name] = src
+		}
+		for name, src := range files {
+			os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755)
+			os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644)
+		}
+		cmd := exec.Command(bin, "-world", "S=$.w", "./lib")
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	const s = "package lib\n\nimport (\n\t\"time\"\n\n\t\"github.com/prince776/go-dst-kit/dst\"\n)\n\ntype S struct{ w *dst.World }\n\nfunc New(w *dst.World) *S { return &S{w: w} }\n\nfunc (s *S) Nap() { time.Sleep(1) }\n"
+
+	// Compiles: only the foreign platforms' cgo can't be checked.
+	report, code := migrate(map[string]string{"s.go": s, "a_linux.go": "package lib\n", "a_darwin.go": "package lib\n"})
+	if code != 0 || !strings.Contains(report, "NOT checked: example.com/cg/cmd uses cgo") {
+		t.Errorf("exit %d, want 0 and cmd named as unchecked:\n%s", code, report)
+	}
+	for _, bad := range []string{"could not import C", "before the migration", "does NOT compile"} {
+		if strings.Contains(report, bad) {
+			t.Errorf("%q reported:\n%s", bad, report)
+		}
+	}
+	// lib is left broken (a positional literal of a type that gets a
+	// field): cgo can't run on cmd, which imports it.
+	report, code = migrate(map[string]string{"s.go": "package lib\n\nimport \"time\"\n\ntype S struct{ n int }\n\nfunc New(any) *S { return &S{1} }\n\nfunc (s *S) Nap() { time.Sleep(1) }\n"})
+	if code != 1 || !strings.Contains(report, "NOT checked: example.com/cg/cmd uses cgo") || strings.Contains(report, "could not import C") {
+		t.Errorf("exit %d, want 1, cmd unchecked and no error of its own:\n%s", code, report)
+	}
+}

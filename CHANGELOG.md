@@ -362,6 +362,9 @@
 - `dstmigrate` rewrote operations on a channel type another module
   declares (ginkgo's `Done`) into methods that type doesn't have. They now
   stay raw, and are reported.
+- `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
+  the migration (or as broken before it). It now says the package was not
+  checked.
 
 ## v0.3.0 (2026-12-10), the first release
 

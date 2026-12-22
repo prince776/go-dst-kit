@@ -227,10 +227,14 @@ func checkPatterns(pkgs []*packages.Package, args []string) []string {
 	return out
 }
 
+// noCgo is the type checker's error for a package that imports C and that
+// cgo didn't run on: it says nothing about the Go code.
+const noCgo = "could not import C (no metadata for C)"
+
 // typeErrors type-checks patterns and their tests for one platform, the
 // overlay's files in place of the disk's, and returns each package's
-// errors.
-func typeErrors(on platform, overlay map[string][]byte, patterns []string) (map[string][]packages.Error, error) {
+// errors, and the cgo packages it could not check.
+func typeErrors(on platform, overlay map[string][]byte, patterns []string) (errs map[string][]packages.Error, unchecked []string, err error) {
 	cfg := &packages.Config{
 		Mode:    packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports | packages.NeedTypes | packages.NeedSyntax,
 		Tests:   true,
@@ -243,10 +247,16 @@ func typeErrors(on platform, overlay map[string][]byte, patterns []string) (map[
 	}
 	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := map[string][]packages.Error{}
 	for _, p := range pkgs {
+		if n := len(p.Errors); n > 0 {
+			p.Errors = slices.DeleteFunc(p.Errors, func(e packages.Error) bool { return strings.Contains(e.Msg, noCgo) })
+			if len(p.Errors) < n && !slices.Contains(unchecked, p.PkgPath) {
+				unchecked = append(unchecked, p.PkgPath)
+			}
+		}
 		var typed []packages.Error
 		for _, e := range p.Errors {
 			if e.Kind == packages.TypeError || e.Kind == packages.ParseError {
@@ -269,7 +279,7 @@ func typeErrors(on platform, overlay map[string][]byte, patterns []string) (map[
 			out[p.ID] = typed
 		}
 	}
-	return out, nil
+	return out, unchecked, nil
 }
 
 // output is what a run wrote, as the check needs it.
@@ -296,8 +306,18 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, 
 	maps.Copy(after, out.placeholders)
 	found := map[string][]string{} // error -> platforms
 	var order []string
+	noCheck := map[string][]string{} // cgo package -> platforms
+	defer func() {
+		for _, pkg := range slices.Sorted(maps.Keys(noCheck)) {
+			fmt.Fprintf(os.Stderr, "dstmigrate: NOT checked: %s uses cgo, and cgo did not run for %s (a package it imports doesn't compile, or there is no C compiler for the platform)\n",
+				pkg, strings.Join(noCheck[pkg], ", "))
+		}
+	}()
 	for _, on := range platforms {
-		errs, err := typeErrors(on, after, patterns)
+		errs, unchecked, err := typeErrors(on, after, patterns)
+		for _, pkg := range unchecked {
+			noCheck[pkg] = append(noCheck[pkg], on.String())
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dstmigrate: could not type-check the result for %s: %v\n", on, err)
 			return false
@@ -305,7 +325,7 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, 
 		if len(errs) == 0 {
 			continue
 		}
-		before, err := typeErrors(on, out.original, patterns)
+		before, _, err := typeErrors(on, out.original, patterns)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dstmigrate: could not type-check the original for %s: %v\n", on, err)
 			return false

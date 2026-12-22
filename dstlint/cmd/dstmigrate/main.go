@@ -267,6 +267,10 @@
 //     out files build on. An error in a package that compiled for that
 //     platform before is named with its position and platforms, and the
 //     run exits 1; with only undeclared __w left, it exits 3.
+//   - [cgo-unchecked] A cgo package that cgo could not run on (a package
+//     it imports doesn't compile, or there is no C compiler for the
+//     platform) is named as not checked, not as an error; it doesn't
+//     change the exit status.
 //   - [ignored-files-reported] Each .go file of a migrated package that
 //     build constraints leave out of the run is named, with platforms
 //     that build it, as not migrated.
