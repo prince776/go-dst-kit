@@ -298,6 +298,9 @@
   file's unsynced writes durable, so a crash never lost a record written
   through another handle before a synchronous commit mark. It now makes
   durable only what it wrote, with the file's size, as Linux does.
+- A write inside a range reserved with `dst.Preallocate` could fail with
+  `ENOSPC` on a full disk, against its promise. The simulated disk now
+  holds the reserved space, and `dst.FreeSpace` counts it.
 
 ## v0.3.0 (2026-12-10), the first release
 

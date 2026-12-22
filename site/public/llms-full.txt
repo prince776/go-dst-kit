@@ -14826,6 +14826,9 @@ over workers.
   file's unsynced writes durable, so a crash never lost a record written
   through another handle before a synchronous commit mark. It now makes
   durable only what it wrote, with the file's size, as Linux does.
+- A write inside a range reserved with `dst.Preallocate` could fail with
+  `ENOSPC` on a full disk, against its promise. The simulated disk now
+  holds the reserved space, and `dst.FreeSpace` counts it.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24669,6 +24672,12 @@ Verified:
   - [kill-keeps-cache] After a kill, every completed write and directory change
     is visible, and none became durable: a later power loss may still lose any
     of it.
+  - [preallocate-reserves] After Preallocate(off, n) succeeds, no write or
+    truncate that stays below off+n fails with ENOSPC, on a full disk too, after
+    a crash too, until a truncate shrinks the file below it. The disk holds the
+    reserved bytes from then on (FreeSpace, Fill), until such a truncate or the
+    file's removal. Files have no holes here, so it reserves from the file's
+    start.
   - [full-stays-full] After Fill, nothing grows the disk past what it held:
     a write writes exactly the bytes that fit and fails with ENOSPC, creates
     fail with ENOSPC while no byte is free, removing or truncating frees space
@@ -24682,9 +24691,11 @@ Verified:
     transfers no bytes and moves no offset (an O_SYNC write whose Sync fails is
     [o-sync]'s).
   - [capabilities] dst.Fdatasync is Sync (its faults included); Preallocate
-    past what a full disk holds fails with ENOSPC and otherwise changes nothing;
-    FreeSpace is what a full disk still takes (else a terabyte less what it
-    holds); MmapRead gives the contents when called, later writes not showing.
+    past what a full disk holds fails with ENOSPC and changes nothing,
+    and one that succeeds changes only the space held ([preallocate-reserves]),
+    never the size or contents; FreeSpace is what a full disk still takes (else
+    a terabyte less what it holds); MmapRead gives the contents when called,
+    later writes not showing.
   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is durable
     when it returns, and no other write of the file's with it: the bytes it
     wrote survive every crash, with what reading them needs (the file's size,

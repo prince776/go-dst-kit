@@ -24,9 +24,12 @@ func (h *file) Fdatasync() error {
 	return err
 }
 
-// Preallocate reserves [off, off+n) without changing the file's size: on
-// a full disk, reserving past what the file holds fails with ENOSPC. The
-// model keeps no reservation: a later write is judged as any write is.
+// Preallocate reserves [off, off+n) without changing the file's size
+// (fallocate(2) with FALLOC_FL_KEEP_SIZE): the disk holds the space from
+// now on, so writes there can't fail for want of it
+// ([preallocate-reserves]); on a full disk, reserving past what the file
+// holds fails with ENOSPC. The reservation is durable at once, as modes
+// and times are.
 func (h *file) Preallocate(off, n int64) error {
 	h.fs.enter()
 	if h.closed || h.flag&(os.O_WRONLY|os.O_RDWR) == 0 {
@@ -43,12 +46,13 @@ func (h *file) Preallocate(off, n int64) error {
 	if tooBig(off, n) {
 		return pathErr("fallocate", h.name, syscall.EFBIG)
 	}
-	if grow := off + n - int64(len(h.ino.live)); grow > 0 {
+	if grow := off + n - h.ino.space(); grow > 0 {
 		if r := h.fs.room(); r >= 0 && grow > r {
 			h.fs.noSpace()
 			return pathErr("fallocate", h.name, syscall.ENOSPC)
 		}
 	}
+	h.ino.reserved = max(h.ino.reserved, off+n)
 	return nil
 }
 

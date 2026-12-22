@@ -273,6 +273,12 @@
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
+//   - [preallocate-reserves] After Preallocate(off, n) succeeds, no write
+//     or truncate that stays below off+n fails with ENOSPC, on a full disk
+//     too, after a crash too, until a truncate shrinks the file below it.
+//     The disk holds the reserved bytes from then on (FreeSpace, Fill),
+//     until such a truncate or the file's removal. Files have no holes
+//     here, so it reserves from the file's start.
 //   - [full-stays-full] After Fill, nothing grows the disk past what it
 //     held: a write writes exactly the bytes that fit and fails with
 //     ENOSPC, creates fail with ENOSPC while no byte is free, removing or
@@ -288,9 +294,10 @@
 //     Sync fails is [o-sync]'s).
 //   - [capabilities] dst.Fdatasync is Sync (its faults included);
 //     Preallocate past what a full disk holds fails with ENOSPC and
-//     otherwise changes nothing; FreeSpace is what a full disk still
-//     takes (else a terabyte less what it holds); MmapRead gives the
-//     contents when called, later writes not showing.
+//     changes nothing, and one that succeeds changes only the space held
+//     ([preallocate-reserves]), never the size or contents; FreeSpace is
+//     what a full disk still takes (else a terabyte less what it holds);
+//     MmapRead gives the contents when called, later writes not showing.
 //   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC
 //     is durable when it returns, and no other write of the file's with
 //     it: the bytes it wrote survive every crash, with what reading them
@@ -535,7 +542,10 @@ type inode struct {
 	mode    fs.FileMode
 	modTime time.Time
 	// live is what reads see; durable is what survives a crash.
-	live, durable           []byte
+	live, durable []byte
+	// reserved is how far the file's space is allocated (Preallocate),
+	// past its size or not; a crash keeps it.
+	reserved                int64
 	liveDents, durableDents map[string]*inode
 }
 
@@ -748,6 +758,19 @@ func (f *Disk) errLatency(d time.Duration) {
 	}
 }
 
+// space is the bytes of the disk the file holds: its size, or what is
+// reserved for it if that is more.
+func (i *inode) space() int64 { return max(int64(len(i.live)), i.reserved) }
+
+// resize makes the live contents size bytes. Shrinking a file frees what
+// was reserved past its new end, as ftruncate(2) frees the blocks there.
+func (i *inode) resize(size int64) {
+	if size < int64(len(i.live)) {
+		i.reserved = min(i.reserved, size)
+	}
+	i.live = truncate(i.live, size)
+}
+
 // used is the bytes the live tree's files hold.
 func (f *Disk) used() int64 {
 	var n int64
@@ -762,7 +785,7 @@ func (f *Disk) used() int64 {
 			if c.dir {
 				walk(c)
 			} else {
-				n += int64(len(c.live))
+				n += c.space()
 			}
 		}
 	}
@@ -964,7 +987,7 @@ func (f *Disk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, erro
 	}
 	f.open[h] = struct{}{}
 	if flag&os.O_TRUNC != 0 && !ino.dir && len(ino.live) > 0 {
-		ino.live = ino.live[:0:0]
+		ino.resize(0)
 		ino.modTime = f.now()
 		f.issue(&op{kind: opTruncate, ino: ino, size: 0})
 		f.powerLoss() // as a Truncate's
@@ -1244,11 +1267,11 @@ func (f *Disk) Truncate(name string, size int64) error {
 	if tooBig(size, 0) {
 		return pathErr("truncate", name, syscall.EFBIG)
 	}
-	if room := f.room(); room >= 0 && size-int64(len(ino.live)) > room {
+	if room := f.room(); room >= 0 && size-ino.space() > room {
 		f.noSpace()
 		return pathErr("truncate", name, syscall.ENOSPC)
 	}
-	ino.live = truncate(ino.live, size)
+	ino.resize(size)
 	ino.modTime = f.now()
 	f.issue(&op{kind: opTruncate, ino: ino, size: size})
 	f.powerLoss()
@@ -2246,8 +2269,9 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	}
 	n := len(p)
 	if room := h.fs.room(); room >= 0 {
-		// Bytes past the end (and any hole before them) need space.
-		if grow := off + int64(len(p)) - int64(len(h.ino.live)); grow > room {
+		// Bytes past the end (and any hole before them) need space,
+		// unless it is reserved.
+		if grow := off + int64(len(p)) - h.ino.space(); grow > room {
 			n = max(0, len(p)-int(grow-room))
 		}
 	}
@@ -2305,11 +2329,11 @@ func (h *file) Truncate(size int64) error {
 	if tooBig(size, 0) {
 		return pathErr("truncate", h.name, syscall.EFBIG)
 	}
-	if room := h.fs.room(); room >= 0 && size-int64(len(h.ino.live)) > room {
+	if room := h.fs.room(); room >= 0 && size-h.ino.space() > room {
 		h.fs.noSpace()
 		return pathErr("truncate", h.name, syscall.ENOSPC)
 	}
-	h.ino.live = truncate(h.ino.live, size)
+	h.ino.resize(size)
 	h.ino.modTime = h.fs.now()
 	h.fs.issue(&op{kind: opTruncate, ino: h.ino, size: size})
 	h.fs.powerLoss()
