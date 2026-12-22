@@ -241,6 +241,10 @@
 //     send) it becomes dst.Done(ctx). A variable that only holds contexts'
 //     Done stays raw; one that is a parameter or also holds the package's
 //     own channel is retyped.
+//   - [outside-chan-types] A channel type declared by name in a package
+//     the run doesn't migrate (ginkgo.Done) can't be retyped: every
+//     operation on such a value stays raw and is reported, and channels
+//     made to be one stay raw.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -875,8 +879,33 @@ func (m *migrator) retypes(t types.Type) bool {
 	if _, ok := t.Underlying().(*types.Chan); !ok {
 		return false
 	}
+	if m.outsideChan(t) != nil {
+		return false
+	}
 	named, ok := m.namedChan(t)
 	return !ok || m.aliasable(named)
+}
+
+// outsideChan is t if it is a channel type declared by name in a package
+// this run doesn't migrate (ginkgo.Done), which therefore stays what it is,
+// or one a run's package declares that can't be an alias.
+func (m *migrator) outsideChan(t types.Type) *types.Named {
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg() == m.pkg {
+		return nil
+	}
+	if _, isChan := n.Underlying().(*types.Chan); !isChan {
+		return nil
+	}
+	if m.ours(n.Obj().Pkg()) && n.Origin().NumMethods() == 0 {
+		return nil // its own package makes it an alias of dst.Chan
+	}
+	return n
+}
+
+// whyOutside says why a value of the type n stays a raw channel.
+func whyOutside(n *types.Named) string {
+	return "a " + n.Obj().Pkg().Name() + "." + n.Obj().Name() + ", a channel type " + n.Obj().Pkg().Path() + " declares, which dstmigrate can't retype"
 }
 
 // aliasable reports whether a named channel type can become an alias of
@@ -907,6 +936,10 @@ func (m *migrator) isChan(e ast.Expr) bool {
 		return false // reported where it was found (sharedRaw)
 	}
 	if _, ok := t.Underlying().(*types.Chan); !ok {
+		return false
+	}
+	if n := m.outsideChan(t); n != nil {
+		m.warn(e, m.exprString(e)+" is "+whyOutside(n)+": its operations stay raw, and waiting on it can't be simulated")
 		return false
 	}
 	if named, ok := m.namedChan(t); ok && !m.aliasable(named) {
@@ -1030,6 +1063,7 @@ func (m *migrator) file(f *ast.File) bool {
 	m.mutated = m.mutatedIn(f)
 	m.raw, m.keep = m.rawChans(f)
 	m.keepRawSelectTimers(f)
+	m.keepOutsideMakes(f)
 	m.atomicDecls(f)
 	for _, im := range f.Imports {
 		if p, _ := strconv.Unquote(im.Path.Value); im.Name != nil && im.Name.Name == "." && rewrittenPkgs[p] {
@@ -1309,7 +1343,7 @@ func (m *migrator) decl(d ast.Node) {
 				}
 				for i, r := range n.Results {
 					if i < res.Len() && isNil(r) {
-						if ch, ok := res.At(i).Type().Underlying().(*types.Chan); ok {
+						if ch, ok := res.At(i).Type().Underlying().(*types.Chan); ok && m.retypes(res.At(i).Type()) {
 							n.Results[i] = &ast.ParenExpr{X: &ast.CompositeLit{Type: &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: expr(m.typeString(ch.Elem()))}}}
 							setPos(n, n.Pos())
 							m.changes++
@@ -1740,7 +1774,7 @@ func (m *migrator) nilChanArgs(n *ast.CallExpr) {
 		default:
 			continue
 		}
-		if ch, ok := pt.Underlying().(*types.Chan); ok {
+		if ch, ok := pt.Underlying().(*types.Chan); ok && m.retypes(pt) {
 			z := &ast.CompositeLit{Type: &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: expr(m.typeString(ch.Elem()))}}
 			setPos(z, a.Pos()) // where nil was, so comments stay put
 			n.Args[i] = z
@@ -1792,7 +1826,7 @@ func (m *migrator) nilChanElems(n *ast.CompositeLit) {
 		if ft == nil {
 			continue
 		}
-		if ch, ok := ft.Underlying().(*types.Chan); ok {
+		if ch, ok := ft.Underlying().(*types.Chan); ok && m.retypes(ft) {
 			z := &ast.CompositeLit{Type: &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: expr(m.typeString(ch.Elem()))}}
 			setPos(z, (*val).Pos())
 			*val = z
@@ -2682,6 +2716,40 @@ func isMakeChan(e ast.Expr) bool {
 	id, ok := c.Fun.(*ast.Ident)
 	_, lit := c.Args[0].(*ast.ChanType)
 	return ok && id.Name == "make" && lit
+}
+
+// keepOutsideMakes marks, in f, the channels made to be a value of a
+// type that stays what it is (ginkgo.Done(make(chan any)), var d
+// ginkgo.Done = make(...)): they stay raw.
+func (m *migrator) keepOutsideMakes(f *ast.File) {
+	keep := func(e ast.Expr, t types.Type) {
+		if t == nil || m.outsideChan(t) == nil || !isMakeChan(e) {
+			return
+		}
+		c := ast.Unparen(e).(*ast.CallExpr)
+		m.keep[c], m.keep[c.Args[0]] = true, true
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if tv := m.info.Types[n.Fun]; tv.IsType() && len(n.Args) == 1 {
+				keep(n.Args[0], tv.Type)
+			}
+		case *ast.ValueSpec:
+			if n.Type != nil {
+				for _, v := range n.Values {
+					keep(v, m.info.TypeOf(n.Type))
+				}
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, l := range n.Lhs {
+					keep(n.Rhs[i], m.info.TypeOf(l))
+				}
+			}
+		}
+		return true
+	})
 }
 
 // typeutilCallee is the function or method a call calls, or nil (a

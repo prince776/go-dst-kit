@@ -36,6 +36,9 @@ func (m *migrator) chanObj(e ast.Expr) types.Object {
 // whyRawSend says why a send on ch can't be a dst.Select case, or "".
 func (m *migrator) whyRawSend(ch ast.Expr) string {
 	t := m.info.TypeOf(ch)
+	if n := m.outsideChan(t); n != nil {
+		return whyOutside(n)
+	}
 	if named, ok := m.namedChan(t); ok && !m.aliasable(named) {
 		return "whose type " + named.Obj().Name() + " stays a raw channel: " + m.whyNotAlias(named)
 	}
@@ -137,7 +140,7 @@ func (m *migrator) sharedRaw(files []*ast.File) {
 					}
 					for _, cl := range n.Body.List {
 						ch := commChan(cl.(*ast.CommClause).Comm)
-						if ch == nil || m.foreign(ch) {
+						if ch == nil || m.foreign(ch) || m.outsideChan(m.info.TypeOf(ch)) != nil {
 							continue
 						}
 						o := m.chanObj(ch)

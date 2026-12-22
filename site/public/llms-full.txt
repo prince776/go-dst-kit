@@ -14940,6 +14940,9 @@ over workers.
 - `dstmigrate` left `ctx.Done()` where the channel it goes into was
   retyped (a `return`, a field, an argument), which didn't compile. It
   becomes `dst.Done(ctx)` there.
+- `dstmigrate` rewrote operations on a channel type another module
+  declares (ginkgo's `Done`) into methods that type doesn't have. They now
+  stay raw, and are reported.
 
 ## v0.3.0 (2026-12-10), the first release
 

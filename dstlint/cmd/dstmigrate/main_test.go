@@ -1710,3 +1710,52 @@ func TestMigrateContextDone(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [outside-chan-types]
+// Send, receive, range, close, len, cap, select and nil on a channel type
+// another module declares by name (dot-imported) stay raw, are reported,
+// and the program builds and prints what it did.
+// Fails if any is rewritten to a dst.Chan's (done.Send undefined), or
+// nothing names it.
+func TestMigrateOutsideChanType(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "ext"), 0o755)
+	for _, f := range []string{"p.go", "ext/e.go"} {
+		src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "outside", f+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, f), src, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "ext", "go.mod"), []byte("module example.com/outside/ext\n\ngo 1.25.0\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/outside\n\ngo 1.25.0\n\nrequire (\n\texample.com/outside/ext v0.0.0\n\tgithub.com/prince776/go-dst-kit v0.0.0\n)\n\nreplace (\n\texample.com/outside/ext => ./ext\n\tgithub.com/prince776/go-dst-kit => "+kit+"\n)\n"), 0o644)
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	want := run("go", "run", ".")
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, ".")
+	if got := run("go", "run", "."); got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s", got, want)
+	}
+	for _, w := range []string{"done is a ext.Done, a channel type example.com/outside/ext declares", "b is a ext.Both",
+		"this select stays a select statement: it sends on done"} {
+		if !strings.Contains(report, w) {
+			t.Errorf("want %q reported:\n%s", w, report)
+		}
+	}
+}
