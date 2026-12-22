@@ -37,6 +37,7 @@ func TestNotes(t *testing.T) {
 		h.Host("db", func(w *dst.World) { // runs at boot and after every restart
 			s, err := notes.Open(w, "notes.log")
 			if err != nil {
+				h.Failf("open after a restart: %v", err)
 				return
 			}
 			got, _ := s.All(w, "notes.log")
@@ -67,8 +68,8 @@ $ go test -run TestNotes
         replay: go test -run '^TestNotes$' -v ./ -dst.seed=1 -dst.v
 ```
 
-The [quickstart](site/start/quickstart.md) fixes this bug and the two it
-hides, in ten minutes.
+In the [quickstart](site/start/quickstart.md) you test a distributed lock,
+and fix the two bugs the simulation finds, in ten minutes.
 
 ## What you get
 

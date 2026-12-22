@@ -542,9 +542,9 @@ func TestSkipIsARefusal(t *testing.T) {
 }
 
 // Verifies: [points-overrides-not-dropped]
-// Fails if: Options.Points set with points.latency on and fault.Points not
-// enabled runs on with the overrides silently unused, rather than failing
-// the seed naming them and fault.Points; or, the negative cases, the same
+// Fails if: Options.Points set with no fault point enabled, with
+// points.latency on or without, runs on with the overrides silently
+// unused, rather than failing the seed naming them and fault.Points; or, the negative cases, the same
 // overrides with fault.Points enabled don't apply (a point set to always
 // fail passes) or fail the seed as unused, or points.latency without
 // overrides fails it.
@@ -567,6 +567,13 @@ func TestPointsOverridesNotDropped(t *testing.T) {
 	r, _ := run(fault.Enable("points.latency"), always)
 	if r.Err == nil || !strings.Contains(r.Err.Error(), `Options.Points ["svc."] don't apply`) || !strings.Contains(r.Err.Error(), "fault.Points") {
 		t.Fatalf("overrides with points.latency alone: %v; want the seed failed naming them", r.Err)
+	}
+	r, _ = run(fault.Enable("host.pause"), always)
+	if r.Err == nil || !strings.Contains(r.Err.Error(), `Options.Points ["svc."] don't apply: fault points aren't on`) {
+		t.Fatalf("overrides with no points enabled: %v; want the seed failed naming them", r.Err)
+	}
+	if r, failed := run(fault.Enable("svc.put"), always); r.Err != nil || failed == 0 {
+		t.Fatalf("overrides of a point enabled by name: err %v, %d failed calls; want them applied", r.Err, failed)
 	}
 	r, failed := run(fault.Enable(fault.Points, "points.latency"), always)
 	if r.Err != nil || failed == 0 {

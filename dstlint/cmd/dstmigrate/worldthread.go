@@ -6,6 +6,7 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
+	"maps"
 
 	"reflect"
 	"regexp"
@@ -448,7 +449,7 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = paramOpenRE.ReplaceAll(src, []byte("(\n${1}w *dst.World,\n${1}"))
 	src = bytes.ReplaceAll(src, []byte(paramMarker), []byte("w"))
 	src = noElseRE.ReplaceAll(src, []byte("}"))
-	src = ownRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Its constructors set it.\n${1}${2} *dst.World\n"))
+	src = ownRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
 	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
 	src = fallbackRE.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n\n"))
 	src = fallbackMid.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n"))
@@ -496,6 +497,43 @@ func missingWorldFields(pkg *types.Package, worlds map[string]string) map[string
 	}
 	return out
 }
+
+// orWorlds is worlds with each type whose field this migration adds
+// (missing), or an earlier run added (its comment says so), reading it
+// through dst.Or: a zero value of the type, or another package's literal,
+// was usable before and has a nil field now.
+func orWorlds(worlds, missing map[string]string, files []*ast.File) map[string]string {
+	out := maps.Clone(worlds)
+	or := func(name, fld string) {
+		if out[name] == "$."+fld {
+			out[name] = "dst.Or($." + fld + ")"
+		}
+	}
+	for name, fld := range missing {
+		or(name, fld)
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			if st, ok := ts.Type.(*ast.StructType); ok {
+				for _, x := range st.Fields.List {
+					if strings.Contains(strings.Join(strings.Fields(x.Doc.Text()), " "), addedFieldDoc) && len(x.Names) == 1 {
+						or(ts.Name.Name, x.Names[0].Name)
+					}
+				}
+			}
+			return false
+		})
+	}
+	return out
+}
+
+// addedFieldDoc is what the comment of a field the migration added says
+// (spliceWorld), its lines joined.
+const addedFieldDoc = "Nil is the World the code runs on (dst.Or)"
 
 // addWorldFields gives each -world-field type declared in f the World
 // field, when it hasn't one, and each type in m.missing its own.

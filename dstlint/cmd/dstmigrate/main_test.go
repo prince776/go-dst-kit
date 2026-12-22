@@ -278,12 +278,19 @@ func TestMigrateGRPC(t *testing.T) {
 func beforeAndAfter(t *testing.T, name string, flags ...string) (want, got, migrated, warnings string) {
 	t.Helper()
 	_, here, _, _ := runtime.Caller(0)
-	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
-	dir := t.TempDir()
 	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", name, "p.go.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return migrateSource(t, name, string(src), flags...)
+}
+
+// migrateSource is beforeAndAfter for a program given as src.
+func migrateSource(t *testing.T, name, src string, flags ...string) (want, got, migrated, warnings string) {
+	t.Helper()
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
 	run := func(name string, args ...string) string {
 		t.Helper()
 		cmd := exec.Command(name, args...)
@@ -295,7 +302,7 @@ func beforeAndAfter(t *testing.T, name string, flags ...string) (want, got, migr
 		return string(out)
 	}
 	gomod := "module example.com/" + name + "\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n"
-	if strings.Contains(string(src), `"google.golang.org/grpc"`) {
+	if strings.Contains(src, `"google.golang.org/grpc"`) {
 		// dstgrpc is a module of its own, with grpc's requirements.
 		g, err := os.ReadFile(filepath.Join(kit, "integration", "dstgrpc", "go.mod"))
 		if err != nil {
@@ -307,7 +314,7 @@ func beforeAndAfter(t *testing.T, name string, flags ...string) (want, got, migr
 		os.WriteFile(filepath.Join(dir, "go.sum"), sum, 0o644)
 	}
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte(gomod), 0o644)
-	os.WriteFile(filepath.Join(dir, "p.go"), src, 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), []byte(src), 0o644)
 	tidy := func() {
 		if !strings.Contains(gomod, "dstgrpc") {
 			return
@@ -666,8 +673,8 @@ func TestMigrateWorldThreading(t *testing.T) {
 		"func Describe(conf *Config) string { return conf.Timeout.String() }",
 		"type Settings struct {\n\tRetries int\n\n\t// World is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Nil is the World the code\n\t// runs on (dst.Or): the real World in production.\n\tWorld *dst.World\n}\n\n// State is a breaker's state.\ntype State int",
 		"\tw := dst.Or(s.World)\n\n\tw.Sleep(",
-		"type Client struct {\n\taddr string\n\n\t// w is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Its constructors set it.\n\tw *dst.World\n}",
-		"func (c *Client) Ping() { c.w.Sleep(time.Millisecond) }",
+		"type Client struct {\n\taddr string\n\n\t// w is the World this runs in (go-dst-kit): its goroutines,\n\t// timers, clock, channels and randomness. Nil is the World the code\n\t// runs on (dst.Or): the real World in production.\n\tw *dst.World\n}",
+		"func (c *Client) Ping() { dst.Or(c.w).Sleep(time.Millisecond) }",
 		// OpenClient never reads through opts: the read is guarded.
 		"\tw := dst.Or(nil)\n\tif opts != nil {\n\t\tw = dst.Or(opts.World)\n\t}\n\n\treturn &Client{\n\t\tw:    w,\n\t\taddr: addr,\n\t}",
 		"func NewClient(addr string) *Client { return &Client{addr: addr} }",
@@ -676,7 +683,7 @@ func TestMigrateWorldThreading(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Count(got, "dst.Or(") != 5 || strings.Contains(got, "realworld") {
+	if strings.Count(strings.ReplaceAll(got, "dst.Or(c.w)", ""), "dst.Or(") != 5 || strings.Contains(got, "realworld") {
 		t.Errorf("want dst.Or fallbacks in NewServer, Open, Probe and OpenClient (two, guarded) only, and no realworld import:\n%s", got)
 	}
 	for _, want := range []string{"-world-param names nowhere", "-world-field names Missing", "a Client literal with no World at hand: the migration adds its field w; set it by hand"} {
@@ -1076,6 +1083,29 @@ func TestMigrateProcess(t *testing.T) {
 	}
 }
 
+// Verifies: [added-field-nil-safe]
+// Fails if: a program that uses a type as a zero value, from new, or from
+// a literal with no World at hand panics, or prints otherwise, once the
+// migration has given the type a World field; or a second run, after new
+// code was added to the type, reads the field bare.
+func TestMigrateAddedFieldNilSafe(t *testing.T) {
+	want, got, migrated, _ := beforeAndAfter(t, "zerovalue", "-world", "Group=$.w")
+	if got != want || !strings.Contains(want, "ran 3") {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s\nmigrated source:\n%s", got, want, migrated)
+	}
+	if !strings.Contains(migrated, "dst.Or(g.w).Go(") || strings.Contains(migrated, "__w") {
+		t.Errorf("the methods don't read the added field through dst.Or:\n%s", migrated)
+	}
+
+	// The migrated source, with a new raw call, migrated again.
+	again := strings.Replace(migrated, "func (g *Group) Wait() {", "func (g *Group) Wait() {\n\ttime.Sleep(0)", 1)
+	again = strings.Replace(again, "import (", "import (\n\t\"time\"", 1)
+	_, _, twice, _ := migrateSource(t, "zerovalue", again, "-world", "Group=$.w")
+	if !strings.Contains(twice, "dst.Or(g.w).Sleep(0)") {
+		t.Errorf("a second run reads the added field bare:\n%s", twice)
+	}
+}
+
 // Verifies: [marks-simulated], [counts-placeholders], [second-run-no-op]
 // Fails if: a rewritten package isn't marked //dst:simulated (as a
 // directive before its package clause, keeping its doc), the __w left
@@ -1120,7 +1150,7 @@ func Loose() {
 	if !strings.HasPrefix(string(got), "// Package p naps.\n//dst:simulated\npackage p\n") || !strings.Contains(report, "marked p simulated") {
 		t.Errorf("not marked simulated:\n%s\n%s", report, got)
 	}
-	if !strings.Contains(report, "1 place needs a World (__w): 22:2") || !strings.Contains(report, "1 place needs a World (__w), in 1 files") {
+	if !strings.Contains(report, "1 place needs a World (__w): 23:2") || !strings.Contains(report, "1 place needs a World (__w), in 1 files") {
 		t.Errorf("the placeholder isn't counted with its position:\n%s\n%s", report, got)
 	}
 	wired := strings.Replace(string(got), "__w", "dst.Current()", 1) //dst:ok a test wires it by hand

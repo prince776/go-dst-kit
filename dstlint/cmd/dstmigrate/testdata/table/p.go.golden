@@ -36,7 +36,8 @@ type T struct {
 	tp     dst.Pointer[int]
 
 	// w is the World this runs in (go-dst-kit): its goroutines,
-	// timers, clock, channels and randomness. Its constructors set it.
+	// timers, clock, channels and randomness. Nil is the World the code
+	// runs on (dst.Or): the real World in production.
 	w *dst.World
 }
 
@@ -44,48 +45,48 @@ var Exported int64    // exported: stays, reported
 var started int64 = 1 // has a value: stays, reported
 
 func (t *T) Use(ctx context.Context, sink func(*dst.Int64)) {
-	ctx2, cancel := dst.WithDeadline(t.w, ctx, t.w.Now().Add(time.Second))
+	ctx2, cancel := dst.WithDeadline(dst.Or(t.w), ctx, dst.Or(t.w).Now().Add(time.Second))
 	defer cancel()
-	ctx3, cancel3 := dst.WithDeadlineCause(t.w, ctx2, t.w.Now(), nil)
+	ctx3, cancel3 := dst.WithDeadlineCause(dst.Or(t.w), ctx2, dst.Or(t.w).Now(), nil)
 	defer cancel3()
 	_ = ctx3
-	_, _ = dst.ReadFile(t.w.FS(), "f")
-	_ = t.w.MathRand().ExpFloat64() + t.w.MathRand().Float64() + float64(t.w.MathRand().Float32()) + float64(t.w.MathRand().Int31()) + float64(t.w.MathRand().Int31n(3)) + float64(t.w.MathRand().Uint32())
-	t.w.MathRand().Seed(1)
-	_ = t.w.MathRand().Perm(3)
-	t.w.MathRand().Shuffle(2, func(i, j int) {})
-	_ = t.w.Rand().ExpFloat64() + t.w.Rand().Float64() + float64(t.w.Rand().Float32()) + float64(t.w.Rand().Int32()) + float64(t.w.Rand().Int32N(3)) + float64(t.w.Rand().Int64())
-	_ = t.w.Rand().Int64N(3) + int64(t.w.Rand().IntN(3)) + int64(t.w.Rand().Uint32()) + int64(t.w.Rand().Uint32N(3)) + int64(t.w.Rand().UintN(3))
-	_ = t.w.Rand().Perm(3)
-	t.w.Rand().Shuffle(2, func(i, j int) {})
-	_, _ = t.w.Net().ListenPacket("udp", ":0")
-	_, _ = dsthttp.DefaultClient(t.w).Head("http://x")
-	_, _ = dsthttp.DefaultClient(t.w).Post("http://x", "", nil)
-	_, _ = dsthttp.DefaultClient(t.w).PostForm("http://x", nil)
-	_ = dsthttp.Serve(t.w, &http.Server{Handler: nil}, nil)
-	_ = dsthttp.ListenAndServe(t.w, &http.Server{Addr: ":0", Handler: nil})
-	_ = dsthttp.ServeTLS(t.w, &http.Server{Handler: nil}, nil, "c", "k")
-	_ = dsthttp.ListenAndServeTLS(t.w, &http.Server{Addr: ":0", Handler: nil}, "c", "k")
-	_ = dsthttp.Transport(t.w, nil)
-	ln, _ := t.w.Net().Listen("tcp", ":0")
+	_, _ = dst.ReadFile(dst.Or(t.w).FS(), "f")
+	_ = dst.Or(t.w).MathRand().ExpFloat64() + dst.Or(t.w).MathRand().Float64() + float64(dst.Or(t.w).MathRand().Float32()) + float64(dst.Or(t.w).MathRand().Int31()) + float64(dst.Or(t.w).MathRand().Int31n(3)) + float64(dst.Or(t.w).MathRand().Uint32())
+	dst.Or(t.w).MathRand().Seed(1)
+	_ = dst.Or(t.w).MathRand().Perm(3)
+	dst.Or(t.w).MathRand().Shuffle(2, func(i, j int) {})
+	_ = dst.Or(t.w).Rand().ExpFloat64() + dst.Or(t.w).Rand().Float64() + float64(dst.Or(t.w).Rand().Float32()) + float64(dst.Or(t.w).Rand().Int32()) + float64(dst.Or(t.w).Rand().Int32N(3)) + float64(dst.Or(t.w).Rand().Int64())
+	_ = dst.Or(t.w).Rand().Int64N(3) + int64(dst.Or(t.w).Rand().IntN(3)) + int64(dst.Or(t.w).Rand().Uint32()) + int64(dst.Or(t.w).Rand().Uint32N(3)) + int64(dst.Or(t.w).Rand().UintN(3))
+	_ = dst.Or(t.w).Rand().Perm(3)
+	dst.Or(t.w).Rand().Shuffle(2, func(i, j int) {})
+	_, _ = dst.Or(t.w).Net().ListenPacket("udp", ":0")
+	_, _ = dsthttp.DefaultClient(dst.Or(t.w)).Head("http://x")
+	_, _ = dsthttp.DefaultClient(dst.Or(t.w)).Post("http://x", "", nil)
+	_, _ = dsthttp.DefaultClient(dst.Or(t.w)).PostForm("http://x", nil)
+	_ = dsthttp.Serve(dst.Or(t.w), &http.Server{Handler: nil}, nil)
+	_ = dsthttp.ListenAndServe(dst.Or(t.w), &http.Server{Addr: ":0", Handler: nil})
+	_ = dsthttp.ServeTLS(dst.Or(t.w), &http.Server{Handler: nil}, nil, "c", "k")
+	_ = dsthttp.ListenAndServeTLS(dst.Or(t.w), &http.Server{Addr: ":0", Handler: nil}, "c", "k")
+	_ = dsthttp.Transport(dst.Or(t.w), nil)
+	ln, _ := dst.Or(t.w).Net().Listen("tcp", ":0")
 	{
-		goArg1 := t.w
+		goArg1 := dst.Or(t.w)
 		goArg2 := t.srv
-		t.w.Go(func() { dsthttp.Serve(goArg1, goArg2, ln) })
+		dst.Or(t.w).Go(func() { dsthttp.Serve(goArg1, goArg2, ln) })
 	}
-	_ = dsthttp.ServeTLS(t.w, t.srv, ln, "c", "k")
-	_ = dsthttp.ListenAndServe(t.w, t.srv)
-	_ = dsthttp.ListenAndServeTLS(t.w, t.srv, "c", "k")
-	_ = dsthttp.Shutdown(t.w, t.srv, ctx)
-	dsthttp.Close(t.w, t.srv)
+	_ = dsthttp.ServeTLS(dst.Or(t.w), t.srv, ln, "c", "k")
+	_ = dsthttp.ListenAndServe(dst.Or(t.w), t.srv)
+	_ = dsthttp.ListenAndServeTLS(dst.Or(t.w), t.srv, "c", "k")
+	_ = dsthttp.Shutdown(dst.Or(t.w), t.srv, ctx)
+	dsthttp.Close(dst.Or(t.w), t.srv)
 	f := dst.OnceFunc(func() {})
 	g := dst.OnceValues(func() (int, error) { return 0, nil })
 	f()
 	_, _ = g()
-	t.w.AfterFunc(time.Second, func() {})
-	_ = t.w.NewTimer(time.Second)
-	t.tick = t.w.NewTicker(time.Second)
-	_ = t.w.Until(t.w.Now())
+	dst.Or(t.w).AfterFunc(time.Second, func() {})
+	_ = dst.Or(t.w).NewTimer(time.Second)
+	t.tick = dst.Or(t.w).NewTicker(time.Second)
+	_ = dst.Or(t.w).Until(dst.Or(t.w).Now())
 	t.mu.RLock()
 	t.mu.RUnlock()
 

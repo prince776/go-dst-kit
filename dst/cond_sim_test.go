@@ -3,6 +3,8 @@ package dst_test
 import (
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,3 +87,33 @@ type nopLock struct{}
 
 func (nopLock) Lock()   {}
 func (nopLock) Unlock() {}
+
+// Verifies: [wait-for-returns]
+// Fails if: in the real World, a WaitAsFor so short that its timer fires
+// before the wait began hangs, with a Mutex or a read lock as L (the lone
+// Broadcast it sent once did: within 100,000 waits of 0 to 20us).
+func TestWaitAsForAlwaysReturns(t *testing.T) {
+	var mu dst.Mutex
+	var rw dst.RWMutex
+	for name, l := range map[string]sync.Locker{"Mutex": &mu, "RLocker": rw.RLocker()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := dst.NewCond(l)
+			var n atomic.Int64
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for start := time.Now(); time.Since(start) < 2*time.Second; n.Add(1) {
+					l.Lock()
+					c.WaitAsFor("x", time.Duration(n.Load()%3)*10*time.Microsecond)
+					l.Unlock()
+				}
+			}()
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("wait %d never returned", n.Load())
+			}
+		})
+	}
+}

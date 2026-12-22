@@ -25,6 +25,7 @@ func TestNotes(t *testing.T) {
 		h.Host("db", func(w *dst.World) { // runs at boot and after every restart
 			s, err := notes.Open(w, "notes.log")
 			if err != nil {
+				h.Failf("open after a restart: %v", err)
 				return
 			}
 			got, _ := s.All(w, "notes.log")

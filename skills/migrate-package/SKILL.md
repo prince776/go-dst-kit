@@ -43,7 +43,7 @@ Two `go.mod` surprises before you start:
 2. **Decide where the World lives.** Pass it like a logger: into
    constructors, kept in a field. For each type that holds state, name
    the field: `-world 'Server=$.w'` (`$` is the receiver; the field is
-   added if missing). A library whose signatures can't change gets a
+   added if missing, and then read as `dst.Or(s.w)`). A library whose signatures can't change gets a
    field in its options instead: `-world-field 'Config.World'`, read
    with `dst.Or(conf.World)` once, in the constructor. Owner-less
    helpers get the World as a first parameter: `-world-param 'helper'`.

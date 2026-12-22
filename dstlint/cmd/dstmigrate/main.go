@@ -90,7 +90,9 @@
 // A -world type whose template names a field it lacks ('Client=$.w',
 // Client with no w) gets the field, w *dst.World, and its keyed
 // literals where a World is at hand get w: w; a literal with none at
-// hand, or a positional one, is reported for a person to finish.
+// hand, or a positional one, is reported for a person to finish. The
+// field is nil until then, and in a zero value or another package's
+// literal, so its uses read it as dst.Or(c.w).
 //
 // -world-param names functions given the World as a new first
 // parameter, w, every call passing the World at hand; -world-field names
@@ -160,6 +162,10 @@
 //     parameter uses it as the World inside it (func(w *dst.World) {
 //     time.Sleep(d) } is w.Sleep(d)), not __w, unless -world maps its
 //     receiver.
+//   - [added-field-nil-safe] A -world type that gets its World field from
+//     the migration works as it did where nothing sets the field (a zero
+//     value, new, another package's literal): its methods read the field
+//     through dst.Or, a second run's too.
 //   - [world-from-context] With -world-ctx, a function with a
 //     context.Context parameter and no World in reach (not a -world
 //     receiver, a -world-param function, a World parameter, or a
@@ -503,6 +509,7 @@ func main() {
 		tw, twPath := worldImport(*testWorld)
 		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading, worldCtx: *worldCtxFlag}
 		m.missing = missingWorldFields(pkg.Types, worlds)
+		m.worlds = orWorlds(worlds, m.missing, pkg.Syntax)
 		marked := hasMarker(pkg.Syntax)
 		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
 		for i, f := range pkg.Syntax {

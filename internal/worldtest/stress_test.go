@@ -734,6 +734,40 @@ func TestStressRWMutexWriterFirst(t *testing.T) {
 	})
 }
 
+// A writer holds the lock, another waits for it, and then a reader does:
+// the Unlock lets the reader in before the waiting writer (sync.RWMutex's
+// rule, which keeps readers from starving). The simulated World's order is
+// checked against the same rule in dst's TestRWMutexOrder. Each step is
+// observed, never timed.
+// Verifies: [rw-readers-then-writer] (the real World's half)
+// Fails if: the waiting writer gets the lock before the reader.
+func TestStressRWMutexReadersAfterUnlock(t *testing.T) {
+	bothModes(t, func(t *testing.T, w *dst.World) {
+		n := rounds(100)
+		var round atomic.Int64
+		within(t, "RWMutex readers after an Unlock", &round, n, func() {
+			for r := 1; r <= n; r++ {
+				round.Store(int64(r))
+				var mu dst.RWMutex
+				var order []string // the lock guards it
+				never := func() bool { return false }
+				mu.Lock()
+				wrote, read := make(chan struct{}), make(chan struct{})
+				go func() { mu.Lock(); order = append(order, "writer"); mu.Unlock(); close(wrote) }()
+				waitReason("sync.Mutex.Lock", never) // for the writers' half
+				go func() { mu.RLock(); order = append(order, "reader"); mu.RUnlock(); close(read) }()
+				waitReason("sync.RWMutex.RLock", never)
+				mu.Unlock()
+				<-wrote
+				<-read
+				if len(order) != 2 || order[0] != "reader" {
+					panic(fmt.Sprintf("order %v, want the reader first", order))
+				}
+			}
+		})
+	})
+}
+
 // ---- Cond
 
 // A bounded queue: producers wait on notFull, consumers on notEmpty, and

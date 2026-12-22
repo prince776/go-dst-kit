@@ -2832,7 +2832,12 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
 
-`-world` says where each type keeps its World (`$` is the receiver).
+`-world` says where each type keeps its World (`$` is the receiver). If
+the type has no such field yet, dstmigrate adds it and reads it as
+`dst.Or(s.w)`, so a value whose field nobody set still works. Set the
+field in your constructors, or simulated code will run on whichever
+World its goroutine belongs to.
+
 dstmigrate rewrites the files in place:
 
 | Before | After |
@@ -4796,7 +4801,12 @@ documented failure modes in the fake with `dst.Inject`. At least:
   seeds. In the others, 0.1% to 20% of its calls fail (a random share of
   them after acting), and calls are sometimes slowed by 1ms to 1s.
   Adding a point leaves the other points' draws unchanged.
-- **Overrides:** `Options.Points` sets points by name prefix. For
+- **Turning them on:** `fault.Points` enables every point. To enable
+  some, name them: `fault.Enable("objstore.put")`, or `"objstore.*"` for
+  the family. `Off` takes names too. A name that no seed reached fails
+  the sweep, as it may be a typo.
+- **Overrides:** `Options.Points` sets points by name prefix, for the
+  points that are on. For
   example, `{"objstore.": {}}` silences the object store, and
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of the replies to
   `put`.
@@ -9538,8 +9548,8 @@ wait is demoted, so a polling loop can't starve what it waits for.
 
 The clock moves only when **no goroutine can run**, and then it jumps
 straight to the next timer, so sleeping is free. How much faster than
-real time a test runs depends on how much it waits. The quickstart's
-note store runs over 2,000 times faster on one core, and a busy
+real time a test runs depends on how much it waits. A small note store
+runs over 2,000 times faster on one core, and a busy
 five-node consensus test runs tens of times faster
 ([Performance](https://go-dst-kit.prince776.dev/reference/performance.md)).
 
@@ -14577,6 +14587,28 @@ over workers.
 
 ### Fixes
 
+- A simulated `RWMutex` now takes turns as Go's does: an `Unlock` lets in
+  every reader that waited before the next writer. A waiting writer went
+  first, so a stream of writers could starve a reader, which Go never
+  does. A goroutine killed while it waits for one no longer holds up the
+  others. The history of a seed whose goroutines contend for an `RWMutex`
+  may change (the pinned histories didn't).
+- `dst.Cond.WaitAsFor` could hang forever in production when the wait was
+  very short (about 20µs or less): its timer could fire before the wait
+  had begun.
+- A name in `Options.Faults` that is neither a fault's nor that of a fault
+  point some seed reached fails the sweep, and says which fault it looks
+  like. `fault.Enable("host.powerloss")` used to run with no fault at all,
+  and pass. A single-seed run never fails for it.
+- Fault points can be enabled by name (`fault.Enable("objstore.put")`,
+  `"objstore.*"`) and turned off by name, as the docs said: both were
+  accepted and did nothing.
+- `Options.Points` with no fault point enabled fails every seed, instead
+  of being ignored.
+- Code `dstmigrate -world 'T=$.w'` adds a World field to reads it as
+  `dst.Or(t.w)`, so a zero `T`, or one made by a caller that knows nothing
+  of the field, works in production as before. It read `t.w`, and
+  panicked.
 - **A simulated `Select`, `Select2` or `Select3` with a case on a native
   channel (`dst.RecvOnly`) fails the run** with an `EscapeError` naming
   the line. The case used to be never ready, silently, even with a value
@@ -17939,6 +17971,11 @@ func (c *Cond) WaitAsFor(why string, d time.Duration)
     (package sim). In the real World a timer broadcasts c after d, so other
     waiters may wake early too, as a Cond allows.
 
+    Verified:
+      - [wait-for-returns] WaitAsFor returns once d has passed, however short
+        d is and whatever L is (an RWMutex's RLocker too), with no Signal or
+        Broadcast by anyone else.
+
 type Decision int
     Decision is what a fault point decided for one call.
 
@@ -18341,7 +18378,16 @@ type RWMutex struct {
 	// Has unexported fields.
 }
     RWMutex is sync.RWMutex for code that runs in a World. As in Go, once a
-    writer waits, new readers wait too.
+    writer waits for the readers to leave, new readers wait too, and an Unlock
+    lets in the readers that waited before the next writer.
+
+    Verified:
+      - [rw-readers-then-writer] In a simulation, as in sync.RWMutex:
+        every reader waiting when a writer unlocks gets the lock before
+        any other writer (so a stream of writers can't starve a reader);
+        a reader that comes while a writer waits for the readers to leave waits
+        for that writer; and TryLock and TryRLock fail exactly when sync's do.
+        A waiting goroutine that is killed loses its place, and holds up no one.
 
 func (m *RWMutex) Lock()
     Lock is (*sync.RWMutex).Lock.
@@ -19255,10 +19301,17 @@ Verified:
     at-bound clocks all occur.
   - [points-only-in-fault-phase] Fault points fail and Buggify points fire only
     during the fault phase, and never with fault.Points and service.outage off.
-  - [points-overrides-not-dropped] Options.Points set with points.latency
-    on and fault.Points not enabled (the points then only add latency,
-    the overrides unused) fails every seed, naming the overrides and saying to
-    enable fault.Points; with fault.Points enabled they apply.
+  - [points-overrides-not-dropped] Options.Points set with no fault point
+    enabled (neither fault.Points nor a point's name), alone or with
+    points.latency on (the points then only add latency), fails every seed,
+    naming the overrides and saying to enable fault.Points; with the points
+    enabled they apply.
+  - [fault-names-checked] A name Options.Faults enables that is no fault's must
+    be a fault point's: the points it matches are then on, and the others quiet,
+    as are those Off names. A sweep in which no seed reached such a point fails,
+    naming it (and the fault it looks like): a mistyped fault would leave the
+    test running with no faults. As with Sometimes, a single run never fails for
+    it.
   - [outages-explore] With service.outage the runner takes whole services down:
     every point of the service fails together.
   - [faults-independent] Turning faults on or off leaves the times of every
@@ -21433,7 +21486,7 @@ type Report struct {
 	// at least once: sums hide thin coverage (531 torn writes can be 18%
 	// of the seeds).
 	CoverageSeeds map[string]int
-	NeverHappened []string         // behaviours Sometimes declared that no seed reached
+	NeverHappened []string         // behaviours Sometimes declared that no seed reached, and names Options.Faults enables that are nothing's
 	States        int              // distinct abstract states the runs reached (Harness.State)
 	Progress      map[string]int64 // each progress quantity's highest value in any run (Harness.Progress)
 	NilWorlds     []NilWorld       // every run's, by site: Seeds the runs that had it (dst.Or)

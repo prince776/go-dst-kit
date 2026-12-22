@@ -194,6 +194,28 @@
 
 ### Fixes
 
+- A simulated `RWMutex` now takes turns as Go's does: an `Unlock` lets in
+  every reader that waited before the next writer. A waiting writer went
+  first, so a stream of writers could starve a reader, which Go never
+  does. A goroutine killed while it waits for one no longer holds up the
+  others. The history of a seed whose goroutines contend for an `RWMutex`
+  may change (the pinned histories didn't).
+- `dst.Cond.WaitAsFor` could hang forever in production when the wait was
+  very short (about 20µs or less): its timer could fire before the wait
+  had begun.
+- A name in `Options.Faults` that is neither a fault's nor that of a fault
+  point some seed reached fails the sweep, and says which fault it looks
+  like. `fault.Enable("host.powerloss")` used to run with no fault at all,
+  and pass. A single-seed run never fails for it.
+- Fault points can be enabled by name (`fault.Enable("objstore.put")`,
+  `"objstore.*"`) and turned off by name, as the docs said: both were
+  accepted and did nothing.
+- `Options.Points` with no fault point enabled fails every seed, instead
+  of being ignored.
+- Code `dstmigrate -world 'T=$.w'` adds a World field to reads it as
+  `dst.Or(t.w)`, so a zero `T`, or one made by a caller that knows nothing
+  of the field, works in production as before. It read `t.w`, and
+  panicked.
 - **A simulated `Select`, `Select2` or `Select3` with a case on a native
   channel (`dst.RecvOnly`) fails the run** with an `EscapeError` naming
   the line. The case used to be never ready, silently, even with a value

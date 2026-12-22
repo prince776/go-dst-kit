@@ -92,7 +92,7 @@ func Plants(t *testing.T, opts Options, setup func(h *Harness), plants []Plant) 
 				t.Errorf("%v", n) // where the runs differed, as Run says ([nondeterminism-located])
 			}
 			for _, n := range rep.NeverHappened {
-				t.Errorf("never happened: %s", n)
+				t.Error(neverMsg(n))
 			}
 		}
 	})

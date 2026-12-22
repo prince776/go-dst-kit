@@ -132,7 +132,12 @@ documented failure modes in the fake with `dst.Inject`. At least:
   seeds. In the others, 0.1% to 20% of its calls fail (a random share of
   them after acting), and calls are sometimes slowed by 1ms to 1s.
   Adding a point leaves the other points' draws unchanged.
-- **Overrides:** `Options.Points` sets points by name prefix. For
+- **Turning them on:** `fault.Points` enables every point. To enable
+  some, name them: `fault.Enable("objstore.put")`, or `"objstore.*"` for
+  the family. `Off` takes names too. A name that no seed reached fails
+  the sweep, as it may be a typo.
+- **Overrides:** `Options.Points` sets points by name prefix, for the
+  points that are on. For
   example, `{"objstore.": {}}` silences the object store, and
   `{"objstore.put": {FailAfter: 0.1}}` loses 10% of the replies to
   `put`.

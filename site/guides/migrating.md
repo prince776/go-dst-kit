@@ -161,7 +161,12 @@ go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
 
-`-world` says where each type keeps its World (`$` is the receiver).
+`-world` says where each type keeps its World (`$` is the receiver). If
+the type has no such field yet, dstmigrate adds it and reads it as
+`dst.Or(s.w)`, so a value whose field nobody set still works. Set the
+field in your constructors, or simulated code will run on whichever
+World its goroutine belongs to.
+
 dstmigrate rewrites the files in place:
 
 | Before | After |
