@@ -52,7 +52,9 @@ func MakeChan[T any](w *World, size int) Chan[T] {
 }
 
 // RecvOnly adapts a real receive-only channel (from a library) for the
-// real World. A simulated World can't wait on it.
+// real World. A simulated World can't wait on it: a Select with a case on
+// it fails the run ([native-select-fails]), and a Recv that has to wait
+// is reported as blocked outside the World.
 func RecvOnly[T any](c <-chan T) Chan[T] { return Chan[T]{ro: c} }
 
 // Raw returns the native channel behind c in the real World, for APIs

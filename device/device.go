@@ -78,9 +78,12 @@ type Disk interface {
 // until the process ends: Release empties the device in place, so such
 // a frame keeps a shell ([released-runs-hollow]). None of the
 // simulation's goroutines runs again, so Release needs no locking
-// against them; the device must stay safe to hold afterwards (nothing
-// calls it), and nil maps or slices are fine. A run the watchdog
-// aborted is not released: its last goroutine may still be running.
+// against them. A run the watchdog aborted, or that a goroutine the
+// World didn't start (net/http's for a connection, a leftover go
+// statement) had used, is not released: that goroutine may still be
+// running. One that first uses the device after Release still can: best is
+// to answer as if closed, as the built-in ones do, for a panic there ends
+// the test process.
 type Releaser interface{ Release() }
 
 // The injector drives these on disks that have them (Faults.Disk,

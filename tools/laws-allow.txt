@@ -155,3 +155,4 @@ internal/fsmodel/umask_unix_test.go TestMain  # sets the umask the model assumes
 dst/trackvar_test.go TestTrackVarGenerated  # run go generate ./dst when it fails
 dsttest/race_internal_test.go TestRaceSwitchHelper  # a subprocess helper of TestRaceSwitch
 dsttest/raceverdict_race_internal_test.go TestRaceReplayHelper  # a subprocess helper of TestRaceReplayLine
+dst/cwdfs_windows_test.go TestNamesReachDisksWithSlashes  # Windows only, which CI vets and does not run: a law needs a test that runs

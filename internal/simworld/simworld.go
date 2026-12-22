@@ -380,7 +380,8 @@ func (s *Sim) SimNet() *simnet.Network {
 // devices by name, then the network) and reports true: the goroutines
 // the run left parked hold only shells. A run the watchdog aborted is
 // left whole, devices too, and Release reports false: its last
-// goroutine may still be running.
+// goroutine may still be running. So is a run that a goroutine the World
+// didn't start had used.
 func (s *Sim) Release() bool {
 	if !s.S.Release() {
 		return false
@@ -405,6 +406,9 @@ func (s *Sim) Release() bool {
 		}
 	}
 	// s.resources stays: the detectors read it after Release (Resources).
+	// Emptied in place: every device's Env has it, and through it the
+	// runner's harness. No fault is active on what is left.
+	*s.hooks = devenv.Hooks{Faults: &injector.Faults{}}
 	s.Faults, s.hooks, s.machines, s.order, s.lockdep = nil, nil, nil, nil, nil
 	return true
 }

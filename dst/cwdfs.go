@@ -76,7 +76,12 @@ func (f *cwdFS) ResetCwd() {
 // climbs out of the working directory but stays in the tree resolves, as
 // os's does; one that climbs out of the tree fails on the inner
 // filesystem, as a name given there directly does.
+//
+// On Windows the program builds names with filepath, so with backslashes:
+// they are turned into the slashes every disk takes, here, so that a disk
+// of the test's own needs no code for it.
 func (f *cwdFS) join(name string) string {
+	name = filepath.ToSlash(name) // name itself but on Windows
 	if path.IsAbs(name) {
 		return name
 	}
@@ -199,6 +204,7 @@ func (f *cwdFS) LockFile(name string) (func() error, error) {
 }
 
 func (f *cwdFS) Glob(pattern string) ([]string, error) {
+	pattern = filepath.ToSlash(pattern)
 	if path.IsAbs(pattern) {
 		return nil, nil
 	}

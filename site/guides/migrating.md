@@ -238,6 +238,22 @@ dstlint -only escape,real-clock ./...     # then add a rule, in CI too
 Once the list covers most of the rules, turn it around: run plain
 `dstlint`, with `-disable` for the few rules that are not clean yet.
 
+Run dstlint in CI from the first migrated package on. An escape it would
+have caught in seconds takes much longer to find in a review.
+
+### Keep one code path
+
+Don't write the simulated version of an operation beside the real one,
+with an `if dst.Simulated(w)` or a "World is set" test choosing between
+them. The simulation then tests a copy, and a bug in the production
+branch stays invisible. The World already takes care of the difference: `w.FS()`
+is the operating system in production. Write the operation once,
+on the World. Where production needs a system call the World doesn't
+have, put that one call behind a small function, and keep the ordering
+around it (what is written, synced and renamed, and when) in the shared
+code. dstlint reports the escapes in the production branch of such a
+split.
+
 ### What the linter can't fix for you
 
 | Problem | How it shows | Fix |

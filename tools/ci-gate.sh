@@ -85,6 +85,7 @@ platforms() {
 		else
 			step "platforms $v: 386" env CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
 		fi
+		step "platforms $v: build targets" tools/build-targets.sh
 	done
 	unset GOTOOLCHAIN
 }

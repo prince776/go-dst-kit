@@ -25,6 +25,13 @@ These fail the run, and the report includes the stack:
   memory. A killed process's own deferred `Close` at the end of the run
   is fine.
 - **A World operation comes from a goroutine the World didn't start.**
+  `net/http`'s server does this for each connection: serve with
+  `dsthttp.Serve(w, srv, ln)`. `crypto/tls` does it only when a
+  handshake's context ends mid-handshake (see [TLS](#tls)).
+- **A select has a case on a native Go channel,** one wrapped in
+  `dst.RecvOnly`. The simulation can't wait on it, so the case could
+  never run. Make the channel with `dst.MakeChan(w, n)`, or fake the
+  library that hands it out.
 - **A goroutine is blocked outside the World, or computing, for 10s of
   wall time** (50s under `-race`). This is the watchdog, described
   below.
@@ -108,7 +115,41 @@ that need more than a substitution:
   another method.
 - **A receive-only channel that a library hands you** is used through
   `dst.RecvOnly(ch)`, with the real World only, because a simulated
-  World can't wait on it. Fake the library in a simulation.
+  World can't wait on it: a select on it fails the run. Fake the library
+  in a simulation.
+
+### A library that uses crypto/rand {#crypto-rand}
+
+A library may draw from `crypto/rand.Reader` on its own, for example
+etcd's raft for its election timeouts. The determinism check then
+reports the first seeds as nondeterministic. Don't turn the check off:
+a failing seed wouldn't replay. `rand.Reader` is a variable, so give the
+test binary one that follows the seed inside a simulation, in a
+`_test.go` file:
+
+<<< @/snippets/escapes/escapes_test.go#cryptorand
+
+This covers a library's timeouts and identifiers. It doesn't make
+signing or key generation replay: the crypto packages read a byte more or
+less at random on purpose. A process that both signs and draws its
+timeouts from `rand.Reader` can still differ between runs.
+
+`math/rand`'s top-level functions have no such variable. A library that
+calls them needs an option for its source, or a fake.
+
+### TLS {#tls}
+
+`crypto/tls` works over the simulated network: pass `Time: w.Now` in the
+`tls.Config`, and load fixed certificates from `testdata`. The one escape
+is `HandshakeContext` with a context that ends during the handshake,
+because the standard library closes the connection from a goroutine of
+its own. Watch the context from the World instead:
+
+<<< @/snippets/escapes/escapes_test.go#handshake
+
+`(*tls.Conn).Close` sets a write deadline from the real clock, which
+simulated time is past, so it closes the connection but returns a timeout
+error, and the peer sees no close alert.
 
 ## dstlint
 

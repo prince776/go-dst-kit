@@ -102,6 +102,11 @@ type Report struct {
 	// the test: seeds not run are not seeds passed.
 	NotRun  int
 	Results []Result // every seed run, in seed order
+
+	// What emptySweepNotes reads (unfired.go).
+	unfired  []string // faults on in some seed that fired in none, sorted
+	anyFired bool     // some fault fired in some seed
+	requires bool     // some behaviour was declared with Sometimes
 }
 
 // Stall is a stall warning (Options.StallWarn) the runs of a sweep had
@@ -132,6 +137,7 @@ func coverageTable(rep Report) string {
 func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 	rep := Report{FirstSeed: opts.FirstSeed, Coverage: map[string]int{}, CoverageSeeds: map[string]int{}}
 	expect := map[string]bool{}
+	quiet := map[string]bool{}
 	states := map[uint64]bool{}
 	for i, r := range results {
 		if r.Seed == 0 {
@@ -165,6 +171,9 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 		for _, e := range r.expect {
 			expect[e] = true
 		}
+		for _, f := range r.unfired {
+			quiet[f] = true
+		}
 		for k := range r.firstStates {
 			states[k] = true
 		}
@@ -183,6 +192,16 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 	}
 	slices.SortFunc(rep.NilWorlds, func(a, b NilWorld) int { return strings.Compare(a.Site, b.Site) })
 	rep.States = len(states)
+	rep.requires = len(expect) > 0
+	for k, n := range rep.Coverage {
+		// Fault points and Buggify points count under names of their own.
+		rep.anyFired = rep.anyFired || n > 0 && (strings.HasPrefix(k, "fault: ") || strings.HasPrefix(k, "point ") || strings.HasPrefix(k, "buggify "))
+	}
+	for _, f := range slices.Sorted(maps.Keys(quiet)) {
+		if rep.Coverage["fault: "+f] == 0 {
+			rep.unfired = append(rep.unfired, f)
+		}
+	}
 	if len(rep.Failed) == 0 {
 		for _, e := range slices.Sorted(maps.Keys(expect)) {
 			if rep.Coverage[e] == 0 {

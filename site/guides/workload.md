@@ -161,7 +161,15 @@ Each of these lets a sweep pass while a bug is present:
 - **Coverage nobody checked.** Declare what must happen, such as a
   payment credited or a crash in the middle of a request, with
   `h.Sometimes`, and call the function it returns where it happens. The
-  sweep then fails if no seed got there.
+  sweep then fails if no seed got there. `h.Mark` only counts, so a
+  marker nobody reached fails nothing.
+- **Every operation fails, and the test ignores it.** A request that is
+  always refused, for example because a fixture is invalid, leaves the
+  checks nothing to look at. Require one success with `h.Sometimes`.
+- **Faults that never fire.** With `-v`, a passing sweep lists the
+  enabled faults that fired in no seed, and says so when nothing is
+  required to happen. `h.Sometimes("fault: disk.errors.fsync")` turns
+  one into a requirement.
 - **Assertions on variables the setup function writes.** Seeds run in
   worker processes, so `runs++` on a variable of the test function
   changes only the worker's copy. Use `h.Note(key, value)` and read the

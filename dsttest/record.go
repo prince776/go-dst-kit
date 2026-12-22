@@ -328,11 +328,12 @@ type runRecord struct {
 	Downed      []string
 	Detection   []string
 	Watches     []string // watchProblems
+	Unfired     []string
 }
 
 func encodeResult(rr resultRecord) []byte {
 	r := &rr.R
-	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection, r.watchProblems}
+	rr.Run = runRecord{r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed, r.detection, r.watchProblems, r.unfired}
 	rr.Leaks, rr.UAC = r.leaks, r.uac
 	rr.Lockdep = r.lockdep
 	rr.Race = r.race
@@ -371,6 +372,7 @@ func decodeResult(body []byte) (resultRecord, error) {
 	r.lockdepStale = rr.Stale
 	r.lockdepUsed = rr.Used
 	r.checkpoints, r.expect, r.forked, r.forkSteps, r.firstMarks, r.firstPairs, r.firstStates, r.via, r.downed = x.Checkpoints, x.Expect, x.Forked, x.ForkSteps, x.Marks, x.Pairs, x.States, x.Via, x.Downed
+	r.unfired = x.Unfired
 	r.detection, r.leaks, r.uac, r.watchProblems = x.Detection, rr.Leaks, rr.UAC, x.Watches
 	rr.R.stepLog, rr.R.checks, rr.R.sites = rr.Steps, rr.Checks, rr.Sites
 	for _, n := range rr.Notes {

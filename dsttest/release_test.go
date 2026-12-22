@@ -1,6 +1,10 @@
 package dsttest_test
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"runtime"
 	"sync/atomic"
@@ -195,5 +199,158 @@ func TestUserStateReleased(t *testing.T) {
 	}
 	if noRelease < 96<<10 || noOnRelease < 96<<10 {
 		t.Errorf("without Release (%d KB a run) or without OnRelease (%d KB a run) the run's own state doesn't show: the measure proves nothing", noRelease>>10, noOnRelease>>10)
+	}
+}
+
+// Verifies: [late-callers-survive]
+// Fails if: a raw goroutine that uses, after its run ended, a connection,
+// a listener, a UDP socket, a file, the disk or the World's clock and
+// goroutines panics, blocks, or (sockets and handles) is told anything
+// but that it is closed; or, the negative case, the same objects already
+// said so while the run was on, so the test proves nothing.
+func TestLateCallersSurvive(t *testing.T) {
+	type use struct {
+		name string
+		do   func() error
+		want error // nil: any answer
+	}
+	var uses []use
+	b := make([]byte, 4)
+	o := dsttest.Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}
+	r := dsttest.RunSeed(1, o, func(h *dsttest.Harness) {
+		h.Host("a", func(w *dst.World) {
+			ln, err := w.Net().Listen("tcp", ":1")
+			if err != nil {
+				return
+			}
+			uses = append(uses, use{"Accept", func() error { _, err := ln.Accept(); return err }, net.ErrClosed})
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				c.Write(b)
+			}
+		})
+		h.Go(func(w *dst.World) {
+			w.Sleep(time.Millisecond)
+			for _, op := range []struct {
+				name string
+				do   func(c net.Conn) error
+			}{
+				{"conn Read", func(c net.Conn) error { _, err := c.Read(b); return err }},
+				{"conn Write", func(c net.Conn) error { _, err := c.Write(b); return err }},
+				{"conn Close", func(c net.Conn) error { return c.Close() }},
+			} {
+				c, err := w.Net().Dial("tcp", "a:1")
+				if err != nil {
+					h.Failf("dial: %v", err)
+					return
+				}
+				if _, err := c.Write(b); err != nil {
+					h.Failf("the connection was closed during the run: %v", err)
+				}
+				uses = append(uses, use{op.name, func() error { return op.do(c) }, net.ErrClosed})
+			}
+			pc, err := w.Net().ListenPacket("udp", ":9")
+			if err != nil {
+				h.Failf("udp: %v", err)
+				return
+			}
+			f, err := w.FS().OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+			if err == nil {
+				_, err = f.Write(b)
+			}
+			if err != nil {
+				h.Failf("the file was closed during the run: %v", err)
+				return
+			}
+			uses = append(uses,
+				use{"udp ReadFrom", func() error { _, _, err := pc.ReadFrom(b); return err }, net.ErrClosed},
+				use{"file Write", func() error { _, err := f.Write(b); return err }, fs.ErrClosed},
+				use{"file Sync", f.Sync, fs.ErrClosed},
+				use{"file Close", f.Close, fs.ErrClosed},
+				use{"Rename", func() error { return w.FS().Rename("f", "g") }, fs.ErrNotExist},
+				use{"OpenFile create", func() error { _, err := w.FS().OpenFile("n", os.O_CREATE|os.O_RDWR, 0o644); return err }, nil},
+				use{"Now", func() error { w.Now(); return nil }, nil},
+				use{"Sleep", func() error { w.Sleep(time.Second); return nil }, nil},
+				use{"Go", func() error { w.Go(func() {}); return nil }, nil},
+			)
+		})
+	}, nil)
+	if r.Err != nil || len(uses) != 13 {
+		t.Fatalf("the run: %v, with %d objects to use after it", r.Err, len(uses))
+	}
+	for _, u := range uses {
+		done := make(chan error, 1)
+		go func() {
+			defer func() {
+				if p := recover(); p != nil {
+					done <- fmt.Errorf("panic: %v", p)
+				}
+			}()
+			err := u.do()
+			if u.want == nil {
+				err = nil
+			} else if errors.Is(err, u.want) {
+				err = nil
+			} else {
+				err = fmt.Errorf("got %v, want %v", err, u.want)
+			}
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s after the run: %v", u.name, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s after the run blocks", u.name)
+		}
+	}
+}
+
+// Verifies: [released-runs-hollow]
+// Fails if: a goroutine left parked for good that holds its World, a file
+// and a connection keeps what the run's callbacks close over (a variable
+// of setup that a host's start function captured) alive after the run.
+func TestParkedGoroutineKeepsNoState(t *testing.T) {
+	o := dsttest.Options{FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}
+	const runs = 20
+	var freed, parked atomic.Int64
+	for seed := uint64(1); seed <= runs; seed++ {
+		dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
+			state := &struct{ b [64 << 10]byte }{}
+			runtime.SetFinalizer(state, func(any) { freed.Add(1) })
+			h.Host("b", func(w *dst.World) {
+				if ln, err := w.Net().Listen("tcp", ":1"); err == nil {
+					ln.Accept()
+				}
+			})
+			h.Host("a", func(w *dst.World) {
+				state.b[0]++
+				func(w *dst.World) {
+					w.Sleep(time.Millisecond)
+					f, ferr := w.FS().OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+					c, cerr := w.Net().Dial("tcp", "b:1")
+					if ferr == nil && cerr == nil {
+						parked.Add(1)
+					}
+					w.Sleep(1000 * time.Hour)
+					runtime.KeepAlive(w)
+					runtime.KeepAlive(f)
+					runtime.KeepAlive(c)
+				}(w)
+			})
+		}, nil)
+	}
+	if parked.Load() != runs {
+		t.Fatalf("%d of %d runs parked a goroutine holding a file and a connection", parked.Load(), runs)
+	}
+	for end := time.Now().Add(10 * time.Second); freed.Load() < runs-1 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		runtime.GC()
+	}
+	if n := freed.Load(); n < runs-1 { // the last one may sit in a register
+		t.Fatalf("the state of %d of %d finished runs was freed", n, runs)
 	}
 }

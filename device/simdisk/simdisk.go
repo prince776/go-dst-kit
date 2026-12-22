@@ -2394,8 +2394,10 @@ func (f *Disk) forget(h *file) {
 // Release empties the disk once the run's Result is complete
 // (device.Releaser): its trees, pending operations, locks and open
 // handles' table go, and with them the file contents a parked
-// goroutine's World kept alive. Nothing uses the disk again
-// ([released-runs-hollow]).
+// goroutine's World kept alive ([released-runs-hollow]). What stays is an
+// empty disk and closed handles: a goroutine the World didn't start may
+// still use them, and gets fs.ErrClosed or fs.ErrNotExist
+// ([late-callers-survive]).
 //
 // It hollows what it can reach in place, not only the roots: a parked
 // goroutine's frame may hold a handle, and through it an inode and its
@@ -2411,7 +2413,10 @@ func (f *Disk) Release() {
 		}
 		seen[n] = true
 		live, durable := n.liveDents, n.durableDents
-		n.live, n.durable, n.liveDents, n.durableDents = nil, nil, nil, nil
+		n.live, n.durable = nil, nil
+		if n.dir { // never nil: an outside goroutine may be creating a file in it now
+			n.liveDents, n.durableDents = map[string]*inode{}, map[string]*inode{}
+		}
 		for _, c := range live {
 			hollow(c)
 		}
@@ -2428,7 +2433,7 @@ func (f *Disk) Release() {
 	}
 	for h := range f.open {
 		hollow(h.ino)
-		h.dirOrder = nil
+		h.dirOrder, h.closed = nil, true
 	}
 	for _, w := range f.gone {
 		if h := w.Value(); h != nil {
@@ -2437,7 +2442,7 @@ func (f *Disk) Release() {
 		}
 	}
 	f.gone = nil
-	f.root, f.pending, f.locks, f.open = nil, nil, nil, nil
-	f.stalls, f.fulls, f.stallWake, f.env = nil, nil, nil, nil
+	f.root, f.pending, f.locks, f.open = &inode{dir: true, liveDents: map[string]*inode{}, durableDents: map[string]*inode{}}, nil, nil, map[*file]struct{}{}
+	f.stalls, f.fulls, f.stallWake, f.stallUntil = nil, nil, nil, 0
 	f.onCrashLoss, f.onCrashLost, f.onHoles, f.onDirsUnordered = nil, nil, nil, nil
 }

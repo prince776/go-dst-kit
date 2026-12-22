@@ -2921,6 +2921,22 @@ dstlint -only escape,real-clock ./...     # then add a rule, in CI too
 Once the list covers most of the rules, turn it around: run plain
 `dstlint`, with `-disable` for the few rules that are not clean yet.
 
+Run dstlint in CI from the first migrated package on. An escape it would
+have caught in seconds takes much longer to find in a review.
+
+### Keep one code path
+
+Don't write the simulated version of an operation beside the real one,
+with an `if dst.Simulated(w)` or a "World is set" test choosing between
+them. The simulation then tests a copy, and a bug in the production
+branch stays invisible. The World already takes care of the difference: `w.FS()`
+is the operating system in production. Write the operation once,
+on the World. Where production needs a system call the World doesn't
+have, put that one call behind a small function, and keep the ordering
+around it (what is written, synced and renamed, and when) in the shared
+code. dstlint reports the escapes in the production branch of such a
+split.
+
 ### What the linter can't fix for you
 
 | Problem | How it shows | Fix |
@@ -3017,6 +3033,13 @@ These fail the run, and the report includes the stack:
   memory. A killed process's own deferred `Close` at the end of the run
   is fine.
 - **A World operation comes from a goroutine the World didn't start.**
+  `net/http`'s server does this for each connection: serve with
+  `dsthttp.Serve(w, srv, ln)`. `crypto/tls` does it only when a
+  handshake's context ends mid-handshake (see [TLS](#tls)).
+- **A select has a case on a native Go channel,** one wrapped in
+  `dst.RecvOnly`. The simulation can't wait on it, so the case could
+  never run. Make the channel with `dst.MakeChan(w, n)`, or fake the
+  library that hands it out.
 - **A goroutine is blocked outside the World, or computing, for 10s of
   wall time** (50s under `-race`). This is the watchdog, described
   below.
@@ -3100,7 +3123,66 @@ that need more than a substitution:
   another method.
 - **A receive-only channel that a library hands you** is used through
   `dst.RecvOnly(ch)`, with the real World only, because a simulated
-  World can't wait on it. Fake the library in a simulation.
+  World can't wait on it: a select on it fails the run. Fake the library
+  in a simulation.
+
+### A library that uses crypto/rand {#crypto-rand}
+
+A library may draw from `crypto/rand.Reader` on its own, for example
+etcd's raft for its election timeouts. The determinism check then
+reports the first seeds as nondeterministic. Don't turn the check off:
+a failing seed wouldn't replay. `rand.Reader` is a variable, so give the
+test binary one that follows the seed inside a simulation, in a
+`_test.go` file:
+
+```go
+// seededRand is crypto/rand.Reader for a test binary: in a simulation it
+// draws from the seed, elsewhere it is the real one. The stream is one of
+// its own: the crypto packages read a byte more or less at random, which
+// must not move the program's other draws.
+type seededRand struct{ real io.Reader }
+
+func (r seededRand) Read(p []byte) (int, error) {
+	if w := dst.Current(); w != nil && dst.Simulated(w) {
+		return w.Rand().Stream("crypto/rand").CryptoRead(p)
+	}
+	return r.real.Read(p)
+}
+
+func init() { rand.Reader = seededRand{rand.Reader} }
+```
+This covers a library's timeouts and identifiers. It doesn't make
+signing or key generation replay: the crypto packages read a byte more or
+less at random on purpose. A process that both signs and draws its
+timeouts from `rand.Reader` can still differ between runs.
+
+`math/rand`'s top-level functions have no such variable. A library that
+calls them needs an option for its source, or a fake.
+
+### TLS {#tls}
+
+`crypto/tls` works over the simulated network: pass `Time: w.Now` in the
+`tls.Config`, and load fixed certificates from `testdata`. The one escape
+is `HandshakeContext` with a context that ends during the handshake,
+because the standard library closes the connection from a goroutine of
+its own. Watch the context from the World instead:
+
+```go
+// handshake is conn.HandshakeContext(ctx), with the cancellation watched
+// by a goroutine of the World.
+func handshake(ctx context.Context, conn *tls.Conn) error {
+	stop := dst.AfterDone(ctx, func() { conn.NetConn().Close() })
+	defer stop()
+	err := conn.HandshakeContext(context.WithoutCancel(ctx))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+```
+`(*tls.Conn).Close` sets a write deadline from the real clock, which
+simulated time is past, so it closes the connection but returns a timeout
+error, and the peer sees no close alert.
 
 ## dstlint
 
@@ -4110,7 +4192,15 @@ Each of these lets a sweep pass while a bug is present:
 - **Coverage nobody checked.** Declare what must happen, such as a
   payment credited or a crash in the middle of a request, with
   `h.Sometimes`, and call the function it returns where it happens. The
-  sweep then fails if no seed got there.
+  sweep then fails if no seed got there. `h.Mark` only counts, so a
+  marker nobody reached fails nothing.
+- **Every operation fails, and the test ignores it.** A request that is
+  always refused, for example because a fixture is invalid, leaves the
+  checks nothing to look at. Require one success with `h.Sometimes`.
+- **Faults that never fire.** With `-v`, a passing sweep lists the
+  enabled faults that fired in no seed, and says so when nothing is
+  required to happen. `h.Sometimes("fault: disk.errors.fsync")` turns
+  one into a requirement.
 - **Assertions on variables the setup function writes.** Seeds run in
   worker processes, so `runs++` on a variable of the test function
   changes only the worker's copy. Use `h.Note(key, value)` and read the
@@ -13561,7 +13651,9 @@ one of the outcomes that POSIX and real journaling file systems allow.
   inside a directory made a moment ago is there after a crash, even
   though no directory was fsynced. Every file system the crash oracle ran
   on does this. With `disk.fsync-strict`, an `fsync` covers only what it
-  names.
+  names. A test of a missing directory sync should force it on in every
+  seed, since enabling a fault leaves it off in some:
+  `fault.Enable("disk.fsync-strict").Set("disk.fsync-strict", fault.OffShare(0))`.
 - **A kill loses nothing.** The page cache survives, so every completed
   write and directory change is still visible, and still unsynced.
 - **Files opened before a crash** return `ESTALE`.
@@ -14114,7 +14206,10 @@ The core is tested on:
   on 386;
 - macOS arm64, on the latest stable release, without `-race`.
 
-Windows is vetted (`GOOS=windows go vet`), not tested.
+Windows is vetted (`GOOS=windows go vet`), not tested. What a production
+binary links also builds for `js/wasm`, `wasip1/wasm`, the BSDs, Solaris,
+illumos, AIX and Plan 9 (`dst.LockFile` is unsupported outside Unix, and
+on Solaris and AIX).
 
 ## Go releases
 
@@ -14482,6 +14577,27 @@ over workers.
 
 ### Fixes
 
+- **A simulated `Select`, `Select2` or `Select3` with a case on a native
+  channel (`dst.RecvOnly`) fails the run** with an `EscapeError` naming
+  the line. The case used to be never ready, silently, even with a value
+  waiting. A test that passed with such a dead case now fails: make the
+  channel with `dst.MakeChan`, or fake the library that hands it out.
+- **A passing `Run` logs what it can't have tested** (with `-v`): the
+  enabled faults that fired in no seed, and that no behaviour was
+  declared with `h.Sometimes`. It never fails a test; a shard of a sweep
+  logs neither.
+- `points.latency` counts its firings as `fault: points.latency`, as the
+  other faults do, so `h.Sometimes` can require it.
+- `dst` builds again on `wasip1/wasm`, Plan 9, Solaris, AIX and OpenBSD.
+  CI builds what production links on every target it doesn't run.
+- A goroutine the World didn't start that goes on using a connection, a
+  file, a device or the World past the run's end no longer crashes the
+  test process with a nil pointer. A run it had used is left whole; one it
+  first uses later answers that its sockets and files are closed.
+- A goroutine parked for good keeps less of a finished run alive: not the
+  runner's callbacks, nor what they close over.
+- On Windows, names built with `filepath` reach simulated disks with
+  slashes, a test's own disks included.
 - A real data race in the scheduler's stall watcher: naming a task in a
   stall warning read the machine count while the running task could be
   making a process, so `go test -race` could report it after a slow step
@@ -17036,9 +17152,10 @@ var ErrInjected = errors.New("dst: injected fault")
     ErrInjected is the error Do returns for an injected fault. Fakes that use
     Inject directly can wrap it, or return their own service's errors.
 
-var ErrLocked = fmt.Errorf("file is locked: %w", syscall.EWOULDBLOCK)
+var ErrLocked = fmt.Errorf("file is locked: %w", errWouldBlock)
     ErrLocked is returned by LockFile when another holder has the lock. It wraps
-    syscall.EWOULDBLOCK, as flock(2)'s error does.
+    syscall.EWOULDBLOCK, as flock(2)'s error does (EAGAIN, the same error,
+    on wasip1, whose syscall package has no other name for it).
 
 var ErrStopped = errors.New("dst: the call stopped at this step")
     ErrStopped is what Step returns where a call stops partway: the operation
@@ -17473,6 +17590,17 @@ func Select(w *World, cases ...Case)
     otherwise it runs Default if present, or waits until a case is ready.
     Cases on nil channels are never ready; with no cases it blocks forever.
 
+    In a simulated World a case on a native Go channel (one wrapped by RecvOnly)
+    fails the run with an EscapeError: the simulation can't wait on it, and a
+    case that is quietly never ready would hide a bug.
+
+    Verified:
+      - [native-select-fails] In a simulation, Select, Select2 and Select3 with
+        a case on a native channel, in any position, with or without a Default,
+        ready or not, fail the run with an EscapeError naming the select's line.
+        A nil native channel stays a nil channel, and the real World waits on a
+        native one as before.
+
     In the real World it uses reflection (about 4x the cost of a native select);
     Select2 and Select3 are native for two or three cases.
 
@@ -17719,7 +17847,9 @@ func MakeChan[T any](w *World, size int) Chan[T]
 
 func RecvOnly[T any](c <-chan T) Chan[T]
     RecvOnly adapts a real receive-only channel (from a library) for the real
-    World. A simulated World can't wait on it.
+    World. A simulated World can't wait on it: a Select with a case on it fails
+    the run ([native-select-fails]), and a Recv that has to wait is reported as
+    blocked outside the World.
 
 func (c Chan[T]) All() iter.Seq[T]
     All receives until the channel is closed: `for v := range c.All()` is `for v
@@ -19086,6 +19216,11 @@ Verified:
     fault, a host's event). One call of the marker in one seed meets it.
     A single run (-dst.seed, RunSeed) never fails for it. Mark counts a name
     (Count, Report.Coverage), at any time, without requiring it.
+  - [empty-sweep-noted] Run logs, for a sweep that passes, what it can't have
+    tested: the faults that were on in some seed and fired in none (built-in
+    or the test's own; a property has no moment it fires and isn't listed), and
+    that no behaviour was declared with Sometimes. A note never fails the test,
+    and a failing sweep has none.
   - [sometimes-in-setup] Sometimes called once setup has returned panics,
     naming the behaviour: a requirement declared only where it happens could
     never fail.
@@ -19324,6 +19459,14 @@ Verified:
     over. The goroutines it left parked for good keep only shells, their stacks,
     and what their own frames hold; a run the watchdog aborted is left whole
     (its last goroutine may still be running).
+  - [late-callers-survive] A goroutine the World didn't start can go on using
+    a run's sockets, files, disk and World past its end without crashing the
+    process. A run it had used while it was on (which fails it) is left whole,
+    devices of the test's own included. A run it first uses afterwards is
+    released: a built-in device's socket or file handle answers that it is
+    closed, the disk is empty, and the World's clock and goroutines do nothing.
+    Not covered, being data races of its own: two such goroutines on one disk at
+    once, and a first use in the instant the run is being released.
   - [nondeterminism-located] Run, Sweep and Plants report a nondeterministic
     seed alike (Run and Plants as a failure, Sweep in its log, the test judging
     the report): with where its runs first differed when reruns recording every
@@ -21304,6 +21447,8 @@ type Report struct {
 	// the test: seeds not run are not seeds passed.
 	NotRun  int
 	Results []Result // every seed run, in seed order
+
+	// Has unexported fields.
 }
     Report is the outcome of a sweep.
 
@@ -23830,9 +23975,11 @@ type Releaser interface{ Release() }
     keeping all it reaches alive until the process ends: Release empties the
     device in place, so such a frame keeps a shell ([released-runs-hollow]).
     None of the simulation's goroutines runs again, so Release needs no locking
-    against them; the device must stay safe to hold afterwards (nothing calls
-    it), and nil maps or slices are fine. A run the watchdog aborted is not
-    released: its last goroutine may still be running.
+    against them. A run the watchdog aborted, or that a goroutine the World
+    didn't start (net/http's for a connection, a leftover go statement) had
+    used, is not released: that goroutine may still be running. One that first
+    uses the device after Release still can: best is to answer as if closed,
+    as the built-in ones do, for a panic there ends the test process.
 
 type Staller interface{ Stall(d time.Duration) bool }
     Staller can stop answering: every call reaching it blocks for d from now
@@ -24367,7 +24514,9 @@ func (f *Disk) Release()
     Release empties the disk once the run's Result is complete
     (device.Releaser): its trees, pending operations, locks and open handles'
     table go, and with them the file contents a parked goroutine's World kept
-    alive. Nothing uses the disk again ([released-runs-hollow]).
+    alive ([released-runs-hollow]). What stays is an empty disk and closed
+    handles: a goroutine the World didn't start may still use them, and gets
+    fs.ErrClosed or fs.ErrNotExist ([late-callers-survive]).
 
     It hollows what it can reach in place, not only the roots: a parked
     goroutine's frame may hold a handle, and through it an inode and its bytes,
@@ -24706,8 +24855,10 @@ func (n *Network) Release()
     (device.Releaser): every connection it can reach (live, pruned but still
     held, queued at a listener, being dialed) loses its unread and in-flight
     data, every UDP socket its datagrams, and the network its tables.
-    A goroutine the run left parked may hold a connection in its frame; it keeps
-    a shell. Nothing uses the network again ([released-runs-hollow]).
+    A goroutine the run left parked may hold a connection in its frame; it
+    keeps a shell ([released-runs-hollow]). Every socket is closed: a goroutine
+    the World didn't start (net/http's, for a connection) may use one later,
+    and gets net.ErrClosed ([late-callers-survive]).
 
 func (n *Network) StopFaults()
     StopFaults turns off random connection resets (the runner's recovery phase).

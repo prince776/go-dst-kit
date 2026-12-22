@@ -558,6 +558,7 @@ type Scheduler struct {
 	failure     error
 	machines    []*Machine
 	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
+	foreign     atomic.Bool  // a goroutine of no run used the run while it was on: Release leaves it whole
 	// PCT state.
 	pctRng      *rand.Rand
 	drops       []uint64 // steps at which the running task's priority drops
@@ -1814,6 +1815,7 @@ func (s *Scheduler) stranger() {
 	if h := s.running.Load(); h != nil {
 		msg += " while " + h.Name + " was running"
 	}
+	s.noteForeign()
 	s.Fail(&MisuseError{msg: msg, Stack: stack})
 }
 
@@ -1962,6 +1964,20 @@ func (s *Scheduler) HeldByCaller() bool {
 	return r
 }
 
+// noteForeign records that a goroutine of no run used the run while it was
+// on. One that comes after Run returned (a finalizer the leak check's
+// collection ran) doesn't count: that run has its outcome, and is
+// released.
+func (s *Scheduler) noteForeign() {
+	if !s.ended.Load() {
+		s.foreign.Store(true)
+	}
+}
+
+// Aborted reports whether the watchdog gave up on the run: its last
+// goroutine may still be running.
+func (s *Scheduler) Aborted() bool { return s.over.Load() }
+
 // Live reports whether goroutines of this run may still run: some are
 // alive and Run hasn't returned (an aborted run's parked goroutines stay
 // alive, but never run again). Any goroutine may ask.
@@ -2019,6 +2035,7 @@ func (s *Scheduler) raise(err error) {
 	}
 	t := CurrentTask()
 	if t == nil {
+		s.noteForeign()
 		return
 	}
 	if t.s.running.Load() == t {
@@ -3440,12 +3457,17 @@ func (s *Scheduler) Shutdown() {
 // it every task, timer, log and machine of the run) kept all of it alive
 // until the process ended. After Release a parked goroutine's Task is a
 // shell: no Scheduler, no Machine state, no timer ([released-runs-hollow]).
+// A World a goroutine of no run still holds stays usable: its operations
+// do nothing and its clock stands still ([late-callers-survive]).
+// A run such a goroutine used while it was on is left as it is too: it
+// has failed, the goroutine may be inside a device at this moment, and
+// emptying the device under it would crash the process.
 // A run the watchdog aborted is left as it is: the goroutine that held
 // the baton may still be running, and will halt at its next World
 // operation, through the Scheduler. Release reports whether it let go,
 // so the caller leaves the run's devices whole too when it didn't.
 func (s *Scheduler) Release() bool {
-	if !s.shuttingDown || s.over.Load() {
+	if !s.shuttingDown || s.over.Load() || s.foreign.Load() {
 		return false
 	}
 	for _, t := range s.tasks {
@@ -3455,18 +3477,26 @@ func (s *Scheduler) Release() bool {
 		}
 	}
 	for _, m := range s.machines {
-		m.s, m.onCrash, m.sigs, m.onDrain, m.World, m.host = nil, nil, nil, nil, nil, nil
+		// It keeps the Scheduler (emptied below) and a host with no steps
+		// or drift: a goroutine of no run may still read the clock
+		// ([late-callers-survive]).
+		m.onCrash, m.sigs, m.onDrain, m.World, m.host = nil, nil, nil, nil, releasedHost
 	}
 	s.tasks, s.runnable, s.cur, s.spinners, s.lastStepper, s.lastPick = nil, nil, nil, nil, nil, nil
 	s.events, s.machines, s.queues, s.locals, s.streams = nil, nil, nil, nil, nil
 	s.marks, s.firstAt, s.pairs, s.stepLog, s.checks, s.forkAt = nil, nil, nil, nil, nil, nil
 	s.nilWorlds, s.drops, s.eligible, s.permBuf, s.woke = nil, nil, nil, nil, nil
 	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
-	s.lockObs = nil // the run's detection goes with it: no lock the run touched keeps the detector reachable
+	s.opts.Logf, s.opts.AfterStep, s.opts.OnBreak = nil, nil, nil // the runner's, and through them the test's state
+	s.lockObs = nil                                               // the run's detection goes with it: no lock the run touched keeps the detector reachable
 	s.raceRelease()
 	s.running.Store(nil)
 	return true
 }
+
+// releasedHost is every released machine's host: a clock that was never
+// touched.
+var releasedHost = &Host{}
 
 // parkedGoroutines and parkedRuns are Parked's counts.
 var parkedGoroutines, parkedRuns atomic.Int64

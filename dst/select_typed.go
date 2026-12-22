@@ -164,6 +164,9 @@ func select2Sim[A, B any](s *sched.Scheduler, a Op[A], b Op[B]) {
 	if !s.Yield() {
 		return // a goroutine of no run: no case runs ([foreign-caller-survives])
 	}
+	if a.isNative() || b.isNative() {
+		s.Escape(nativeInSelect)
+	}
 	for _, i := range s.Perm(2) {
 		if i == 0 && !a.isNil() && a.ready() {
 			a.commit()
@@ -201,6 +204,9 @@ func select2Sim[A, B any](s *sched.Scheduler, a Op[A], b Op[B]) {
 func select3Sim[A, B, C any](s *sched.Scheduler, a Op[A], b Op[B], c Op[C]) {
 	if !s.Yield() {
 		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
+	if a.isNative() || b.isNative() || c.isNative() {
+		s.Escape(nativeInSelect)
 	}
 	for _, i := range s.Perm(3) {
 		switch {
