@@ -1,10 +1,16 @@
 package dsttest
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,8 +24,8 @@ const replayBundleHelperEnv = "REPLAYBUNDLE_HELPER"
 var replayBundleSetups int // process-wide: a second run here is another run
 
 // TestReplayBundleHelper is what TestReplayWritesBundle replays: seed 3
-// fails. Its history depends on how often its setup ran in this process,
-// so only a rerun in a fresh process reproduces it.
+// fails. Its history depends on how often its setup ran in this process
+// (but in "sweep" mode), so only a rerun in a fresh process reproduces it.
 //
 // Verifies: [replay-writes-bundle] (the test replayed)
 // Fails if: seed 3 passes (its replay then has no bundle to write).
@@ -30,6 +36,9 @@ func TestReplayBundleHelper(t *testing.T) {
 	Run(t, Options{Seeds: 4, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}, func(h *Harness) {
 		replayBundleSetups++
 		n := replayBundleSetups
+		if os.Getenv(replayBundleHelperEnv) == "sweep" {
+			n = 1 // a sweep's bundle: its rerun must match a later run of a worker
+		}
 		h.Go(func(w *dst.World) {
 			for range n {
 				w.Sleep(time.Millisecond)
@@ -77,6 +86,69 @@ func TestReplayWritesBundle(t *testing.T) {
 		out, dir := replay(args...)
 		if left, _ := os.ReadDir(dir); len(left) != 0 || strings.Contains(out, "bundle: ") {
 			t.Errorf("%v wrote a bundle:\n%s", args, out)
+		}
+	}
+}
+
+// Verifies: [bundle-withholds-values]
+// Fails if: a file of a written bundle holds the value of a flag of the
+// test's own or of -ldflags, the manifest doesn't name them, or the line
+// printed to the terminal loses the values.
+func TestBundleWithholdsFlagValues(t *testing.T) {
+	needWorkers(t)
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go command to build with -ldflags")
+	}
+	const token, key = "hunter2-planted", "s3cr3t-planted"
+	for _, how := range [][]string{nil, {"-dst.seed=3"}} { // a sweep's bundle, a replay's
+		dir := t.TempDir()
+		args := append([]string{"test", "-count=1", "-ldflags=-X main.apiKey=" + key, "-run=^TestReplayBundleHelper$", ".",
+			"-dst.bundle=" + dir, "-replayhelper.bug=" + token}, how...)
+		cmd := exec.Command("go", args...)
+		mode := "1"
+		if len(how) == 0 {
+			mode = "sweep"
+		}
+		cmd.Env = append(os.Environ(), replayBundleHelperEnv+"="+mode)
+		out, _ := cmd.CombinedOutput()
+		if len(how) == 0 && (!strings.Contains(string(out), "-replayhelper.bug="+token) || !strings.Contains(string(out), key)) {
+			t.Fatalf("the printed replay line lost the values:\n%s", out)
+		}
+		var manifest bundle.Manifest
+		files := 0
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if strings.HasSuffix(path, ".gz") {
+				z, err := gzip.NewReader(bytes.NewReader(data))
+				if err != nil {
+					return err
+				}
+				if data, err = io.ReadAll(z); err != nil {
+					return err
+				}
+			}
+			files++
+			for _, v := range []string{token, key} {
+				if bytes.Contains(data, []byte(v)) {
+					t.Errorf("%v: %s holds %q", how, filepath.Base(path), v)
+				}
+			}
+			if d.Name() == "manifest.json" {
+				return json.Unmarshal(data, &manifest)
+			}
+			return nil
+		})
+		if err != nil || files < 4 {
+			t.Fatalf("%v: %d files in the bundle, %v\n%s", how, files, err, out)
+		}
+		if want := []string{"-ldflags", "-replayhelper.bug"}; !slices.Equal(manifest.Withheld, want) {
+			t.Errorf("%v: the manifest withholds %q, want %q", how, manifest.Withheld, want)
 		}
 	}
 }

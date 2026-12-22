@@ -338,6 +338,11 @@
 - Replaying a failing seed (`-dst.seed`, `-dst.path`) wrote no bundle, so
   `dst explain` and `dst why` could not be used on it. It writes one as a
   sweep does, and says where. `dst replay` writes none.
+- A bundle holds no value of your test's own flags or of `-ldflags`, which
+  can be secrets and which the new replay lines put in it: it records their
+  names. `dst explain` says to give them again, `dst replay` does not run
+  without them, and the commands that run the test binary warn. The line
+  printed to the terminal keeps the values.
 
 
 ## v0.3.0 (2026-12-10), the first release

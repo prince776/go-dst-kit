@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/prince776/go-dst-kit/internal/bundle"
@@ -52,5 +54,36 @@ func TestDSTReplayWritesNoBundle(t *testing.T) {
 	got = noBundle([]string{"go", "test", "p", "-dst.seed=3"})
 	if want := []string{"go", "test", "p", "-dst.seed=3", "-dst.bundle=off"}; !slices.Equal(got, want) {
 		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// Verifies: [bundle-withholds-values] (the dst commands)
+// Fails if: on a bundle that names flags it doesn't hold, dst explain
+// doesn't say to give them again, dst replay runs the line without them,
+// or the commands that run the test binary don't warn.
+func TestWithheldFlagsAreNamed(t *testing.T) {
+	dir := t.TempDir()
+	b := &bundle.Bundle{Manifest: bundle.Manifest{Format: "dst-bundle/2.1", Package: "example.com/p", Test: "TestX", Seed: 3, Path: "3",
+		Replay: "go test -run '^TestX$' -v example.com/p -dst.seed=3", Withheld: []string{"-ldflags", "-token"}}}
+	if err := bundle.Write(dir, b, nil); err != nil {
+		t.Fatal(err)
+	}
+	const again = "add -ldflags=... before -run, -token=... after -args"
+	var out, errw bytes.Buffer
+	if code := run([]string{"explain", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), again) {
+		t.Errorf("explain: exit %d\n%s%s", code, out.String(), errw.String())
+	}
+	out.Reset()
+	errw.Reset()
+	if code := run([]string{"replay", dir}, &out, &errw); code == 0 || !strings.Contains(out.String(), again) || !strings.Contains(errw.String(), "not run: the run had -ldflags, -token") {
+		t.Errorf("replay: exit %d\n%s%s", code, out.String(), errw.String())
+	}
+	var warned bytes.Buffer
+	prev := warn
+	defer func() { warn = prev }()
+	warn = &warned
+	out.Reset()
+	if code := run([]string{"debug", "-print", dir}, &out, &errw); code != 0 || !strings.Contains(warned.String(), "running without -ldflags, -token") {
+		t.Errorf("debug -print: exit %d, warned %q", code, warned.String())
 	}
 }

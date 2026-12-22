@@ -293,7 +293,30 @@ func runFlag(k int) string { return fmt.Sprintf("-dst.run=%d", k) }
 // this process was built and run with (processReplayFlags:
 // [replay-command]).
 func replayCommand(name string, call int, p Path, detection []string) string {
-	detection = append(slices.Clone(detection), processReplayFlags()...)
+	return replayWith(name, call, p, append(slices.Clone(detection), processReplayFlags()...))
+}
+
+// bundleReplayCommand is replayCommand for a bundle, which may be shared:
+// without the values of the test's own flags and of -ldflags, any of which
+// can be a secret, and the names of the flags it left out
+// ([bundle-withholds-values]).
+func bundleReplayCommand(name string, call int, p Path, detection []string) (line string, withheld []string) {
+	var keep []string
+	for _, f := range append(slices.Clone(detection), processReplayFlags()...) {
+		switch {
+		case f == "-race" || f == "-asan" || f == "-msan" || f == shortFlag || strings.HasPrefix(f, "-dst."):
+			keep = append(keep, f)
+		case isBuildFlag(f) && os.Getenv(envTestTarget) != "": // Bazel builds: never in its line
+		default:
+			n, _, _ := strings.Cut(f, "=")
+			withheld = append(withheld, n)
+		}
+	}
+	return replayWith(name, call, p, keep), withheld
+}
+
+// replayWith is the replay command with these flags.
+func replayWith(name string, call int, p Path, detection []string) string {
 	if target := os.Getenv(envTestTarget); target != "" {
 		return bazelReplayLine(target, name, call, p, detection)
 	}

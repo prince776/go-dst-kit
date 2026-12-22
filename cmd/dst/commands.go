@@ -419,8 +419,15 @@ func replayCmd(args []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, m.Replay)
+	again := bundle.GiveAgain(m.Withheld)
+	if again != "" {
+		fmt.Fprintln(out, again)
+	}
 	if *dry {
 		return nil
+	}
+	if again != "" {
+		return fmt.Errorf("not run: the run had %s, whose values the bundle doesn't hold: add them to the line above and run it", strings.Join(m.Withheld, ", "))
 	}
 	argv = noBundle(argv)
 	cmd := exec.Command(argv[0], argv[1:]...)

@@ -43,7 +43,10 @@ its replay, are the same everywhere.
 
 A failing seed writes a **bundle** (a sweep's first failing seed, and
 any failing replay), a directory that holds the seed's
-events, the goroutine stacks at the failure, and the fault timeline.
+events, the goroutine stacks at the failure, and the fault timeline. It
+records environment variables, your test's own flags and `-ldflags` by
+name only, since their values can be secrets ([what a bundle
+holds](/internals/determinism#bundles)).
 The `dst` command reads it. Install it with
 `go install github.com/prince776/go-dst-kit/cmd/dst@latest`.
 

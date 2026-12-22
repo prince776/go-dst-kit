@@ -91,6 +91,19 @@ type Manifest struct {
 	// failed. Never a value: a value can be a secret, and bundles are
 	// shared. A replay needs them as they were.
 	Env []EnvVar `json:"env,omitempty"`
+	// Withheld are the flags the run had that Replay leaves out, by name:
+	// the test's own, and -ldflags. Their values can be secrets too, so
+	// none is in any file of a bundle; whoever replays it gives them again
+	// ([bundle-withholds-values]).
+	//
+	// Verified:
+	//   - [bundle-withholds-values] No file of a bundle holds the value of
+	//     a flag of the test's own, or of the build's -ldflags; the
+	//     manifest names them, dst explain says to give them again, dst
+	//     replay refuses to run without them, and the commands that run the
+	//     test binary warn. The replay line printed to the terminal keeps
+	//     the values; -dst and go test's other flags keep theirs in both.
+	Withheld []string `json:"withheld,omitempty"`
 
 	Failure Failure `json:"failure"`
 
@@ -155,6 +168,23 @@ func passed(env []EnvVar) []string {
 }
 
 var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// GiveAgain says to add the flags a replay line leaves out
+// (Manifest.Withheld), "" for none.
+func GiveAgain(withheld []string) string {
+	if len(withheld) == 0 {
+		return ""
+	}
+	var add []string
+	for _, n := range withheld {
+		where := "after -args"
+		if n == "-ldflags" {
+			where = "before -run"
+		}
+		add = append(add, n+"=... "+where)
+	}
+	return "give again what the bundle records by name only: add " + strings.Join(add, ", ") + " (under Bazel, as --test_arg)"
+}
 
 // Failure is what failed.
 type Failure struct {

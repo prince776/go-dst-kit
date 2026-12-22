@@ -137,6 +137,17 @@ seed's path once with a recorder, and writes a directory
 | `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
 | `links.tsv.gz` | what woke each goroutine whose network or disk call returned after it waited: the other side's write, close, send or dial, or its own disk call's end, with the certainty ([wakers across hosts](/internals/time-travel#wakers-across-hosts)) |
 
+A bundle is made to be shared, so it records no value that can be a
+secret: the environment variables the test read by name only
+([bundle-names-env]), and likewise your test's own flags and `-ldflags`,
+which its stored replay line leaves out and `manifest.json` names under
+`withheld` ([bundle-withholds-values]). The line the sweep prints to your
+terminal keeps the values. On such a bundle `dst explain` names the flags
+to give again, `dst replay` prints the line to add them to and does not
+run, and `dst explain DIR MOMENT`, `dst debug` and `dst why` warn that they
+run without them. What your test logs or puts in a failure message is in
+the bundle as written.
+
 A passing sweep records nothing, and a failing one pays for one rerun
 ([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint.
 If it doesn't, no bundle is written and the test says why

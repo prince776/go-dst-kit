@@ -596,7 +596,8 @@
 //     process, and without them it can pass; what Options say the test sets
 //     itself. The run's record carries the -dst flags, and every replay
 //     line -- go test, Bazel, the corpus, the JSON output, the bundle --
-//     appends them, so a new one plugs into the same list.
+//     appends them, so a new one plugs into the same list. The bundle's line
+//     leaves out the values that can be secrets ([bundle-withholds-values]).
 //   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls
 //     are numbered in the order it makes them, from 1. A bundle of call
 //     k >= 2 is in a directory of its own (TEST#k) and its manifest's

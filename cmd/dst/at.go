@@ -65,6 +65,8 @@ type replayArgs struct {
 	pkg   string
 	build []string // "-race", "-tags", "x"
 	test  []string // "-test.run", "^T$", "-dst.seed=2", ...
+	// withheld are the flags the line lacks (bundle.Manifest.Withheld).
+	withheld []string
 }
 
 func parseReplay(m bundle.Manifest) (replayArgs, error) {
@@ -75,7 +77,7 @@ func parseReplay(m bundle.Manifest) (replayArgs, error) {
 	if len(words) < 2 || words[0] != "go" || words[1] != "test" {
 		return replayArgs{}, fmt.Errorf("the bundle's replay command isn't a go test command (%q): moments replay a go test binary", m.Replay)
 	}
-	var a replayArgs
+	a := replayArgs{withheld: m.Withheld}
 	words = words[2:]
 	for i := 0; i < len(words); i++ {
 		w := words[i]
@@ -113,6 +115,14 @@ func parseReplay(m bundle.Manifest) (replayArgs, error) {
 		return replayArgs{}, fmt.Errorf("the bundle's replay command names no package (%q)", m.Replay)
 	}
 	return a, nil
+}
+
+// warnWithheld says that the test binary runs without the flags the bundle
+// names but doesn't hold ([bundle-withholds-values]).
+func warnWithheld(withheld []string) {
+	if len(withheld) > 0 {
+		fmt.Fprintf(warn, "dst: warning: running without %s, which the failing run had: the bundle records names only, and if they matter the replay differs; the sweep's printed replay line has the values\n", strings.Join(withheld, ", "))
+	}
 }
 
 // goOut runs go in dir and returns its stdout.
@@ -233,6 +243,7 @@ func testBinary(ctx context.Context, bundleDir, modDir string, a replayArgs) (bi
 	if err != nil {
 		return "", "", false, err
 	}
+	warnWithheld(a.withheld)
 	cache := filepath.Join(bundleDir, ".dst-at")
 	suffix := ".test"
 	if slices.Contains(a.build, debugBuild) {
@@ -482,6 +493,9 @@ func replayDiffers(m bundle.Manifest, got string) error {
 	cause := "the code differs (the bundle names no environment variable the run read)"
 	if names := envNames(m); len(names) > 0 {
 		cause = "an env var's value or the code differs (the bundle records names only: " + strings.Join(names, ", ") + ")"
+	}
+	if len(m.Withheld) > 0 {
+		cause += ", or it needs a flag the bundle records by name only: " + strings.Join(m.Withheld, ", ")
 	}
 	return fmt.Errorf("the replay doesn't fail as the bundle's run did (%s, the bundle's run: %s): %s",
 		got, failureName(m.Failure.Kind, m.Failure.Check), cause)
