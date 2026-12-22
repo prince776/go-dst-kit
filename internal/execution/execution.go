@@ -69,6 +69,9 @@
 //     the replacement of the first worker to come free. Under either, a
 //     job whose NotAfter has passed before it started never starts and has
 //     no outcome.
+//   - [dispatch-is-constant] Handing out a job costs the same however
+//     many are waiting: a sweep's time grows with its seeds, not their
+//     square. Jobs still start in order, follow-ups first.
 //   - [worker-heap-default] With no heap budget given, a worker's is a
 //     quarter of the machine's physical memory shared by the n workers,
 //     at least 128 MiB and at most 1 GiB (DefaultHeap); 1 GiB where
@@ -169,6 +172,7 @@ type Executor interface {
 type inProcess struct {
 	n      int
 	handle Handler
+	looked int // the last Do's queue.looked
 }
 
 // InProcess runs up to n jobs at once in goroutines of this process.
@@ -177,7 +181,7 @@ func InProcess(n int, handle Handler) Executor { return &inProcess{n: max(n, 1),
 func (e *inProcess) Close() error { return nil }
 
 func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
-	q := &queue{pending: jobs}
+	q := newQueue(jobs)
 	type done struct{ o Outcome }
 	results := make(chan done)
 	var mu sync.Mutex
@@ -205,6 +209,7 @@ func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 	for {
 		mu.Lock()
 		if q.expire(time.Now()).empty() && running == 0 {
+			e.looked = q.looked
 			finished = true
 			cond.Broadcast()
 			mu.Unlock()
@@ -222,35 +227,99 @@ func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 }
 
 // queue is the jobs to start: follow-ups first, in order, then the rest.
+// A dispatch costs the same however many jobs wait: the queue counts what
+// it would otherwise search for ([dispatch-is-constant]).
 type queue struct {
-	urgent, pending []Job
+	urgent, pending jobList
+	// due is no later than the earliest NotAfter of a waiting job (zero:
+	// none has one): before it, nothing can have expired.
+	due time.Time
+	// looked counts the jobs examined or moved, for [dispatch-is-constant].
+	looked int
 }
 
-func (q *queue) empty() bool { return len(q.urgent) == 0 && len(q.pending) == 0 }
+// jobList is waiting jobs in order, and how many of them are Fresh.
+type jobList struct {
+	jobs  []Job
+	fresh int
+}
+
+// newQueue is a queue of a copy of jobs.
+func newQueue(jobs []Job) *queue {
+	q := &queue{}
+	q.push(&q.pending, jobs)
+	return q
+}
+
+func (q *queue) push(l *jobList, jobs []Job) {
+	for _, j := range jobs {
+		if j.Fresh {
+			l.fresh++
+		}
+		q.note(j.NotAfter)
+	}
+	l.jobs = append(l.jobs, jobs...)
+}
+
+func (q *queue) note(notAfter time.Time) {
+	if !notAfter.IsZero() && (q.due.IsZero() || notAfter.Before(q.due)) {
+		q.due = notAfter
+	}
+}
+
+func (q *queue) empty() bool { return len(q.urgent.jobs) == 0 && len(q.pending.jobs) == 0 }
+
+// hasFresh reports whether a Fresh job waits.
+func (q *queue) hasFresh() bool { return q.urgent.fresh+q.pending.fresh > 0 }
 
 // expire drops the jobs whose NotAfter has passed, and returns q.
 func (q *queue) expire(now time.Time) *queue {
-	for _, l := range []*[]Job{&q.urgent, &q.pending} {
-		*l = slices.DeleteFunc(*l, func(j Job) bool { return !j.NotAfter.IsZero() && !now.Before(j.NotAfter) })
+	if q.due.IsZero() || now.Before(q.due) {
+		return q
+	}
+	q.due = time.Time{}
+	for _, l := range []*jobList{&q.urgent, &q.pending} {
+		q.looked += len(l.jobs)
+		l.jobs = slices.DeleteFunc(l.jobs, func(j Job) bool {
+			gone := !j.NotAfter.IsZero() && !now.Before(j.NotAfter)
+			if !gone {
+				q.note(j.NotAfter)
+			} else if j.Fresh {
+				l.fresh--
+			}
+			return gone
+		})
 	}
 	return q
 }
 
 func (q *queue) add(more []Job, stop bool) {
-	q.urgent = append(q.urgent, more...)
+	q.push(&q.urgent, more)
 	if stop {
-		q.pending = nil
+		q.pending = jobList{}
 	}
 }
+
+// clear drops every waiting job.
+func (q *queue) clear() { q.urgent, q.pending = jobList{}, jobList{} }
 
 // next takes the first job ok accepts, follow-ups first; ok(job) false
 // for every one leaves them all (a zero Job, with q unchanged: the caller
 // checked).
 func (q *queue) next(ok func(Job) bool) Job {
-	for _, l := range []*[]Job{&q.urgent, &q.pending} {
-		for i, j := range *l {
+	for _, l := range []*jobList{&q.urgent, &q.pending} {
+		for i, j := range l.jobs {
+			q.looked++
 			if ok(j) {
-				*l = append((*l)[:i:i], (*l)[i+1:]...)
+				// The jobs ahead of it move up one, and the front goes: no
+				// cost in the jobs behind.
+				q.looked += i
+				copy(l.jobs[1:i+1], l.jobs[:i])
+				l.jobs[0] = Job{} // let the body go
+				l.jobs = l.jobs[1:]
+				if j.Fresh {
+					l.fresh--
+				}
 				return j
 			}
 		}
@@ -259,8 +328,9 @@ func (q *queue) next(ok func(Job) bool) Job {
 }
 
 func (q *queue) find(ok func(Job) bool) bool {
-	for _, l := range [][]Job{q.urgent, q.pending} {
-		for _, j := range l {
+	for _, l := range []*jobList{&q.urgent, &q.pending} {
+		for _, j := range l.jobs {
+			q.looked++
 			if ok(j) {
 				return true
 			}
@@ -339,6 +409,7 @@ type workers struct {
 	budget Budget
 	events chan event
 	live   []*worker
+	looked int // the last Do's queue.looked
 	nextID int
 	// ready: some worker has said hello, so the test does reach the call.
 	ready bool
@@ -470,7 +541,8 @@ func (e *workers) start() (*worker, error) {
 }
 
 func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
-	q := &queue{pending: jobs}
+	q := newQueue(jobs)
+	defer func() { e.looked = q.looked }()
 	running := 0
 	var failure error
 	dispatch := func() error {
@@ -492,7 +564,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			// has run no job, so spawn one under n, or retire an idle worker
 			// so its replacement — fresh — takes it; with every worker busy,
 			// it waits for the first to come free.
-			if q.find(func(j Job) bool { return j.Fresh }) {
+			if q.hasFresh() {
 				if active < e.n {
 					w, err := e.start()
 					if err != nil {
@@ -644,8 +716,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			}
 		}
 		if failure != nil {
-			q.add(nil, true)
-			q.urgent = nil
+			q.clear()
 			continue
 		}
 		if err := dispatch(); err != nil {

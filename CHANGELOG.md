@@ -325,6 +325,9 @@
   Workers now run past that, and a seed still running when its worker is
   ended counts as not run, and is named, unless it had run long enough to
   have hung.
+- A large sweep slowed down per seed: handing out a seed copied and searched
+  all those still waiting. 40,000 cheap seeds took 40 s on 4 workers, and
+  now take 5 s. Seeds run and are reported in the same order.
 
 
 ## v0.3.0 (2026-12-10), the first release
