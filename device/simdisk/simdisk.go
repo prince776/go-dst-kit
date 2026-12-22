@@ -291,13 +291,18 @@
 //     otherwise changes nothing; FreeSpace is what a full disk still
 //     takes (else a terabyte less what it holds); MmapRead gives the
 //     contents when called, later writes not showing.
-//   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is
-//     a write and then a Sync of the file: once it returns, what it
-//     wrote survives every crash; a power loss can land inside it, after
-//     the write and before it is durable, and then may keep or drop it;
-//     a Sync that fails fails the write with EIO, the bytes written and
-//     the offset moved (as on Linux), non-durable as
-//     [fsync-error-forgets] says.
+//   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC
+//     is durable when it returns, and no other write of the file's with
+//     it: the bytes it wrote survive every crash, with what reading them
+//     needs (the file's size, its earlier truncates, and its names as
+//     [fsync-keeps-path] says of a Sync). Earlier unsynced writes,
+//     through any handle, may still be lost; where they overlap it, what
+//     survives is its bytes. With Ordered it commits the queue, as any
+//     Sync does. O_SYNC is O_DSYNC here: the metadata it adds (times) is
+//     durable at once. A power loss can land inside the write, before it
+//     is durable, and then may keep or drop it; if its sync fails the
+//     write fails with EIO, the bytes written and the offset moved (as on
+//     Linux), that write alone never durable, the others still unsynced.
 //   - [flags-rejected] OpenFile with a flag bit the disk doesn't model
 //     (O_DIRECT, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, ...) fails, changing
 //     nothing, with an error wrapping ErrUnsupportedFlag that names the
@@ -1399,7 +1404,12 @@ func (i info) Sys() any           { return nil }
 // those issued before it started ([sync-covers-before]). One issued
 // while it takes its time (SyncLatency) isn't covered, as fsync(2)
 // promises only the writes made before the call.
-func (f *Disk) sync(x *inode) error {
+//
+// With only, it is the sync inside a synchronous write ([o-sync]): of
+// x's data it covers that write alone, with the earlier truncates of x,
+// whose size reading it back depends on (Linux: generic_write_sync calls
+// vfs_fsync_range on the bytes written).
+func (f *Disk) sync(x *inode, only *op) error {
 	f.powerLoss()
 	upto := f.seq // what the Sync covers: the operations issued so far
 	if f.opts.SyncLatency > 0 {
@@ -1410,7 +1420,7 @@ func (f *Disk) sync(x *inode) error {
 	before := func(o *op) bool { return o.seq <= upto }
 	failing := map[*op]bool{} // the file's unsynced writes as the Sync starts
 	for _, o := range f.pending {
-		if !x.dir && o.isData() && o.ino == x && before(o) {
+		if !x.dir && o.isData() && o.ino == x && before(o) && (only == nil || o == only) {
 			failing[o] = true
 		}
 	}
@@ -1455,9 +1465,12 @@ func (f *Disk) sync(x *inode) error {
 		case x.dir:
 			durable = !o.isData() && i <= last || path[i] // the journal up to x's last change
 		default:
-			durable = o.isData() && o.ino == x || path[i]
+			durable = o.isData() && o.ino == x && (only == nil || o == only || o.kind == opTruncate) || path[i]
 		}
 		if durable && before(o) {
+			if only != nil && o.isData() && o.ino == x {
+				keep = supersede(keep, o)
+			}
 			f.makeDurable(o)
 		} else {
 			keep = append(keep, o)
@@ -1465,6 +1478,25 @@ func (f *Disk) sync(x *inode) error {
 	}
 	f.pending = keep
 	return nil
+}
+
+// supersede rewrites the writes of o's file still pending from before o,
+// which is becoming durable without them: a crash applies them on top of
+// it, and must not undo it. A write's bytes replace theirs where they
+// overlap; a truncate cuts them at its size.
+func supersede(pending []*op, o *op) []*op {
+	for _, e := range pending {
+		if e.kind != opWrite || e.ino != o.ino {
+			continue
+		}
+		if o.kind == opTruncate {
+			e.data = e.data[:max(0, min(int64(len(e.data)), o.size-e.off))]
+		} else if from, to := max(e.off, o.off), min(e.off+int64(len(e.data)), o.off+int64(len(o.data))); from < to {
+			copy(e.data[from-e.off:to-e.off], o.data[from-o.off:])
+		}
+	}
+	// A write cut to nothing is gone: applying it would still grow the file.
+	return slices.DeleteFunc(pending, func(e *op) bool { return e.kind == opWrite && len(e.data) == 0 })
 }
 
 // dirSyncCovers is what a Sync of directory x makes durable with
@@ -2226,12 +2258,13 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 		if isWrite {
 			h.off = off + int64(n) // a short write moves the offset by what it wrote, as os does
 		}
-		h.fs.issue(&op{kind: opWrite, ino: h.ino, off: off, data: data})
+		w := &op{kind: opWrite, ino: h.ino, off: off, data: data}
+		h.fs.issue(w)
 		h.fs.powerLoss()
 		if h.flag&syncFlags != 0 {
 			// O_SYNC, O_DSYNC: the write is durable when it returns. A
 			// power loss can land inside, before (sync's own point).
-			if err := h.fs.sync(h.ino); err != nil {
+			if err := h.fs.sync(h.ino, w); err != nil {
 				return 0, n, pathErr(opName, h.name, err)
 			}
 		}
@@ -2298,7 +2331,7 @@ func (h *file) Sync() error {
 	if err := h.check("sync"); err != nil {
 		return err
 	}
-	if err := h.fs.sync(h.ino); err != nil {
+	if err := h.fs.sync(h.ino, nil); err != nil {
 		return pathErr("sync", h.name, err)
 	}
 	return nil

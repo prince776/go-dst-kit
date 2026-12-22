@@ -15,7 +15,7 @@ var ErrUnsupportedFlag = errors.New("simdisk: open flag not modelled")
 
 // modelledFlags are the bits OpenFile honours: the access mode, O_APPEND,
 // O_CREATE, O_EXCL, O_TRUNC, and O_SYNC and O_DSYNC (each write is
-// followed by a Sync of the file); plus ignoredFlags, which change
+// made durable before it returns, [o-sync]); plus ignoredFlags, which change
 // nothing here.
 const modelledFlags = os.O_RDONLY | os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREATE |
 	os.O_EXCL | os.O_TRUNC | os.O_SYNC | oDSYNC | ignoredFlags
