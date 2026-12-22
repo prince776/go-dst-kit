@@ -382,8 +382,11 @@
 //     it printed and its replay line; the sweep goes on.
 //   - [hung-seed-says-so] A seed whose worker never answered and was
 //     ended at its timeout (a little before the test's deadline) is
-//     one failed seed, "seed N hung: its worker gave no answer before the
-//     test's timeout", with the worker's goroutines.
+//     one failed seed, "seed N hung, or needs more time than it had: its
+//     worker gave no answer before the test's timeout", with how long it
+//     had run (a slow seed can't be told from a hung one) and the worker's
+//     goroutines. Its first line, the Signature, doesn't vary with that
+//     time.
 //   - [heap-limit] A seed whose memory in use grows, while it runs, by
 //     more than its worker's heap budget (-dst.budget heap:, which is
 //     also what replaces the worker; 0 for no limit) fails as a

@@ -1072,7 +1072,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		if i == 0 && errors.As(r.Err, &end) && end.hung() && !run.cutoff.IsZero() && !time.Now().Before(run.cutoff) {
 			// Running it again would hang past the test's own deadline,
 			// and lose this report.
-			where = "\nbundle: none: the seed hung, and the test's time is up: no time to run it again"
+			where = "\nbundle: none: the seed was still running when the test's time was up: no time to run it again"
 		} else if i == 0 { // the first failing seed's bundle ([bundle-replays])
 			var note, dir string
 			env, note, dir = run.failureBundle(t.Name(), k, r)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -682,7 +683,8 @@ var processBegan = time.Now()
 // Verifies: [hung-seed-says-so]
 // Fails if: with 3s of -test.timeout left, a seed whose run blocks for
 // good outside the World (a raw receive, sooner than the scheduler's
-// watchdog would fail it) isn't one failed seed saying "seed N hung: its
+// watchdog would fail it) isn't one failed seed saying "seed N hung, or
+// needs more time than it had: its
 // worker gave no answer before the test's timeout" with the worker's
 // goroutines (the blocked one among them); or it is reported as having
 // ended the process; or the seed beside it fails.
@@ -711,11 +713,12 @@ func TestHungSeedSaysSo(t *testing.T) {
 	}
 	var end *EndedError
 	msg := rep.Failed[0].Err.Error()
-	if !errors.As(rep.Failed[0].Err, &end) || !strings.Contains(msg, "seed 1 hung: its worker gave no answer before the test's timeout") ||
+	if !errors.As(rep.Failed[0].Err, &end) || !strings.Contains(msg, "seed 1 hung, or needs more time than it had: its worker gave no answer before the test's timeout") ||
+		!regexp.MustCompile(`It had been running for [0-9.]+m?s\.`).MatchString(msg) ||
 		!strings.Contains(msg, "hangsForGood") || strings.Contains(msg, "ended the process") {
 		t.Fatalf("seed 1: %T: %.600s", rep.Failed[0].Err, msg)
 	}
-	if reported := strings.Join(ft.errs, "\n"); !strings.Contains(reported, "seed 1 failed: seed 1 hung") {
+	if reported := strings.Join(ft.errs, "\n"); !strings.Contains(reported, "seed 1 failed: seed 1 hung, or needs more time") {
 		t.Fatalf("the hang isn't reported:\n%.600s", reported)
 	}
 }
@@ -809,7 +812,7 @@ func TestCutSeedsAreNotHung(t *testing.T) {
 		t.Fatalf("the report doesn't say which seeds were cut off:\n%.2000s", reported)
 	}
 	// Rerunning the hung seed for a bundle would outlast the test.
-	if !strings.Contains(reported, "bundle: none: the seed hung, and the test's time is up") {
+	if !strings.Contains(reported, "bundle: none: the seed was still running when the test's time was up") {
 		t.Fatalf("the hung seed was run again for its bundle:\n%.2000s", reported[max(0, len(reported)-2000):])
 	}
 }
@@ -841,5 +844,27 @@ func TestOutOfTime(t *testing.T) {
 	r.slowest = 0
 	if r.outOfTime(&execution.Crash{TimedOut: true, Ran: 2 * time.Second}, now) {
 		t.Error("a run as long as the whole margin, with nothing slower, is not set aside")
+	}
+}
+
+// Verifies: [hung-seed-says-so] (what it says)
+// Fails if: a seed ended at its worker's timeout is said to have hung for
+// sure, or how long it had run is left out or lost in a record; or that
+// time changes the failure's Signature.
+func TestHungMessageSaysHowLong(t *testing.T) {
+	end := func(ran time.Duration) error {
+		return &EndedError{Seed: 88, Output: "panic: test timed out after 11s", ran: ran}
+	}
+	// As a later run's workers get it: the kit's error, rebuilt.
+	var back *EndedError
+	if !errors.As(encodeErr(end(5200*time.Millisecond)).decode(), &back) {
+		t.Fatal("the record lost the EndedError")
+	}
+	msg := back.Error()
+	if !strings.Contains(msg, "seed 88 hung, or needs more time than it had") || !strings.Contains(msg, "It had been running for 5.2s.") {
+		t.Errorf("the message: %s", msg)
+	}
+	if a, b := Signature(end(900*time.Millisecond)), Signature(end(2*time.Minute)); a != b {
+		t.Errorf("the signature varies with the time: %q and %q", a, b)
 	}
 }

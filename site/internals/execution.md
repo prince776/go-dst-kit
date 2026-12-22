@@ -257,9 +257,11 @@ So:
 **Hung workers.** A sweep stops starting seeds a margin (a tenth of the
 time, between 1 and 30 seconds) before the test's deadline, and ends its
 workers half that margin later, each by its own testing package's
-`-test.timeout`. A seed that never answers fails as `seed N hung: its
-worker gave no answer before the test's timeout`, with the worker's
-goroutines ([hung-seed-says-so]). A seed still running then that had run
+`-test.timeout`. A seed that never answers fails as `seed N hung, or needs
+more time than it had: its worker gave no answer before the test's
+timeout`, with how long it had run and the worker's goroutines
+([hung-seed-says-so]): a healthy seed far slower than the others looks the
+same. A seed still running then that had run
 for less than the margin, or than four times the slowest seed that
 finished, only ran out of time: it is counted as not run and named in the
 "cut short" failure ([sweep-honours-deadline]). With no deadline, there is

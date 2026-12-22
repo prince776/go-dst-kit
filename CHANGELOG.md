@@ -343,6 +343,10 @@
   names. `dst explain` says to give them again, `dst replay` does not run
   without them, and the commands that run the test binary warn. The line
   printed to the terminal keeps the values.
+- A seed ended at the deadline after running longer than the others was
+  said to have hung. A healthy seed that only needs longer looks the same,
+  so the failure now says it hung or needs more time than it had, and how
+  long it ran.
 
 
 ## v0.3.0 (2026-12-10), the first release

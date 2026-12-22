@@ -539,7 +539,7 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 			p, _ := ParsePath(paths[o.ID])
 			rr.unfinished = r.outOfTime(o.Crash, time.Now())
 			rr.ran = o.Crash.Ran
-			rr.R = Result{Seed: p.Seed, Path: p, Err: &EndedError{Seed: p.Seed, How: o.Crash.How, Output: o.Crash.Output}}
+			rr.R = Result{Seed: p.Seed, Path: p, Err: &EndedError{Seed: p.Seed, How: o.Crash.How, Output: o.Crash.Output, ran: o.Crash.Ran}}
 			rr.R.Kind = failureOf(rr.R.Err).Kind
 			// The worker's record never came back: its detection flags are
 			// the ones its runs had (REVIEW-B N8: a race worker's replay

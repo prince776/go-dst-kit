@@ -111,10 +111,11 @@ type errRecord struct {
 	Task  string // PanicError
 	Value string // PanicError: the value, printed
 	Warn  Warning
-	How   string // EndedError
-	Out   string // EndedError's Output, RaceError's Report
-	Seed  uint64 // EndedError, RaceError
-	Heap  bool   // LimitError: the heap limit's
+	How   string        // EndedError
+	Out   string        // EndedError's Output, RaceError's Report
+	Seed  uint64        // EndedError, RaceError
+	Ran   time.Duration // EndedError
+	Heap  bool          // LimitError: the heap limit's
 	// Findings are a joined failure's detectors' parts, innermost
 	// first (findings.go): the seed's own failure decided the Type above
 	// (or, when it had none, the innermost detector's findings did, and
@@ -162,7 +163,7 @@ func encodeErr(err error) *errRecord {
 	case errors.As(err, &pe):
 		r.Type, r.Task, r.Value, r.Stack = "panic", pe.Task, fmt.Sprint(pe.Value), pe.Stack
 	case errors.As(err, &end):
-		r.Type, r.Seed, r.How, r.Out = "ended", end.Seed, end.How, end.Output
+		r.Type, r.Seed, r.How, r.Out, r.Ran = "ended", end.Seed, end.How, end.Output, end.ran
 	case errors.As(err, &mis):
 		r.Type, r.Msg, r.Stack = "misuse", mis.Message, mis.Stack
 	case errors.As(err, &lim):
@@ -227,7 +228,7 @@ func (r *errRecord) decode() error {
 	case "panic":
 		kit = &PanicError{Task: r.Task, Value: r.Value, Stack: r.Stack}
 	case "ended":
-		kit = &EndedError{Seed: r.Seed, How: r.How, Output: r.Out}
+		kit = &EndedError{Seed: r.Seed, How: r.How, Output: r.Out, ran: r.Ran}
 	case "misuse":
 		kit = &MisuseError{Message: r.Msg, Stack: r.Stack}
 	case "limit":
@@ -521,6 +522,9 @@ type EndedError struct {
 	Seed   uint64
 	How    string
 	Output string
+	// ran is how long the seed had run when its worker's timeout ended
+	// it, 0 if unknown.
+	ran time.Duration
 }
 
 func (e *EndedError) Error() string {
@@ -529,7 +533,14 @@ func (e *EndedError) Error() string {
 		out = "(it printed nothing)"
 	}
 	if e.hung() {
-		return fmt.Sprintf("seed %d hung: its worker gave no answer before the test's timeout (-test.timeout; a worker is ended a little before it), blocked outside any run; the worker's goroutines when it was ended:\n%s", e.Seed, out)
+		ran := "How long it had run isn't known."
+		if e.ran > 0 {
+			ran = fmt.Sprintf("It had been running for %v.", e.ran.Round(time.Millisecond))
+		}
+		// The first line is the failure's Signature: nothing in it varies
+		// but the seed.
+		return fmt.Sprintf("seed %d hung, or needs more time than it had: its worker gave no answer before the test's timeout (-test.timeout; a worker is ended a little before it).\n"+
+			"%s If it isn't blocked, give the test more time, or replay it alone. The worker's goroutines when it was ended:\n%s", e.Seed, ran, out)
 	}
 	return fmt.Sprintf("seed %d ended the process (%s): os.Exit, log.Fatal or a fatal runtime error; what it printed:\n%s", e.Seed, e.How, out)
 }
