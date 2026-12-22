@@ -26,8 +26,9 @@ var (
 )
 
 // run is the program on w, a unit of its times being u; pause, if set,
-// is called before each operation. It returns the outcome.
-func (p program) run(w *dst.World, u time.Duration, pause func()) string {
+// is called before each operation. rescue keeps broadcasting on the Cond.
+// It returns the outcome.
+func (p program) run(w *dst.World, u time.Duration, rescue bool, pause func()) string {
 	var (
 		mu    [2]dst.Mutex
 		rw    dst.RWMutex
@@ -83,6 +84,9 @@ func (p program) run(w *dst.World, u time.Duration, pause func()) string {
 					log("%d", at.Add(1))
 				case kLoad:
 					log("=%d", at.Load())
+				case kCheck:
+					ok = at.Load() == 0
+					log("zero=%v", ok)
 				case kDone:
 					wg.Done()
 				case kWait:
@@ -114,6 +118,16 @@ func (p program) run(w *dst.World, u time.Duration, pause func()) string {
 			}
 		})
 	}
+	if rescue {
+		var over dst.Bool
+		defer over.Store(true)
+		w.Go(func() {
+			for !over.Load() {
+				cond.Broadcast()
+				w.Sleep(u / 10)
+			}
+		})
+	}
 	all.Wait()
 	raw.Lock()
 	defer raw.Unlock()
@@ -128,7 +142,7 @@ func (p program) simulate(seed uint64) (string, error) {
 		o.WorkChance, o.WorkMax = 0.05, 3*time.Millisecond
 	}
 	out := ""
-	r := simworld.Run(o, func(w *dst.World) { out = p.run(w, time.Millisecond, nil) })
+	r := simworld.Run(o, func(w *dst.World) { out = p.run(w, time.Millisecond, false, nil) })
 	var dead *sched.DeadlockError
 	switch {
 	case r.Err == nil:
@@ -175,17 +189,16 @@ func count(def int) int {
 	return def
 }
 
-var families = []string{"mutex", "rwmutex", "wait", "atomic", "time", "held"}
+var families = []string{"mutex", "rwmutex", "wait", "cond", "atomic", "time", "held"}
 
-// Verifies: [sync-matches-go] [timers-match-go] [lock-is-a-scheduling-point] [unlocked-signal-yields]
+// Verifies: [sync-matches-go] [timers-match-go] [lock-is-a-scheduling-point] [try-may-find-it-held] [unlocked-signal-may-miss]
 // Fails if: a small program of locks, a WaitGroup, a Cond, a Once, an
 // atomic or timers has an outcome in a simulation that Go's rules don't
 // allow (in a seed with exact time, one that would need time to pass
-// during work), or no seed finds one that they do: every order of its
-// operations, for a lock's releases only once a Try was called on it, and
-// not around a finished Once's Do or a Wait at zero.
-// (The model it is compared with is held to real Go by
-// TestModelMatchesRealGo.)
+// during work), or no seed finds one that some order of its goroutines'
+// steps gives. For locks held over time (held) only the first is tested,
+// and only with exact time. (The model it is compared with is held to
+// real Go by TestModelMatchesRealGo.)
 func TestOutcomesMatchGo(t *testing.T) {
 	for _, family := range families {
 		t.Run(family, func(t *testing.T) {
@@ -193,11 +206,11 @@ func TestOutcomesMatchGo(t *testing.T) {
 			kept, runs, sizes, bad := 0, 0, 0, 0
 			for n := range uint64(count(200)) {
 				p := gen(rand.New(rand.NewPCG(*firstOne+n, 1)), family)
-				must := short(model{p, false}.outcomes())
+				must := short(model{p: p}.outcomes())
 				exact := family == "held" // exact time only: what may happen otherwise is too much to list
 				may := must
 				if !exact {
-					may = short(model{p, true}.outcomes())
+					may = short(model{p: p, fine: true}.outcomes())
 				}
 				if len(must) > *largest || len(must) == 0 || len(may) == 0 {
 					continue
@@ -209,10 +222,15 @@ func TestOutcomesMatchGo(t *testing.T) {
 				}
 				kept++
 				sizes += len(must)
-				missing := len(must)
+				missing, least := len(must), uint64(40)
+				if exact {
+					// Who of several gets a Mutex first is open in Go's rules, not in
+					// Go: so what no seed shows here is no gap.
+					missing, least = 0, 200
+				}
 				seen := map[string]bool{}
 				seeds := *maxSeeds
-				for seed := uint64(1); seed <= 40 || missing > 0 && seed <= seeds; seed++ {
+				for seed := uint64(1); seed <= least || missing > 0 && seed <= seeds; seed++ {
 					if exact && seed%2 == 0 {
 						continue
 					}
@@ -230,7 +248,7 @@ func TestOutcomesMatchGo(t *testing.T) {
 						continue
 					}
 					seen[o] = true
-					if must[o] {
+					if must[o] && !exact {
 						missing--
 					}
 					if !may[o] {
@@ -259,7 +277,10 @@ func TestOutcomesMatchGo(t *testing.T) {
 // Verifies: [sync-matches-go] [timers-match-go] (their model)
 // Fails if: such a program, run on real Go with goroutines held up at
 // random between its operations, has an outcome the model doesn't list;
-// or real Go shows under a tenth of those it lists (it would test little).
+// or real Go shows under a tenth of those it lists, or under a third of
+// the programs can run (it would test little). Programs with a Cond run
+// beside a goroutine that keeps broadcasting, so that they end: which
+// waiter a Signal wakes isn't tested here.
 func TestModelMatchesRealGo(t *testing.T) {
 	w := realworld.New(realworld.Options{})
 	for _, family := range families {
@@ -267,10 +288,11 @@ func TestModelMatchesRealGo(t *testing.T) {
 			continue // a real machine's clock is never exact
 		}
 		t.Run(family, func(t *testing.T) {
-			seen, possible := 0, 0
+			kept, seen, possible := 0, 0, 0
+			rescue := family == "wait" || family == "cond" // else most would hang
 			for n := range uint64(count(120)) {
 				p := gen(rand.New(rand.NewPCG(*firstOne+n, 1)), family)
-				may := model{p, true}.outcomes()
+				may := model{p: p, fine: true, rescue: rescue}.outcomes()
 				if may == nil || slices.ContainsFunc(keys(may), func(o string) bool { return !strings.HasPrefix(o, "ok") }) {
 					continue // it would hang, or end the process
 				}
@@ -280,7 +302,7 @@ func TestModelMatchesRealGo(t *testing.T) {
 				}
 				got := map[string]bool{}
 				for range rounds {
-					o := p.run(w, u, func() {
+					o := p.run(w, u, rescue, func() {
 						switch rand.IntN(4) {
 						case 0:
 							runtime.Gosched()
@@ -295,13 +317,14 @@ func TestModelMatchesRealGo(t *testing.T) {
 					}
 					got[o] = true
 				}
+				kept++
 				seen += len(got)
 				possible += len(may)
 			}
-			if seen*10 < possible {
-				t.Errorf("real Go showed %d of the model's %d outcomes", seen, possible)
+			if seen*10 < possible || kept*3 < count(120) {
+				t.Errorf("%d of %d programs ran; real Go showed %d of the model's %d outcomes", kept, count(120), seen, possible)
 			}
-			t.Logf("real Go showed %d of the model's %d outcomes", seen, possible)
+			t.Logf("%d of %d programs ran; real Go showed %d of the model's %d outcomes", kept, count(120), seen, possible)
 		})
 	}
 }

@@ -26,6 +26,7 @@ const (
 	kNote // appends to the program's one list of events
 	kAdd  // an atomic's, its result logged
 	kLoad
+	kCheck // whether the atomic is still 0, for the ops with try
 	kDone
 	kWait
 	kCondWait // with mutex 0 held
@@ -38,7 +39,7 @@ const (
 	kSelect    // on two new timers, the one that won logged
 )
 
-var names = [...]string{"Lock", "Unlock", "TryLock", "RLock", "RUnlock", "TryRLock", "WLock", "WUnlock", "TryWLock", "note", "Add", "Load",
+var names = [...]string{"Lock", "Unlock", "TryLock", "RLock", "RUnlock", "TryRLock", "WLock", "WUnlock", "TryWLock", "note", "Add", "Load", "Check",
 	"Done", "Wait", "cond.Wait", "Signal", "Broadcast", "Once", "Sleep", "AfterFunc", "Stop", "Select"}
 
 // op is one operation. n is the mutex, or a time in units; m a second
@@ -114,7 +115,7 @@ func gen(r *rand.Rand, family string) program {
 		case "wait":
 			switch r.IntN(8) {
 			case 0, 1:
-				return []op{{k: kDone}}
+				return []op{{k: kDone}, note}
 			case 2:
 				return []op{{k: kWait}, note}
 			case 3, 4:
@@ -128,6 +129,20 @@ func gen(r *rand.Rand, family string) program {
 				return []op{{k: kBroadcast}}
 			}
 			return []op{{k: kOnce}, note}
+		case "cond":
+			// A condition (the atomic) checked under the lock, and set and
+			// signalled under it, after it or without it.
+			switch r.IntN(8) {
+			case 0, 1, 2:
+				return []op{{k: kLock}, {k: kCheck}, {k: kCondWait, try: true}, note, {k: kUnlock}}
+			case 3, 4:
+				return []op{{k: kAdd}, {k: kSignal}}
+			case 5:
+				return []op{{k: kAdd}, {k: kBroadcast}}
+			case 6:
+				return []op{{k: kLock}, {k: kAdd}, {k: kSignal}, {k: kUnlock}}
+			}
+			return []op{{k: kLock}, {k: kAdd}, {k: kUnlock}, {k: kSignal}}
 		case "atomic":
 			if r.IntN(2) == 0 {
 				return []op{{k: kLoad}}
@@ -196,6 +211,7 @@ type gState struct {
 	pc, sub int
 	ok      bool // the last Try's
 	granted bool // what it waits for has come
+	seen    bool // the lock it is about to Try was held since it came to it
 	log     string
 }
 
@@ -222,7 +238,7 @@ type state struct {
 	fns      []int // AfterFuncs fired and not run, by goroutine
 	notes    string
 	panicked bool
-	tried    [3]bool // a Try was called on mutex 0, 1, the RWMutex
+	late     bool // the last to wait on the Cond may, to others, still hold mutex 0
 }
 
 func (s state) clone() state {
@@ -232,10 +248,12 @@ func (s state) clone() state {
 
 // model explores a program. fine adds what only a goroutine preempted
 // inside an operation, or between one and the plain code after it, can
-// see, and what Go leaves open but its implementation doesn't do.
+// see, and what Go leaves open but its implementation doesn't do. rescue
+// adds a goroutine that may Broadcast at any time.
 type model struct {
-	p    program
-	fine bool
+	p      program
+	fine   bool
+	rescue bool
 }
 
 // outcomes is every outcome of the program; nil if there is too much to
@@ -285,9 +303,17 @@ func (m model) next(s state) (out []state) {
 	for i := range s.g {
 		if s.g[i].pc < len(m.p.g[i]) {
 			for _, n := range m.step(s, i) {
-				out = append(out, m.plain(n, i))
+				out = append(out, m.plain(n, i)...)
 			}
 		}
+	}
+	if m.rescue && len(s.cond) > 0 {
+		n := s.clone()
+		for _, j := range n.cond {
+			n.g[j].granted = true
+		}
+		n.cond, n.late = nil, false
+		out = append(out, n)
 	}
 	for i, g := range s.fns {
 		n := s.clone()
@@ -322,35 +348,68 @@ func (m model) next(s state) (out []state) {
 	// find that it passed at any moment.
 	if later >= 0 && (m.fine || !due && len(out) == 0) {
 		n := s.clone()
-		n.now = later
+		n.now, n.late = later, false
 		out = append(out, n)
 	}
 	return out
 }
 
 // plain runs what follows an operation with it, for it is no scheduling
-// point: the plain code, and the release of a lock no goroutine has called
-// a Try on (dst's [lock-is-a-scheduling-point]), a finished Once's Do and
-// a Wait at zero. In the fine model each is apart.
-func (m model) plain(s state, i int) state {
+// point: the plain code, what only lets others go on (a release, a Done, a
+// Signal), a finished Once's Do and a Wait at zero. In the fine model each
+// is apart.
+func (m model) plain(s state, i int) []state {
 	for {
 		g := &s.g[i]
 		if g.pc >= len(m.p.g[i]) || s.panicked {
-			return s
+			return []state{s}
 		}
 		o := m.p.g[i][g.pc]
 		switch {
 		case o.try && !g.ok:
 			g.pc++
-		case o.k == kNote && !m.fine:
-			s.notes += fmt.Sprintf("%d ", i)
-			g.pc++
-		case !m.fine && (o.k == kUnlock && !s.tried[o.n] || (o.k == kRUnlock || o.k == kWUnlock) && !s.tried[2]):
-			s = m.step(s, i)[0]
-		case !m.fine && (o.k == kOnce && s.once == 2 || o.k == kWait && s.wg == 0):
-			g.pc++
+			continue
+		case m.fine:
+			return []state{s}
+		}
+		switch o.k {
+		case kNote, kUnlock, kRUnlock, kWUnlock, kDone, kSignal, kBroadcast:
+		case kOnce:
+			if s.once != 2 {
+				return []state{s}
+			}
+		case kWait:
+			if s.wg != 0 {
+				return []state{s}
+			}
 		default:
-			return s
+			return []state{s}
+		}
+		next := m.step(s, i)
+		if len(next) == 1 {
+			s = next[0]
+			continue
+		}
+		var out []state
+		for _, n := range next {
+			out = append(out, m.plain(n, i)...)
+		}
+		return out
+	}
+}
+
+// released notes that a lock was let go by i: one of tries that another
+// goroutine is about to make may have looked before.
+func (m model) released(s *state, i int, tries ...op) {
+	for j := range s.g {
+		if j == i || s.g[j].pc >= len(m.p.g[j]) {
+			continue
+		}
+		next := m.p.g[j][s.g[j].pc]
+		for _, t := range tries {
+			if next.k == t.k && next.n == t.n {
+				s.g[j].seen = true
+			}
 		}
 	}
 }
@@ -361,21 +420,21 @@ func (m model) step(s state, i int) []state {
 	o := m.p.g[i][s.g[i].pc]
 	s = s.clone()
 	g := &s.g[i]
-	done := func() []state { g.pc++; g.sub, g.granted = 0, false; return []state{s} }
+	done := func() []state { g.pc++; g.sub, g.granted, g.seen = 0, false, false; return []state{s} }
 	goOn := func(sub int) []state { g.sub = sub; return []state{s} }
 	try := func(ok bool) []state {
 		g.ok = ok
 		g.log += fmt.Sprintf("%v ", ok)
 		return done()
 	}
-	// A Try is noted, and then another goroutine may go first.
-	if o.k == kTryLock && !s.tried[o.n] {
-		s.tried[o.n] = true
-		return []state{s}
-	}
-	if (o.k == kTryRLock || o.k == kTryWLock) && !s.tried[2] {
-		s.tried[2] = true
-		return []state{s}
+	var out []state
+	if g.seen { // it may have looked while the lock was held
+		f := s.clone()
+		h := &f.g[i]
+		h.ok, h.seen = false, false
+		h.log += "false "
+		h.pc++
+		out = append(out, f)
 	}
 	switch o.k {
 	case kLock:
@@ -383,12 +442,13 @@ func (m model) step(s state, i int) []state {
 			return nil
 		}
 		s.mu[o.n] = true
+		s.late = s.late && o.n != 0
 		return done()
 	case kUnlock:
 		s.mu[o.n] = false
+		m.released(&s, i, op{k: kTryLock, n: o.n})
 		return done()
 	case kTryLock:
-		var out []state
 		if m.fine && !s.mu[o.n] { // it can lose a race with a waiter's own update
 			f := s.clone()
 			f.g[i].ok = false
@@ -398,6 +458,7 @@ func (m model) step(s state, i int) []state {
 		}
 		free := !s.mu[o.n]
 		s.mu[o.n] = true
+		s.late = s.late && o.n != 0
 		return append(out, try(free)...)
 	case kRLock:
 		switch {
@@ -415,9 +476,10 @@ func (m model) step(s state, i int) []state {
 			return try(false)
 		}
 		s.readers++
-		return try(true)
+		return append(out, try(true)...)
 	case kRUnlock:
 		s.readers--
+		m.released(&s, i, op{k: kTryWLock})
 		if s.pending {
 			s.departed--
 		}
@@ -446,6 +508,7 @@ func (m model) step(s state, i int) []state {
 		return done()
 	case kWUnlock:
 		if g.sub == 0 {
+			m.released(&s, i, op{k: kTryRLock}, op{k: kTryWLock})
 			// Every reader waiting goes in before the next writer.
 			s.pending = false
 			for j := range s.g {
@@ -475,7 +538,7 @@ func (m model) step(s state, i int) []state {
 			return try(false)
 		}
 		s.pending, s.departed = true, 0
-		return try(true)
+		return append(out, try(true)...)
 	case kNote:
 		s.notes += fmt.Sprintf("%d ", i)
 		return done()
@@ -485,6 +548,10 @@ func (m model) step(s state, i int) []state {
 		return done()
 	case kLoad:
 		g.log += fmt.Sprintf("=%d ", s.at)
+		return done()
+	case kCheck:
+		g.ok = s.at == 0
+		g.log += fmt.Sprintf("zero=%v ", g.ok)
 		return done()
 	case kDone:
 		s.wg--
@@ -512,19 +579,23 @@ func (m model) step(s state, i int) []state {
 		switch {
 		case g.sub == 0:
 			s.mu[0] = false
+			m.released(&s, i, op{k: kTryLock})
 			s.cond = append(s.cond, i)
+			s.late = true
 			return goOn(1)
 		case !g.granted || s.mu[0]:
 			return nil
 		}
-		s.mu[0] = true
+		s.mu[0], s.late = true, false
 		return done()
 	case kSignal:
 		if len(s.cond) == 0 {
 			return done()
 		}
-		var out []state
 		g.pc++
+		if s.late && len(s.cond) == 1 {
+			out = append(out, s.clone()) // before it waits: lost
+		}
 		for q := range s.cond {
 			if q > 0 && !m.fine {
 				break // Go's wakes the one that waited longest, and doesn't promise it
@@ -536,11 +607,20 @@ func (m model) step(s state, i int) []state {
 		}
 		return out
 	case kBroadcast:
-		for _, j := range s.cond {
-			s.g[j].granted = true
+		g.pc++
+		wake := func(all int) {
+			n := s.clone()
+			for _, j := range n.cond[:all] {
+				n.g[j].granted = true
+			}
+			n.cond = n.cond[all:]
+			out = append(out, n)
 		}
-		s.cond = nil
-		return done()
+		wake(len(s.cond))
+		if s.late && len(s.cond) > 0 {
+			wake(len(s.cond) - 1) // before the last one waits
+		}
+		return out
 	case kOnce:
 		switch {
 		case g.sub == 1:

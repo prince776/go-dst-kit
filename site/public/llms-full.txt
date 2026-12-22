@@ -9590,13 +9590,19 @@ is a function of the seed.
 Every World operation is a **scheduling point**. That includes `Lock`,
 `RLock` and dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so
 both races between critical sections and lock-free races are explored.
-Operations that only let others go on (`Unlock`, `RUnlock`, `Done`, and
-`Signal` with the lock held) aren't, because nobody could tell when they
-happened. There are two exceptions: the unlocks of a lock that the run has
-called `TryLock` or `TryRLock` on, and `Signal` or `Broadcast` without the
-lock. The `Do` of a `Once` that has finished and a `Wait` whose count is
-already zero aren't scheduling points either: the code around them runs as
-one piece.
+Operations that only let others go on (`Unlock`, `RUnlock`, `Done`,
+`Signal`, `Broadcast`) are not, nor are the `Do` of a finished `Once` and a
+`Wait` whose count is already zero: the code around them runs as one
+piece. In two cases another goroutine could tell, and there the operation
+itself has two outcomes, which the seed chooses between
+([try-may-find-it-held], [unlocked-signal-may-miss]):
+
+- `TryLock` and `TryRLock` can fail on a free lock that was held at some
+  moment since the goroutine came to the call.
+- `Signal` and `Broadcast` without the lock can miss a goroutine that has
+  just begun to wait: in Go it may still be between its check of the
+  condition and its `Wait`.
+
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need [race
 detection](https://go-dst-kit.prince776.dev/guides/race.md) or ordinary tests under `-race`
@@ -10940,13 +10946,16 @@ so here the *set* of outcomes is compared. `internal/outcomes` and
 four goroutines, and a model of Go's rules lists every outcome each
 program can have. Then:
 
-- **The simulation reaches all of them, and no other**
+- **The simulation reaches every one that some order of the goroutines'
+  steps gives, and none that Go doesn't allow**
   ([sync-matches-go], [timers-match-go], [chan-matches-go]). An outcome
   that no seed finds is a class of bugs the kit would miss. One that Go
   can't produce is a false alarm.
 - **Real Go stays within the model.** For locks, `WaitGroup`, `Cond`,
   `Once`, atomics and timers, `TestModelMatchesRealGo` runs the programs
-  on real Go with random delays, so the model itself is checked.
+  on real Go with random delays, so the model itself is checked. (Which
+  of several waiters a `Signal` wakes isn't: a helper goroutine keeps
+  broadcasting, so that every program ends.)
 
 **The network.** `TestNetIsTheModel` ([net-behaves-like-os]) runs random
 scripts of 60 socket operations, each with the result a network must
@@ -15075,11 +15084,13 @@ over workers.
   checked.
 - A `TryLock` or `TryRLock` never failed against a goroutine whose locked
   section did nothing another could see, so the code for a taken lock went
-  untested. Once a run has called a Try on a lock, its unlocks are
-  scheduling points.
-- `Cond.Signal` and `Broadcast` called without the Cond's lock are
-  scheduling points: another goroutine may begin to wait just before, as
-  in Go. Seeds of programs that do this, or call a Try, play differently.
+  untested. It may now fail if the lock was held at any moment since the
+  goroutine came to the call, as in Go.
+- The classic lost wake-up was never found: a `Cond.Signal` or `Broadcast`
+  sent without the lock, just before a goroutine that has checked its
+  condition begins to wait. Such a signal can now miss it, as in Go. One
+  sent under the lock, or after changing the condition under it, never
+  does.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -17492,11 +17503,11 @@ finds them before running.
 Verified:
   - [same-code-both-worlds] The contract suite passes unchanged against the real
     World and the simulated one.
-  - [unlocked-signal-yields] In a simulation, a Cond's Signal or Broadcast by
-    a goroutine that doesn't hold its L (a *Mutex or *RWMutex) is a scheduling
-    point, before it wakes anyone: a goroutine that checked the condition just
-    before may be waiting by then, or not yet. With L held it isn't: no one
-    could begin to wait.
+  - [unlocked-signal-may-miss] In a simulation, a Cond's Signal or Broadcast
+    by a goroutine that doesn't hold its L (a *Mutex or *RWMutex) can miss a
+    goroutine that began to wait at that instant, if nobody has taken L since:
+    in Go that goroutine may have checked its condition and not be waiting yet.
+    A Signal under L, or after changing the condition under L, never misses.
   - [cond-wakes-within-step] In a simulation, a Cond's Signal and Broadcast
     wake its waiters from a goroutine, from a callback the scheduler runs
     between steps (a timer, a crash hook), and from a goroutine's deferred end;
@@ -18420,10 +18431,10 @@ func (c *Cond) Broadcast()
     Broadcast wakes all goroutines waiting on c.
 
 func (c *Cond) Signal()
-    Signal wakes one goroutine waiting on c, if there is any. In a simulated
-    World, Signal and Broadcast without c.L held (a *Mutex or *RWMutex) are
-    scheduling points: another goroutine may begin to wait first, or not
-    ([unlocked-signal-yields]).
+    Signal wakes one goroutine waiting on c, if there is any. Called
+    without c.L, it can come just before a goroutine that has checked
+    its condition begins to wait, and be lost, in a simulation too
+    ([unlocked-signal-may-miss]).
 
 func (c *Cond) Wait()
     Wait atomically unlocks c.L and suspends the caller until Signal or
@@ -18664,14 +18675,17 @@ type Mutex struct {
     Verified:
       - [lock-is-a-scheduling-point] Another goroutine may run before Lock or
         TryLock (of a Mutex or an RWMutex) acquires. So a lost update across two
-        locked sections is found. And once a run has called TryLock or TryRLock
-        on a lock, before an Unlock or RUnlock of it releases: so a Try can find
-        the lock held by a section that does nothing else another goroutine
-        could see.
+        locked sections is found.
+      - [try-may-find-it-held] In a simulation, TryLock or TryRLock may fail
+        when the lock is free, if a goroutine held it (for TryRLock, to write)
+        at any moment since the caller came to the call: in Go it may have
+        looked then. So a Try finds the lock held by a section that does nothing
+        else others could see, too.
       - [sync-matches-go] A small program of Mutexes, RWMutexes, a WaitGroup,
-        a Cond, a Once and atomics has in a simulation, over the seeds, the
-        outcomes Go's rules allow it and no other: every order of its operations
-        (internal/outcomes).
+        a Cond, a Once and atomics has in a simulation, over the seeds, only
+        outcomes that Go's rules allow it, and every one that some order of its
+        goroutines' steps gives: a step is an operation with the plain code and
+        the releases after it (internal/outcomes).
       - [no-touch-after-release] Outside a simulation, an Unlock or RUnlock (of
         a Mutex or RWMutex) and a WaitGroup's Done don't touch their primitive
         once they have released it, as sync's don't: whoever goes next (the next
