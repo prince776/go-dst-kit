@@ -337,6 +337,9 @@
 - A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
   `Serve` does; it waited for the handlers, so a program that exits on
   `Serve`'s return without waiting for `Shutdown` passed.
+- In a simulation, cancelling a streaming `dstgrpc` call ends the server
+  handler's context. It never did, so a subscription ran on after its client
+  left. The client's `CloseSend` now returns nil, as gRPC's does.
 
 ## v0.3.0 (2026-12-10), the first release
 
