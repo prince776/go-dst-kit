@@ -146,3 +146,55 @@ func TestWriteTimeoutEndsResponse(t *testing.T) {
 		}
 	})
 }
+
+// Verifies: [close-cuts]
+// Fails if: after Close, while its handler is still running, a waiting
+// client doesn't get io.EOF, a client reading a stream (under a
+// WriteTimeout) doesn't get an error, or the handler's context goes on
+// or its Flush succeeds; in either World.
+func TestCloseCutsAtOnce(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		for _, path := range []string{"/wait", "/stream"} {
+			entered := dst.MakeChan[struct{}](srv, 1)
+			release := dst.MakeChan[struct{}](srv, 0)
+			handler := dst.MakeChan[string](srv, 1)
+			s := &http.Server{WriteTimeout: time.Minute, Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/stream" {
+					io.WriteString(rw, "one")
+					rw.(http.Flusher).Flush()
+				}
+				entered.Send(struct{}{})
+				release.Recv() // still running when the client is told
+				ctxErr := r.Context().Err()
+				io.WriteString(rw, "two")
+				ferr := http.NewResponseController(rw).Flush()
+				handler.Send(fmt.Sprintf("ctx %v, flush failed %v", ctxErr, ferr != nil))
+			})}
+			url, _ := listenAndServe(t, srv, addr, s)
+
+			type answer struct {
+				body string
+				err  error
+			}
+			got := dst.MakeChan[answer](cli, 1)
+			cli.Go(func() {
+				body, err := read(dsthttp.Client(cli, &http.Client{Timeout: 5 * time.Second}), url+path)
+				got.Send(answer{body, err})
+			})
+			entered.Recv()
+			cli.Sleep(100 * time.Millisecond) // the stream's first part arrives
+			dsthttp.Close(srv, s)
+			a, _ := got.Recv()
+			switch {
+			case path == "/wait" && !errors.Is(a.err, io.EOF):
+				t.Errorf("%s %s: %q, %v, want io.EOF", name, path, a.body, a.err)
+			case path == "/stream" && (a.body != "one" || !errors.Is(a.err, io.ErrUnexpectedEOF)):
+				t.Errorf("%s %s: %q, %v, want one and an unexpected EOF", name, path, a.body, a.err)
+			}
+			release.Close()
+			if h, _ := handler.Recv(); h != "ctx context canceled, flush failed true" {
+				t.Errorf("%s %s: the handler: %s", name, path, h)
+			}
+		}
+	})
+}

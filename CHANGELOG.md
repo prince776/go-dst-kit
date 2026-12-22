@@ -328,6 +328,10 @@
   `Flush`: it was sent however late. A write that hits it ends the request's
   context. A connection closed with no answer is `io.EOF` to the client, as
   in net/http.
+- In a simulation `dsthttp.Close` cuts the connections being served at once.
+  It only expired their deadlines: the client heard when the handler returned,
+  and a stream under a `WriteTimeout` ran on to its end. A handler's
+  `http.ResponseController` `Flush` now reports a failed write.
 
 ## v0.3.0 (2026-12-10), the first release
 

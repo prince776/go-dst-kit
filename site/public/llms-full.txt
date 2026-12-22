@@ -14858,6 +14858,10 @@ over workers.
   `Flush`: it was sent however late. A write that hits it ends the request's
   context. A connection closed with no answer is `io.EOF` to the client, as
   in net/http.
+- In a simulation `dsthttp.Close` cuts the connections being served at once.
+  It only expired their deadlines: the client heard when the handler returned,
+  and a stream under a `WriteTimeout` ran on to its end. A handler's
+  `http.ResponseController` `Flush` now reports a failed write.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24054,6 +24058,10 @@ Verified:
     and ends the request's context. A simulated server holds a response until
     Flush or the handler's return, so a client gets nothing of a large one that
     net/http would have sent in part.
+  - [close-cuts] In both Worlds Close cuts the calls being served at once,
+    their handlers still running: a client waiting for an answer gets io.EOF,
+    one reading a stream an error, the handler's context ends and what it
+    flushes fails.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context

@@ -77,6 +77,10 @@
 //     A simulated server holds a response until Flush or the handler's
 //     return, so a client gets nothing of a large one that net/http
 //     would have sent in part.
+//   - [close-cuts] In both Worlds Close cuts the calls being served at
+//     once, their handlers still running: a client waiting for an answer
+//     gets io.EOF, one reading a stream an error, the handler's context
+//     ends and what it flushes fails.
 //   - [handler-panic-fails-run] A panic in a handler fails the
 //     simulated run (unlike net/http, which logs it), except
 //     http.ErrAbortHandler.
@@ -148,10 +152,14 @@ func Serve(w *dst.World, srv *http.Server, ln net.Listener) error {
 			}
 			return err
 		}
+		// Known to Close and Shutdown from here, before the goroutine
+		// that serves it first runs.
 		s.add(1)
+		cc := &countingConn{Conn: c}
+		s.addConn(cc)
 		w.GoNamed("http "+c.RemoteAddr().String(), func() {
 			defer s.add(-1)
-			serveConn(w, &countingConn{Conn: c}, s)
+			serveConn(w, cc, s)
 		})
 	}
 }
@@ -232,7 +240,9 @@ func Close(w *dst.World, srv *http.Server) error {
 	s := simServer(w, srv)
 	s.stopAccepting()
 	for _, c := range s.active() {
-		c.SetDeadline(longAgo)
+		// The connection goes at once, whatever its handler is doing:
+		// the client sees it end and the request's context ends.
+		c.Close()
 	}
 	return nil
 }
@@ -363,7 +373,6 @@ func (c *countingConn) Read(p []byte) (int, error) {
 
 func serveConn(w *dst.World, c *countingConn, s *server) {
 	defer c.Close()
-	s.addConn(c)
 	defer s.dropConn(c)
 	h := s.srv.Handler
 	if h == nil {
@@ -639,6 +648,13 @@ func (r *responseWriter) writeBody(p []byte) (int, error) {
 func (r *responseWriter) streamOK(_ int, err error) bool {
 	r.fail(err)
 	return err == nil
+}
+
+// FlushError is Flush, returning what failed: http.ResponseController
+// reports it.
+func (r *responseWriter) FlushError() error {
+	r.Flush()
+	return r.err
 }
 
 // Flush sends the status, the headers and what the handler has written
