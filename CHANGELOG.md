@@ -322,11 +322,13 @@
   holds the reserved space, and `dst.FreeSpace` counts it.
 - A `TryLock` or `TryRLock` never failed against a goroutine whose locked
   section did nothing another could see, so the code for a taken lock went
-  untested. Once a run has called a Try on a lock, its unlocks are
-  scheduling points.
-- `Cond.Signal` and `Broadcast` called without the Cond's lock are
-  scheduling points: another goroutine may begin to wait just before, as
-  in Go. Seeds of programs that do this, or call a Try, play differently.
+  untested. It may now fail if the lock was held at any moment since the
+  goroutine came to the call, as in Go.
+- The classic lost wake-up was never found: a `Cond.Signal` or `Broadcast`
+  sent without the lock, just before a goroutine that has checked its
+  condition begins to wait. Such a signal can now miss it, as in Go. One
+  sent under the lock, or after changing the condition under it, never
+  does.
 
 ## v0.3.0 (2026-12-10), the first release
 

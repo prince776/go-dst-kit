@@ -551,6 +551,7 @@ type Scheduler struct {
 	stepLog      []StepRecord      // every step, with Options.RecordSteps
 	woke         []string          // with RecordSteps: the goroutines made runnable since the last step
 	serial       uint32            // this run's, for ObjID and LockID
+	asked        uint64            // OneIn's calls
 	objs         uint32            // with RecordSteps: the objects YieldOn has numbered
 	locks        uint32            // with an observer: the locks ObserveLock has numbered
 	pendingOn    string            // with RecordSteps: the object of the YieldOn under way
