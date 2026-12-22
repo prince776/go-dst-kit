@@ -148,7 +148,7 @@ func TestWorkTakesTime(t *testing.T) {
 }
 
 // Verifies: [busy-loop-takes-time] [clock-poll-progresses]
-// Fails if: a loop that waits for 5ms to pass by yielding, by locking, by
+// Fails if: a loop that waits for 5ms to pass by yielding (Gosched, Yield), by locking, by
 // reading the clock alone or with an atomic, never ends (the step limit
 // or the watchdog ends it), or ends much later than asked (it jumped to
 // the timer an hour away); a loop that polls an atomic of its own once an
@@ -158,10 +158,12 @@ func TestPollingLoopsEnd(t *testing.T) {
 	var mu dst.Mutex
 	var stop dst.Bool
 	for name, body := range map[string]func(w *dst.World){
-		"yielding": func(w *dst.World) { w.Gosched() },
-		"locking":  func(w *dst.World) { mu.Lock(); mu.Unlock() },
-		"clock":    func(w *dst.World) {},
-		"atomic":   func(w *dst.World) { stop.Load() },
+		"yielding":       func(w *dst.World) { w.Gosched() },
+		"locking":        func(w *dst.World) { mu.Lock(); mu.Unlock() },
+		"clock":          func(w *dst.World) {},
+		"atomic":         func(w *dst.World) { stop.Load() },
+		"Yield":          func(w *dst.World) { w.Yield() },
+		"Yield, locking": func(w *dst.World) { mu.Lock(); mu.Unlock(); w.Yield() },
 	} {
 		var took time.Duration
 		r := simworld.Run(simworld.Options{Seed: 1, MaxSteps: 200_000}, func(w *dst.World) {

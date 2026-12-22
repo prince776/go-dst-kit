@@ -229,7 +229,7 @@ func TestDeterministicNotReported(t *testing.T) {
 // Verifies: [always-checked]
 // Fails if: a broken invariant isn't caught at the step it breaks.
 func TestAlwaysChecked(t *testing.T) {
-	r := dsttest.RunSeed(1, dsttest.Options{}, func(h *dsttest.Harness) {
+	r := dsttest.RunSeed(1, dsttest.Options{ExactTime: true}, func(h *dsttest.Harness) {
 		n := 0
 		h.Go(func(w *dst.World) {
 			for {

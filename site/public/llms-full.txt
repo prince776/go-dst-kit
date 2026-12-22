@@ -9510,7 +9510,7 @@ has, with no allocation. In a simulation:
 Loops without an atomic have two calls to choose from. Both are
 `runtime.Gosched` in the real World, but they differ in a simulation,
 because time is virtual. A goroutine that only offers a turn stays
-runnable, and the clock never advances while a goroutine can run. So a
+runnable, and the clock hardly moves while a goroutine can run. So a
 spin that waits for a sleeping goroutine needs `Yield`, which waits for
 progress, and a loop doing its own work needs `Gosched`, which doesn't.
 
@@ -9520,8 +9520,9 @@ progress, and a loop doing its own work needs `Gosched`, which doesn't.
 | makes its own progress and offers others a turn | `w.Gosched()` | a plain scheduling point that never waits for time ([gosched-stays-runnable]) |
 
 Using the wrong one shows up in the run. `Yield` in a loop that makes
-its own progress, with nothing else runnable, jumps time to the next
-timer on each turn. `Gosched` in a spin never lets time pass.
+its own progress, with nothing else runnable, takes simulated time on
+each turn, more and more of it. `Gosched` in a spin lets time pass only
+after 10,000 steps, and then slowly.
 
 ## Choosing who runs next
 
@@ -9557,8 +9558,8 @@ moves in three ways:
   exact times. Faults strike at their drawn times all the same
   ([faults-on-time]).
 - **Polling** ([clock-poll-progresses]). A loop that only reads an atomic
-  or the clock is waiting. Time creeps on, a microsecond a round and more
-  the longer the loop goes on, so a loop that waits an hour ends soon and
+  or the clock, or calls `w.Yield()`, is waiting. Time creeps on, a
+  microsecond a round and more the longer the loop goes on, so a loop that waits an hour ends soon and
   one that checks a flag once an item takes little. A loop that takes
   other steps but never lets time pass, such as one that yields until a
   deadline, takes a microsecond a step after 10,000 steps
@@ -12919,7 +12920,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `context.WithCancelCause`, `WithTimeoutCause`, `WithDeadlineCause` | `dst.WithCancelCause(w, ctx)`, ... | `context.Cause` works on them |
 | `context.AfterFunc` | `dst.AfterDone(ctx, f)` | f runs in its own goroutine, as with `context.AfterFunc` |
 | `runtime.Gosched` (a spin waiting for another goroutine) | `w.Yield()` | in simulation it returns once another goroutine has progressed or time has advanced; a spin no one can end is a deadlock |
-| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point; the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched; mark these with `-gosched`. Rule: a loop whose exit depends on another goroutine is a spin (Yield); one that ends by its own work, Gosched. Wrong choice: simulated time jumps to the next timer, or the run hangs if that timer ends it |
+| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point; the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched; mark these with `-gosched`. Rule: a loop whose exit depends on another goroutine is a spin (Yield); one that ends by its own work, Gosched. Wrong choice: each turn takes simulated time, more and more of it, and the run hangs if that reaches its end |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` | in a simulation the seed draws 1, 2, 4 or 8 (NumCPU at least that), exploring shard counts and pool sizes; the runtime's in the real World. `runtime.GOMAXPROCS(n)` stays: a simulation ignores it |
 | `os.Getenv`, `LookupEnv`, `Setenv`, `Unsetenv`, `Environ`, `Clearenv`, `ExpandEnv`, `Getpid`, `Getppid`, `Hostname`, `os.Exit` | `w.Getenv(k)`, ..., `w.Exit(code)` | os's in the real World; in a simulation each process has its own environment, pid and host name, and `Exit` ends only its process |
 | `signal.NotifyContext`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | a simulation sends only SIGTERM (`process.terminate`), only to a `NotifyContext`; dstlint reports the rest |
@@ -12945,7 +12946,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 <!-- end generated -->
 
 **Why `Yield` and `Gosched` both exist.** In the real World both are
-`runtime.Gosched`. In a simulation time advances only when nothing can
+`runtime.Gosched`. In a simulation time hardly moves while something can
 run: a spin waiting for a sleeping goroutine must wait for progress
 (`Yield`), while a loop doing its own work must not (`Gosched`). See
 [the scheduler](https://go-dst-kit.prince776.dev/internals/scheduler.md#atomics-and-spin-waits).
@@ -14626,7 +14627,8 @@ over workers.
   in the order they were set, each goroutine running until it waited, so
   goroutines that woke together never raced.
 - A loop that polls no longer jumps to the next timer, however far off, on
-  the fourth read of an atomic: time creeps on. One that waits for time to
+  the fourth read of an atomic or the first lone `w.Yield()`: time creeps
+  on. One that waits for time to
   pass with `w.Gosched()`, a lock or `w.Since` alone now ends; it ran into
   the step limit or the watchdog.
 - `dsthttp` and `dstgrpc` clients return the context's error when a
@@ -19063,21 +19065,23 @@ func (w *World) Yield()
 
     In a simulated World only one goroutine runs at a time, so such a loop
     would otherwise never let the other one run. There Yield returns only after
-    another goroutine has taken a step or a timer has fired: the goroutine
-    waited for runs, time advances while it sleeps, and a spin that nothing can
-    ever end is reported as a deadlock.
+    another goroutine has taken a step or time has moved: the goroutine waited
+    for runs, time advances while it sleeps (a microsecond a turn at first,
+    more the longer the spin goes on), and a spin that nothing can ever end is
+    reported as a deadlock.
 
     Verified: Yield or Gosched? A loop whose exit condition depends on another
-    goroutine is a spin and takes Yield. A loop that makes its own progress and
-    only offers others a turn (evicting a batch of entries per lock hold, say)
-    takes Gosched. Yield in a self-progressing loop is wrong when nothing else
-    can run: simulated time jumps to the next timer before the loop goes on, and
-    if that timer is far off (the end of the run) it shows as a liveness hang.
+    goroutine is a spin and takes Yield. A loop that makes its own progress
+    and only offers others a turn (evicting a batch of entries per lock hold,
+    say) takes Gosched. Yield in a self-progressing loop is wrong when nothing
+    else can run: each turn takes simulated time, more and more of it, so a loop
+    of hundreds of turns can reach the next timer, and if that is far off (the
+    end of the run) it shows as a liveness hang.
 
     Verified:
       - [yield-waits-for-progress] In a simulated World, Yield returns only
         after another goroutine has taken a step or time has advanced; a spin
-        waiting for a sleeping goroutine ends at its wake-up after a handful of
+        waiting for a sleeping goroutine ends at its wake-up after some hundred
         iterations, and a spin no one can end is a deadlock.
 ```
 

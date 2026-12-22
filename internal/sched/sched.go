@@ -1009,10 +1009,11 @@ type Task struct {
 	// spinN how often it has read it since.
 	spinEpoch uint64
 	spinAddr  uintptr
-	spinN     int
+	spinN     int32
 	softSpin  bool  // parked in spinners by spin, not YieldToOthers
 	spinOther int32 // reads of other variables than spinAddr
 	rounds    int32 // of polling (spin) since it last did anything else
+	yields    int32 // YieldToOthers since it last waited for anything else
 	reads     int32 // of the clock, in step readStep
 	readStep  uint64
 	// exiting is set by EndGoroutine: the task's runtime.Goexit is on purpose
@@ -2243,6 +2244,7 @@ func (s *Scheduler) Park(why string) {
 	}
 	t.state = parked
 	t.blocked = why
+	t.yields = 0
 	if s.opts.RecordSteps {
 		r := s.recOf(t)
 		r.waitOn = ""
@@ -2468,6 +2470,7 @@ func (s *Scheduler) YieldToOthers() {
 		return
 	}
 	t.state = parked
+	t.yields++
 	t.blocked = "Yield (spinning: waiting for another goroutine to make progress)"
 	if s.opts.RecordSteps {
 		s.recOf(t).waitOn = "" // a spin waits on no object: not its last Park's ([wake-names-its-object])

@@ -59,7 +59,7 @@ has, with no allocation. In a simulation:
 Loops without an atomic have two calls to choose from. Both are
 `runtime.Gosched` in the real World, but they differ in a simulation,
 because time is virtual. A goroutine that only offers a turn stays
-runnable, and the clock never advances while a goroutine can run. So a
+runnable, and the clock hardly moves while a goroutine can run. So a
 spin that waits for a sleeping goroutine needs `Yield`, which waits for
 progress, and a loop doing its own work needs `Gosched`, which doesn't.
 
@@ -69,8 +69,9 @@ progress, and a loop doing its own work needs `Gosched`, which doesn't.
 | makes its own progress and offers others a turn | `w.Gosched()` | a plain scheduling point that never waits for time ([gosched-stays-runnable]) |
 
 Using the wrong one shows up in the run. `Yield` in a loop that makes
-its own progress, with nothing else runnable, jumps time to the next
-timer on each turn. `Gosched` in a spin never lets time pass.
+its own progress, with nothing else runnable, takes simulated time on
+each turn, more and more of it. `Gosched` in a spin lets time pass only
+after 10,000 steps, and then slowly.
 
 ## Choosing who runs next
 
@@ -106,8 +107,8 @@ moves in three ways:
   exact times. Faults strike at their drawn times all the same
   ([faults-on-time]).
 - **Polling** ([clock-poll-progresses]). A loop that only reads an atomic
-  or the clock is waiting. Time creeps on, a microsecond a round and more
-  the longer the loop goes on, so a loop that waits an hour ends soon and
+  or the clock, or calls `w.Yield()`, is waiting. Time creeps on, a
+  microsecond a round and more the longer the loop goes on, so a loop that waits an hour ends soon and
   one that checks a flag once an item takes little. A loop that takes
   other steps but never lets time pass, such as one that yields until a
   deadline, takes a microsecond a step after 10,000 steps

@@ -206,7 +206,8 @@
   in the order they were set, each goroutine running until it waited, so
   goroutines that woke together never raced.
 - A loop that polls no longer jumps to the next timer, however far off, on
-  the fourth read of an atomic: time creeps on. One that waits for time to
+  the fourth read of an atomic or the first lone `w.Yield()`: time creeps
+  on. One that waits for time to
   pass with `w.Gosched()`, a lock or `w.Since` alone now ends; it ran into
   the step limit or the watchdog.
 - `dsthttp` and `dstgrpc` clients return the context's error when a

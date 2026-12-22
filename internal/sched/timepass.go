@@ -16,8 +16,8 @@ import (
 //   - while goroutines can run: a little, now and then, as if one had
 //     been preempted (Options.WorkChance), and by stepTime a step once it
 //     has stood still for stillSteps steps;
-//   - while all that could run only poll (an atomic, the clock): by a
-//     little more each round (creep).
+//   - while all that could run only poll (an atomic, the clock, World.Yield):
+//     by a little more each round (creep).
 //
 // What is due fires before the next step or a few steps later, and
 // what is due together fires in an order the seed picks.
@@ -36,6 +36,9 @@ const (
 	// takes about 8ms for 10,000 items; one that waits an hour gets
 	// there in some 20,000 rounds.
 	creepDouble = 1024
+	// yieldDouble is the same for World.Yield, which says that it waits: an
+	// hour takes some 450 rounds.
+	yieldDouble = 16
 )
 
 // timePass is the loop's state of it.
@@ -277,18 +280,22 @@ func (s *Scheduler) spin(t *Task, why string) {
 //
 //go:norace
 func (s *Scheduler) creep(next *event) bool {
-	rounds := int32(-1) // of the one that has polled least
+	d := time.Duration(-1) // the least of any one's
 	for _, t := range s.spinners {
-		if t.softSpin && !t.Machine.paused && (rounds < 0 || t.rounds < rounds) {
-			rounds = t.rounds
+		if t.Machine.paused || !t.softSpin && next == nil {
+			continue // with nothing pending, a Yield's spin is a deadlock
+		}
+		n := creepBy(t.yields, yieldDouble)
+		if t.softSpin {
+			n = creepBy(t.rounds, creepDouble)
+		}
+		if d < 0 || n < d {
+			d = n
 		}
 	}
-	if rounds < 0 {
+	if d < 0 {
 		return false
 	}
-	rounds = min(rounds, 40*creepDouble)
-	d := stepTime << (rounds / creepDouble)
-	d += d * time.Duration(rounds%creepDouble) / creepDouble // evenly between two doublings
 	if next != nil && next.at <= SatAdd(s.now, d) {
 		return false
 	}
@@ -305,7 +312,19 @@ func (s *Scheduler) creep(next *event) bool {
 		s.Fail(s.timeLimit())
 		return true
 	}
-	return s.wakeSoftSpinners()
+	if next == nil {
+		return s.wakeSoftSpinners()
+	}
+	s.wakeSpinners()
+	return true
+}
+
+// creepBy is how long the given round of polling takes: stepTime, twice
+// that after double rounds, and so on, evenly in between.
+func creepBy(rounds, double int32) time.Duration {
+	rounds = min(rounds, 40*double)
+	d := stepTime << (rounds / double)
+	return d + d*time.Duration(rounds%double)/time.Duration(double)
 }
 
 func (s *Scheduler) timeLimit() error {

@@ -421,24 +421,25 @@ func nilFunc(isNil bool, api string) {
 //
 // In a simulated World only one goroutine runs at a time, so such a loop
 // would otherwise never let the other one run. There Yield returns only
-// after another goroutine has taken a step or a timer has fired: the
-// goroutine waited for runs, time advances while it sleeps, and a spin
-// that nothing can ever end is reported as a deadlock.
+// after another goroutine has taken a step or time has moved: the
+// goroutine waited for runs, time advances while it sleeps (a microsecond
+// a turn at first, more the longer the spin goes on), and a spin that
+// nothing can ever end is reported as a deadlock.
 //
 // Verified:
 // Yield or Gosched? A loop whose exit condition depends on another
 // goroutine is a spin and takes Yield. A loop that makes its own progress
 // and only offers others a turn (evicting a batch of entries per lock
 // hold, say) takes Gosched. Yield in a self-progressing loop is wrong when
-// nothing else can run: simulated time jumps to the next timer before the
-// loop goes on, and if that timer is far off (the end of the run) it shows
-// as a liveness hang.
+// nothing else can run: each turn takes simulated time, more and more of
+// it, so a loop of hundreds of turns can reach the next timer, and if that
+// is far off (the end of the run) it shows as a liveness hang.
 //
 // Verified:
 //   - [yield-waits-for-progress] In a simulated World, Yield returns only
 //     after another goroutine has taken a step or time has advanced; a
-//     spin waiting for a sleeping goroutine ends at its wake-up after a
-//     handful of iterations, and a spin no one can end is a deadlock.
+//     spin waiting for a sleeping goroutine ends at its wake-up after
+//     some hundred iterations, and a spin no one can end is a deadlock.
 func (w *World) Yield() {
 	if w.s == nil {
 		runtime.Gosched()

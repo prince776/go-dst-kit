@@ -32,7 +32,7 @@ func TestTerminateExits(t *testing.T) {
 	for seed := uint64(1); seed <= 10; seed++ {
 		got := map[string]*obs{}
 		var h0 *Harness
-		res := runSeed(seed, Options{Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second, Clock: ClockOptions{Synchronized: true}}, func(h *Harness) {
+		res := runSeed(seed, Options{ExactTime: true, Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second, Clock: ClockOptions{Synchronized: true}}, func(h *Harness) {
 			h0 = h
 			for _, kind := range []string{"drains", "ignores", "deaf", "stopped"} {
 				o := &obs{}
