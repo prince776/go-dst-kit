@@ -1410,6 +1410,7 @@ func (m *migrator) decl(d ast.Node) {
 		}
 		return true
 	})
+	m.warnExported(d)
 	var typeWorlds []outer
 	astutil.Apply(d, func(c *astutil.Cursor) bool {
 		if n, ok := c.Node().(*ast.FuncLit); ok {
@@ -1560,6 +1561,61 @@ func (m *migrator) noWorldForm(s *ast.SelectorExpr) {
 		name = obj.Pkg().Name() + "." + recv + "." + obj.Name()
 	}
 	m.warn(s, name+" has no rewrite; kept, it still escapes the World: "+e.Use)
+}
+
+// warnExported reports each channel type in d's exported API that the
+// migration retypes: the package's callers see the change
+// ([warns-exported-channels]).
+func (m *migrator) warnExported(d ast.Node) {
+	warn := func(what string, t ast.Expr) {
+		ast.Inspect(t, func(n ast.Node) bool {
+			ct, ok := n.(*ast.ChanType)
+			if !ok || m.keep[ct] {
+				return true
+			}
+			lost := ""
+			if ct.Dir != ast.SEND|ast.RECV {
+				lost = ", losing its direction"
+			}
+			m.warn(ct, "exported "+what+": its "+m.exprString(ct)+" becomes a dst.Chan"+lost+
+				"; callers must change too, and an interface that asks for the channel (context.Context's Done) is no longer satisfied")
+			return false
+		})
+	}
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		if !d.Name.IsExported() || d.Recv != nil && !ast.IsExported(recvType(d.Recv.List[0].Type)) {
+			return
+		}
+		warn(d.Name.Name, d.Type)
+	case *ast.GenDecl:
+		for _, spec := range d.Specs {
+			switch s := spec.(type) {
+			case *ast.TypeSpec:
+				if !s.Name.IsExported() {
+					continue
+				}
+				st, ok := s.Type.(*ast.StructType)
+				if !ok {
+					warn("type "+s.Name.Name, s.Type)
+					continue
+				}
+				for _, f := range st.Fields.List {
+					for _, id := range f.Names {
+						if id.IsExported() {
+							warn("field "+s.Name.Name+"."+id.Name, f.Type)
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for _, id := range s.Names {
+					if id.IsExported() && s.Type != nil {
+						warn("variable "+id.Name, s.Type)
+					}
+				}
+			}
+		}
+	}
 }
 
 // gotoTo reports whether d holds a goto to label.

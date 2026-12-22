@@ -350,6 +350,8 @@
   reason. Only a parameter declared a channel counts now.
 - `dstmigrate -world-field` wrote `__w` in every method of the config type
   it added the field to. Methods now read it as `dst.Or(c.World)`.
+- `dstmigrate` changed the type of exported channels without a word. It now
+  names each, since callers, and interfaces that ask for the channel, see it.
 
 ## v0.3.0 (2026-12-10), the first release
 
