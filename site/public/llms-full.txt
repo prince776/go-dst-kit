@@ -14864,6 +14864,9 @@ over workers.
   `http.ResponseController` `Flush` now reports a failed write.
 - In a simulation a client's `Timeout` covers the whole request. It started
   again at each redirect.
+- A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
+  `Serve` does; it waited for the handlers, so a program that exits on
+  `Serve`'s return without waiting for `Shutdown` passed.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24064,6 +24067,9 @@ Verified:
     their handlers still running: a client waiting for an answer gets io.EOF,
     one reading a stream an error, the handler's context ends and what it
     flushes fails.
+  - [serve-returns-on-shutdown] In both Worlds Serve returns
+    http.ErrServerClosed as Shutdown begins, not when the calls being served
+    end; Shutdown returns when they have.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context
@@ -24124,8 +24130,9 @@ func Serve(w *dst.World, srv *http.Server, ln net.Listener) error
     Serve is srv.Serve(ln) for w. In the real World it is exactly srv.Serve(ln).
     In a simulated World it accepts connections on ln and serves each with
     srv's handler, modelling the package's list (above) of srv's settings,
-    until ln fails or the server is shut down: after Shutdown it returns
-    http.ErrServerClosed, as srv.Serve does.
+    until ln fails or the server is shut down: at Shutdown or Close it returns
+    http.ErrServerClosed at once, as srv.Serve does, whatever calls are still
+    being served; wait for Shutdown to return, not Serve.
 
     Serve blocks: start it with w.Go, not a go statement, so the simulation runs
     it.

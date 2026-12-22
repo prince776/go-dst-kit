@@ -334,6 +334,9 @@
   `http.ResponseController` `Flush` now reports a failed write.
 - In a simulation a client's `Timeout` covers the whole request. It started
   again at each redirect.
+- A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
+  `Serve` does; it waited for the handlers, so a program that exits on
+  `Serve`'s return without waiting for `Shutdown` passed.
 
 ## v0.3.0 (2026-12-10), the first release
 

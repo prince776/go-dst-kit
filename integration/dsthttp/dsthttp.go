@@ -82,6 +82,9 @@
 //     once, their handlers still running: a client waiting for an answer
 //     gets io.EOF, one reading a stream an error, the handler's context
 //     ends and what it flushes fails.
+//   - [serve-returns-on-shutdown] In both Worlds Serve returns
+//     http.ErrServerClosed as Shutdown begins, not when the calls being
+//     served end; Shutdown returns when they have.
 //   - [handler-panic-fails-run] A panic in a handler fails the
 //     simulated run (unlike net/http, which logs it), except
 //     http.ErrAbortHandler.
@@ -129,8 +132,10 @@ import (
 // Serve is srv.Serve(ln) for w. In the real World it is exactly
 // srv.Serve(ln). In a simulated World it accepts connections on ln and
 // serves each with srv's handler, modelling the package's list (above)
-// of srv's settings, until ln fails or the server is shut down: after
-// Shutdown it returns http.ErrServerClosed, as srv.Serve does.
+// of srv's settings, until ln fails or the server is shut down: at
+// Shutdown or Close it returns http.ErrServerClosed at once, as
+// srv.Serve does, whatever calls are still being served; wait for
+// Shutdown to return, not Serve.
 //
 // Serve blocks: start it with w.Go, not a go statement, so the
 // simulation runs it.
@@ -146,9 +151,6 @@ func Serve(w *dst.World, srv *http.Server, ln net.Listener) error {
 		c, err := ln.Accept()
 		if err != nil {
 			if s.down() {
-				for s.conns() > 0 {
-					w.Sleep(time.Millisecond) // drain, as Shutdown does
-				}
 				return http.ErrServerClosed
 			}
 			return err

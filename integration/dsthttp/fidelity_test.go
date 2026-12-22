@@ -230,3 +230,49 @@ func TestClientTimeoutSpansRedirects(t *testing.T) {
 		}
 	})
 }
+
+// Verifies: [serve-returns-on-shutdown]
+// Fails if: after Shutdown begins, Serve doesn't return
+// http.ErrServerClosed while a handler is still running, or Shutdown
+// returns before that handler ends; in either World.
+func TestServeReturnsAsShutdownBegins(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		entered := dst.MakeChan[struct{}](srv, 1)
+		release := dst.MakeChan[struct{}](srv, 0)
+		s := &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			entered.Send(struct{}{})
+			release.Recv()
+			io.WriteString(rw, "drained")
+		})}
+		url, served := listenAndServe(t, srv, addr, s)
+		got := dst.MakeChan[string](cli, 1)
+		cli.Go(func() {
+			body, err := read(dsthttp.Client(cli, nil), url)
+			got.Send(fmt.Sprint(body, " ", err))
+		})
+		entered.Recv()
+
+		down := dst.MakeChan[error](srv, 1)
+		srv.Go(func() { down.Send(dsthttp.Shutdown(srv, s, context.Background())) })
+		ctx, cancel := dst.WithTimeout(srv, context.Background(), 5*time.Second)
+		defer cancel()
+		dst.Select2(srv,
+			dst.OnRecv(served, func(err error, _ bool) {
+				if err != http.ErrServerClosed {
+					t.Errorf("%s: Serve returned %v", name, err)
+				}
+			}),
+			dst.OnDone(ctx, func() { t.Errorf("%s: Serve waits for the handler", name) }))
+		srv.Sleep(100 * time.Millisecond)
+		if _, _, returned := down.TryRecv(); returned {
+			t.Errorf("%s: Shutdown returned with a handler running", name)
+		}
+		release.Close()
+		if err, _ := down.Recv(); err != nil {
+			t.Errorf("%s: Shutdown: %v", name, err)
+		}
+		if b, _ := got.Recv(); b != "drained <nil>" {
+			t.Errorf("%s: the call in flight: %s", name, b)
+		}
+	})
+}
