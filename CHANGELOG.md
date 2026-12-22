@@ -324,6 +324,10 @@
   replaced, so authentication and retry middleware never ran. One that sends
   through an `*http.Transport` now fails the run: build it over
   `dsthttp.Transport(w, base)`.
+- A simulated server's `WriteTimeout` ends a response the handler didn't
+  `Flush`: it was sent however late. A write that hits it ends the request's
+  context. A connection closed with no answer is `io.EOF` to the client, as
+  in net/http.
 
 ## v0.3.0 (2026-12-10), the first release
 

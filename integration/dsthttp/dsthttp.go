@@ -70,6 +70,13 @@
 //     client's, as in the real World; a request it hands to an
 //     *http.Transport (http.DefaultTransport among them) panics before
 //     that transport opens a connection.
+//   - [write-timeout-ends-response] In both Worlds a response not sent
+//     by the server's WriteTimeout, flushed or not, isn't: its client
+//     gets io.EOF (or the stream cut), and the handler's write that
+//     would reach the connection fails and ends the request's context.
+//     A simulated server holds a response until Flush or the handler's
+//     return, so a client gets nothing of a large one that net/http
+//     would have sent in part.
 //   - [handler-panic-fails-run] A panic in a handler fails the
 //     simulated run (unlike net/http, which logs it), except
 //     http.ErrAbortHandler.
@@ -400,9 +407,14 @@ func serveConn(w *dst.World, c *countingConn, s *server) {
 			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start, done: func() { clearReadDeadline(c) }, timedOut: timedOut}
 		}
 		req = req.WithContext(ctx)
-		rw := &responseWriter{header: http.Header{}, req: req, c: c}
+		rw := &responseWriter{header: http.Header{}, req: req, c: c, w: w, cancel: cancel}
+		// WriteTimeout bounds every write of this response, from the
+		// request's headers on; a handler that returns after it sends
+		// nothing, as net/http's doesn't.
+		c.SetWriteDeadline(time.Time{})
 		if s.srv.WriteTimeout > 0 {
 			rw.writeDeadline = w.Now().Add(s.srv.WriteTimeout)
+			c.SetWriteDeadline(rw.writeDeadline)
 		}
 		aborted := serveOne(h, rw, req)
 		watch.stop()
@@ -561,6 +573,8 @@ type responseWriter struct {
 	status int
 	body   bytes.Buffer
 
+	w             *dst.World
+	cancel        context.CancelFunc // ends the request's context
 	writeDeadline time.Time
 	streaming     bool           // Flush sent the status and headers
 	cw            io.WriteCloser // the chunked body, when streaming without a Content-Length
@@ -580,11 +594,30 @@ func (r *responseWriter) Write(p []byte) (int, error) {
 	if r.streaming {
 		return r.writeBody(p)
 	}
+	if r.err == nil && r.body.Len()+len(p) > writeBuffer && !r.writeDeadline.IsZero() && r.w.Until(r.writeDeadline) <= 0 {
+		// net/http would be writing to the connection by now.
+		r.fail(&net.OpError{Op: "write", Net: "tcp", Source: r.c.LocalAddr(), Addr: r.c.RemoteAddr(), Err: os.ErrDeadlineExceeded})
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
 	return r.body.Write(p)
 }
 
-// writeBody writes p to the client, streaming, under the server's
-// WriteTimeout.
+// writeBuffer is how much of a response net/http holds before it writes
+// to the connection.
+const writeBuffer = 4096
+
+// fail notes that a write to the client failed, which ends the
+// request's context, as in net/http.
+func (r *responseWriter) fail(err error) {
+	if err != nil && r.err == nil {
+		r.err = err
+		r.cancel()
+	}
+}
+
+// writeBody writes p to the client, streaming.
 func (r *responseWriter) writeBody(p []byte) (int, error) {
 	if r.err != nil {
 		return 0, r.err
@@ -592,23 +625,19 @@ func (r *responseWriter) writeBody(p []byte) (int, error) {
 	if r.req.Method == http.MethodHead || !bodyAllowed(r.status) {
 		return len(p), nil
 	}
-	if !r.writeDeadline.IsZero() {
-		r.c.SetWriteDeadline(r.writeDeadline)
-		defer r.c.SetWriteDeadline(time.Time{})
-	}
 	var n int
+	var err error
 	if r.cw != nil {
-		n, r.err = r.cw.Write(p)
+		n, err = r.cw.Write(p)
 	} else {
-		n, r.err = r.c.Write(p)
+		n, err = r.c.Write(p)
 	}
+	r.fail(err)
 	return n, r.err
 }
 
 func (r *responseWriter) streamOK(_ int, err error) bool {
-	if err != nil && r.err == nil {
-		r.err = err
-	}
+	r.fail(err)
 	return err == nil
 }
 
@@ -896,7 +925,13 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := out.Write(c); err != nil {
 		return fail(err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(c), req)
+	br := bufio.NewReader(c)
+	if _, err := br.Peek(1); err != nil {
+		// A connection closed with no answer: io.EOF, as the
+		// net/http transport reports it, not io.ErrUnexpectedEOF.
+		return fail(err)
+	}
+	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		return fail(err)
 	}

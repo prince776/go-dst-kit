@@ -1,6 +1,8 @@
 package dsthttp_test
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -91,4 +93,56 @@ func TestRoundTripperOutsideSimulationFails(t *testing.T) {
 			t.Errorf("the run: %v, want it failed for leaving the simulation", res.Err)
 		}
 	}
+}
+
+// Verifies: [write-timeout-ends-response]
+// Fails if: with a WriteTimeout the handler outlives, a client gets an
+// answer or an error other than io.EOF, a large write by the handler
+// after it succeeds, the handler's context goes on after that failed
+// write, or a streaming handler's doesn't end when its writes fail; or a
+// handler within the timeout isn't answered. In either World.
+func TestWriteTimeoutEndsResponse(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		wrote := dst.MakeChan[string](srv, 4)
+		mux := http.NewServeMux()
+		mux.HandleFunc("/fast", func(rw http.ResponseWriter, r *http.Request) { io.WriteString(rw, "fast") })
+		mux.HandleFunc("/slow", func(rw http.ResponseWriter, r *http.Request) {
+			srv.Sleep(600 * time.Millisecond)
+			_, small := io.WriteString(rw, "too late")
+			_, large := rw.Write(make([]byte, 1<<16))
+			// net/http ends the context as the write fails.
+			dst.Select2(srv, dst.OnDone(r.Context(), nil), dst.OnRecv(srv.After(5*time.Second), nil))
+			wrote.Send(fmt.Sprintf("small failed %v, large failed %v, ctx %v", small != nil, large != nil, r.Context().Err()))
+		})
+		mux.HandleFunc("/stream", func(rw http.ResponseWriter, r *http.Request) {
+			for i := 0; i < 100 && r.Context().Err() == nil; i++ {
+				io.WriteString(rw, "tick\n")
+				rw.(http.Flusher).Flush()
+				srv.Sleep(100 * time.Millisecond)
+			}
+			wrote.Send(fmt.Sprintf("ctx %v", r.Context().Err()))
+		})
+		s := &http.Server{Handler: mux, WriteTimeout: 300 * time.Millisecond}
+		url, _ := listenAndServe(t, srv, addr, s)
+		defer dsthttp.Close(srv, s)
+		// One connection per request in both: net/http sends a GET again
+		// when a kept-alive connection closes on it.
+		c := dsthttp.Client(cli, &http.Client{Transport: &http.Transport{DisableKeepAlives: true}})
+
+		if got, err := read(c, url+"/fast"); err != nil || got != "fast" {
+			t.Fatalf("%s: /fast: %q, %v", name, got, err)
+		}
+		if got, err := read(c, url+"/slow"); !errors.Is(err, io.EOF) {
+			t.Errorf("%s: /slow: %q, %v, want io.EOF", name, got, err)
+		}
+		if got, _ := wrote.Recv(); got != "small failed false, large failed true, ctx context canceled" {
+			t.Errorf("%s: /slow's handler: %s", name, got)
+		}
+		if got, err := read(c, url+"/stream"); err == nil {
+			t.Errorf("%s: /stream ended cleanly: %q", name, got)
+		}
+		if got, _ := wrote.Recv(); got != "ctx context canceled" {
+			t.Errorf("%s: /stream's handler: %s", name, got)
+		}
+	})
 }
