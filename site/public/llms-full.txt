@@ -14850,6 +14850,10 @@ over workers.
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
+  replaced, so authentication and retry middleware never ran. One that sends
+  through an `*http.Transport` now fails the run: build it over
+  `dsthttp.Transport(w, base)`.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -23998,8 +24002,12 @@ and the transport dials through the World's network, one connection per request.
 A simulated server models, on the World's clock: the Handler (nil is
 http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
 MaxHeaderBytes, and Shutdown (which drains the calls being served) and Close
-(which cuts them), as net/http does. A simulated client keeps its CheckRedirect
-and Jar, and its Timeout bounds the whole request on the World's clock.
+(which cuts them), as net/http does. A simulated client keeps its CheckRedirect,
+Jar and a RoundTripper of its own, and its Timeout bounds the whole request on
+the World's clock. An *http.Transport is replaced by one that dials the World's
+network; a RoundTripper of the caller's own (retries, authentication, tracing)
+runs as it is, so build it over Transport(w, base), not over an *http.Transport:
+that would reach the operating system's network, and fails the run.
 
 What the simulation doesn't model (a production setting of any of these is kept:
 the real World uses it, the simulated one ignores it): TLS (ServeTLS and Serve
@@ -24032,6 +24040,10 @@ Verified:
     with 431, a nil Handler is http.DefaultServeMux, Shutdown lets a call in
     flight finish while Close cuts it, and a client's Timeout ends a request
     that outlives it.
+  - [client-transport-kept] In a simulated World a client's RoundTripper of its
+    own sees every request and its answer is the client's, as in the real World;
+    a request it hands to an *http.Transport (http.DefaultTransport among them)
+    panics before that transport opens a connection.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context
@@ -24060,9 +24072,11 @@ func Client(w *dst.World, c *http.Client) *http.Client
     *http.Transport (nil: http.DefaultTransport) as Transport(w, it) makes it,
     keeping its settings; a RoundTripper of the caller's own is kept as it is,
     since only it knows how it dials (nil c: DefaultClient(w)). In a simulated
-    World it is a copy of c whose Transport is w's (Transport(w, nil)),
-    keeping c's CheckRedirect and Jar; c's Timeout bounds the whole request on
-    the World's clock.
+    World it is a copy of c (nil: http.DefaultClient) keeping CheckRedirect and
+    Jar. Its Transport (nil: http.DefaultTransport), if an *http.Transport,
+    is replaced by Transport(w, it); a RoundTripper of the caller's own is kept,
+    and must send through Transport(w, base) ([client-transport-kept]).
+    c's Timeout bounds the whole request on the World's clock.
 
 func Close(w *dst.World, srv *http.Server) error
     Close is srv.Close() for w: it stops the server accepting and cuts the

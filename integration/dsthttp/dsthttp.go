@@ -21,8 +21,13 @@
 // http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
 // MaxHeaderBytes, and Shutdown (which drains the calls being served)
 // and Close (which cuts them), as net/http does. A simulated client
-// keeps its CheckRedirect and Jar, and its Timeout bounds the whole
-// request on the World's clock.
+// keeps its CheckRedirect, Jar and a RoundTripper of its own, and its
+// Timeout bounds the whole request on the World's clock. An
+// *http.Transport is replaced by one that dials the World's network; a
+// RoundTripper of the caller's own (retries, authentication, tracing)
+// runs as it is, so build it over Transport(w, base), not over an
+// *http.Transport: that would reach the operating system's network,
+// and fails the run.
 //
 // What the simulation doesn't model (a production setting of any of
 // these is kept: the real World uses it, the simulated one ignores it):
@@ -60,6 +65,11 @@
 //     refused with 431, a nil Handler is http.DefaultServeMux, Shutdown
 //     lets a call in flight finish while Close cuts it, and a client's
 //     Timeout ends a request that outlives it.
+//   - [client-transport-kept] In a simulated World a client's
+//     RoundTripper of its own sees every request and its answer is the
+//     client's, as in the real World; a request it hands to an
+//     *http.Transport (http.DefaultTransport among them) panics before
+//     that transport opens a connection.
 //   - [handler-panic-fails-run] A panic in a handler fails the
 //     simulated run (unlike net/http, which logs it), except
 //     http.ErrAbortHandler.
@@ -90,6 +100,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"os"
 	"runtime"
@@ -717,9 +728,12 @@ type transportKey struct {
 // Transport(w, it) makes it, keeping its settings; a RoundTripper of
 // the caller's own is kept as it is, since only it knows how it dials
 // (nil c: DefaultClient(w)). In a simulated World it is a copy of c
-// whose Transport is w's (Transport(w, nil)), keeping c's
-// CheckRedirect and Jar; c's Timeout bounds the whole request on the
-// World's clock.
+// (nil: http.DefaultClient) keeping CheckRedirect and Jar. Its
+// Transport (nil: http.DefaultTransport), if an *http.Transport, is
+// replaced by Transport(w, it); a RoundTripper of the caller's own is
+// kept, and must send through Transport(w, base)
+// ([client-transport-kept]). c's Timeout bounds the whole request on
+// the World's clock.
 func Client(w *dst.World, c *http.Client) *http.Client {
 	if !dst.Simulated(w) {
 		if worldhook.OSNet(w) {
@@ -746,27 +760,48 @@ func Client(w *dst.World, c *http.Client) *http.Client {
 		c = http.DefaultClient
 	}
 	out := *c
+	rt := out.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	switch rt.(type) {
+	case *http.Transport, transport:
+		out.Transport = transport{w}
+	default:
+		out.Transport = ownRoundTripper{rt}
+	}
 	if out.Timeout > 0 {
 		// Bound each request on the World's clock: http.Client's own
 		// Timeout is a real timer a simulated World can't watch.
-		out.Transport = &timeoutTransport{d: out.Timeout, rt: Transport(w, nil)}
+		out.Transport = &timeoutTransport{w: w, d: out.Timeout, rt: out.Transport}
 		out.Timeout = 0
-	} else {
-		out.Transport = Transport(w, nil)
 	}
 	return &out
+}
+
+// ownRoundTripper is a simulated client's RoundTripper of the caller's
+// own, watched for requests that would leave the simulation.
+type ownRoundTripper struct{ rt http.RoundTripper }
+
+func (o ownRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// An *http.Transport asks for a connection (GetConn) before it
+	// opens one; the simulated transport never does.
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GetConn: func(addr string) {
+		panic(fmt.Sprintf("dsthttp: a client's RoundTripper (%T) sends %s through an *http.Transport, outside the simulation: build it over dsthttp.Transport(w, base)", o.rt, addr))
+	}})
+	return o.rt.RoundTrip(req.WithContext(ctx))
 }
 
 // timeoutTransport bounds the whole request (to the body's end) on the
 // World's clock, as http.Client.Timeout does.
 type timeoutTransport struct {
+	w  *dst.World
 	d  time.Duration
 	rt http.RoundTripper
 }
 
 func (t *timeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	w := t.rt.(transport).w
-	ctx, cancel := dst.WithTimeout(w, req.Context(), t.d)
+	ctx, cancel := dst.WithTimeout(t.w, req.Context(), t.d)
 	resp, err := t.rt.RoundTrip(req.Clone(ctx))
 	if err != nil {
 		cancel()
