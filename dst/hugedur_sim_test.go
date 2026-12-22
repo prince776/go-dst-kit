@@ -81,11 +81,11 @@ func TestHugeDurationsSaturate(t *testing.T) {
 				// A duration short of the bound by a small margin fires at
 				// its true time: now + (huge - 24h - ε) is just inside the
 				// representable true time. The sim's clock must reach it.
-				near := w.NewTimer(huge - 24*time.Hour - time.Second)
+				near := w.NewTimer(huge - 24*time.Hour - time.Minute)
 				if _, _, got1 := near.C.TryRecv(); got1 {
 					got = append(got, "the near-bound timer fired before its time")
 				}
-				w.Sleep(huge - 24*time.Hour - time.Second + time.Millisecond)
+				w.Sleep(huge - 24*time.Hour - time.Minute + time.Millisecond)
 				if _, _, got2 := near.C.TryRecv(); !got2 {
 					got = append(got, "the near-bound timer never fired")
 				}

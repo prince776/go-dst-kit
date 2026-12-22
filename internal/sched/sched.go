@@ -117,6 +117,20 @@
 //   - [timer-livelock-reported] Timers that keep firing at one instant
 //     with no goroutine taking a step (a ticker reset to a zero period)
 //     fail the run with a LimitError instead of spinning forever.
+//   - [same-instant-any-order] Events due at the same instant fire in an
+//     order the seed picks, and what the first one woke may run before
+//     the second fires, or not. Those of one line (AtLine, a device's
+//     sim.Env.After) fire in the order they were armed.
+//   - [work-takes-time] With Options.WorkChance the clock moves now and
+//     then while goroutines can run: never past a pending event, at most
+//     WorkMax beyond the last instant at which none could, a paused
+//     machine's not counting as able to. Without it, and after StopWork,
+//     it doesn't.
+//   - [busy-loop-takes-time] A loop that takes steps until some time has
+//     passed (yielding, locking) ends, with WorkChance zero too: after
+//     10,000 steps at one instant each step takes a microsecond.
+//   - [clock-poll-progresses] So does one that only reads the clock, and
+//     one that also reads an atomic.
 //   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
 //     is killed before it runs passes to the next waiter on the same key:
 //     a waiter of another machine isn't left parked on a free lock.
@@ -996,10 +1010,10 @@ type Task struct {
 	spinEpoch uint64
 	spinAddr  uintptr
 	spinN     int
-	softSpin  bool // parked in spinners by spin, not YieldToOthers
-	spinOther int  // reads of other variables than spinAddr
-	rounds    int  // of polling (spin) since it last did anything else
-	reads     int  // of the clock, in step readStep
+	softSpin  bool  // parked in spinners by spin, not YieldToOthers
+	spinOther int32 // reads of other variables than spinAddr
+	rounds    int32 // of polling (spin) since it last did anything else
+	reads     int32 // of the clock, in step readStep
 	readStep  uint64
 	// exiting is set by EndGoroutine: the task's runtime.Goexit is on purpose
 	// (dsttest.T's FailNow), not a stray one ([goexit-reported]).

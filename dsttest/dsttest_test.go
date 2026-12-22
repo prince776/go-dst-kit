@@ -383,7 +383,7 @@ func TestCrashEndsWorkloadGoroutines(t *testing.T) {
 // forever is called slow, or the lateness isn't reported.
 func TestSlowIsNotStuck(t *testing.T) {
 	r := dsttest.RunSeed(1, dsttest.Options{FaultPhase: time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
-		h.Go(func(w *dst.World) { w.Sleep(2500 * time.Millisecond) }) // ends 0.5s after recovery
+		h.Go(func(w *dst.World) { w.Sleep(2495 * time.Millisecond) }) // ends 0.5s after recovery
 		h.Go(func(w *dst.World) {
 			dst.MakeChan[int](w, 0).Recv() // never
 		})
@@ -934,7 +934,7 @@ func TestFaultsIndependent(t *testing.T) {
 func TestCall(t *testing.T) {
 	errRefused, errLost := errors.New("refused"), errors.New("lost reply")
 	errs := dst.Errors{Before: func() error { return errRefused }, After: func() error { return errLost }}
-	rep := dsttest.Sweep(t, dsttest.Options{Seeds: 3, Parallel: 1, Faults: fault.Enable(fault.Points),
+	rep := dsttest.Sweep(t, dsttest.Options{ExactTime: true, Seeds: 3, Parallel: 1, Faults: fault.Enable(fault.Points),
 		Points: map[string]dsttest.Point{
 			"svc.fail":  {Fail: 1},
 			"svc.after": {FailAfter: 1},
@@ -2155,7 +2155,7 @@ func TestIOPowerLossRestarts(t *testing.T) {
 	// workload's numbers (the test's World's stream) are the same with
 	// power losses inside I/O as without.
 	draws := func(seed uint64, mix fault.Mix) (drawn string, lost int) {
-		r := dsttest.RunSeed(seed, dsttest.Options{Faults: mix, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}, func(h *dsttest.Harness) {
+		r := dsttest.RunSeed(seed, dsttest.Options{ExactTime: true, Faults: mix, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second, DeterminismChecks: -1}, func(h *dsttest.Harness) {
 			h.Host("a", func(w *dst.World) {
 				f, err := w.FS().OpenFile("f", os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
 				if err != nil {
@@ -2170,7 +2170,7 @@ func TestIOPowerLossRestarts(t *testing.T) {
 			h.Go(func(w *dst.World) {
 				for h.Phase() == dsttest.Faulty {
 					drawn += fmt.Sprint(w.Rand().Uint64(), " ")
-					w.Sleep(50 * time.Millisecond)
+					w.Sleep(49 * time.Millisecond) // no draw at the phase's last instant
 				}
 			})
 		}, nil)

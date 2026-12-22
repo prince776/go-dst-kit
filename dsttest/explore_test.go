@@ -64,7 +64,9 @@ func twoRareUnmarked(h *dsttest.Harness) {
 	})
 }
 
-var exploreOpts = dsttest.Options{FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
+// ExactTime: these tests count the runs explorations of tiny planted
+// programs take, against orders alone.
+var exploreOpts = dsttest.Options{ExactTime: true, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
 
 // toFirstFailure is how many runs each of 8 explorations (or sweeps, with
 // by "sweep") of up to 3000 runs took to its first failure, from first

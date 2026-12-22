@@ -229,7 +229,7 @@ func (s *Scheduler) ClockRead() {
 	if t.readStep != s.steps {
 		t.readStep, t.reads = s.steps, 0
 	}
-	n := clockReads
+	n := int32(clockReads)
 	if t.rounds > 0 { // known to be polling
 		n = spinReads
 	}
@@ -268,7 +268,7 @@ func (s *Scheduler) spin(t *Task, why string) {
 //
 //go:norace
 func (s *Scheduler) creep(next *event) bool {
-	rounds := -1 // of the one that has polled least
+	rounds := int32(-1) // of the one that has polled least
 	for _, t := range s.spinners {
 		if t.softSpin && !t.Machine.paused && (rounds < 0 || t.rounds < rounds) {
 			rounds = t.rounds
