@@ -68,8 +68,9 @@ type timePass struct {
 	move  bool          // AtomicPoint drew a move: the loop makes it
 	fire  bool          // ClockRead waits for what is due: it fires next
 
-	exact *Task  // KeepExact's
-	idle  uint64 // the steps taken when nothing could run last
+	exact  *Task  // KeepExact's
+	parked uint64 // the step in which it parked last
+	idle   uint64 // the steps taken when nothing could run last
 }
 
 func (s *Scheduler) initTime() {
@@ -173,8 +174,9 @@ func (s *Scheduler) work(next *event) {
 		d = s.drawMove(s.workLeft())
 	}
 	p.move = false
-	// The exact task's own loop takes time as any other's.
-	if n := s.steps - p.idle; d <= 0 && n >= busySteps && (!exact || s.lastStepper == p.exact) {
+	// The exact task's own loop takes time as any other's: it took the last
+	// step, and didn't sleep since.
+	if n := s.steps - p.idle; d <= 0 && n >= busySteps && (!exact || s.lastStepper == p.exact && p.parked != s.steps) {
 		d = stepTime
 		if n >= longSteps {
 			d = longTime

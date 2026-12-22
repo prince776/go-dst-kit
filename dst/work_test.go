@@ -1,10 +1,12 @@
 package dst_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prince776/go-dst-kit/dst"
+	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 	"github.com/prince776/go-dst-kit/realworld"
 )
@@ -15,7 +17,7 @@ import (
 // 10ms; if a pause of its host, beginning before its end and ending after
 // it, or two within it, doesn't lengthen it by exactly the pauses; if it
 // ends though its host crashed meanwhile; or if none or a negative
-// amount takes time.
+// amount takes time; or a report doesn't say that the goroutine works.
 func TestWorkKeepsBusy(t *testing.T) {
 	const ms = time.Millisecond
 	for _, c := range []struct {
@@ -32,6 +34,8 @@ func TestWorkKeepsBusy(t *testing.T) {
 	} {
 		var took, fired, ran time.Duration
 		var held bool
+		var worker *sched.Task
+		var waits string // how a report describes the worker
 		s := simworld.New(simworld.Options{Seed: 1})
 		a := s.Machine("a")
 		r := s.Run(func(w *dst.World) {
@@ -39,6 +43,7 @@ func TestWorkKeepsBusy(t *testing.T) {
 			var mu dst.Mutex
 			a.World.Go(func() {
 				mu.Lock()
+				worker = sched.CurrentTask()
 				dst.Work(a.World, "merge", 10*ms)
 				took = s.S.Now() - start
 				mu.Unlock()
@@ -48,6 +53,7 @@ func TestWorkKeepsBusy(t *testing.T) {
 					t.Errorf("%s: no work took %v", c.name, d-took)
 				}
 			})
+			s.S.At(start+ms, func() { waits = worker.Blocked() })
 			w.AfterFunc(ms, func() { fired = s.S.Now() - start })
 			w.Go(func() {
 				w.Sleep(ms)
@@ -64,6 +70,9 @@ func TestWorkKeepsBusy(t *testing.T) {
 		})
 		if r.Err != nil {
 			t.Fatalf("%s: %v", c.name, r.Err)
+		}
+		if !strings.HasPrefix(waits, "working (merge) until") {
+			t.Errorf("%s: the worker is described as %q", c.name, waits)
 		}
 		if took != c.want || fired != ms || ran != ms || !held {
 			t.Errorf("%s: took %v, want %v; a timer fired at %v and a goroutine ran at %v, want 1ms; the lock held: %v", c.name, took, c.want, fired, ran, held)

@@ -29,8 +29,9 @@ In production `dst.Work` does nothing. It costs one comparison.
 
 Mark the few places where the work is long enough for something else to
 happen: a merge, a sort, a compression, a checksum of a large file, a
-snapshot being encoded. File and network calls don't need it, since the
-simulated devices take time of their own.
+snapshot being encoded. Messages and `Sync` take simulated time of their
+own. Reading or writing a file doesn't, however large, so mark that too
+where it matters.
 
 - **Put it between reading the inputs and publishing the result.** The
   code around the marker still runs in an instant, so the marker is the
@@ -46,7 +47,7 @@ simulated devices take time of their own.
 | | |
 |---|---|
 | **Per seed** | In the fault phase, each name has a speed of its own, from an eighth of `typical` to eight times it. |
-| **Per call** | Each call takes within half of that, either way. |
+| **Per call** | Each call takes within half of that, either way: at most twelve times `typical`. If a chain of long calls has to finish in the recovery phase, make that phase long enough. |
 | **Outside the fault phase** | Exactly `typical`: in setup, in the recovery phase, and always with `Options.ExactTime`. A call under way when the recovery phase starts keeps the time it drew. |
 | **A paused host** | Gets no work done. The call takes longer by the length of the pause. |
 | **A crash** | Ends the work, like anything else on that host. |

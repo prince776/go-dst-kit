@@ -2,6 +2,7 @@ package points
 
 import (
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 	"time"
@@ -266,6 +267,15 @@ func TestWorkVaries(t *testing.T) {
 		if d := r.Work("huge", math.MaxInt64); d <= 0 {
 			t.Fatalf("a huge typical time: %v", d)
 		}
+	}
+	// NewRand's stream, one per name, decides each call.
+	labels := map[string]int{}
+	r.NewRand = func(label string) *rand.Rand { labels[label]++; return rand.New(rand.NewPCG(1, 1)) }
+	r.Work("a", typical)
+	r.Work("b", typical)
+	r.Work("a", typical)
+	if len(labels) != 2 || labels["work/a"] != 1 || labels["work/b"] != 1 {
+		t.Errorf("streams asked for: %v", labels)
 	}
 	r.ExactWork = true
 	if d := r.Work("merge", typical); d != typical {

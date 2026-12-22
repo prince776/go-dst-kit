@@ -33,6 +33,7 @@ import (
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -375,6 +376,8 @@ func runLoopClockCase(spec string) {
 			opts.AfterStep = func() error { c.check(st); return nil }
 		}
 		s := simworld.New(opts)
+		s.S.Points = points.New(seed, nil)
+		s.S.Points.SetActive(true)
 		var mo simworld.MachineOptions
 		if c.device {
 			mo.NewDisk = func(env *devenv.Env, mount string) device.Disk {

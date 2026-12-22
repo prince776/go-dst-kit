@@ -290,6 +290,10 @@
   ran (a worker ends with `os.Exit`, which skips the testing package's
   cleanups). A worker process's TMPDIR is now its own directory, removed
   when the worker exits, however it exits.
+- `dst.Buggify`, `Inject`, `Call` and `Step` called by several goroutines
+  the simulation didn't start could crash the test process with
+  "concurrent map writes". They now fail the run and name the misuse, as
+  other World calls do.
 
 ## v0.3.0 (2026-12-10), the first release
 

@@ -7,6 +7,7 @@ package simworld_test
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
+	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
 )
@@ -129,5 +131,51 @@ func TestSweepCatchesRawGoroutine(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no seed reported the raw goroutine: %d failed, %v", len(rep.Failed), rep.Failed)
+	}
+}
+
+// Verifies: [foreign-reads-fail] [foreign-caller-survives]
+// Fails if: raw goroutines calling a fault point, Buggify, Call, Step or
+// Work, many at once, go unreported, crash the process (the registry's
+// maps are the run's own), or have the call do anything: fail, fire, or
+// run its operation.
+func TestRawGoroutinePoints(t *testing.T) {
+	for name, call := range map[string]func(w *dst.World, i int) bool{
+		"Inject":  func(w *dst.World, i int) bool { return dst.Inject(w, fmt.Sprint("svc.", i)) != dst.None },
+		"Buggify": func(w *dst.World, i int) bool { return dst.Buggify(w, fmt.Sprint("knob", i)) },
+		"Step":    func(w *dst.World, i int) bool { return dst.Step(w, "s") != nil },
+		"Work":    func(w *dst.World, i int) bool { dst.Work(w, fmt.Sprint("merge", i), time.Hour); return false },
+		"Call": func(w *dst.World, i int) (ran bool) {
+			dst.Do(w, fmt.Sprint("svc.", i), func() error { ran = true; return nil })
+			return ran
+		},
+	} {
+		var done, acted atomic.Int64
+		s := simworld.New(simworld.Options{Seed: 1})
+		s.S.Points = points.New(1, map[string]points.Config{"": {Fail: 1, Fire: 1}})
+		s.S.Points.SetActive(true)
+		r := s.Run(func(w *dst.World) {
+			for g := range 8 {
+				go func() { //dst:ok the misuse under test
+					for i := range 200 {
+						if call(w, g*1000+i) {
+							acted.Add(1)
+						}
+					}
+					done.Add(1)
+				}()
+			}
+			waitReal(w, func() bool { return done.Load() == 8 })
+		})
+		for end := time.Now().Add(realBound); done.Load() != 8 && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		var m *sched.MisuseError
+		if !errors.As(r.Err, &m) {
+			t.Errorf("%s: %v, want the misuse", name, r.Err)
+		}
+		if done.Load() != 8 || acted.Load() != 0 {
+			t.Errorf("%s: %d of 8 goroutines finished, %d calls acted", name, done.Load(), acted.Load())
+		}
 	}
 }

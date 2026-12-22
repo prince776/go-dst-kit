@@ -266,7 +266,8 @@ func TestPollingLoopsEnd(t *testing.T) {
 // Fails if: a loop that isn't waiting loses time by looking like one that
 // is: 100,000 reads of the clock take any, 200,000 more than 10ms,
 // 100,000 reads of an atomic more than 6ms (also after a spin of a
-// second), 90,000 steps any, 300,000 none or more than 30ms; or a read of the clock, under a raw lock
+// second), 90,000 steps any, 300,000 none or more than 30ms, 1,200,000 less
+// than 0.2s; or a read of the clock, under a raw lock
 // others wait for, lets another goroutine run.
 func TestWorkingLoopsLoseLittle(t *testing.T) {
 	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
@@ -300,6 +301,9 @@ func TestWorkingLoopsLoseLittle(t *testing.T) {
 		}
 		if d := took(300_000, w.Gosched); d == 0 || d > 30*time.Millisecond {
 			t.Errorf("300,000 steps took %v", d)
+		}
+		if d := took(1_200_000, w.Gosched); d < 200*time.Millisecond || d > 400*time.Millisecond {
+			t.Errorf("1,200,000 steps took %v, want about 0.3s: a microsecond each after a million", d)
 		}
 	})
 	if r.Err != nil {
