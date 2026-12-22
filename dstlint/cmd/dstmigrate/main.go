@@ -74,6 +74,14 @@
 // '(example.com/clock.Mono).Elapsed=example.com/app/dstclock.Elapsed'
 // turns m.Elapsed() into dstclock.Elapsed(w, m).
 //
+// Having written, it type-checks what it wrote: every package of the
+// module with its tests, for this platform and for those the files it
+// left out (build constraints) are built on. It exits 0 when the result
+// compiles, 3 when only the __w places listed keep it from compiling, and
+// 1, naming each place, when anything else does. The files stay
+// rewritten then, as they do for __w: the rest of the migration is worth
+// finishing by hand, and version control has the originals.
+//
 // The World expression is chosen by the enclosing method's receiver:
 // -world 'Raft=$.w,NetworkTransport=$.w' uses r.w in methods of Raft
 // whose receiver is named r. Elsewhere it writes __w, which won't
@@ -224,6 +232,14 @@
 //     the program behaves the same, deferred functions skipped by Exit
 //     included. log.Fatal and its kin stay (dstlint reports them):
 //     rewriting them would change what is logged.
+//   - [checks-output] What a run writes (or would, with -n) is
+//     type-checked, tests included, for this platform and those its left
+//     out files build on. An error in a package that compiled for that
+//     platform before is named with its position and platforms, and the
+//     run exits 1; with only undeclared __w left, it exits 3.
+//   - [ignored-files-reported] Each .go file of a migrated package that
+//     build constraints leave out of the run is named, with platforms
+//     that build it, as not migrated.
 //   - [loads-or-says-why] A run that loads nothing, or whose packages
 //     every one fails to load because the tool's Go is older than the
 //     module's ("package requires newer Go version", "go.mod requires
@@ -488,7 +504,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo, Tests: *tests}
+	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedModule | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo, Tests: *tests}
 	pkgs, err := packages.Load(cfg, flag.Args()...)
 	// A load that found nothing, or failed only because the tool's Go is
 	// older than the module's, must not read as a quiet pass
@@ -503,6 +519,8 @@ func main() {
 		os.Exit(1)
 	}
 	seen := map[string]bool{}
+	out := output{written: map[string][]byte{}, original: map[string][]byte{}, placeholders: map[string][]byte{}}
+	ignored := ignoredFiles(pkgs)
 	for _, pkg := range pkgs {
 		if *tests && skipForTests(pkg, pkgs) {
 			continue
@@ -543,30 +561,36 @@ func main() {
 			if formatted, err := format.Source(spliced); err == nil {
 				spliced = formatted
 			}
-			out, err := imports.Process(name, spliced, nil)
+			src, err := imports.Process(name, spliced, nil)
 			if err != nil {
-				out = buf.Bytes() // left for the compiler to explain
+				src = buf.Bytes() // left for the compile check to explain
 			}
 			if !marked && !m.inTest {
 				// The package is simulated code now: say so where dstlint
 				// and a reader look ([marks-simulated]).
-				out = markSimulated(out)
+				src = markSimulated(src)
 				marked = true
 				fmt.Fprintf(os.Stderr, "marked %s simulated (//dst:simulated in %s)\n", pkg.Types.Name(), filepath.Base(name))
 			}
-			holes := placeholders(out)
+			orig, err := os.ReadFile(name)
+			if err != nil {
+				fatal(err)
+			}
+			out.original[name], out.written[name] = orig, src
+			holes := placeholders(src)
 			if len(holes) > 0 {
 				unwired.files++
 				unwired.places += len(holes)
+				out.declarePlaceholder(pkg.Types, filepath.Dir(name), f.Name.Name)
 			}
 			if *dryRun {
-				fmt.Printf("// ---- %s\n%s", name, out)
+				fmt.Printf("// ---- %s\n%s", name, src)
 				if len(holes) > 0 {
 					fmt.Fprintf(os.Stderr, "%s: %s: %s\n", name, needWorld(len(holes)), strings.Join(holes, ", "))
 				}
 				continue
 			}
-			if err := os.WriteFile(name, out, 0o644); err != nil {
+			if err := os.WriteFile(name, src, 0o644); err != nil {
 				fatal(err)
 			}
 			fmt.Fprintf(os.Stderr, "rewrote %s (%d changes)\n", name, m.changes)
@@ -574,15 +598,39 @@ func main() {
 				fmt.Fprintf(os.Stderr, "  %s: %s\n", needWorld(len(holes)), strings.Join(holes, ", "))
 			}
 		}
-		if m.needRecv && !*dryRun {
+		if m.needRecv {
 			// The helper for receives used as a value, once per package:
 			// an external test package (p_test) gets its own, in a test
 			// file of its own, beside the package's ([recv-helper-per-package]).
 			dir := filepath.Dir(pkg.CompiledGoFiles[0])
-			if err := os.WriteFile(filepath.Join(dir, recvHelperFile(pkg.Types.Name())), []byte(recvHelper(pkg.Types.Name())), 0o644); err != nil {
-				fatal(err)
+			helper := filepath.Join(dir, recvHelperFile(pkg.Types.Name()))
+			orig, err := os.ReadFile(helper)
+			if err != nil {
+				orig = []byte("package " + pkg.Types.Name() + "\n")
+			}
+			out.original[helper], out.written[helper] = orig, []byte(recvHelper(pkg.Types.Name()))
+			if !*dryRun {
+				if err := os.WriteFile(helper, out.written[helper], 0o644); err != nil {
+					fatal(err)
+				}
 			}
 		}
+	}
+	for _, f := range ignored {
+		where := "it is built only with a tag this run can't guess, or never"
+		if len(f.on) > 0 {
+			var on []string
+			for _, p := range f.on {
+				on = append(on, p.String())
+			}
+			where = "it is built on " + strings.Join(on, ", ")
+		}
+		fmt.Fprintf(os.Stderr, "%s: NOT migrated: build constraints leave it out of this run (%s/%s), and %s; check it by hand (GOOS=... dstlint reports what escapes)\n",
+			f.name, hostPlatform().goos, hostPlatform().goarch, where)
+	}
+	compiles := true
+	if len(out.written) > 0 {
+		compiles = compileCheck(out, checkPatterns(pkgs, flag.Args()), ignored, *dryRun)
 	}
 	if unwired.places > 0 {
 		fmt.Fprintf(os.Stderr, "dstmigrate: %s, in %d files (listed above): the code won't compile until each is given one (-world, -world-param or -world-field, or by hand)\n",
@@ -603,6 +651,31 @@ func main() {
 			fmt.Fprintf(os.Stderr, "dstmigrate: -world-field names %s, which no migrated package declares\n", name)
 		}
 	}
+	// [checks-output]
+	switch {
+	case !compiles:
+		os.Exit(1)
+	case len(out.placeholders) > 0: // a __w the package doesn't declare
+		os.Exit(exitPlaceholders)
+	}
+}
+
+// exitPlaceholders is the exit status when the only thing that keeps the
+// result from compiling is the __w places left for a person.
+const exitPlaceholders = 3
+
+// declarePlaceholder declares __w for the compile check in the package
+// name at dir, unless the package declares one of its own.
+func (o output) declarePlaceholder(pkg *types.Package, dir, name string) {
+	if pkg.Name() == name && pkg.Scope().Lookup("__w") != nil {
+		return
+	}
+	file := "zz_dstmigrate_placeholder.go"
+	if strings.HasSuffix(name, "_test") {
+		file = "zz_dstmigrate_placeholder_x_test.go"
+	}
+	file = filepath.Join(dir, file)
+	o.placeholders[file] = []byte("package " + name + "\n\nimport dstPlaceholder \"" + dstPath + "\"\n\nvar __w *dstPlaceholder.World\n")
 }
 
 // hasMarker reports whether any of files has a //dst:simulated comment.

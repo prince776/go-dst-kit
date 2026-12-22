@@ -98,6 +98,24 @@ nothing.
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
 
+Having written, it type-checks what it wrote: every package of the
+module, tests included, for this platform and for those built by the files
+that build constraints left out of the run. Each of those files is named as
+not migrated: check it by hand. An error in a package that compiled for
+that platform before the run is listed with its position, and the files
+stay rewritten (`__w` leaves them unfinished anyway, and version control
+has the originals):
+
+| Exit status | The result |
+|---|---|
+| 0 | compiles |
+| 3 | compiles except for the listed `__w` places |
+| 1 | does not compile elsewhere (or the run failed) |
+
+The module must require go-dst-kit first (`go get
+github.com/prince776/go-dst-kit`), or the check can't get past the import.
+With `-n` the same check runs and nothing is written.
+
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
 a World in: the summary lists each `__w` by line and column, and counts

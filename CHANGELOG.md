@@ -320,6 +320,12 @@
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- `dstmigrate` could leave code that didn't compile and exit 0, on this
+  platform or, through files their build constraints left out without a
+  word, on another. It now names each such file, type-checks what it wrote
+  (tests included, for the platforms those files build on) and names every
+  place that doesn't compile. It exits 1 then, and 3 when only the `__w`
+  places are left to wire.
 
 ## v0.3.0 (2026-12-10), the first release
 
