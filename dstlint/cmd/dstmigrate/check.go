@@ -309,7 +309,7 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, 
 	noCheck := map[string][]string{} // cgo package -> platforms
 	defer func() {
 		for _, pkg := range slices.Sorted(maps.Keys(noCheck)) {
-			fmt.Fprintf(os.Stderr, "dstmigrate: NOT checked: %s uses cgo, and cgo did not run for %s (a package it imports doesn't compile, or there is no C compiler for the platform)\n",
+			fmt.Fprintf(os.Stderr, "dstmigrate: NOT checked: %s uses cgo, and cgo did not run for %s (it needs a C compiler and headers for the platform, and every package it imports to compile)\n",
 				pkg, strings.Join(noCheck[pkg], ", "))
 		}
 	}()
