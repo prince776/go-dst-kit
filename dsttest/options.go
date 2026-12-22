@@ -232,6 +232,14 @@ type Options struct {
 	KeepGoing bool
 	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
+	// ExactTime keeps simulated time exact: goroutines' work takes none.
+	// In half the seeds the clock otherwise moves a little while they
+	// work, as it does in production, so a deadline can pass between two
+	// steps, and a Sleep of 100ms may be measured as 100.02ms. Set it for
+	// a test that asserts exact times; better, let the test accept a
+	// later one. A loop that only polls takes time all the same: it would
+	// never end.
+	ExactTime bool
 	// Points overrides fault points by name prefix, the longest matching
 	// prefix winning: {"objstore.": {}} silences the objstore points,
 	// {"objstore.put": {FailAfter: 0.1}} makes 10% of puts lose their

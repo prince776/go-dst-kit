@@ -84,6 +84,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -704,7 +705,7 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 		}
 	}
 	if err != nil {
-		return nil, ctxStatus(ctx, status.Error(codes.Unavailable, err.Error()))
+		return nil, ctxStatus(ctx, err)
 	}
 	cs := &clientCall{ctx: ctx, f: &framer{c: c, br: bufio.NewReader(c)}}
 	var timeout time.Duration
@@ -724,6 +725,9 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 	return cs, nil
 }
 
+// ctxStatus is the status of a call its connection's err ended: ctx's
+// end, if that is behind it. The connection's deadline is ctx's, and may
+// fire first at that instant.
 func ctxStatus(ctx context.Context, err error) error {
 	switch ctx.Err() {
 	case context.DeadlineExceeded:
@@ -731,7 +735,10 @@ func ctxStatus(ctx context.Context, err error) error {
 	case context.Canceled:
 		return status.Error(codes.Canceled, "context canceled")
 	}
-	return err
+	if _, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) {
+		return status.Error(codes.DeadlineExceeded, "context deadline exceeded")
+	}
+	return status.Error(codes.Unavailable, err.Error())
 }
 
 // clientCall is one call on the client: it implements grpc.ClientStream.
@@ -761,7 +768,7 @@ func (cs *clientCall) toStatus(err error) error {
 	if _, ok := status.FromError(err); ok && err != nil {
 		return err
 	}
-	return ctxStatus(cs.ctx, status.Error(codes.Unavailable, err.Error()))
+	return ctxStatus(cs.ctx, err)
 }
 
 // next reads frames until a message or the end of the call.

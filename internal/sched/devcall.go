@@ -49,10 +49,10 @@ import (
 // without it a device's timer is AtFor's, run on the loop.
 //
 //go:norace
-func (s *Scheduler) DevAfter(i Inc, when time.Duration, fn func()) Timer {
+func (s *Scheduler) DevAfter(line uint64, i Inc, when time.Duration, fn func()) Timer {
 	t := &devTimer{s: s, fn: fn}
 	RaceRelease(unsafe.Pointer(t))
-	return s.AtFire(i, when, t)
+	return s.atFire(line, i, when, t)
 }
 
 // devTimer is a timer DevAfter or AtGo armed; its address is the

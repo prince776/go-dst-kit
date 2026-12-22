@@ -51,6 +51,13 @@ type Settings struct {
 	PCTDepth   int    // 0: uniform scheduling; else PCT with this depth
 	PCTHorizon uint64 // steps PCT's priority drops are drawn from
 
+	// WorkChance is the chance, before each step of a goroutine, that the
+	// clock moves though goroutines can run: work takes time. WorkMax
+	// bounds what one busy stretch takes. Zero in half the seeds, in the
+	// recovery phase and with Options.ExactTime.
+	WorkChance float64
+	WorkMax    time.Duration
+
 	// Start is what clocks read at the start of the run: in half the seeds
 	// a random instant in 2030, in the other half just before a midnight,
 	// a month or a new year, so the boundary falls inside the run.
@@ -90,6 +97,9 @@ func (s Settings) String() string {
 	if s.PCTDepth > 0 {
 		sched = fmt.Sprintf("pct depth %d, horizon %d", s.PCTDepth, s.PCTHorizon)
 	}
+	if s.WorkChance > 0 {
+		sched += fmt.Sprintf(", work takes time (chance %.2g%% a step, up to %v)", 100*s.WorkChance, s.WorkMax.Round(time.Microsecond))
+	}
 	return fmt.Sprintf("sched %s, start %s, GOMAXPROCS %d, NumCPU %d, net latency %v+%v, disk{ordered %v, fsync %v}",
 		sched, s.Start.Format(time.RFC3339Nano), s.GOMAXPROCS, s.NumCPU, s.MinLatency, s.MeanLatency, s.DiskOrdered, s.SyncLatency)
 }
@@ -111,6 +121,11 @@ func drawSettings(seed uint64, runLen time.Duration) Settings {
 		// 100,000 steps, since a run's length isn't known in advance.
 		s.PCTDepth = 1 + r.IntN(3)
 		s.PCTHorizon = uint64(math.Pow(10, 2+float64(3*r.Float64())))
+	}
+	if r := runRand(seed, "run/work"); r.IntN(2) == 0 {
+		// Log-uniform: 0.1% to 30% of steps, 10µs to 100ms.
+		s.WorkChance = math.Pow(10, -3+float64(2.5*r.Float64()))
+		s.WorkMax = time.Duration(math.Pow(10, 4+float64(4*r.Float64())))
 	}
 	s.Start = drawStart(runRand(seed, "run/start"), runLen)
 	s.GOMAXPROCS, s.NumCPU = drawProcs(seed)

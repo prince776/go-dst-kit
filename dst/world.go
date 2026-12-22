@@ -489,6 +489,7 @@ func (w *World) Now() time.Time {
 	if !w.s.Reads() { // a foreign goroutine: the run fails ([foreign-reads-fail])
 		return w.epoch
 	}
+	w.s.ClockRead()
 	return w.simNow()
 }
 
@@ -511,6 +512,7 @@ func (w *World) Since(t time.Time) time.Duration {
 	if !w.s.Reads() {
 		return 0
 	}
+	w.s.ClockRead()
 	return sched.SatSub(w.simNow().Sub(t), w.m.Era().Steps-w.m.StepsOf(t.Location()))
 }
 
@@ -522,6 +524,7 @@ func (w *World) Until(t time.Time) time.Duration {
 	if !w.s.Reads() {
 		return 0
 	}
+	w.s.ClockRead()
 	return sched.SatSub(t.Sub(w.simNow()), w.m.StepsOf(t.Location())-w.m.Era().Steps)
 }
 

@@ -358,6 +358,9 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		panic("dsttest: " + err.Error())
 	}
 	settings := drawSettings(seed, opts.FaultPhase+opts.RecoveryPhase)
+	if opts.ExactTime {
+		settings.WorkChance, settings.WorkMax = 0, 0
+	}
 	if !opts.Start.IsZero() {
 		settings.Start = opts.Start
 	}
@@ -439,6 +442,8 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		FaultRun:         fault.Run{FaultPhase: opts.FaultPhase},
 		PCTDepth:         settings.PCTDepth,
 		PCTHorizon:       settings.PCTHorizon,
+		WorkChance:       settings.WorkChance,
+		WorkMax:          settings.WorkMax,
 		Start:            settings.Start,
 		Procs:            settings.GOMAXPROCS,
 		CPUs:             settings.NumCPU,
@@ -570,6 +575,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		// faults themselves start when setup returns.
 		h.phase = Faulty
 		h.root = sched.CurrentTask()
+		h.sim.S.KeepExact()
 		setup(h)
 		h.setupDone = true
 		h.points.SetActive(true)
@@ -577,6 +583,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.points.SetActive(false) // and every outage with it
 		h.faults.Active = false   // no per-call fault fires from now on
 		h.phase = Recovery
+		h.sim.S.StopWork()
 		if sched.RaceSim() {
 			devmark.Call(h.sim.S, h.sim.Net.StopFaults) // race detection: device code
 		} else {

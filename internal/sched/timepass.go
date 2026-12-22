@@ -1,0 +1,302 @@
+package sched
+
+import (
+	"container/heap"
+	"fmt"
+	"math"
+	"math/rand/v2"
+	"time"
+)
+
+// timepass.go: how the clock moves. It never goes back, and never passes
+// a pending event. It moves
+//
+//   - when no goroutine of a running machine can run: to the next event
+//     (loop);
+//   - while goroutines can run: a little, now and then, as if one had
+//     been preempted (Options.WorkChance), and by stepTime a step once it
+//     has stood still for stillSteps steps;
+//   - while all that could run only poll (an atomic, the clock): by a
+//     little more each round (creep).
+//
+// What is due fires before the next step or a few steps later, and
+// what is due together fires in an order the seed picks.
+
+const (
+	// stillSteps is how many steps may pass at one instant before each
+	// further one takes stepTime: a loop waiting for the time to pass
+	// ends ([busy-loop-takes-time]).
+	stillSteps = 10_000
+	stepTime   = time.Microsecond
+	// clockReads is how often a task may read the clock within one step
+	// before it is polling it.
+	clockReads = 1000
+	// creepDouble is the rounds of polling after which a round takes
+	// twice as long. A loop that polls once an item and does its work
+	// takes about 8ms for 10,000 items; one that waits an hour gets
+	// there in some 20,000 rounds.
+	creepDouble = 1024
+)
+
+// timePass is the loop's state of it.
+type timePass struct {
+	rng *rand.Rand
+	due float64 // the chance, at each step, that an event due fires first
+
+	quiet time.Duration // the last instant nothing could run: WorkMax counts from it
+	move  bool          // AtomicPoint drew a move: the loop makes it
+
+	exact *Task // KeepExact's
+
+	stillAt   time.Duration // the clock, stillFrom the step since which it stands there
+	stillFrom uint64
+}
+
+func (s *Scheduler) initTime() {
+	s.pass.rng = s.Rand("time")
+	// From firing at once to letting goroutines go first for some 64
+	// steps: in some seeds what one timer woke is well under way when the
+	// next fires, in others hardly begun.
+	s.pass.due = math.Pow(2, -6*s.ConfigRand("time").Float64())
+}
+
+// KeepExact holds the clock while the current task can run: what it does
+// at a time it slept until happens at that time (the runner's faults and
+// phases).
+func (s *Scheduler) KeepExact() { s.pass.exact = s.Current() }
+
+// StopWork ends the moves Options.WorkChance makes (the runner's recovery
+// phase: a quiet period to finish in).
+func (s *Scheduler) StopWork() { s.opts.WorkChance = 0 }
+
+// NewLine numbers a line of events: those armed with AtLine under one
+// number that are due together fire in the order they were armed.
+func (s *Scheduler) NewLine() uint64 { s.lines++; return s.lines }
+
+// tie places an event among those due at the same instant. A line's get
+// one place, where seq orders them.
+//
+//go:norace
+func (s *Scheduler) tie(line uint64, at time.Duration, seq uint64) uint64 {
+	if line != 0 {
+		return mix64(mix64(s.opts.Seed^line*0x9e3779b97f4a7c15) ^ uint64(at))
+	}
+	return mix64(s.curSeed ^ mix64(seq))
+}
+
+// mix64 is splitmix64's finalizer.
+func mix64(x uint64) uint64 {
+	x += 0x9e3779b97f4a7c15
+	x = (x ^ x>>30) * 0xbf58476d1ce4e5b9
+	x = (x ^ x>>27) * 0x94d049bb133111eb
+	return x ^ x>>31
+}
+
+// head is the next event, those stopped or of a dead incarnation dropped
+// ([dead-runs-nothing]); nil if there is none.
+//
+//go:norace
+func (s *Scheduler) head() *event {
+	for len(s.events) > 0 {
+		e := s.events[0]
+		if (e.fn != nil || e.f != nil) && e.owner.Alive() {
+			return e
+		}
+		heap.Pop(&s.events)
+	}
+	return nil
+}
+
+// busy reports whether a goroutine can run. One of a paused machine
+// can't, though it is runnable.
+//
+//go:norace
+func (s *Scheduler) busy() bool {
+	if s.pausedN == 0 {
+		return len(s.runnable) > 0
+	}
+	for _, t := range s.runnable {
+		if !t.Machine.paused {
+			return true
+		}
+	}
+	return false
+}
+
+// eventFirst reports, before a step, whether an event fires first. It
+// moves the clock for the work the goroutines do, to the next event at
+// most.
+//
+//go:norace
+func (s *Scheduler) eventFirst() bool {
+	if !s.busy() {
+		return false // the loop goes to the event
+	}
+	e := s.head()
+	if e == nil || e.at > s.now {
+		s.work(e)
+	}
+	return e != nil && e.at <= s.now && s.pass.rng.Float64() < s.pass.due
+}
+
+// work moves the clock while goroutines can run, next being the next
+// event (nil: none).
+//
+//go:norace
+func (s *Scheduler) work(next *event) {
+	p := &s.pass
+	if p.exact != nil && p.exact.state == runnable {
+		p.move = false
+		return
+	}
+	if s.now != p.stillAt {
+		p.stillAt, p.stillFrom = s.now, s.steps
+	}
+	var d time.Duration
+	if p.move || s.drawWork() {
+		p.move = false
+		// Log-uniform over four decades: most moves are far smaller than
+		// what is left, so one doesn't use it up.
+		d = time.Duration(float64(s.workLeft()) * math.Pow(10, -4*p.rng.Float64()))
+	}
+	still := s.steps-p.stillFrom >= stillSteps
+	if d <= 0 && still {
+		d = stepTime
+	}
+	if d <= 0 {
+		return
+	}
+	s.moveTo(SatAdd(s.now, d), next)
+	if still {
+		p.stillAt, p.stillFrom = s.now, s.steps-stillSteps // the next step takes its time too
+	}
+}
+
+// drawWork draws whether the clock moves before this step.
+//
+//go:norace
+func (s *Scheduler) drawWork() bool {
+	return s.opts.WorkChance > 0 && s.workLeft() > 0 && s.pass.rng.Float64() < s.opts.WorkChance
+}
+
+// workLeft is how much further the goroutines' work may move the clock
+// before nothing can run.
+//
+//go:norace
+func (s *Scheduler) workLeft() time.Duration {
+	return SatSub(SatAdd(s.pass.quiet, s.opts.WorkMax), s.now)
+}
+
+// moveTo moves the clock to t, or to next's time if that comes first.
+//
+//go:norace
+func (s *Scheduler) moveTo(t time.Duration, next *event) {
+	if next != nil && next.at < t {
+		t = next.at
+	}
+	if t <= s.now {
+		return
+	}
+	s.now = t
+	s.Trace(uint64(t))
+}
+
+// interrupts reports whether something may come before the next operation
+// of a task that is alone: an event that is due, or a move of the clock.
+//
+//go:norace
+func (s *Scheduler) interrupts() bool {
+	if e := s.head(); e != nil && e.at <= s.now {
+		return true
+	}
+	if !s.pass.move && s.drawWork() {
+		s.pass.move = true
+	}
+	return s.pass.move
+}
+
+// ClockRead tells the scheduler that its caller, which Reads let through,
+// read the clock. A task
+// that does nothing else is polling it: it parks as a spinner, and the
+// clock creeps on ([clock-poll-progresses]).
+//
+//go:norace
+func (s *Scheduler) ClockRead() {
+	t := s.running.Load()
+	if t == nil || s.hooking {
+		return // a callback's, an invariant's; a crash hook's
+	}
+	if t.readStep != s.steps {
+		t.readStep, t.reads = s.steps, 0
+	}
+	n := clockReads
+	if t.rounds > 0 { // known to be polling
+		n = spinReads
+	}
+	if t.reads++; t.reads < n {
+		return
+	}
+	raceOff()
+	s.spin(t, "polling the clock (waiting for time to pass)")
+	raceOn()
+}
+
+// spin parks t, which is polling, until something else happens or the
+// clock has crept on.
+//
+//go:norace
+func (s *Scheduler) spin(t *Task, why string) {
+	t.rounds++
+	s.atomicStep = true
+	t.state = parked
+	t.softSpin = true
+	t.blocked = why
+	s.spinners = append(s.spinners, t)
+	s.spinStep = true
+	s.noteSite(t)
+	s.handOff(t)
+	t.awaitBaton()
+	t.blocked = ""
+	if t.killed {
+		t.end()
+	}
+}
+
+// creep moves the clock on by one round of polling and lets the pollers
+// look again, when nothing else can run, next being the next event (nil:
+// none). It reports false when no one polls, or the round reaches next.
+//
+//go:norace
+func (s *Scheduler) creep(next *event) bool {
+	rounds := -1 // of the one that has polled least
+	for _, t := range s.spinners {
+		if t.softSpin && !t.Machine.paused && (rounds < 0 || t.rounds < rounds) {
+			rounds = t.rounds
+		}
+	}
+	if rounds < 0 {
+		return false
+	}
+	d := time.Duration(float64(stepTime) * math.Pow(2, float64(min(rounds, 40*creepDouble))/creepDouble))
+	if next != nil && next.at <= SatAdd(s.now, d) {
+		return false
+	}
+	if next == nil {
+		// Nothing else can happen: a poll of the clock ends, and one of an
+		// atomic is a livelock.
+		if s.fruitless++; s.fruitless > spinLimit {
+			s.Fail(&LimitError{fmt.Sprintf("goroutines spun on atomics or the clock %d times until t=%v with nothing else able to happen: no other goroutine runnable and no timer pending (%s)", spinLimit, s.now, s.busiest())})
+			return true
+		}
+	}
+	s.moveTo(SatAdd(s.now, d), nil)
+	if s.opts.MaxTime > 0 && s.now > s.opts.MaxTime {
+		s.Fail(s.timeLimit())
+		return true
+	}
+	return s.wakeSoftSpinners()
+}
+
+func (s *Scheduler) timeLimit() error {
+	return &LimitError{fmt.Sprintf("the run didn't finish within %v of simulated time; busiest: %s", s.opts.MaxTime, s.busiest())}
+}

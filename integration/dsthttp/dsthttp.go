@@ -91,6 +91,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -821,6 +822,18 @@ type transport struct{ w *dst.World }
 
 var longAgo = time.Unix(1, 0)
 
+// ctxErr is err, or ctx's error if ctx is what ended the request. The
+// connection's deadline is ctx's, and may fire first at that instant.
+func (t transport) ctxErr(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if dl, ok := ctx.Deadline(); ok && errors.Is(err, os.ErrDeadlineExceeded) && t.w.Until(dl) <= 0 {
+		return context.DeadlineExceeded
+	}
+	return err
+}
+
 func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Scheme != "http" {
 		return nil, fmt.Errorf("dsthttp: unsupported scheme %q", req.URL.Scheme)
@@ -832,10 +845,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	c, err := t.w.Net().DialContext(ctx, "tcp", host)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+		return nil, t.ctxErr(ctx, err)
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		c.SetDeadline(dl)
@@ -844,10 +854,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	fail := func(err error) (*http.Response, error) {
 		stop()
 		c.Close()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+		return nil, t.ctxErr(ctx, err)
 	}
 	out := req.Clone(ctx)
 	out.Close = true // one request per connection
@@ -858,7 +865,7 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return fail(err)
 	}
-	resp.Body = &body{ReadCloser: resp.Body, c: c, stop: stop, ctx: ctx}
+	resp.Body = &body{ReadCloser: resp.Body, c: c, stop: stop, ctx: ctx, t: t}
 	return resp, nil
 }
 
@@ -867,12 +874,13 @@ type body struct {
 	c    net.Conn
 	stop func() bool
 	ctx  context.Context
+	t    transport
 }
 
 func (b *body) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if err != nil && !errors.Is(err, io.EOF) && b.ctx.Err() != nil {
-		err = b.ctx.Err()
+	if err != nil && !errors.Is(err, io.EOF) {
+		err = b.t.ctxErr(b.ctx, err)
 	}
 	return n, err
 }

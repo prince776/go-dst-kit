@@ -85,14 +85,21 @@ func server(h *dsttest.Harness, got *[]byte, greet string) *dsttest.Host {
 	})
 }
 
+// dialB connects to b, which may not be listening yet: the hosts start
+// together, in any order.
 func dialB(w *dst.World) net.Conn {
 	ctx, cancel := dst.WithTimeout(w, context.Background(), 5*time.Second)
 	defer cancel()
-	c, err := w.Net().DialContext(ctx, "tcp", "b:7")
-	if err != nil {
-		failf("dial b:7: %v", err)
+	for {
+		c, err := w.Net().DialContext(ctx, "tcp", "b:7")
+		if err == nil {
+			return c
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) || ctx.Err() != nil {
+			failf("dial b:7: %v", err)
+		}
+		w.Sleep(time.Millisecond)
 	}
-	return c
 }
 
 // readErr is the error a Read gets within d (nil: it read something).
