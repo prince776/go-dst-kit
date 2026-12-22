@@ -166,6 +166,10 @@ func TestCloseCutsAtOnce(t *testing.T) {
 				}
 				entered.Send(struct{}{})
 				release.Recv() // still running when the client is told
+				// The client can hear of it before net/http's server does.
+				for i := 0; i < 500 && r.Context().Err() == nil; i++ {
+					srv.Sleep(10 * time.Millisecond)
+				}
 				ctxErr := r.Context().Err()
 				io.WriteString(rw, "two")
 				ferr := http.NewResponseController(rw).Flush()

@@ -194,11 +194,17 @@ func TestDebugStartsDelve(t *testing.T) {
 		t.Errorf("an old Delve: exit %d: %s", code, msg)
 	}
 	t.Setenv("DST_DLV", "")
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("no go on the PATH")
+	// Only Delve goes from the PATH: under -race, go needs the C compiler.
+	var path []string
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if !fileExists(filepath.Join(d, "dlv")) {
+			path = append(path, d)
+		}
 	}
-	t.Setenv("PATH", filepath.Dir(goBin))
+	t.Setenv("PATH", strings.Join(path, string(filepath.ListSeparator)))
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go on the PATH but beside a dlv")
+	}
 	t.Setenv("GOPATH", t.TempDir())
 	t.Setenv("GOBIN", "")
 	if _, msg, code := debug(dir); code == 0 || !strings.Contains(msg, "go install github.com/go-delve/delve/cmd/dlv@latest") {
