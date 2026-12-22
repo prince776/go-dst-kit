@@ -25,6 +25,8 @@
 //   - A killed process's sockets close: its peers read what it wrote,
 //     then EOF; dials to its ports are refused. A connection nobody had
 //     accepted is reset when its listener closes.
+//   - A listener on a loopback address is its own host's: a dial from
+//     another is refused.
 //   - Data sent to a closed connection is answered with a reset.
 //   - A port can flap (PortFlap): the switch renegotiates the link under
 //     a Write and the connection is reset at both ends.
@@ -290,10 +292,14 @@ func (h *host) resolve(network, address string) (addr, error) {
 	if err != nil || port < 0 || port > 65535 {
 		return addr{}, fmt.Errorf("invalid port %q", ps)
 	}
-	if name == "" || name == "localhost" {
+	if name == "" || loopback(name) {
 		name = h.name
 	}
 	return addr{name, port}, nil
+}
+
+func loopback(name string) bool {
+	return name == "localhost" || name == "127.0.0.1" || name == "::1"
 }
 
 func (h *host) ListenPacket(network, address string) (net.PacketConn, error) {
@@ -319,7 +325,8 @@ func (h *host) Listen(network, address string) (net.Listener, error) {
 	if h.listeners[a.port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	l := &listener{h: h, a: a, owner: h.owner(), cond: newCond()}
+	name, _, _ := net.SplitHostPort(address) // resolve parsed it
+	l := &listener{h: h, a: a, owner: h.owner(), local: loopback(name), cond: newCond()}
 	h.listeners[a.port] = l
 	return l, nil
 }
@@ -363,7 +370,7 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 		return nil, opErr(err)
 	}
 	l := th.listeners[to.port]
-	if l == nil || !th.h.Up() {
+	if l == nil || l.local && th != h || !th.h.Up() {
 		return nil, opErr(syscall.ECONNREFUSED)
 	}
 	h.nextPort++
@@ -383,6 +390,7 @@ type listener struct {
 	owner  string
 	queue  []*conn
 	closed bool
+	local  bool // bound to loopback
 	cond   *dst.Cond
 }
 

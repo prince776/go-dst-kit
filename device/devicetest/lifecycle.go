@@ -3,9 +3,11 @@ package devicetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -114,6 +116,7 @@ var netLifecycleChecks = []LifecycleCheck{
 	{"lifecycle/partition-holds", partitionHolds},
 	{"lifecycle/power-loss-is-silent", powerLossIsSilent},
 	{"lifecycle/kill-sends-fin", killSendsFIN},
+	{"lifecycle/loopback-is-local", loopbackIsLocal},
 	{"lifecycle/unaccepted-at-power-loss-and-kill", unacceptedConns},
 	{"lifecycle/nothing-crosses-boots", nothingCrossesBoots},
 	{"lifecycle/senders-power-loss-drops-held", sendersPowerLossDropsHeld},
@@ -201,6 +204,98 @@ func powerLossIsSilent(h *dsttest.Harness) func(w *dst.World) {
 		c.Write([]byte("are you there?"))
 		if err := readErr(w, c, 5*time.Second); !errors.Is(err, syscall.ECONNRESET) {
 			failf("a write to a host that lost power and came back: then %v, want a reset", err)
+		}
+	}
+}
+
+// A server bound to a loopback address is its own host's: that host's
+// dials reach it, another's are refused, as for a port nobody listens on;
+// and its datagram sockets get no other host's datagrams.
+func loopbackIsLocal(h *dsttest.Harness) func(w *dst.World) {
+	addrs := []string{"localhost:7", "127.0.0.1:8", "[::1]:9"}
+	var (
+		done, datagrams bool
+		why             string
+		got             []string // what b's loopback socket received
+	)
+	h.Host("b", func(w *dst.World) {
+		for _, addr := range addrs {
+			ln, err := w.Net().Listen("tcp", addr)
+			if err != nil {
+				why, done = fmt.Sprintf("listen on %s: %v", addr, err), true
+				return
+			}
+			w.Go(func() {
+				for {
+					c, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					c.Close()
+				}
+			})
+			c, err := w.Net().Dial("tcp", addr)
+			if err != nil {
+				why, done = fmt.Sprintf("its own host's dial of %s: %v", addr, err), true
+				return
+			}
+			c.Close()
+		}
+		pc, err := w.Net().ListenPacket("udp", "127.0.0.1:10")
+		if errors.Is(err, errors.ErrUnsupported) {
+			done = true
+			return
+		}
+		if err != nil {
+			why, done = fmt.Sprintf("listen on udp 127.0.0.1:10: %v", err), true
+			return
+		}
+		own, err := w.Net().Dial("udp", "127.0.0.1:10")
+		if err != nil {
+			why, done = fmt.Sprintf("its own host's dial of udp 127.0.0.1:10: %v", err), true
+			return
+		}
+		own.Write([]byte("own"))
+		datagrams, done = true, true
+		buf := make([]byte, 16)
+		for {
+			n, _, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			got = append(got, string(buf[:n]))
+		}
+	})
+	return func(w *dst.World) {
+		for !done {
+			w.Sleep(time.Millisecond)
+		}
+		if why != "" {
+			failf("a server bound to loopback: %s", why)
+		}
+		for _, port := range []string{"7", "8", "9"} {
+			ctx, cancel := dst.WithTimeout(w, context.Background(), 5*time.Second)
+			c, err := w.Net().DialContext(ctx, "tcp", "b:"+port)
+			cancel()
+			if err == nil {
+				c.Close()
+			}
+			if !errors.Is(err, syscall.ECONNREFUSED) {
+				failf("another host's dial of port %s, bound to loopback: %v, want connection refused", port, err)
+			}
+		}
+		if !datagrams {
+			return
+		}
+		c, err := w.Net().Dial("udp", "b:10")
+		if err != nil {
+			failf("dial udp b:10: %v", err)
+		}
+		defer c.Close()
+		c.Write([]byte("remote"))
+		w.Sleep(time.Second)
+		if !slices.Equal(got, []string{"own"}) {
+			failf("a datagram socket bound to loopback received %q, want its own host's %q only", got, "own")
 		}
 	}
 }

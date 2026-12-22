@@ -35,9 +35,10 @@ func mux(w *dst.World) *http.ServeMux {
 	return m
 }
 
-// exercise serves the mux from srv and calls it from cli.
-func exercise(srv, cli *dst.World) error {
-	ln, err := srv.Net().Listen("tcp", "localhost:0")
+// exercise serves the mux from srv, listening on address, and calls it
+// from cli.
+func exercise(srv, cli *dst.World, address string) error {
+	ln, err := srv.Net().Listen("tcp", address)
 	if err != nil {
 		return err
 	}
@@ -85,14 +86,14 @@ func exercise(srv, cli *dst.World) error {
 // simulated World than on real net/http.
 func TestHandlersRunUnchanged(t *testing.T) {
 	w := dst.Current() // the default real World: real request contexts carry none, and FromContext falls back to it
-	if err := exercise(w, w); err != nil {
+	if err := exercise(w, w, "localhost:0"); err != nil {
 		t.Fatalf("real: %v", err)
 	}
 	for seed := uint64(1); seed <= 20; seed++ {
 		sim := simworld.New(simworld.Options{Seed: seed})
 		srv := sim.Machine("srv")
 		var err error
-		res := sim.Run(func(w *dst.World) { err = exercise(srv.World, w) })
+		res := sim.Run(func(w *dst.World) { err = exercise(srv.World, w, ":0") })
 		if res.Err != nil || err != nil {
 			t.Fatalf("sim seed %d: %v %v", seed, res.Err, err)
 		}
@@ -215,13 +216,13 @@ func TestHandlerContextCarriesWorld(t *testing.T) {
 	// The real World: request contexts carry none, so FromContext falls
 	// back to the real World the handler runs on.
 	w := dst.Current() // the default real World: real request contexts carry none, and FromContext falls back to it
-	if err := serveAndCheck(w, w); err != nil {
+	if err := serveAndCheck(w, w, "localhost:0"); err != nil {
 		t.Fatal(err)
 	}
 	sim := simworld.New(simworld.Options{Seed: 1})
 	srv := sim.Machine("srv")
 	var err error
-	res := sim.Run(func(cli *dst.World) { err = serveAndCheck(srv.World, cli) })
+	res := sim.Run(func(cli *dst.World) { err = serveAndCheck(srv.World, cli, ":0") })
 	if res.Err != nil {
 		t.Fatal(res.Err)
 	}
@@ -232,8 +233,8 @@ func TestHandlerContextCarriesWorld(t *testing.T) {
 
 // serveAndCheck serves a handler from srv and makes one request from cli;
 // the handler checks the World its request context carries with FromContext.
-func serveAndCheck(srv, cli *dst.World) error {
-	ln, err := srv.Net().Listen("tcp", "localhost:0")
+func serveAndCheck(srv, cli *dst.World, address string) error {
+	ln, err := srv.Net().Listen("tcp", address)
 	if err != nil {
 		return err
 	}

@@ -147,7 +147,7 @@ func (d *dial) send() {
 			return
 		}
 		l := dst.listeners[d.to.port]
-		if l == nil {
+		if l == nil || l.local && dst != d.h {
 			reply(func() { d.finish(nil, syscall.ECONNREFUSED) })
 			return
 		}
