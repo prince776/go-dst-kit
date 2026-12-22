@@ -672,7 +672,7 @@ $ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/6
 ...
 certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
 
-What it needs (8 runs):
+What it needs (6 runs):
   1 of its 7 numbered faults (some only took effect once others were dropped); with the other 6 dropped it still fails the same way, and dropping one of these too doesn't:
     fault event 3: link.cut at 8.594s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
   replay it with only those: -dst.path='6~1,2,c1,c2,c3,c4'
