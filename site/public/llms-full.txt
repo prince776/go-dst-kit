@@ -14364,7 +14364,7 @@ library.
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
 | Host names and addresses | abstracted | a host is reached by its name (or an IP literal it is named by); no DNS |
 | `dsthttp` | API-equivalent, for handlers and clients | `net/http`'s handlers, clients and types over the World's network; the server loop and transport are the kit's (one connection per request, a response buffered until the handler returns or flushes) |
-| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
+| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors (given with dstgrpc's options; grpc's own are refused) work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
 | Your own devices | yours | a named device or a custom disk is exactly as faithful as its fake |
 
 ## Platforms
@@ -14910,6 +14910,49 @@ over workers.
   the replay line without a word. The report, `dst explain`, `dst replay` and
   `dst debug` now name it.
 
+- `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
+  replaced, so authentication and retry middleware never ran. One that sends
+  through an `*http.Transport` now fails the run: build it over
+  `dsthttp.Transport(w, base)`.
+- A simulated server's `WriteTimeout` ends a response the handler didn't
+  `Flush`: it was sent however late. A write that hits it ends the request's
+  context. A connection closed with no answer is `io.EOF` to the client, as
+  in net/http.
+- In a simulation `dsthttp.Close` cuts the connections being served at once.
+  It only expired their deadlines: the client heard when the handler returned,
+  and a stream under a `WriteTimeout` ran on to its end. A handler's
+  `http.ResponseController` `Flush` now reports a failed write.
+- In a simulation a client's `Timeout` covers the whole request. It started
+  again at each redirect.
+- A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
+  `Serve` does; it waited for the handlers, so a program that exits on
+  `Serve`'s return without waiting for `Shutdown` passed.
+- In a simulation, cancelling a streaming `dstgrpc` call ends the server
+  handler's context. It never did, so a subscription ran on after its client
+  left. The client's `CloseSend` now returns nil, as gRPC's does.
+- A simulated `dstgrpc` handler's context has the client's `peer`,
+  `:authority`, `user-agent` and `content-type`, and `grpc.Peer` is filled
+  in. All were missing.
+- A simulated `dstgrpc.NewClient` fails, and `NewServer` panics, on an
+  interceptor given with grpc's own option (`grpc.UnaryInterceptor` and
+  kin): it was ignored, so a test passed without it ever running. Use
+  `dstgrpc.UnaryInterceptorOption` and kin, which `dstmigrate` writes.
+- Race detection no longer reports data races inside `dstgrpc`, which failed
+  any simulated run with two calls at once. A `dstgrpc` seed may replay
+  differently.
+- A simulated `dsthttp` client with a `Timeout` panicked on a
+  `RoundTripper` of its own answering with no `Body`, or with nothing;
+  both are now what `net/http` makes of them.
+- A simulated `dstgrpc` handler blocked in `SendMsg` when its client
+  cancels gets `Canceled`, as from gRPC; it got the network's error.
+- A simulated handler's request context ends when a read of its request body
+  fails, as in `net/http`: the server was closed, the client went away or
+  `ReadTimeout` passed.
+- A simulated `dstgrpc` server's `Stop` missed a call that was just
+  arriving: its handler began after the `Stop` and was never told to end.
+- A simulated `dstgrpc` call sends `grpc.CallAuthority` and
+  `grpc.CallContentSubtype("proto")`, which it ignored. Another content
+  subtype now fails the call: a simulation marshals only proto.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24076,8 +24119,12 @@ and the transport dials through the World's network, one connection per request.
 A simulated server models, on the World's clock: the Handler (nil is
 http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
 MaxHeaderBytes, and Shutdown (which drains the calls being served) and Close
-(which cuts them), as net/http does. A simulated client keeps its CheckRedirect
-and Jar, and its Timeout bounds the whole request on the World's clock.
+(which cuts them), as net/http does. A simulated client keeps its CheckRedirect,
+Jar and a RoundTripper of its own, and its Timeout bounds the whole request on
+the World's clock. An *http.Transport is replaced by one that dials the World's
+network; a RoundTripper of the caller's own (retries, authentication, tracing)
+runs as it is, so build it over Transport(w, base), not over an *http.Transport:
+that would reach the operating system's network, and fails the run.
 
 What the simulation doesn't model (a production setting of any of these is kept:
 the real World uses it, the simulated one ignores it): TLS (ServeTLS and Serve
@@ -24085,6 +24132,14 @@ simulate plaintext, so TLSConfig does nothing; no https URLs), keep-alive reuse
 (one connection per request), HTTP/2, CONNECT, protocol upgrades and websockets,
 the server's IdleTimeout, ConnContext, ConnState, BaseContext, ErrorLog and the
 rest of http.Server, and everything on http.Transport but the dial.
+
+Two differences to watch for. Shutdown in a simulation waits for a kept-alive
+connection that is idle, where net/http closes it; the simulated client keeps
+none, so only a connection the program dials itself does this. And a client's
+own RoundTripper is caught using an *http.Transport only on the request it was
+given (or one with its context): one that builds a request with a fresh context
+and sends it through http.DefaultTransport reaches the operating system's
+network unnoticed.
 
 Verified:
   - [handlers-run-unchanged] The same handlers and client calls work in both
@@ -24109,7 +24164,26 @@ Verified:
     beyond MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is refused
     with 431, a nil Handler is http.DefaultServeMux, Shutdown lets a call in
     flight finish while Close cuts it, and a client's Timeout ends a request
-    that outlives it.
+    that outlives it, redirects and all.
+  - [client-transport-kept] In a simulated World a client's RoundTripper of its
+    own sees every request and its answer is the client's, as in the real World;
+    a request it hands to an *http.Transport (http.DefaultTransport among them)
+    panics before that transport opens a connection.
+  - [write-timeout-ends-response] In both Worlds a response not sent by the
+    server's WriteTimeout, flushed or not, isn't: its client gets io.EOF (or the
+    stream cut), and the handler's write that would reach the connection fails
+    and ends the request's context. A simulated server holds a response until
+    Flush or the handler's return, so a client gets nothing of a large one that
+    net/http would have sent in part.
+  - [close-cuts] In both Worlds Close cuts the calls being served at once,
+    their handlers still running: a client waiting for an answer gets io.EOF,
+    one reading a stream an error, and what the handler flushes fails.
+    Its context ends at once if it has read its request body or has none;
+    otherwise when a read of the body fails (a handler that neither reads nor
+    writes isn't told, in either).
+  - [serve-returns-on-shutdown] In both Worlds Serve returns
+    http.ErrServerClosed as Shutdown begins, not when the calls being served
+    end; Shutdown returns when they have.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context
@@ -24138,9 +24212,11 @@ func Client(w *dst.World, c *http.Client) *http.Client
     *http.Transport (nil: http.DefaultTransport) as Transport(w, it) makes it,
     keeping its settings; a RoundTripper of the caller's own is kept as it is,
     since only it knows how it dials (nil c: DefaultClient(w)). In a simulated
-    World it is a copy of c whose Transport is w's (Transport(w, nil)),
-    keeping c's CheckRedirect and Jar; c's Timeout bounds the whole request on
-    the World's clock.
+    World it is a copy of c (nil: http.DefaultClient) keeping CheckRedirect and
+    Jar. Its Transport (nil: http.DefaultTransport), if an *http.Transport,
+    is replaced by Transport(w, it); a RoundTripper of the caller's own is kept,
+    and must send through Transport(w, base) ([client-transport-kept]).
+    c's Timeout bounds the whole request on the World's clock.
 
 func Close(w *dst.World, srv *http.Server) error
     Close is srv.Close() for w: it stops the server accepting and cuts the
@@ -24168,8 +24244,9 @@ func Serve(w *dst.World, srv *http.Server, ln net.Listener) error
     Serve is srv.Serve(ln) for w. In the real World it is exactly srv.Serve(ln).
     In a simulated World it accepts connections on ln and serves each with
     srv's handler, modelling the package's list (above) of srv's settings,
-    until ln fails or the server is shut down: after Shutdown it returns
-    http.ErrServerClosed, as srv.Serve does.
+    until ln fails or the server is shut down: at Shutdown or Close it returns
+    http.ErrServerClosed at once, as srv.Serve does, whatever calls are still
+    being served; wait for Shutdown to return, not Serve.
 
     Serve blocks: start it with w.Go, not a go statement, so the simulation runs
     it.

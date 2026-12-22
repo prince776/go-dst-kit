@@ -351,6 +351,49 @@
   the replay line without a word. The report, `dst explain`, `dst replay` and
   `dst debug` now name it.
 
+- `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
+  replaced, so authentication and retry middleware never ran. One that sends
+  through an `*http.Transport` now fails the run: build it over
+  `dsthttp.Transport(w, base)`.
+- A simulated server's `WriteTimeout` ends a response the handler didn't
+  `Flush`: it was sent however late. A write that hits it ends the request's
+  context. A connection closed with no answer is `io.EOF` to the client, as
+  in net/http.
+- In a simulation `dsthttp.Close` cuts the connections being served at once.
+  It only expired their deadlines: the client heard when the handler returned,
+  and a stream under a `WriteTimeout` ran on to its end. A handler's
+  `http.ResponseController` `Flush` now reports a failed write.
+- In a simulation a client's `Timeout` covers the whole request. It started
+  again at each redirect.
+- A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
+  `Serve` does; it waited for the handlers, so a program that exits on
+  `Serve`'s return without waiting for `Shutdown` passed.
+- In a simulation, cancelling a streaming `dstgrpc` call ends the server
+  handler's context. It never did, so a subscription ran on after its client
+  left. The client's `CloseSend` now returns nil, as gRPC's does.
+- A simulated `dstgrpc` handler's context has the client's `peer`,
+  `:authority`, `user-agent` and `content-type`, and `grpc.Peer` is filled
+  in. All were missing.
+- A simulated `dstgrpc.NewClient` fails, and `NewServer` panics, on an
+  interceptor given with grpc's own option (`grpc.UnaryInterceptor` and
+  kin): it was ignored, so a test passed without it ever running. Use
+  `dstgrpc.UnaryInterceptorOption` and kin, which `dstmigrate` writes.
+- Race detection no longer reports data races inside `dstgrpc`, which failed
+  any simulated run with two calls at once. A `dstgrpc` seed may replay
+  differently.
+- A simulated `dsthttp` client with a `Timeout` panicked on a
+  `RoundTripper` of its own answering with no `Body`, or with nothing;
+  both are now what `net/http` makes of them.
+- A simulated `dstgrpc` handler blocked in `SendMsg` when its client
+  cancels gets `Canceled`, as from gRPC; it got the network's error.
+- A simulated handler's request context ends when a read of its request body
+  fails, as in `net/http`: the server was closed, the client went away or
+  `ReadTimeout` passed.
+- A simulated `dstgrpc` server's `Stop` missed a call that was just
+  arriving: its handler began after the `Stop` and was never told to end.
+- A simulated `dstgrpc` call sends `grpc.CallAuthority` and
+  `grpc.CallContentSubtype("proto")`, which it ignored. Another content
+  subtype now fails the call: a simulation marshals only proto.
 
 ## v0.3.0 (2026-12-10), the first release
 

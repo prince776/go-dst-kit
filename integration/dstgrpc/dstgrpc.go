@@ -35,6 +35,23 @@
 //   - [deadline-propagates] A call's deadline reaches the server's context
 //     and ends the call with DeadlineExceeded, even if the server never
 //     answers.
+//   - [client-cancel-ends-handler] In both Worlds a client cancelling a
+//     call, unary or streaming, ends its handler's context and fails the
+//     handler's receives and sends, whether or not either side is
+//     receiving at the time.
+//   - [plain-interceptor-refused] In a simulated World NewClient fails,
+//     and NewServer panics, on an interceptor given with grpc's own
+//     option (grpc.UnaryInterceptor, grpc.WithUnaryInterceptor, ...)
+//     rather than this package's, since it would not run.
+//   - [server-knows-the-caller] In both Worlds a handler's context has
+//     the client's peer (its address, and the server's) and incoming
+//     metadata with ":authority", "user-agent" and "content-type" as
+//     grpc's client would send them, whatever the caller put in those
+//     keys; the call options CallAuthority and CallContentSubtype("proto")
+//     change them as in grpc (another content subtype fails the call: a
+//     simulation marshals only proto); grpc.Peer gives the client the
+//     server's address. A simulated
+//     peer has no AuthInfo, as a real one without transport security.
 //   - [interceptors-run] Unary and stream interceptors wrap every call, on
 //     both sides.
 //   - [no-unpassable-option] NewServer and NewClient take grpc's own
@@ -85,6 +102,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -92,6 +110,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -108,10 +127,12 @@ type Server struct {
 	unary    grpc.UnaryServerInterceptor
 	stream   grpc.StreamServerInterceptor
 	services map[string]*service
-	lis      []net.Listener
 	calls    dst.WaitGroup // calls being served (GracefulStop waits)
-	stopped  bool
-	active   map[net.Conn]context.CancelFunc // calls being served: Stop ends them
+
+	mu      dst.Mutex // what Serve, the calls and Stop share
+	lis     []net.Listener
+	stopped bool
+	active  map[net.Conn]context.CancelFunc // calls being served: Stop ends them
 }
 
 type service struct {
@@ -165,26 +186,41 @@ func (s *Server) Serve(ln net.Listener) error {
 	if s.real != nil {
 		return s.real.Serve(ln)
 	}
-	if s.stopped {
+	s.mu.Lock()
+	stopped := s.stopped
+	if !stopped {
+		s.lis = append(s.lis, ln)
+	}
+	s.mu.Unlock()
+	if stopped {
 		ln.Close()
 		return grpc.ErrServerStopped
 	}
-	s.lis = append(s.lis, ln)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
-			if s.stopped {
+			if s.isStopped() {
 				return nil
 			}
 			return err
 		}
-		if s.stopped {
+		// Under mu, so that no Add runs beside a GracefulStop's Wait.
+		s.mu.Lock()
+		if stopped = s.stopped; !stopped {
+			s.calls.Add(1)
+			if s.active == nil {
+				s.active = map[net.Conn]context.CancelFunc{}
+			}
+			s.active[c] = func() {} // until its call has a context; Stop closes c
+		}
+		s.mu.Unlock()
+		if stopped {
 			c.Close()
 			continue
 		}
-		s.calls.Add(1)
 		s.w.GoNamed("grpc "+c.RemoteAddr().String(), func() {
 			defer s.calls.Done()
+			defer s.untrack(c)
 			s.serveCall(c)
 		})
 	}
@@ -197,16 +233,47 @@ func (s *Server) Stop() {
 		s.real.Stop()
 		return
 	}
-	s.stopped = true
-	for _, ln := range s.lis {
+	lis := s.stopAccepting()
+	for _, ln := range lis {
 		ln.Close()
 	}
-	conns := slices.Collect(maps.Keys(s.active))
+	s.mu.Lock()
+	active := maps.Clone(s.active)
+	s.mu.Unlock()
+	conns := slices.Collect(maps.Keys(active))
 	slices.SortFunc(conns, func(a, b net.Conn) int { return strings.Compare(a.RemoteAddr().String(), b.RemoteAddr().String()) })
 	for _, c := range conns {
-		s.active[c]()
+		active[c]()
 		c.Close()
 	}
+}
+
+// stopAccepting marks the server stopped and returns its listeners.
+func (s *Server) stopAccepting() []net.Listener {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = true
+	return slices.Clone(s.lis)
+}
+
+func (s *Server) isStopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped
+}
+
+// track gives the connection c, noted when it was accepted, its call's
+// cancel, for Stop to end the call; untrack forgets c.
+func (s *Server) track(c net.Conn, cancel context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active[c] = cancel
+}
+
+func (s *Server) untrack(c net.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.active, c)
 }
 
 // GracefulStop is (*grpc.Server).GracefulStop: it stops accepting and
@@ -216,8 +283,7 @@ func (s *Server) GracefulStop() {
 		s.real.GracefulStop()
 		return
 	}
-	s.stopped = true
-	for _, ln := range s.lis {
+	for _, ln := range s.stopAccepting() {
 		ln.Close()
 	}
 	s.calls.Wait()
@@ -230,6 +296,7 @@ const (
 	fCloseSend  = 'E' // client: no more messages
 	fHeader     = 'h' // server: response header metadata
 	fTrailer    = 't' // server: status and trailer metadata
+	fPing       = 'p' // server: nothing, to learn whether the client is there
 )
 
 type framer struct {
@@ -339,11 +406,133 @@ func unmarshal(b []byte, m any) error {
 	return proto.Unmarshal(b, pm)
 }
 
+// inbox is what the client has sent on one call, read off the
+// connection as it arrives, whether or not the handler is receiving, so
+// that a client going away ends the call's context at once
+// ([client-cancel-ends-handler]).
+type inbox struct {
+	mu      dst.Mutex // the reader and the handler share the rest
+	frames  []inboxFrame
+	size    int                // the frames' bytes, bounded by inboxWindow
+	gone    bool               // the connection ended
+	discard bool               // the handler has returned
+	arrived dst.Chan[struct{}] // a frame, or the end
+	taken   dst.Chan[struct{}] // room, or discard
+}
+
+type inboxFrame struct {
+	t byte
+	p []byte
+}
+
+// inboxWindow is how much a call holds for a handler that isn't
+// receiving before the client's sends block: gRPC's stream window.
+const inboxWindow = 64 << 10
+
+// read reads f into the inbox until the connection ends.
+func (in *inbox) read(w *dst.World, ctx context.Context, cancel context.CancelFunc, f *framer) {
+	for {
+		t, p, err := f.read()
+		if err == nil && in.put(t, p) {
+			err = in.awaitRoom(w, ctx, f)
+		}
+		if err != nil {
+			in.mu.Lock()
+			in.gone = true
+			in.mu.Unlock()
+			cancel() // the client hung up
+			in.arrived.TrySend(struct{}{})
+			return
+		}
+	}
+}
+
+// put holds a frame for the handler, unless it has returned.
+func (in *inbox) put(t byte, p []byte) bool {
+	in.mu.Lock()
+	if in.discard {
+		in.mu.Unlock()
+		return false
+	}
+	in.frames = append(in.frames, inboxFrame{t, p})
+	in.size += len(p) + 5
+	in.mu.Unlock()
+	in.arrived.TrySend(struct{}{})
+	return true
+}
+
+// full reports whether the inbox holds all it will.
+func (in *inbox) full() bool {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.size >= inboxWindow && !in.discard
+}
+
+// drop throws away what arrives from now on: the handler has returned.
+func (in *inbox) drop() {
+	in.mu.Lock()
+	in.discard = true
+	in.mu.Unlock()
+	in.taken.TrySend(struct{}{})
+}
+
+// awaitRoom waits while the inbox is full. A full inbox isn't reading
+// the connection, so it writes a frame the client ignores now and then:
+// the write fails once the client has closed it, and awaitRoom returns
+// that error.
+func (in *inbox) awaitRoom(w *dst.World, ctx context.Context, f *framer) error {
+	wait := 50 * time.Millisecond
+	var waited time.Duration
+	for in.full() && ctx.Err() == nil {
+		// After an hour, stop: a timer for ever would hide a deadlock.
+		var tc dst.Chan[time.Time]
+		if waited < time.Hour {
+			tc = w.After(wait)
+		}
+		ping := false
+		dst.Select3(w, dst.OnRecv(in.taken, nil), dst.OnDone(ctx, nil),
+			dst.OnRecv(tc, func(time.Time, bool) { ping = true }))
+		if ping {
+			waited += wait
+			wait = min(2*wait, time.Second)
+			if err := f.write(fPing, nil); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// next is the client's next frame, or, when it can send no more or the
+// call's context has ended, the context's status.
+func (in *inbox) next(w *dst.World, ctx context.Context) (byte, []byte, error) {
+	for {
+		in.mu.Lock()
+		if len(in.frames) > 0 {
+			fr := in.frames[0]
+			in.frames = in.frames[1:]
+			in.size -= len(fr.p) + 5
+			in.mu.Unlock()
+			in.taken.TrySend(struct{}{})
+			return fr.t, fr.p, nil
+		}
+		gone := in.gone
+		in.mu.Unlock()
+		if gone || ctx.Err() != nil {
+			return 0, nil, status.FromContextError(ctx.Err()).Err()
+		}
+		dst.Select2(w, dst.OnRecv(in.arrived, nil), dst.OnDone(ctx, nil))
+	}
+}
+
 // serverCall is one call on the server: it implements grpc.ServerStream
 // and grpc.ServerTransportStream.
 type serverCall struct {
+	w          *dst.World
 	f          *framer
+	in         *inbox
 	ctx        context.Context
+	cancel     context.CancelFunc // the client is gone
 	method     string
 	header     metadata.MD
 	trailer    metadata.MD
@@ -369,20 +558,24 @@ func (s *Server) serveCall(c net.Conn) {
 	}
 	ctx, cancel := dst.WithCancel(s.w, context.Background())
 	defer cancel()
-	if s.active == nil {
-		s.active = map[net.Conn]context.CancelFunc{}
-	}
-	s.active[c] = cancel
-	defer delete(s.active, c)
+	stop := cancel
+	s.track(c, cancel)
 	if timeout > 0 {
 		ctx, cancel = dst.WithTimeout(s.w, ctx, timeout)
 		defer cancel()
 	}
-	call := &serverCall{f: f, method: method, header: metadata.MD{}, trailer: metadata.MD{}}
-	var watcherDone dst.Chan[struct{}] // set when a unary call's watcher reads the rest
+	call := &serverCall{w: s.w, f: f, cancel: stop, method: method, header: metadata.MD{}, trailer: metadata.MD{}}
+	call.in = &inbox{arrived: dst.MakeChan[struct{}](s.w, 1), taken: dst.MakeChan[struct{}](s.w, 1)}
+	ctx = peer.NewContext(ctx, &peer.Peer{Addr: c.RemoteAddr(), LocalAddr: c.LocalAddr()})
 	ctx = metadata.NewIncomingContext(ctx, md)
 	ctx = grpc.NewContextWithServerTransportStream(ctx, transportStream{call})
 	call.ctx = ctx
+	// The client may cancel (close the connection) at any time.
+	readDone := dst.MakeChan[struct{}](s.w, 0)
+	s.w.Go(func() {
+		defer readDone.Close()
+		call.in.read(s.w, ctx, stop, f)
+	})
 
 	svcName, mName, ok := splitMethod(method)
 	svc := s.services[svcName]
@@ -393,12 +586,10 @@ func (s *Server) serveCall(c net.Conn) {
 		handlerErr = status.Errorf(codes.Unimplemented, "unknown service %s", svcName)
 	case hasMethod(svc, mName):
 		md := svc.methods[mName]
-		// The client may cancel (close the connection) while the handler
-		// runs: watch for that, after reading the request.
 		dec := func(m any) error {
-			t, p, err := f.read()
+			t, p, err := call.in.next(s.w, ctx)
 			if err != nil {
-				return status.Error(codes.Canceled, "client went away")
+				return err
 			}
 			if t != fMessage {
 				return status.Error(codes.Internal, "expected a request message")
@@ -406,16 +597,6 @@ func (s *Server) serveCall(c net.Conn) {
 			if err := unmarshal(p, m); err != nil {
 				return status.Error(codes.Internal, err.Error())
 			}
-			watcherDone = dst.MakeChan[struct{}](s.w, 0)
-			s.w.Go(func() {
-				defer watcherDone.Close()
-				for {
-					if _, _, err := f.read(); err != nil {
-						cancel() // the client hung up
-						return
-					}
-				}
-			})
 			return nil
 		}
 		reply, handlerErr = md.Handler(svc.impl, ctx, dec, s.unary)
@@ -453,15 +634,8 @@ func (s *Server) serveCall(c net.Conn) {
 	// with its frames unread would reset the connection and could destroy
 	// the response in flight.
 	c.SetReadDeadline(s.w.Now().Add(lingerTimeout))
-	if watcherDone != (dst.Chan[struct{}]{}) {
-		watcherDone.Recv()
-		return
-	}
-	for {
-		if _, _, err := f.read(); err != nil {
-			return
-		}
-	}
+	call.in.drop()
+	readDone.Recv()
 }
 
 // lingerTimeout bounds how long a finished call waits for its client.
@@ -508,7 +682,18 @@ func (c *serverCall) sendHeader() error {
 		return nil
 	}
 	c.headerSent = true
-	return c.f.write(fHeader, putMD(nil, c.header))
+	return c.write(fHeader, putMD(nil, c.header))
+}
+
+// write sends one frame of the response. A connection that can't be
+// written is a client that is gone: the call's context ends, and the
+// error is its status, as grpc's, not the network's.
+func (c *serverCall) write(t byte, payload []byte) error {
+	if err := c.f.write(t, payload); err != nil {
+		c.cancel()
+		return status.FromContextError(c.ctx.Err()).Err()
+	}
+	return nil
 }
 
 func (c *serverCall) SetTrailer(md metadata.MD) {
@@ -518,6 +703,9 @@ func (c *serverCall) SetTrailer(md metadata.MD) {
 func (c *serverCall) Context() context.Context { return c.ctx }
 
 func (c *serverCall) SendMsg(m any) error {
+	if err := c.ctx.Err(); err != nil {
+		return status.FromContextError(err).Err()
+	}
 	if err := c.sendHeader(); err != nil {
 		return err
 	}
@@ -525,16 +713,16 @@ func (c *serverCall) SendMsg(m any) error {
 	if err != nil {
 		return err
 	}
-	return c.f.write(fMessage, b)
+	return c.write(fMessage, b)
 }
 
 func (c *serverCall) RecvMsg(m any) error {
 	if c.closed {
 		return io.EOF
 	}
-	t, p, err := c.f.read()
+	t, p, err := c.in.next(c.w, c.ctx)
 	if err != nil {
-		return status.Error(codes.Canceled, "client went away")
+		return err
 	}
 	switch t {
 	case fCloseSend:
@@ -604,17 +792,41 @@ func ownNet(w *dst.World, target string) (string, grpc.DialOption, bool) {
 	}), true
 }
 
+// identity is what cc would send as ":authority" and "user-agent".
+// grpc works them out from the target and the options (WithAuthority,
+// WithUserAgent, ...), which only cc knows and doesn't tell, so they are
+// read from its fields.
+func identity(cc *grpc.ClientConn) (authority, userAgent string, err error) {
+	v := reflect.ValueOf(cc).Elem()
+	a := v.FieldByName("authority")
+	var u reflect.Value
+	if o := v.FieldByName("dopts"); o.Kind() == reflect.Struct {
+		if c := o.FieldByName("copts"); c.Kind() == reflect.Struct {
+			u = c.FieldByName("UserAgent")
+		}
+	}
+	if a.Kind() != reflect.String || u.Kind() != reflect.String {
+		return "", "", fmt.Errorf("dstgrpc: grpc %s keeps a ClientConn's authority and user agent where this adapter doesn't know to look", grpc.Version)
+	}
+	return a.String(), u.String(), nil
+}
+
 type client struct {
-	w      *dst.World
-	target string
-	unary  grpc.UnaryClientInterceptor
-	stream grpc.StreamClientInterceptor
-	closed bool
+	w         *dst.World
+	target    string
+	authority string
+	userAgent string
+	unary     grpc.UnaryClientInterceptor
+	stream    grpc.StreamClientInterceptor
+	mu        dst.Mutex // guards closed: Close runs beside calls
+	closed    bool
 }
 
 // Close closes the connection: later calls fail with Canceled, as on a
 // closed grpc.ClientConn ([closed-conn-refuses]).
 func (cc *client) Close() error {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
 	cc.closed = true
 	return nil
 }
@@ -636,7 +848,7 @@ func waitForReady(opts []grpc.CallOption) bool {
 
 func (cc *client) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
 	invoke := func(ctx context.Context, method string, args, reply any, _ *grpc.ClientConn, opts ...grpc.CallOption) error {
-		cs, err := cc.open(ctx, method, waitForReady(opts))
+		cs, err := cc.open(ctx, method, opts)
 		if err != nil {
 			return err
 		}
@@ -672,7 +884,7 @@ func (cc *client) Invoke(ctx context.Context, method string, args, reply any, op
 
 func (cc *client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	streamer := func(ctx context.Context, desc *grpc.StreamDesc, _ *grpc.ClientConn, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-		cs, err := cc.open(ctx, method, waitForReady(opts))
+		cs, err := cc.open(ctx, method, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -685,12 +897,42 @@ func (cc *client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method s
 	return streamer(ctx, desc, nil, method, opts...)
 }
 
-var longAgo = time.Unix(1, 0)
+// headerOptions is the ":authority" and "content-type" of a call with
+// opts, as grpc sets them. A content subtype other than proto names
+// another codec, which the simulation doesn't use: the call fails.
+func (cc *client) headerOptions(opts []grpc.CallOption) (authority, contentType string, err error) {
+	authority, contentType = cc.authority, "application/grpc"
+	subtype := ""
+	for _, o := range opts {
+		switch o := o.(type) {
+		case grpc.AuthorityOverrideCallOption:
+			authority = o.Authority
+		case grpc.ContentSubtypeCallOption:
+			subtype = o.ContentSubtype
+		}
+	}
+	switch subtype {
+	case "":
+	case "proto":
+		contentType += "+proto"
+	default:
+		return "", "", status.Errorf(codes.Internal, "dstgrpc: CallContentSubtype(%q): a simulated World marshals only proto", subtype)
+	}
+	return authority, contentType, nil
+}
 
-func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCall, error) {
-	if cc.closed {
+func (cc *client) open(ctx context.Context, method string, opts []grpc.CallOption) (*clientCall, error) {
+	cc.mu.Lock()
+	closed := cc.closed
+	cc.mu.Unlock()
+	if closed {
 		return nil, errClosing
 	}
+	authority, contentType, err := cc.headerOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	wait := waitForReady(opts)
 	c, err := cc.w.Net().DialContext(ctx, "tcp", cc.target)
 	// WaitForReady: retry, backing off as grpc's reconnect does (1s,
 	// growing 1.6x to 2 minutes, with 20% jitter), until the dial works
@@ -713,8 +955,21 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 		c.SetDeadline(dl)
 		timeout = max(cc.w.Until(dl), time.Nanosecond)
 	}
-	cs.stop = dst.AfterDone(ctx, func() { c.SetDeadline(longAgo) })
+	// A cancelled call's connection closes at once, received or not, so
+	// the server hears of it, as from grpc's RST_STREAM.
+	cs.stop = dst.AfterDone(ctx, func() { c.Close() })
 	md, _ := metadata.FromOutgoingContext(ctx)
+	md = md.Copy()
+	// grpc doesn't send the caller's values of the headers it sets
+	// itself.
+	for k := range md {
+		if reservedHeader(k) {
+			delete(md, k)
+		}
+	}
+	md.Set(":authority", authority)
+	md.Set("content-type", contentType)
+	md.Set("user-agent", cc.userAgent)
 	p := putString(nil, method)
 	p = binary.BigEndian.AppendUint64(p, uint64(timeout))
 	p = putMD(p, md)
@@ -723,6 +978,16 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 		return nil, cs.toStatus(err)
 	}
 	return cs, nil
+}
+
+// reservedHeader reports whether grpc keeps the metadata key k for
+// itself.
+func reservedHeader(k string) bool {
+	switch k {
+	case "content-type", "user-agent", "grpc-message-type", "grpc-encoding", "grpc-message", "grpc-status", "grpc-timeout", "te":
+		return true
+	}
+	return strings.HasPrefix(k, ":")
 }
 
 // ctxStatus is the status of a call its connection's err ended: ctx's
@@ -838,7 +1103,12 @@ func (cs *clientCall) Header() (metadata.MD, error) {
 
 func (cs *clientCall) Trailer() metadata.MD { return cs.trailer }
 
-func (cs *clientCall) CloseSend() error { return cs.f.write(fCloseSend, nil) }
+// CloseSend is nil whatever happens, as grpc's: a failure shows in
+// RecvMsg.
+func (cs *clientCall) CloseSend() error {
+	cs.f.write(fCloseSend, nil)
+	return nil
+}
 
 func (cs *clientCall) Context() context.Context { return cs.ctx }
 
@@ -872,6 +1142,8 @@ func (cs *clientCall) applyCallOptions(opts []grpc.CallOption) {
 			*o.HeaderAddr = cs.header
 		case grpc.TrailerCallOption:
 			*o.TrailerAddr = cs.trailer
+		case grpc.PeerCallOption:
+			*o.PeerAddr = peer.Peer{Addr: cs.f.c.RemoteAddr(), LocalAddr: cs.f.c.LocalAddr()}
 		}
 	}
 }
