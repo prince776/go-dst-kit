@@ -18,8 +18,9 @@ import (
 // of its own) gets no note naming them, or one naming a property; the
 // same sweep with a workload that does gets a note; a sweep that declares
 // no Sometimes isn't told that it requires nothing, or one that does is;
-// or a failing sweep gets notes.
+// or a failing sweep, or a shard of one, gets notes.
 func TestEmptySweepNoted(t *testing.T) {
+	shard := false
 	sweep := func(busy, require, fail bool) []string {
 		o := Options{Seeds: 8, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1,
 			Faults: fault.Enable("disk.errors.write", "disk.fsync-strict").Set("disk.errors.write", fault.OffShare(0), fault.Chance(1, 1)).
@@ -47,18 +48,23 @@ func TestEmptySweepNoted(t *testing.T) {
 				}
 				return nil
 			})
-		}))
+		}), shard)
 	}
 	idle := sweep(false, false, false)
-	if len(idle) != 2 || !strings.Contains(idle[0], "not one fault fired") || !strings.Contains(idle[0], "disk.errors.write, my.flaky.") || !strings.Contains(idle[1], "requires nothing") {
+	if len(idle) != 2 || !strings.Contains(idle[0], "not one fault fired") || !strings.Contains(idle[0], "disk.errors.write, my.flaky.") || !strings.Contains(idle[1], "nothing is declared") {
 		t.Errorf("an idle workload's notes: %q; want the two faults named (not the property), and that nothing is required", idle)
 	}
 	if n := sweep(true, true, false); len(n) != 0 {
 		t.Errorf("a workload that meets every fault, with a Sometimes, has notes: %q", n)
 	}
-	if n := sweep(false, true, false); len(n) != 1 || strings.Contains(n[0], "requires nothing") {
+	if n := sweep(false, true, false); len(n) != 1 || strings.Contains(n[0], "nothing is declared") {
 		t.Errorf("an idle workload with a Sometimes: %q; want only the faults' note", n)
 	}
+	shard = true
+	if n := sweep(false, false, false); len(n) != 0 {
+		t.Errorf("a shard, which ran some of the sweep's seeds, has notes: %q", n)
+	}
+	shard = false
 	if n := sweep(false, false, true); len(n) != 0 {
 		t.Errorf("a failing sweep has notes beside its failure: %q", n)
 	}
@@ -68,16 +74,18 @@ func TestEmptySweepNoted(t *testing.T) {
 // Fails if: a built-in fault that did fire is listed as never fired,
 // because it counts its injections under another name: a system that uses
 // disk, TCP and UDP, with the default faults on in every seed and enough
-// seeds, leaves one listed (points.latency included, with and without
-// fault.Points).
+// seeds, leaves one listed. points.latency fires only without
+// fault.Points, whose own slowness it is otherwise (the negative case: a
+// fault that does nothing is listed).
 func TestDefaultFaultsAllCount(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a longer sweep")
 	}
-	for _, mix := range []fault.Mix{DefaultFaults().Enable("points.latency"), DefaultFaults().Off(fault.Points).Enable("points.latency")} {
-		if rep := busySweep(t, mix); len(rep.unfired) > 0 {
-			t.Errorf("never fired in %d busy seeds: %v", rep.Runs, rep.unfired)
-		}
+	if rep := busySweep(t, DefaultFaults().Off(fault.Points).Enable("points.latency")); len(rep.unfired) > 0 {
+		t.Errorf("never fired in %d busy seeds: %v", rep.Runs, rep.unfired)
+	}
+	if rep := busySweep(t, DefaultFaults().Enable("points.latency")); len(rep.unfired) != 1 || rep.unfired[0] != "points.latency" {
+		t.Errorf("with fault.Points on, never fired: %v; want only points.latency", rep.unfired)
 	}
 }
 

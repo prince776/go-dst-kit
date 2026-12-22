@@ -3137,18 +3137,25 @@ test binary one that follows the seed inside a simulation, in a
 
 ```go
 // seededRand is crypto/rand.Reader for a test binary: in a simulation it
-// draws from the seed, elsewhere it is the real one.
+// draws from the seed, elsewhere it is the real one. The stream is one of
+// its own: the crypto packages read a byte more or less at random, which
+// must not move the program's other draws.
 type seededRand struct{ real io.Reader }
 
 func (r seededRand) Read(p []byte) (int, error) {
 	if w := dst.Current(); w != nil && dst.Simulated(w) {
-		return dst.CryptoReader(w).Read(p)
+		return w.Rand().Stream("crypto/rand").CryptoRead(p)
 	}
 	return r.real.Read(p)
 }
 
 func init() { rand.Reader = seededRand{rand.Reader} }
 ```
+This covers a library's timeouts and identifiers. It doesn't make
+signing or key generation replay: the crypto packages read a byte more or
+less at random on purpose. A process that both signs and draws its
+timeouts from `rand.Reader` can still differ between runs.
+
 `math/rand`'s top-level functions have no such variable. A library that
 calls them needs an option for its source, or a fake.
 
@@ -3173,6 +3180,10 @@ func handshake(ctx context.Context, conn *tls.Conn) error {
 	return err
 }
 ```
+`(*tls.Conn).Close` sets a write deadline from the real clock, which
+simulated time is past, so it closes the connection but returns a timeout
+error, and the peer sees no close alert.
+
 ## dstlint
 
 ```
@@ -14573,14 +14584,18 @@ over workers.
   channel with `dst.MakeChan`, or fake the library that hands it out.
 - **A passing `Run` logs what it can't have tested** (with `-v`): the
   enabled faults that fired in no seed, and that no behaviour was
-  declared with `h.Sometimes`. It never fails a test.
+  declared with `h.Sometimes`. It never fails a test; a shard of a sweep
+  logs neither.
 - `points.latency` counts its firings as `fault: points.latency`, as the
   other faults do, so `h.Sometimes` can require it.
 - `dst` builds again on `wasip1/wasm`, Plan 9, Solaris, AIX and OpenBSD.
   CI builds what production links on every target it doesn't run.
-- A goroutine the World didn't start that uses a connection, a file or
-  the World after its run ended no longer crashes the test process with a
-  nil pointer: sockets and files answer that they are closed.
+- A goroutine the World didn't start that goes on using a connection, a
+  file, a device or the World past the run's end no longer crashes the
+  test process with a nil pointer. A run it had used is left whole; one it
+  first uses later answers that its sockets and files are closed.
+- A goroutine parked for good keeps less of a finished run alive: not the
+  runner's callbacks, nor what they close over.
 - On Windows, names built with `filepath` reach simulated disks with
   slashes, a test's own disks included.
 - A real data race in the scheduler's stall watcher: naming a task in a
@@ -19444,10 +19459,12 @@ Verified:
     over. The goroutines it left parked for good keep only shells, their stacks,
     and what their own frames hold; a run the watchdog aborted is left whole
     (its last goroutine may still be running).
-  - [late-callers-survive] A goroutine the World didn't start, still running
-    once the run's Result is complete, can use what it holds of the run without
-    crashing the process: a socket or a file handle answers that it is closed,
-    the disk is empty, and the World's operations do nothing.
+  - [late-callers-survive] A goroutine the World didn't start can go on using
+    a run's sockets, files, disk and World past its end without crashing the
+    process. A run it had used while it was on (which fails it) is left whole,
+    devices of the test's own included. A run it first uses afterwards is
+    released: a built-in device's socket or file handle answers that it is
+    closed, the disk is empty, and the World's clock and goroutines do nothing.
   - [nondeterminism-located] Run, Sweep and Plants report a nondeterministic
     seed alike (Run and Plants as a failure, Sweep in its log, the test judging
     the report): with where its runs first differed when reruns recording every
@@ -23955,12 +23972,12 @@ type Releaser interface{ Release() }
     good (Go can't stop them), and any of them may hold the device in its frame,
     keeping all it reaches alive until the process ends: Release empties the
     device in place, so such a frame keeps a shell ([released-runs-hollow]).
-    None of the simulation's goroutines runs again, so Release needs no
-    locking against them. A goroutine the World didn't start (net/http's for a
-    connection, a leftover go statement) may still call the device: best is to
-    answer as if closed, as the built-in ones do; a panic there ends the test
-    process. A run the watchdog aborted is not released: its last goroutine may
-    still be running.
+    None of the simulation's goroutines runs again, so Release needs no locking
+    against them. A run the watchdog aborted, or that a goroutine the World
+    didn't start (net/http's for a connection, a leftover go statement) had
+    used, is not released: that goroutine may still be running. One that first
+    uses the device after Release still can: best is to answer as if closed,
+    as the built-in ones do, for a panic there ends the test process.
 
 type Staller interface{ Stall(d time.Duration) bool }
     Staller can stop answering: every call reaching it blocks for d from now

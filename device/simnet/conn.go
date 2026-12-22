@@ -117,15 +117,13 @@ func (n *Network) prune() {
 // net.ErrClosed ([late-callers-survive]).
 func (n *Network) Release() {
 	hollow := func(e *endpoint) {
-		if e == nil || e.peer == nil {
-			return // nil, or hollowed already
+		if e == nil {
+			return
 		}
 		for _, x := range []*endpoint{e, e.peer} {
-			x.closed = true
-			x.out.segs, x.out.n, x.out.from, x.out.to = nil, nil, nil, nil
-			x.buf, x.err, x.h, x.out = nil, nil, nil, nil
+			x.closed, x.writing = true, false
+			x.out.segs, x.buf, x.err = nil, nil, nil
 		}
-		e.peer.peer, e.peer = nil, nil
 	}
 	for _, p := range n.pipes {
 		hollow(p.from)
@@ -149,7 +147,8 @@ func (n *Network) Release() {
 		for _, pc := range h.packets {
 			pc.buf, pc.closed = nil, true
 		}
-		h.listeners, h.packets = nil, nil
+		clear(h.listeners)
+		clear(h.packets)
 	}
 	n.hosts, n.pipes, n.pruned, n.dials, n.links, n.deaths, n.blocked = nil, nil, nil, nil, nil, nil, nil
 }
@@ -360,15 +359,15 @@ func (e *endpoint) wait(deadline time.Time, why string) bool {
 // the real process couldn't share (a package variable kept across a
 // restart, a socket passed to another process), could use it.
 func (n *Network) misused(what string, h *host, owner string, inc, born int) {
+	if n.hosts == nil {
+		return // released: every socket is closed ([late-callers-survive])
+	}
 	if h.m.Boots() != inc || n.deaths[owner] != born {
 		n.env.Misuse(fmt.Sprintf("%s, a socket of %s, used after that process died (kept in memory across it?)", what, owner))
 	}
 }
 
 func (e *endpoint) live(op string) {
-	if e.out == nil {
-		return // released: closed, and no host to ask ([late-callers-survive])
-	}
 	e.n.misused(op+" on "+e.local.String()+"->"+e.rem.String(), e.h, e.owner, e.inc, e.born)
 }
 

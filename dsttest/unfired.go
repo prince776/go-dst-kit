@@ -29,11 +29,12 @@ func unfired(run *injector.Faults, coverage map[string]int) []string {
 }
 
 // emptySweepNotes are a sweep's notes on what it didn't exercise: the
-// faults that were on in some seed and fired in none, and that nothing
-// was required to happen. A sweep with a failure or a missing behaviour
-// has none: that is its report.
-func emptySweepNotes(rep Report) []string {
-	if !rep.OK() || rep.Runs == 0 {
+// faults that were on in some seed and fired in none, and that no
+// behaviour was declared with Sometimes. A sweep with a failure or a missing behaviour
+// has none: that is its report. Nor has a shard, which ran only some of
+// the sweep's seeds.
+func emptySweepNotes(rep Report, shard bool) []string {
+	if !rep.OK() || rep.Runs == 0 || shard {
 		return nil
 	}
 	var notes []string
@@ -46,7 +47,7 @@ func emptySweepNotes(rep Report) []string {
 		notes = append(notes, note)
 	}
 	if !rep.requires {
-		notes = append(notes, "this sweep requires nothing to happen, so it would pass if every operation failed: declare what must happen with h.Sometimes in setup (h.Mark only counts)")
+		notes = append(notes, "nothing is declared with h.Sometimes: unless a check fails when nothing succeeds, this sweep would also pass if every operation failed (h.Mark only counts)")
 	}
 	return notes
 }

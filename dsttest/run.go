@@ -543,7 +543,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	var problem string
-	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.coverAdd(name) }, h.Logf)
+	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.coverAdd(name) }, h.Mark, h.Logf)
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
@@ -997,7 +997,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
 	}
-	for _, line := range emptySweepNotes(rep) {
+	for _, line := range emptySweepNotes(rep, run.shard.on()) {
 		t.Logf("%s", line)
 	}
 	if line := statesLine(rep); line != "" {

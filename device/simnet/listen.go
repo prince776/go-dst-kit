@@ -32,6 +32,9 @@ type listener struct {
 func (h *host) Listen(network, address string) (net.Listener, error) {
 	h.n.w.Gosched()
 	opErr := func(err error) error { return &net.OpError{Op: "listen", Net: network, Err: err} }
+	if h.n.hosts == nil {
+		return nil, opErr(net.ErrClosed) // released ([late-callers-survive])
+	}
 	if err := checkNetwork(network); err != nil {
 		return nil, opErr(err)
 	}

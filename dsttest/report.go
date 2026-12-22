@@ -194,7 +194,8 @@ func aggregate(opts Options, results []Result, divs []*Divergence) Report {
 	rep.States = len(states)
 	rep.requires = len(expect) > 0
 	for k, n := range rep.Coverage {
-		rep.anyFired = rep.anyFired || n > 0 && strings.HasPrefix(k, "fault: ")
+		// Fault points and Buggify points count under names of their own.
+		rep.anyFired = rep.anyFired || n > 0 && (strings.HasPrefix(k, "fault: ") || strings.HasPrefix(k, "point ") || strings.HasPrefix(k, "buggify "))
 	}
 	for _, f := range slices.Sorted(maps.Keys(quiet)) {
 		if rep.Coverage["fault: "+f] == 0 {

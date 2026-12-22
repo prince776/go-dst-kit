@@ -513,11 +513,13 @@
 //     goroutines it left parked for good keep only shells, their stacks,
 //     and what their own frames hold; a run the watchdog aborted is left
 //     whole (its last goroutine may still be running).
-//   - [late-callers-survive] A goroutine the World didn't start, still
-//     running once the run's Result is complete, can use what it holds of
-//     the run without crashing the process: a socket or a file handle
-//     answers that it is closed, the disk is empty, and the World's
-//     operations do nothing.
+//   - [late-callers-survive] A goroutine the World didn't start can go on
+//     using a run's sockets, files, disk and World past its end without
+//     crashing the process. A run it had used while it was on (which
+//     fails it) is left whole, devices of the test's own included. A run
+//     it first uses afterwards is released: a built-in device's socket or
+//     file handle answers that it is closed, the disk is empty, and the
+//     World's clock and goroutines do nothing.
 //   - [nondeterminism-located] Run, Sweep and Plants report a
 //     nondeterministic seed alike (Run and Plants as a failure, Sweep in
 //     its log, the test judging the report): with where its runs first

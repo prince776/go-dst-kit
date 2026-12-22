@@ -1,6 +1,6 @@
 // AIX and Solaris have no flock(2): LockFile is unsupported there.
 
-//go:build unix && !aix && !solaris
+//go:build unix && !aix && (!solaris || illumos)
 
 package dst
 

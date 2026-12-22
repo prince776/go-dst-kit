@@ -201,14 +201,18 @@
   channel with `dst.MakeChan`, or fake the library that hands it out.
 - **A passing `Run` logs what it can't have tested** (with `-v`): the
   enabled faults that fired in no seed, and that no behaviour was
-  declared with `h.Sometimes`. It never fails a test.
+  declared with `h.Sometimes`. It never fails a test; a shard of a sweep
+  logs neither.
 - `points.latency` counts its firings as `fault: points.latency`, as the
   other faults do, so `h.Sometimes` can require it.
 - `dst` builds again on `wasip1/wasm`, Plan 9, Solaris, AIX and OpenBSD.
   CI builds what production links on every target it doesn't run.
-- A goroutine the World didn't start that uses a connection, a file or
-  the World after its run ended no longer crashes the test process with a
-  nil pointer: sockets and files answer that they are closed.
+- A goroutine the World didn't start that goes on using a connection, a
+  file, a device or the World past the run's end no longer crashes the
+  test process with a nil pointer. A run it had used is left whole; one it
+  first uses later answers that its sockets and files are closed.
+- A goroutine parked for good keeps less of a finished run alive: not the
+  runner's callbacks, nor what they close over.
 - On Windows, names built with `filepath` reach simulated disks with
   slashes, a test's own disks included.
 - A real data race in the scheduler's stall watcher: naming a task in a

@@ -4,6 +4,8 @@ package escapes
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
@@ -19,12 +21,14 @@ import (
 
 // #region cryptorand
 // seededRand is crypto/rand.Reader for a test binary: in a simulation it
-// draws from the seed, elsewhere it is the real one.
+// draws from the seed, elsewhere it is the real one. The stream is one of
+// its own: the crypto packages read a byte more or less at random, which
+// must not move the program's other draws.
 type seededRand struct{ real io.Reader }
 
 func (r seededRand) Read(p []byte) (int, error) {
 	if w := dst.Current(); w != nil && dst.Simulated(w) {
-		return dst.CryptoReader(w).Read(p)
+		return w.Rand().Stream("crypto/rand").CryptoRead(p)
 	}
 	return r.real.Read(p)
 }
@@ -47,6 +51,23 @@ func handshake(ctx context.Context, conn *tls.Conn) error {
 }
 
 // #endregion handshake
+
+// Signing beside the program's own draws replays: the byte crypto/ecdsa
+// reads or not at random doesn't move them.
+func TestSigningMovesNoOtherDraw(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsttest.Run(t, dsttest.Options{Seeds: 30, DeterminismChecks: 30}, func(h *dsttest.Harness) {
+		h.Go(func(w *dst.World) {
+			for range 10 {
+				ecdsa.SignASN1(rand.Reader, key, make([]byte, 32))
+				w.Sleep(time.Duration(w.Rand().IntN(1000)) * time.Millisecond)
+			}
+		})
+	})
+}
 
 // A library that draws its timeouts from crypto/rand.Reader, as etcd's
 // raft does, replays.

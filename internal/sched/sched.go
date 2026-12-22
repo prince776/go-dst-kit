@@ -554,7 +554,8 @@ type Scheduler struct {
 	hash        uint64
 	steps       uint64
 	checks      []uint64
-	failMu      sync.Mutex // a goroutine outside the World may report misuse
+	failMu      sync.Mutex  // a goroutine outside the World may report misuse
+	foreign     atomic.Bool // a goroutine of no run used the run: Release leaves it whole
 	failure     error
 	machines    []*Machine
 	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
@@ -1814,6 +1815,7 @@ func (s *Scheduler) stranger() {
 	if h := s.running.Load(); h != nil {
 		msg += " while " + h.Name + " was running"
 	}
+	s.foreign.Store(true)
 	s.Fail(&MisuseError{msg: msg, Stack: stack})
 }
 
@@ -2019,6 +2021,7 @@ func (s *Scheduler) raise(err error) {
 	}
 	t := CurrentTask()
 	if t == nil {
+		s.foreign.Store(true)
 		return
 	}
 	if t.s.running.Load() == t {
@@ -3442,12 +3445,15 @@ func (s *Scheduler) Shutdown() {
 // shell: no Scheduler, no Machine state, no timer ([released-runs-hollow]).
 // A World a goroutine of no run still holds stays usable: its operations
 // do nothing and its clock stands still ([late-callers-survive]).
+// A run such a goroutine used while it was on is left as it is too: it
+// has failed, the goroutine may be inside a device at this moment, and
+// emptying the device under it would crash the process.
 // A run the watchdog aborted is left as it is: the goroutine that held
 // the baton may still be running, and will halt at its next World
 // operation, through the Scheduler. Release reports whether it let go,
 // so the caller leaves the run's devices whole too when it didn't.
 func (s *Scheduler) Release() bool {
-	if !s.shuttingDown || s.over.Load() {
+	if !s.shuttingDown || s.over.Load() || s.foreign.Load() {
 		return false
 	}
 	for _, t := range s.tasks {
@@ -3467,7 +3473,8 @@ func (s *Scheduler) Release() bool {
 	s.marks, s.firstAt, s.pairs, s.stepLog, s.checks, s.forkAt = nil, nil, nil, nil, nil, nil
 	s.nilWorlds, s.drops, s.eligible, s.permBuf, s.woke = nil, nil, nil, nil, nil
 	s.Points, s.OnPanic, s.OnFork = nil, nil, nil
-	s.lockObs = nil // the run's detection goes with it: no lock the run touched keeps the detector reachable
+	s.opts.Logf, s.opts.AfterStep, s.opts.OnBreak = nil, nil, nil // the runner's, and through them the test's state
+	s.lockObs = nil                                               // the run's detection goes with it: no lock the run touched keeps the detector reachable
 	s.raceRelease()
 	s.running.Store(nil)
 	return true

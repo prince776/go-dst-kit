@@ -129,6 +129,11 @@ test binary one that follows the seed inside a simulation, in a
 
 <<< @/snippets/escapes/escapes_test.go#cryptorand
 
+This covers a library's timeouts and identifiers. It doesn't make
+signing or key generation replay: the crypto packages read a byte more or
+less at random on purpose. A process that both signs and draws its
+timeouts from `rand.Reader` can still differ between runs.
+
 `math/rand`'s top-level functions have no such variable. A library that
 calls them needs an option for its source, or a fake.
 
@@ -141,6 +146,10 @@ because the standard library closes the connection from a goroutine of
 its own. Watch the context from the World instead:
 
 <<< @/snippets/escapes/escapes_test.go#handshake
+
+`(*tls.Conn).Close` sets a write deadline from the real clock, which
+simulated time is past, so it closes the connection but returns a timeout
+error, and the peer sees no close alert.
 
 ## dstlint
 

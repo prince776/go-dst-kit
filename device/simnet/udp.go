@@ -95,6 +95,9 @@ func (h *host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
 	if h.packets[port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
+	if h.n.hosts == nil {
+		return nil, opErr(net.ErrClosed) // released ([late-callers-survive])
+	}
 	pc := &packetConn{n: h.n, h: h, w: newCond(), inc: h.m.Boots(), owner: h.owner(), a: udpAddr{addr{h.name, port}}}
 	pc.born = h.n.deaths[pc.owner]
 	h.packets[port] = pc
