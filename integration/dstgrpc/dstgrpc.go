@@ -47,7 +47,10 @@
 //     the client's peer (its address, and the server's) and incoming
 //     metadata with ":authority", "user-agent" and "content-type" as
 //     grpc's client would send them, whatever the caller put in those
-//     keys; grpc.Peer gives the client the server's address. A simulated
+//     keys; the call options CallAuthority and CallContentSubtype("proto")
+//     change them as in grpc (another content subtype fails the call: a
+//     simulation marshals only proto); grpc.Peer gives the client the
+//     server's address. A simulated
 //     peer has no AuthInfo, as a real one without transport security.
 //   - [interceptors-run] Unary and stream interceptors wrap every call, on
 //     both sides.
@@ -844,7 +847,7 @@ func waitForReady(opts []grpc.CallOption) bool {
 
 func (cc *client) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
 	invoke := func(ctx context.Context, method string, args, reply any, _ *grpc.ClientConn, opts ...grpc.CallOption) error {
-		cs, err := cc.open(ctx, method, waitForReady(opts))
+		cs, err := cc.open(ctx, method, opts)
 		if err != nil {
 			return err
 		}
@@ -880,7 +883,7 @@ func (cc *client) Invoke(ctx context.Context, method string, args, reply any, op
 
 func (cc *client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	streamer := func(ctx context.Context, desc *grpc.StreamDesc, _ *grpc.ClientConn, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-		cs, err := cc.open(ctx, method, waitForReady(opts))
+		cs, err := cc.open(ctx, method, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -893,13 +896,42 @@ func (cc *client) NewStream(ctx context.Context, desc *grpc.StreamDesc, method s
 	return streamer(ctx, desc, nil, method, opts...)
 }
 
-func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCall, error) {
+// headerOptions is the ":authority" and "content-type" of a call with
+// opts, as grpc sets them. A content subtype other than proto names
+// another codec, which the simulation doesn't use: the call fails.
+func (cc *client) headerOptions(opts []grpc.CallOption) (authority, contentType string, err error) {
+	authority, contentType = cc.authority, "application/grpc"
+	subtype := ""
+	for _, o := range opts {
+		switch o := o.(type) {
+		case grpc.AuthorityOverrideCallOption:
+			authority = o.Authority
+		case grpc.ContentSubtypeCallOption:
+			subtype = o.ContentSubtype
+		}
+	}
+	switch subtype {
+	case "":
+	case "proto":
+		contentType += "+proto"
+	default:
+		return "", "", status.Errorf(codes.Internal, "dstgrpc: CallContentSubtype(%q): a simulated World marshals only proto", subtype)
+	}
+	return authority, contentType, nil
+}
+
+func (cc *client) open(ctx context.Context, method string, opts []grpc.CallOption) (*clientCall, error) {
 	cc.mu.Lock()
 	closed := cc.closed
 	cc.mu.Unlock()
 	if closed {
 		return nil, errClosing
 	}
+	authority, contentType, err := cc.headerOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	wait := waitForReady(opts)
 	c, err := cc.w.Net().DialContext(ctx, "tcp", cc.target)
 	// WaitForReady: retry, backing off as grpc's reconnect does (1s,
 	// growing 1.6x to 2 minutes, with 20% jitter), until the dial works
@@ -934,8 +966,8 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 			delete(md, k)
 		}
 	}
-	md.Set(":authority", cc.authority)
-	md.Set("content-type", "application/grpc")
+	md.Set(":authority", authority)
+	md.Set("content-type", contentType)
 	md.Set("user-agent", cc.userAgent)
 	p := putString(nil, method)
 	p = binary.BigEndian.AppendUint64(p, uint64(timeout))
