@@ -26,6 +26,8 @@
 //     (tools/oracle/crash, workload nest). With disk.fsync-strict a Sync covers
 //     only what it names, which is all POSIX promises: a file's Sync its
 //     data, a directory's its own entries.
+//   - A durable removal of a directory keeps the moves and removals that
+//     emptied it: a file moved out is never lost with the directory.
 //   - By default each file's unsynced writes survive independently of other
 //     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
 //     own data only. With Ordered, everything is one queue in issue order
@@ -181,6 +183,14 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
+//   - [removal-keeps-moves] A Sync that makes the removal of a directory
+//     durable makes durable with it the moves and removals that emptied
+//     the directory: a file moved out of a directory that is then
+//     removed, and perhaps made again, is at its new name after a crash,
+//     whatever Sync made the removal durable, in either mode, with
+//     disk.dirs-unordered too. Nor does a crash without a Sync keep the
+//     removal and lose the move. (With disk.fsync-strict a Sync still
+//     doesn't cover the creation of a new directory the file moved into.)
 //   - [sync-covers-before] A Sync covers only what was issued before
 //     it started: a write to the file, or a change to the directory,
 //     made while the Sync is in flight may be lost by a crash after it
@@ -264,6 +274,12 @@
 //   - [kill-keeps-cache] After a kill, every completed write and directory
 //     change is visible, and none became durable: a later power loss may
 //     still lose any of it.
+//   - [preallocate-reserves] After Preallocate(off, n) succeeds, no write
+//     or truncate that stays below off+n fails with ENOSPC, on a full disk
+//     too, after a crash too, until a truncate shrinks the file below it.
+//     The disk holds the reserved bytes from then on (FreeSpace, Fill),
+//     until such a truncate or the file's removal. Files have no holes
+//     here, so it reserves from the file's start.
 //   - [full-stays-full] After Fill, nothing grows the disk past what it
 //     held: a write writes exactly the bytes that fit and fails with
 //     ENOSPC, creates fail with ENOSPC while no byte is free, removing or
@@ -279,16 +295,24 @@
 //     Sync fails is [o-sync]'s).
 //   - [capabilities] dst.Fdatasync is Sync (its faults included);
 //     Preallocate past what a full disk holds fails with ENOSPC and
-//     otherwise changes nothing; FreeSpace is what a full disk still
-//     takes (else a terabyte less what it holds); MmapRead gives the
-//     contents when called, later writes not showing.
-//   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is
-//     a write and then a Sync of the file: once it returns, what it
-//     wrote survives every crash; a power loss can land inside it, after
-//     the write and before it is durable, and then may keep or drop it;
-//     a Sync that fails fails the write with EIO, the bytes written and
-//     the offset moved (as on Linux), non-durable as
-//     [fsync-error-forgets] says.
+//     changes nothing, and one that succeeds changes only the space held
+//     ([preallocate-reserves]), never the size or contents; FreeSpace is
+//     what a full disk still takes (else a terabyte less what it holds);
+//     MmapRead gives the contents when called, later writes not showing.
+//   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC
+//     is durable when it returns, and not the file's other writes with
+//     it: the bytes it wrote survive every crash, with what reading them
+//     needs (the file's size, its earlier truncates, and its names as
+//     [fsync-keeps-path] says of a Sync), and so does the rest of the
+//     pages it wrote to, but for disk.fsync-strict: the page cache writes
+//     whole pages. Earlier unsynced writes to other pages, through any
+//     handle, may still be lost; where they overlap it, what survives is
+//     its bytes. With Ordered it commits the queue, as any
+//     Sync does. O_SYNC is O_DSYNC here: the metadata it adds (times) is
+//     durable at once. A power loss can land inside the write, before it
+//     is durable, and then may keep or drop it; if its sync fails the
+//     write fails with EIO, the bytes written and the offset moved (as on
+//     Linux), that write alone never durable, the others still unsynced.
 //   - [flags-rejected] OpenFile with a flag bit the disk doesn't model
 //     (O_DIRECT, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, ...) fails, changing
 //     nothing, with an error wrapping ErrUnsupportedFlag that names the
@@ -521,7 +545,10 @@ type inode struct {
 	mode    fs.FileMode
 	modTime time.Time
 	// live is what reads see; durable is what survives a crash.
-	live, durable           []byte
+	live, durable []byte
+	// reserved is how far the file's space is allocated (Preallocate),
+	// past its size or not; a crash keeps it.
+	reserved                int64
 	liveDents, durableDents map[string]*inode
 }
 
@@ -535,6 +562,9 @@ const (
 	opRename
 )
 
+// removesDir reports whether o removes a directory.
+func (o *op) removesDir() bool { return o.kind == opRemove && o.ino.dir }
+
 func (k opKind) String() string {
 	return [...]string{"write", "truncate", "create", "remove", "rename"}[k]
 }
@@ -542,7 +572,7 @@ func (k opKind) String() string {
 type op struct {
 	seq  uint64
 	kind opKind
-	ino  *inode // data ops: the file; create/rename: the entry's inode
+	ino  *inode // data ops: the file; create/rename/remove: the entry's inode
 	// data ops
 	off  int64
 	data []byte
@@ -731,6 +761,19 @@ func (f *Disk) errLatency(d time.Duration) {
 	}
 }
 
+// space is the bytes of the disk the file holds: its size, or what is
+// reserved for it if that is more.
+func (i *inode) space() int64 { return max(int64(len(i.live)), i.reserved) }
+
+// resize makes the live contents size bytes. Shrinking a file frees what
+// was reserved past its new end, as ftruncate(2) frees the blocks there.
+func (i *inode) resize(size int64) {
+	if size < int64(len(i.live)) {
+		i.reserved = min(i.reserved, size)
+	}
+	i.live = truncate(i.live, size)
+}
+
 // used is the bytes the live tree's files hold.
 func (f *Disk) used() int64 {
 	var n int64
@@ -745,7 +788,7 @@ func (f *Disk) used() int64 {
 			if c.dir {
 				walk(c)
 			} else {
-				n += int64(len(c.live))
+				n += c.space()
 			}
 		}
 	}
@@ -947,7 +990,7 @@ func (f *Disk) OpenFile(name string, flag int, perm fs.FileMode) (dst.File, erro
 	}
 	f.open[h] = struct{}{}
 	if flag&os.O_TRUNC != 0 && !ino.dir && len(ino.live) > 0 {
-		ino.live = ino.live[:0:0]
+		ino.resize(0)
 		ino.modTime = f.now()
 		f.issue(&op{kind: opTruncate, ino: ino, size: 0})
 		f.powerLoss() // as a Truncate's
@@ -1031,7 +1074,7 @@ func (f *Disk) Remove(name string) error {
 		return pathErr("remove", name, syscall.EIO)
 	}
 	delete(d.liveDents, base)
-	f.issue(&op{kind: opRemove, dir: d, name: base})
+	f.issue(&op{kind: opRemove, dir: d, name: base, ino: ino})
 	f.powerLoss()
 	return nil
 }
@@ -1227,11 +1270,11 @@ func (f *Disk) Truncate(name string, size int64) error {
 	if tooBig(size, 0) {
 		return pathErr("truncate", name, syscall.EFBIG)
 	}
-	if room := f.room(); room >= 0 && size-int64(len(ino.live)) > room {
+	if room := f.room(); room >= 0 && size-ino.space() > room {
 		f.noSpace()
 		return pathErr("truncate", name, syscall.ENOSPC)
 	}
-	ino.live = truncate(ino.live, size)
+	ino.resize(size)
 	ino.modTime = f.now()
 	f.issue(&op{kind: opTruncate, ino: ino, size: size})
 	f.powerLoss()
@@ -1387,7 +1430,19 @@ func (i info) Sys() any           { return nil }
 // those issued before it started ([sync-covers-before]). One issued
 // while it takes its time (SyncLatency) isn't covered, as fsync(2)
 // promises only the writes made before the call.
-func (f *Disk) sync(x *inode) error {
+//
+// With only, it is the sync inside a synchronous write ([o-sync]): of
+// x's data it covers that write alone, with the rest of its pages, and
+// the earlier truncates of x, whose size reading it back depends on
+// (Linux: generic_write_sync calls vfs_fsync_range on the bytes written,
+// and the page cache writes whole pages).
+func (f *Disk) sync(x *inode, only *op) error {
+	pages := only
+	if only != nil && !f.strictFsync {
+		ps := int64(f.pageSize())
+		from, to := only.off/ps*ps, (only.off+int64(len(only.data))+ps-1)/ps*ps
+		pages = &op{kind: opWrite, ino: x, off: from, data: slices.Clone(x.live[from:min(to, int64(len(x.live)))])}
+	}
 	f.powerLoss()
 	upto := f.seq // what the Sync covers: the operations issued so far
 	if f.opts.SyncLatency > 0 {
@@ -1398,7 +1453,7 @@ func (f *Disk) sync(x *inode) error {
 	before := func(o *op) bool { return o.seq <= upto }
 	failing := map[*op]bool{} // the file's unsynced writes as the Sync starts
 	for _, o := range f.pending {
-		if !x.dir && o.isData() && o.ino == x && before(o) {
+		if !x.dir && o.isData() && o.ino == x && before(o) && (only == nil || o == only) {
 			failing[o] = true
 		}
 	}
@@ -1422,14 +1477,15 @@ func (f *Disk) sync(x *inode) error {
 	}
 	unordered := x.dir && f.unordered
 	var covered map[int]bool
+	var movedTo []*inode
 	if unordered {
-		covered = f.dirSyncCovers(x, last)
+		covered, movedTo = f.dirSyncCovers(x, last)
 	}
 	// What is above x: its name (a file's) and the creation of the
 	// directories on its path that aren't durable yet ([fsync-keeps-path]).
 	var path map[int]bool
 	if !f.strictFsync && !f.opts.Ordered {
-		path = f.pathOf(x, upto)
+		path = f.pathOf(upto, append(movedTo, x)...)
 	}
 	var keep []*op
 	for i, o := range f.pending {
@@ -1442,9 +1498,15 @@ func (f *Disk) sync(x *inode) error {
 		case x.dir:
 			durable = !o.isData() && i <= last || path[i] // the journal up to x's last change
 		default:
-			durable = o.isData() && o.ino == x || path[i]
+			durable = o.isData() && o.ino == x && (only == nil || o == only || o.kind == opTruncate) || path[i]
 		}
 		if durable && before(o) {
+			if o == only {
+				o = pages
+			}
+			if only != nil && o.isData() && o.ino == x {
+				keep = supersede(keep, o)
+			}
 			f.makeDurable(o)
 		} else {
 			keep = append(keep, o)
@@ -1454,42 +1516,81 @@ func (f *Disk) sync(x *inode) error {
 	return nil
 }
 
+// supersede rewrites the writes of o's file still pending from before o,
+// which is becoming durable without them: a crash applies them on top of
+// it, and must not undo it. A write's bytes replace theirs where they
+// overlap; a truncate cuts them at its size.
+func supersede(pending []*op, o *op) []*op {
+	for _, e := range pending {
+		if e.kind != opWrite || e.ino != o.ino {
+			continue
+		}
+		if o.kind == opTruncate {
+			e.data = e.data[:max(0, min(int64(len(e.data)), o.size-e.off))]
+		} else if from, to := max(e.off, o.off), min(e.off+int64(len(e.data)), o.off+int64(len(o.data))); from < to {
+			copy(e.data[from-e.off:to-e.off], o.data[from-o.off:])
+		}
+	}
+	// A write cut to nothing is gone: applying it would still grow the file.
+	return slices.DeleteFunc(pending, func(e *op) bool { return e.kind == opWrite && len(e.data) == 0 })
+}
+
 // dirSyncCovers is what a Sync of directory x makes durable with
 // disk.dirs-unordered, by index in f.pending: its changes up to its last one,
-// and every earlier change to a name any covered change touches (so each
-// name's durable changes stay a prefix of its changes).
-func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
-	covered := map[int]bool{}
+// every earlier change to a name any covered change touches (so each
+// name's durable changes stay a prefix of its changes), and, for a
+// covered removal of a directory, every earlier change in that directory:
+// the moves and removals that emptied it ([removal-keeps-moves]). movedTo
+// are the directories those moved names to.
+func (f *Disk) dirSyncCovers(x *inode, last int) (covered map[int]bool, movedTo []*inode) {
+	covered = map[int]bool{}
 	names := map[dent]bool{}
+	emptied := map[*inode]bool{}
 	for i := last; i >= 0; i-- {
 		o := f.pending[i]
 		if o.isData() {
 			continue
 		}
-		if !o.touches(x) && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+		empties := emptied[o.dir] || emptied[o.dir2]
+		if !empties && !o.touches(x) && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
 			continue
 		}
 		covered[i] = true
 		for _, d := range o.dents() {
 			names[d] = true
 		}
+		if empties && o.kind == opRename {
+			movedTo = append(movedTo, o.dir2)
+		}
+		if o.removesDir() {
+			emptied[o.ino] = true
+		}
 	}
-	return covered
+	return covered, movedTo
 }
 
-// pathOf is what a Sync of x makes durable above x, of the operations
-// issued up to upto (the Sync's start), by index in f.pending: the changes that gave x its names (a create, a link, a
-// rename) and those that made each directory on the way to them, as far
-// up as one isn't durable yet; and, so that each name's durable changes
-// stay a prefix of its changes, every earlier change to a name any of
-// these touches, with what is above those. Every file system the crash
-// oracle ran on does at least this (tools/oracle/crash, workload nest):
+// pathOf is what a Sync makes durable above want (what it syncs, and the
+// directories dirSyncCovers says names moved to), of the operations
+// issued up to upto (the Sync's start), by index in f.pending: the
+// changes that gave them their names (a create, a link, a rename) and
+// those that made each directory on the way to them, as far up as one
+// isn't durable yet; so that each name's durable changes stay a prefix of
+// its changes, every earlier change to a name any of these touches, with
+// what is above those; and, for a removal of a directory among them, every
+// earlier change in that directory: without the move that emptied it a
+// crash would take the moved file with the directory
+// ([removal-keeps-moves]). Every file system the crash oracle ran on keeps
+// at least the names and directories (tools/oracle/crash, workload nest):
 // after fsync of a file in a directory made just before, neither the
 // file's name nor the directory was ever lost.
-func (f *Disk) pathOf(x *inode, upto uint64) map[int]bool {
+func (f *Disk) pathOf(upto uint64, want ...*inode) map[int]bool {
 	covered := map[int]bool{}
-	want := map[*inode]bool{x: true} // inodes whose names must be durable
+	wanted := map[*inode]bool{} // inodes whose names must be durable
+	for _, x := range want {
+		wanted[x] = true
+	}
 	names := map[dent]bool{}
+	emptied := map[*inode]int{} // directory -> the index of its covered removal
 	for changed := true; changed; {
 		changed = false
 		for i := len(f.pending) - 1; i >= 0; i-- {
@@ -1497,14 +1598,17 @@ func (f *Disk) pathOf(x *inode, upto uint64) map[int]bool {
 			if o.isData() || covered[i] || o.seq > upto {
 				continue
 			}
-			gives := (o.kind == opCreate || o.kind == opRename) && want[o.ino]
-			if !gives && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+			gives := (o.kind == opCreate || o.kind == opRename) && wanted[o.ino]
+			if !gives && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] || i < emptied[d.dir] }) {
 				continue
 			}
 			covered[i], changed = true, true
 			for _, d := range o.dents() {
 				names[d] = true
-				want[d.dir] = true
+				wanted[d.dir] = true
+			}
+			if o.removesDir() {
+				emptied[o.ino] = i
 			}
 		}
 	}
@@ -1790,10 +1894,15 @@ func (f *Disk) Crash() {
 			// prefix above is still drawn, so every other draw is what it
 			// would be): per name a prefix, a rename on both names or
 			// neither ([dirs-unordered]).
+			// But a directory's removal isn't kept without what emptied it,
+			// nor a change in a directory whose creation is lost: a file
+			// moved there would be at neither name ([removal-keeps-moves]).
 			dropped := map[dent]bool{}
+			gone := map[*inode]bool{} // directories whose creation is dropped
 			droppedAny := false
 			for _, o := range meta {
-				if !slices.ContainsFunc(o.dents(), func(d dent) bool { return dropped[d] }) && f.dirs.IntN(2) == 0 {
+				drop := o.removesDir() && len(o.ino.durableDents) > 0 || slices.ContainsFunc(o.dents(), func(d dent) bool { return dropped[d] || gone[d.dir] })
+				if !drop && f.dirs.IntN(2) == 0 {
 					survive(o)
 					if droppedAny {
 						reordered = true
@@ -1802,6 +1911,9 @@ func (f *Disk) Crash() {
 				}
 				for _, d := range o.dents() {
 					dropped[d] = true
+				}
+				if o.kind == opCreate && o.ino.dir {
+					gone[o.ino] = true
 				}
 				droppedAny = true
 				lost++
@@ -2178,8 +2290,9 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 	}
 	n := len(p)
 	if room := h.fs.room(); room >= 0 {
-		// Bytes past the end (and any hole before them) need space.
-		if grow := off + int64(len(p)) - int64(len(h.ino.live)); grow > room {
+		// Bytes past the end (and any hole before them) need space,
+		// unless it is reserved.
+		if grow := off + int64(len(p)) - h.ino.space(); grow > room {
 			n = max(0, len(p)-int(grow-room))
 		}
 	}
@@ -2190,12 +2303,13 @@ func (h *file) writeAt(p []byte, off int64, opName string) (int, int, error) {
 		if isWrite {
 			h.off = off + int64(n) // a short write moves the offset by what it wrote, as os does
 		}
-		h.fs.issue(&op{kind: opWrite, ino: h.ino, off: off, data: data})
+		w := &op{kind: opWrite, ino: h.ino, off: off, data: data}
+		h.fs.issue(w)
 		h.fs.powerLoss()
 		if h.flag&syncFlags != 0 {
 			// O_SYNC, O_DSYNC: the write is durable when it returns. A
 			// power loss can land inside, before (sync's own point).
-			if err := h.fs.sync(h.ino); err != nil {
+			if err := h.fs.sync(h.ino, w); err != nil {
 				return 0, n, pathErr(opName, h.name, err)
 			}
 		}
@@ -2236,11 +2350,11 @@ func (h *file) Truncate(size int64) error {
 	if tooBig(size, 0) {
 		return pathErr("truncate", h.name, syscall.EFBIG)
 	}
-	if room := h.fs.room(); room >= 0 && size-int64(len(h.ino.live)) > room {
+	if room := h.fs.room(); room >= 0 && size-h.ino.space() > room {
 		h.fs.noSpace()
 		return pathErr("truncate", h.name, syscall.ENOSPC)
 	}
-	h.ino.live = truncate(h.ino.live, size)
+	h.ino.resize(size)
 	h.ino.modTime = h.fs.now()
 	h.fs.issue(&op{kind: opTruncate, ino: h.ino, size: size})
 	h.fs.powerLoss()
@@ -2262,7 +2376,7 @@ func (h *file) Sync() error {
 	if err := h.check("sync"); err != nil {
 		return err
 	}
-	if err := h.fs.sync(h.ino); err != nil {
+	if err := h.fs.sync(h.ino, nil); err != nil {
 		return pathErr("sync", h.name, err)
 	}
 	return nil

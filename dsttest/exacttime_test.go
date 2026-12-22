@@ -141,3 +141,33 @@ func TestRunnerLoopsEnd(t *testing.T) {
 		t.Fatalf("%v; setup waited %v, the Final check %v, want 5ms or a little more", r.Err, setup, final)
 	}
 }
+
+// Verifies: [faults-on-time]
+// Fails if: beside a goroutine that has been busy for over 100,000 steps,
+// the runner's goroutine sleeps for longer than it asked, however short.
+func TestRunnerSleepsExactly(t *testing.T) {
+	o := dsttest.Options{ExactTime: true, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1, Clock: dsttest.ClockOptions{Synchronized: true}}
+	r := dsttest.RunSeed(1, o, func(h *dsttest.Harness) {
+		h.Host("a", func(w *dst.World) {
+			for {
+				w.Gosched()
+			}
+		})
+		h.Final("short sleeps", func(w *dst.World) error {
+			for range 100 {
+				start := w.Now()
+				w.Sleep(67 * time.Nanosecond)
+				if d := w.Since(start); d != 67*time.Nanosecond {
+					return fmt.Errorf("67ns took %v", d)
+				}
+			}
+			return nil
+		})
+	}, nil)
+	if r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	if r.Steps < 100_000 {
+		t.Fatalf("vacuous: %d steps", r.Steps)
+	}
+}

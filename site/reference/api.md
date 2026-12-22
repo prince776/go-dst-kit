@@ -41,7 +41,8 @@ simulation the scheduler and the simulated devices handle it.
 | the host | `GOMAXPROCS`, `NumCPU`, `Hostname`, `Getenv` and the rest of the environment, `Exit` |
 
 Also `dst.Simulated(w)`, `dst.ProcessName(w)`, and the testing aids
-`dst.Buggify(w, name)` and `dst.Logf(w, format, ...)`.
+`dst.Buggify(w, name)`, `dst.Work(w, name, typical)` and
+`dst.Logf(w, format, ...)`.
 
 **Channels and select:** `MakeChan[T]`, `Chan[T]` (`Send`, `Recv`,
 `TrySend`, `TryRecv`, `Close`, `All`), `Select` with `OnRecv`, `OnSend`,

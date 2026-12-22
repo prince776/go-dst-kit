@@ -294,11 +294,14 @@ one of the outcomes that POSIX and real journaling file systems allow.
 
 ### What a power loss keeps
 
-- **File data** is durable only after the file's `Sync`. A file opened
-  with `O_SYNC` or `O_DSYNC` syncs on every write, and power can fail
-  inside that sync. If the sync fails, the write returns EIO, yet its
-  bytes are in the file and the offset is past them, as on Linux. Those
-  bytes are then never made durable (see `disk.errors.fsync`).
+- **File data** is durable only after the file's `Sync`. On a file
+  opened with `O_SYNC` or `O_DSYNC`, a write is durable when it returns,
+  with the rest of the pages it wrote to and the size needed to read it
+  back; the file's earlier unsynced writes to other pages are not (except with `Ordered`, where any sync commits
+  everything before it). Power can fail inside that write. If its sync
+  fails, the write returns EIO, yet its bytes are in the file and the
+  offset is past them, as on Linux. Those bytes are then never made
+  durable (see `disk.errors.fsync`).
 - **Directory changes** (create, mkdir, link, rename, remove) form one
   ordered journal. A crash keeps a prefix of the unsynced ones, and a
   directory `Sync` (`dst.SyncDir`) makes it durable up to that
@@ -548,6 +551,10 @@ goroutines run:
   returns true now and then (in about a quarter of the seeds, then for a
   quarter of the calls), so the code takes a legal but rare path
   ([Buggify](/guides/buggify)).
+- **Work.** `dst.Work(w, name, typical)` marks work that takes time. It
+  never fails anything, but takes a drawn time in the fault phase, so
+  other events land during it ([Work that takes time](/guides/work)). It
+  is no fault point: `points` doesn't switch it off.
 - Nothing fires outside the fault phase, or in the real World.
 
 ## Determinism (`dsttest`)

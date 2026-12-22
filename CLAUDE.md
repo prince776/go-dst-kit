@@ -20,7 +20,7 @@ day-to-day testing: `CONTRIBUTING.md`.
 | `internal/devenv/` | implements `sim.Env` over the scheduler |
 | `internal/simworld/` | wires devices into simulated Worlds, hosts and processes; mounts several disks into one tree |
 | `internal/worldtest/` | the contract suite run against both Worlds |
-| `internal/points/` | fault-point registry behind `dst.Inject` and `dst.Buggify` |
+| `internal/points/` | fault-point registry behind `dst.Inject` and `dst.Buggify`, and `dst.Work`'s times |
 | `internal/execution/` | worker processes: the parent hands seeds to a pool, budgets, the wire format |
 | `internal/bundle/` | the failure bundle's format and its timeline page |
 | `internal/determinism/` | the golden: 32 seeds' histories pinned across platforms and Go versions |

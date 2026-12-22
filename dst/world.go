@@ -136,6 +136,11 @@
 //     chosen to stop, returns nil and draws nothing: a run whose
 //     operations take Steps that don't stop is the run without them.
 //   - [step-real] In the real World Step returns nil.
+//   - [work-keeps-busy] In a simulation Work takes simulated time, in
+//     which other goroutines run, timers fire and the locks the caller
+//     holds stay held; a crash of its host ends it there, and a pause
+//     makes it longer by the pause.
+//   - [work-real] In the real World Work returns at once.
 //   - [real-is-std] In the real World every primitive is its std
 //     counterpart plus at most one branch on a process-wide flag (is any
 //     simulation running?): no shadow state is read or written there, and

@@ -202,9 +202,17 @@ func (p *pipe) writeCloseError() error {
 // DialTimeout is net.DialTimeout for a World: a Dial through w's network
 // that gives up after timeout (by the World's clock). In the real World
 // with the operating system's network it is net.DialTimeout.
+//
+// Verified:
+//   - [dial-timeout-is-net] As in package net, a timeout of 0 means none
+//     (the Dial gives up only when the network does), and a negative one
+//     has already passed: the Dial fails with a timeout.
 func DialTimeout(w *World, network, address string, timeout time.Duration) (net.Conn, error) {
 	if w.osNet {
 		return net.DialTimeout(network, address, timeout)
+	}
+	if timeout == 0 { // no timeout, not one that has passed (net.Dialer)
+		return w.Net().Dial(network, address)
 	}
 	ctx, cancel := WithTimeout(w, context.Background(), timeout)
 	defer cancel()

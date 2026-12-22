@@ -63,6 +63,7 @@ type packetConn struct {
 	a           udpAddr
 	buf         []datagram
 	closed      bool
+	local       bool // bound to loopback ([loopback-is-local])
 	rdl, wdl    time.Time
 	deadlineGen int
 }
@@ -81,7 +82,12 @@ func (h *host) ListenPacket(network, address string) (net.PacketConn, error) {
 	if a.host != h.name {
 		return nil, opErr(fmt.Errorf("can't listen on %s from host %s", a.host, h.name))
 	}
-	return h.bindUDP(a.port, opErr)
+	pc, err := h.bindUDP(a.port, opErr)
+	if err != nil {
+		return nil, err // a nil interface, not a nil *packetConn
+	}
+	pc.local = loopback(address)
+	return pc, nil
 }
 
 func (h *host) bindUDP(port int, opErr func(error) error) (*packetConn, error) {
@@ -173,6 +179,9 @@ func (pc *packetConn) WriteTo(p []byte, to net.Addr) (int, error) {
 	if n.hosts[dst.host] == nil {
 		return 0, pc.opErr("write", &net.DNSError{Err: "no such host", Name: dst.host, IsNotFound: true})
 	}
+	if pc.local && dst.host != pc.h.name {
+		return 0, pc.opErr("write", syscall.EINVAL) // no route from loopback
+	}
 	var l *link
 	{
 		l = n.link(pc.h.name, dst.host)
@@ -223,7 +232,7 @@ func (n *Network) deliverUDP(from udpAddr, to addr, data []byte) {
 		return
 	}
 	pc := h.packets[to.port]
-	if pc == nil || pc.closed || pc.inc != h.m.Boots() {
+	if pc == nil || pc.closed || pc.inc != h.m.Boots() || pc.local && from.host != to.host {
 		return // nobody listens there
 	}
 	if len(pc.buf) >= udpBuffer {

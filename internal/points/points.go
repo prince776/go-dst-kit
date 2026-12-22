@@ -1,5 +1,6 @@
-// Package points is the registry behind dst.Inject and dst.Buggify: the
-// per-simulation decisions of named fault points.
+// Package points is the registry behind dst.Inject, dst.Buggify and
+// dst.Work: the per-simulation decisions of named fault points, and how
+// long marked work takes.
 //
 // Each point's configuration is drawn when it is first used, from a random
 // stream derived from the seed and the point's name, and each call's
@@ -25,6 +26,11 @@
 //     its calls took a Step (Stepped); until then, and while its Stop is
 //     0, deciding a call draws exactly what it drew before Steps existed,
 //     and its Stop setting comes from a stream of its own.
+//   - [work-varies-by-seed] While the registry is active, work takes from
+//     a sixteenth of its typical time to twelve times it: a speed per name
+//     and seed, and each call within half of that. Inactive, or with
+//     ExactWork, it takes the typical time and draws nothing. A name's
+//     times don't depend on the other names.
 //
 // Depends on: nothing
 package points
@@ -32,6 +38,7 @@ package points
 import (
 	"hash/fnv"
 	"math"
+	"math/bits"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -122,6 +129,16 @@ type Registry struct {
 	// NewRand, if set, makes each point's stream of per-call decisions
 	// (so a fork of the run reseeds them); else they come from the seed.
 	NewRand func(label string) *rand.Rand
+	// ExactWork makes all work take its typical time.
+	ExactWork bool
+	works     map[string]*workPoint
+}
+
+// workPoint is one name's work. It is no fault point: no outage, override
+// or Enabled concerns it.
+type workPoint struct {
+	speed uint64 // of a thousandth of the typical time
+	rng   *rand.Rand
 }
 
 type point struct {
@@ -363,6 +380,37 @@ func (r *Registry) Buggify(name string) bool {
 	}
 	r.cover("buggify " + name)
 	return true
+}
+
+// Work is how long one call of the named work takes. Integers only: every
+// platform must draw the same.
+func (r *Registry) Work(name string, typical time.Duration) time.Duration {
+	r.cover("work " + name)
+	if !r.active || r.ExactWork {
+		return typical
+	}
+	p := r.works[name]
+	if p == nil {
+		h := fnv.New64a()
+		h.Write([]byte(name))
+		k := h.Sum64()
+		// An eighth to eight times: an octave, and where in it.
+		cfg := rand.New(rand.NewPCG(r.seed^0xc2b2ae3d27d4eb4f, k))
+		p = &workPoint{speed: (1000 + cfg.Uint64N(1000)) << cfg.IntN(6) / 8, rng: rand.New(rand.NewPCG(r.seed^0x165667b19e3779f9, k))}
+		if r.NewRand != nil {
+			p.rng = r.NewRand("work/" + name)
+		}
+		if r.works == nil {
+			r.works = map[string]*workPoint{}
+		}
+		r.works[name] = p
+	}
+	hi, lo := bits.Mul64(uint64(typical), p.speed*(500+p.rng.Uint64N(1001)))
+	if hi >= 1_000_000/2 {
+		return math.MaxInt64
+	}
+	d, _ := bits.Div64(hi, lo, 1_000_000)
+	return time.Duration(max(d, 1))
 }
 
 // Config returns a point's configuration for this seed (drawing it if

@@ -105,7 +105,9 @@ moves in four ways:
   stretch may take (10µs to 100ms). The report's `settings:` line shows
   both, and `Options.ExactTime` turns it off, for a test that asserts
   exact times. Faults strike at their drawn times all the same
-  ([faults-on-time]).
+  ([faults-on-time]). Work that takes longer in production can be marked
+  with [`dst.Work`](/guides/work): its goroutine then sleeps for a drawn
+  time, which a pause of its host prolongs.
 - **Polling** ([atomic-spin-progresses], [yield-waits-for-progress]). A
   loop that only reads atomics or calls `w.Yield()` is waiting. Time
   creeps on, a microsecond a round and more the longer the loop goes on.

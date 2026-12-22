@@ -48,6 +48,7 @@ const guide = [
       { text: 'Assertions and your test helpers', link: '/guides/assertions' },
       { text: 'Faking the services you call', link: '/guides/fakes' },
       { text: 'Rare paths: Buggify', link: '/guides/buggify' },
+      { text: 'Work that takes time', link: '/guides/work' },
       { text: 'Proving your checks work', link: '/guides/proving-checks' },
     ],
   },

@@ -677,7 +677,8 @@ func TestCorrupt(t *testing.T) {
 // Fails if: Preallocate on a full disk past what it holds doesn't fail
 // with ENOSPC, or one within it (or on a disk with room) fails, or either
 // changes the file's size; FreeSpace on a full disk isn't 0, or on one
-// with room isn't a terabyte less what it holds; MmapRead's contents
+// with room isn't a terabyte less what it holds (reserved space counts);
+// MmapRead's contents
 // aren't the file's, or show a later write; Fdatasync doesn't make a
 // write durable.
 func TestCapabilities(t *testing.T) {
@@ -688,7 +689,8 @@ func TestCapabilities(t *testing.T) {
 		check(dst.SyncDir(fsys, ".") == nil, "sync the directory") // the create survives
 		check(dst.Preallocate(f, 0, 1000) == nil, "Preallocate with room failed")
 		free, ok := dst.FreeSpace(fsys)
-		check(ok && free == 1<<40-10, "FreeSpace with room: %d, %v, want 1TiB less 10", free, ok)
+		// fallocate(2) allocates the blocks, so statfs counts them.
+		check(ok && free == 1<<40-1000, "FreeSpace with room: %d, %v, want 1TiB less 1000", free, ok)
 		data, unmap, err := dst.MmapRead(f)
 		check(err == nil && string(data) == "0123456789", "MmapRead: %q, %v", data, err)
 		f.WriteAt([]byte("X"), 0)
@@ -706,14 +708,72 @@ func TestCapabilities(t *testing.T) {
 		disk.SimDisk(0).Fill()
 		free, ok = dst.FreeSpace(fsys)
 		check(ok && free == 0, "FreeSpace on a full disk: %d, %v", free, ok)
-		check(dst.Preallocate(f, 0, 10) == nil, "Preallocate within what a full disk holds failed")
-		err = dst.Preallocate(f, 0, 11)
+		check(dst.Preallocate(f, 0, 1000) == nil, "Preallocate within what a full disk holds failed")
+		err = dst.Preallocate(f, 0, 1001)
 		check(errors.Is(err, syscall.ENOSPC), "Preallocate past a full disk: %v, want ENOSPC", err)
 		if fi, err := f.Stat(); err != nil {
 			check(false, "Stat after Preallocate: %v", err)
 		} else {
 			check(fi.Size() == 10, "Preallocate changed the size: %d", fi.Size())
 		}
+	})
+}
+
+// Verifies: [preallocate-reserves]
+// Fails if: on a full disk a write or truncate below the end of a
+// successful Preallocate fails or is short (after a crash too), or the
+// reserved space is given to another file; or, the negative cases, a
+// write past that end isn't cut there, or a shrunk (truncated, or opened
+// with O_TRUNC) or removed file keeps its reservation.
+func TestPreallocateReserves(t *testing.T) {
+	onDisk(t, 1, testOpts{}, func(fsys dst.FS, disk *simworld.Machine, powerLoss func(), check func(bool, string, ...any)) {
+		open := func(name string) dst.File {
+			f, err := fsys.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o644)
+			check(err == nil, "open %s: %v", name, err)
+			return f
+		}
+		wal, other := open("wal"), open("other")
+		check(dst.Preallocate(wal, 0, 100) == nil, "Preallocate")
+		check(dst.Preallocate(wal, 10, 10) == nil, "Preallocate inside it")
+		check(wal.Sync() == nil && dst.SyncDir(fsys, ".") == nil, "sync")
+		disk.SimDisk(0).Fill()
+		full := func(f dst.File, off int64, size, want int, what string) {
+			n, err := f.WriteAt(make([]byte, size), off)
+			ok := err == nil
+			if want < size {
+				ok = errors.Is(err, syscall.ENOSPC)
+			}
+			check(ok && n == want, "%s: %d bytes at %d: %d, %v; want %d", what, size, off, n, err, want)
+		}
+		full(other, 0, 1, 0, "another file")
+		full(wal, 40, 10, 10, "inside the range")
+		check(wal.Sync() == nil, "sync")
+		powerLoss()
+		wal = open("wal") // 50 bytes long, 100 reserved
+		check(errors.Is(wal.Truncate(101), syscall.ENOSPC), "a truncate past the range succeeded")
+		check(wal.Truncate(80) == nil, "a truncate within the range failed")
+		full(wal, 0, 100, 100, "after a crash")
+		full(wal, 90, 20, 10, "across its end")
+		// Shrinking frees the reservation with the bytes, for another file.
+		check(wal.Truncate(30) == nil, "shrink")
+		b := open("b")
+		if b == nil {
+			return // no byte was free to create it
+		}
+		full(b, 0, 80, 70, "after the shrink")
+		full(wal, 30, 1, 0, "past the shrunk file")
+		check(b.Truncate(0) == nil, "shrink b")
+		check(dst.Preallocate(b, 0, 70) == nil, "Preallocate what was freed")
+		full(wal, 30, 1, 0, "while b holds it")
+		check(fsys.Remove("b") == nil, "remove b")
+		full(wal, 30, 70, 70, "after b's removal")
+		// An open with O_TRUNC shrinks too.
+		check(dst.Preallocate(wal, 0, 100) == nil, "Preallocate again")
+		tr, err := fsys.OpenFile("wal", os.O_WRONLY|os.O_TRUNC, 0)
+		check(err == nil, "O_TRUNC: %v", err)
+		free, _ := dst.FreeSpace(fsys)
+		check(free == 100, "free after O_TRUNC: %d, want 100", free)
+		tr.Close()
 	})
 }
 

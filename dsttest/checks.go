@@ -128,7 +128,7 @@ func (h *Harness) Feature(name string) bool {
 // The name may also be one the runner records: "fault: NAME" for each
 // injection of a fault, "point NAME: OUTCOME" for a fault point's
 // outcomes (fail, fail-after, slow, stopped, outage), "buggify NAME" for
-// a Buggify point's firings, a host's or process's events ("host powered
+// a Buggify point's firings, "work NAME" for each dst.Work, a host's or process's events ("host powered
 // off", "process killed") and a component's sim.Env.Mark. Declaring one
 // requires a seed of the sweep to reach it; the runner counts it, so the
 // marker goes unused:

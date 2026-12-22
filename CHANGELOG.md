@@ -191,6 +191,10 @@
   and write `-dst.json`'s records, as `Run` does (they wrote nothing
   before); the seed records gain `use_after_close` and the failure kind
   `leak`, both additions, so `JSONSchema` stays 2.
+- `dst.Work(w, name, typical)` marks work that takes noticeable time in
+  production, such as a merge or a compression: in a simulation other
+  goroutines, deadlines and crashes land during it. It does nothing in
+  production, and moves no seed's history unless it is called.
 
 ### Fixes
 
@@ -286,6 +290,36 @@
   ran (a worker ends with `os.Exit`, which skips the testing package's
   cleanups). A worker process's TMPDIR is now its own directory, removed
   when the worker exits, however it exits.
+- `dst.Buggify`, `Inject`, `Call` and `Step` called by several goroutines
+  the simulation didn't start could crash the test process with
+  "concurrent map writes". They now fail the run and name the misuse, as
+  other World calls do.
+- `dst.DialTimeout` with a timeout of 0 failed at once in a simulation, and
+  on a real World with a network of your own. As in `net`, 0 now means no
+  timeout.
+- A simulated host that lost power sent a reset for each connection waiting
+  to be accepted, so a client of a busy server learned of it at once. It is
+  now silent. `devicetest.NetLifecycle` checks this, and that a killed
+  process resets such connections; `examples/systems/hubnet` ended them
+  with EOF and now resets them.
+- A simulated server listening on `localhost`, `127.0.0.1` or `::1` was
+  reachable from other hosts. Now only its own host reaches it: a dial from
+  another is refused, a UDP socket so bound gets none of their datagrams,
+  and it cannot send to them. Listen on `:port` to serve other hosts.
+  `devicetest.NetLifecycle` checks a network for this.
+- The simulated disk could lose a durable file in a crash: moved out of a
+  directory that was then removed and made again, it was gone once a
+  `Sync` made the removal durable and not the move. A durable removal of
+  a directory now keeps the moves and removals that emptied it. With
+  `disk.dirs-unordered`, a crash without a `Sync` could do the same.
+- A write to a file opened with `O_SYNC` or `O_DSYNC` made all of the
+  file's unsynced writes durable, so a crash never lost a record written
+  through another handle before a synchronous commit mark. It now makes
+  durable only the pages it wrote to and the file's size, as Linux does
+  (with `disk.fsync-strict`, only its own bytes).
+- A write inside a range reserved with `dst.Preallocate` could fail with
+  `ENOSPC` on a full disk, against its promise. The simulated disk now
+  holds the reserved space, and `dst.FreeSpace` counts it.
 
 ## v0.3.0 (2026-12-10), the first release
 

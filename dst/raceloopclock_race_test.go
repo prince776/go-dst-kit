@@ -33,6 +33,7 @@ import (
 	"github.com/prince776/go-dst-kit/device/simdisk"
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/internal/devenv"
+	"github.com/prince776/go-dst-kit/internal/points"
 	"github.com/prince776/go-dst-kit/internal/racecorpus/racedev"
 	"github.com/prince776/go-dst-kit/internal/sched"
 	"github.com/prince776/go-dst-kit/internal/simworld"
@@ -93,7 +94,11 @@ var kitOps = []struct {
 	}},
 	{"mark", func(w *dst.World, side string) { sched.CurrentTask().Sched().Mark(side) }},
 	{"logf", func(w *dst.World, side string) { sched.CurrentTask().Sched().Logf("kit call %s", side) }},
-	{"points", func(w *dst.World, side string) { _ = dst.Buggify(w, "kit."+side); _ = dst.Inject(w, "kit."+side) }},
+	{"points", func(w *dst.World, side string) {
+		_ = dst.Buggify(w, "kit."+side)
+		_ = dst.Inject(w, "kit."+side)
+		dst.Work(w, "kit."+side, time.Microsecond)
+	}},
 	{"now-rand", func(w *dst.World, side string) { _ = w.Now(); _ = w.Rand().Int64() }},
 	{"opened", func(w *dst.World, side string) { // the leak registry, tinyTypes
 		r := &openedRes{}
@@ -371,6 +376,8 @@ func runLoopClockCase(spec string) {
 			opts.AfterStep = func() error { c.check(st); return nil }
 		}
 		s := simworld.New(opts)
+		s.S.Points = points.New(seed, nil)
+		s.S.Points.SetActive(true)
 		var mo simworld.MachineOptions
 		if c.device {
 			mo.NewDisk = func(env *devenv.Env, mount string) device.Disk {

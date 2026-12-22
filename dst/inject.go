@@ -76,7 +76,7 @@ func Inject(w *World, name string) Decision {
 
 // decide asks the runner for one call's decision and latency.
 func decide(w *World, name string) (Decision, time.Duration) {
-	if w.s == nil || w.s.Points == nil {
+	if w.s == nil || w.s.Points == nil || !w.s.InRun() { // a goroutine of no run: the run fails ([foreign-reads-fail])
 		return None, 0
 	}
 	k, lat := w.s.Points.Inject(name)
@@ -178,6 +178,9 @@ func Call[T any](w *World, ctx context.Context, name string, errs Errors, op fun
 
 func callSim[T any](ctx context.Context, w *World, name string, errs Errors, op func(ctx context.Context) (T, error)) (T, error) {
 	var zero T
+	if !w.s.InRun() { // a goroutine of no run: the run fails, op doesn't run ([foreign-reads-fail])
+		return zero, errs.before()
+	}
 	if err := ctx.Err(); err != nil {
 		return zero, err // never sent ([call-done-ctx-never-runs])
 	}
@@ -439,6 +442,9 @@ type stepping struct {
 }
 
 func stepSim(w *World, name string) error {
+	if !w.s.InRun() { // a goroutine of no run ([foreign-reads-fail])
+		return nil
+	}
 	t := w.s.Running()
 	if t == nil || w.s.Points == nil {
 		return nil
@@ -528,8 +534,55 @@ func Do(w *World, name string, op func() error) error {
 // point is active in about a quarter of seeds and then fires on about a
 // quarter of calls, only during the fault phase.
 func Buggify(w *World, name string) bool {
-	if w.s == nil || w.s.Points == nil {
+	if w.s == nil || w.s.Points == nil || !w.s.InRun() { // a goroutine of no run: the run fails ([foreign-reads-fail])
 		return false
 	}
 	return w.s.Points.Buggify(name)
+}
+
+// Work marks a stretch of work that takes noticeable time in production,
+// such as sorting a run, compressing a block or merging two files, and
+// says how long that typically is: in a simulation code takes next to no
+// time, so nothing would ever happen during it. In the real World it does
+// nothing, and costs one comparison.
+//
+// In a simulation the goroutine is busy for about that long. It holds the
+// locks it holds, the other goroutines run, messages arrive, timers and
+// deadlines pass, and the host may crash or be paused, which stops the
+// work until it resumes. During the fault phase each name has a speed of
+// its own in every seed, from an eighth of typical to eight times it, and
+// each call takes within half of that; before and after the fault phase,
+// and with dsttest's Options.ExactTime, it takes typical.
+//
+// Compute typical from the size of the work. The code around the call
+// still runs in an instant, so put it after the work has read its inputs
+// and before it publishes the result:
+//
+//	run := merge(tables)
+//	dst.Work(w, "merge", time.Duration(run.Bytes)*3*time.Nanosecond)
+//	t.install(run) // are the tables it read still the current ones?
+//
+// Each call is counted as "work NAME", which Harness.Sometimes can
+// require. It is no synchronization between goroutines, and with typical
+// zero or negative it does nothing.
+func Work(w *World, name string, typical time.Duration) {
+	if w.s == nil {
+		return
+	}
+	workSim(w, name, typical)
+}
+
+func workSim(w *World, name string, typical time.Duration) {
+	if typical <= 0 {
+		return
+	}
+	if w.s.Current() == nil {
+		return // a goroutine of no run: the run fails ([foreign-caller-survives])
+	}
+	w.deadUse("work")
+	if w.s.Points != nil {
+		typical = w.s.Points.Work(name, typical)
+	}
+	w.s.Logf("work %s: %v", name, typical)
+	w.s.Work(name, typical)
 }

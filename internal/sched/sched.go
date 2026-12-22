@@ -517,7 +517,7 @@ type Scheduler struct {
 	// it), nil with no leak detector on. Every World of the run finds it
 	// here, a device's and the fabric's included (dst.Opened).
 	Resources any
-	// Points, if set, decides dst.Inject and dst.Buggify calls.
+	// Points, if set, decides dst.Inject, dst.Buggify and dst.Work calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:
 	// true means the panic is the process dying (fail-stop, as a real
@@ -998,6 +998,7 @@ type Task struct {
 	goidShared atomic.Uint64 // goid, for goroutines other than the scheduler's (HeldByCaller); 0 once it exits
 	prio       float64       // PCT priority (higher runs first)
 	sleepUntil time.Duration // with blocked == sleeping
+	work       string        // the Work it sleeps for, if any
 	site       uint64        // where it last handed off, or started (Options.Pairs)
 	// wokenBy is the wait queue whose WakeOne made the task runnable, until
 	// it runs: a kill before then passes the wake-up on
@@ -1904,6 +1905,22 @@ func (s *Scheduler) Reads() bool {
 	return r
 }
 
+// InRun is Reads, but false too while the run isn't running: before it
+// and after it any number of goroutines may ask at once, a failed run's
+// leftover raw ones among them, and what only a run's own may touch is
+// not theirs ([foreign-caller-survives]).
+//
+//go:norace
+func (s *Scheduler) InRun() bool {
+	if !s.Reads() {
+		return false
+	}
+	raceOff() // race detection: the kit's sync hidden (nothing without it)
+	r := s.HeldByCaller() || s.OnLoop()
+	raceOn()
+	return r
+}
+
 // handOff gives the baton back to the loop (unless the run was aborted).
 func (s *Scheduler) handOff(t *Task) {
 	if o := &s.opts; o.BreakAt != 0 && s.steps == o.BreakAt && o.OnBreak != nil {
@@ -2250,6 +2267,9 @@ func (s *Scheduler) Park(why string) {
 	t.state = parked
 	t.blocked = why
 	t.yields = 0
+	if t == s.pass.exact {
+		s.pass.parked = s.steps
+	}
 	if s.opts.RecordSteps {
 		r := s.recOf(t)
 		r.waitOn = ""
@@ -2852,6 +2872,28 @@ func (s *Scheduler) Sleep(d time.Duration) {
 	}
 	s.Park(sleeping)
 	raceOn()
+}
+
+// Work keeps the current task busy for d of true time in which its
+// machine isn't paused: a paused process gets no work done.
+//
+//go:norace
+func (s *Scheduler) Work(name string, d time.Duration) {
+	t := s.Current()
+	if t == nil {
+		return
+	}
+	t.work = name
+	defer func() { t.work = "" }()
+	for d > 0 {
+		from := s.now
+		s.Sleep(d)
+		d -= s.now - from
+		// It runs, so each pause since from has ended.
+		for i := len(t.Machine.pause) - 1; i >= 0 && t.Machine.pause[i].From >= from; i-- {
+			d += t.Machine.pause[i].To - t.Machine.pause[i].From
+		}
+	}
 }
 
 // Interrupt ends t's Sleep now, if t is sleeping: its Sleep returns
@@ -3630,6 +3672,9 @@ const sleeping = "sleep until"
 
 func (t *Task) why() string {
 	if t.blocked == sleeping {
+		if t.work != "" {
+			return fmt.Sprintf("working (%s) until %v", t.work, t.sleepUntil)
+		}
 		return fmt.Sprintf("sleep until %v", t.sleepUntil)
 	}
 	if f := t.raceBlockedFn(); t.blocked == "" && f != nil {

@@ -17,18 +17,17 @@ import (
 // on main (5091f3a), or a World operation it touches allocates more than
 // on main: the numbers below were measured on main with this test
 // (sched.Scheduler on d7b71c4, which added Resources and nMachines; 88
-// bytes more with dst why's swaps and runnable lists, 72 with the state
-// of the clock's moves, which added 16 to Task: none of them race
-// detection's). Race
-// detection's state lives in build-tagged fields that are empty without
+// bytes more with dst why's swaps and runnable lists, 80 with the state
+// of the clock's moves, which added 16 to Task, as the name of its
+// dst.Work did: none of them race detection's). Race detection's state lives in build-tagged fields that are empty without
 // -race (sched's taskRace, schedRace, chanRace; dst's timerRace,
 // tickerRace), and its paths compile away. (Run on the tree before the
 // review fix, 0a485c4: sched.Task 264 bytes, dst.Timer 72, AfterDone 3
 // allocations.)
 func TestRaceOffMainPath(t *testing.T) {
 	sizes := map[string][2]uintptr{
-		"sched.Task":      {unsafe.Sizeof(sched.Task{}), 248},
-		"sched.Scheduler": {unsafe.Sizeof(sched.Scheduler{}), 1208},
+		"sched.Task":      {unsafe.Sizeof(sched.Task{}), 264},
+		"sched.Scheduler": {unsafe.Sizeof(sched.Scheduler{}), 1216},
 		"sched.Machine":   {unsafe.Sizeof(sched.Machine{}), 272},
 		"sched.Chan":      {unsafe.Sizeof(sched.Chan[int]{}), 120},
 		"sched.Waiter":    {unsafe.Sizeof(sched.Waiter[int]{}), 40},
