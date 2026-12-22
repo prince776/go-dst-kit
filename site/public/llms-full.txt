@@ -6021,11 +6021,7 @@ $ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
 ...
 0  16 of 16     0     0  ####################
 ...
-7922  9 of 16      7     0  ###########
-...
 certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
-less likely after steps 7203-7922: 1.00 -> 0.56
-not stable across futures: the share of futures that fail this way fell from 16 of 16 at step 0 to 9 of 16 at step 7922, so "certain from the start" holds for a fresh future, not for one that keeps part of this run: a later draw matters too
 
 What it needs (8 runs):
   1 of its 10 numbered faults (some only took effect once others were dropped); with the other 9 dropped it still fails the same way, and dropping one of these too doesn't:
@@ -6036,8 +6032,7 @@ What it needs (8 runs):
 The failure needs a link cut, and every run of this setup has some, so
 every future fails. "What it needs" found that out by dropping faults: the
 seed's own five fault events and four call faults are not what it needs,
-but a link cut that only takes effect once they are dropped is. The dip ("less likely after") is a stretch of the run
-after which the failure was less likely for a while.
+but a link cut that only takes effect once they are dropped is.
 
 **Not stable across futures** is said when the share of futures that fail
 falls later (by 6 of 16 or more, from a step where at least half failed).
@@ -6080,35 +6075,35 @@ The example `examples/mistakes/workerpool` plants an ordering bug
 goroutine that waits on the group and closes the results can run before
 a worker has started, and that worker's results are lost.
 
-<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -->
+<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -dst.first=40 -->
 ```text
-$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/2
-TestPlanted 2 failed at step 659: result 0 is 0, want 200
+$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/40
+TestPlanted 40 failed at step 369: result 0 is 0, want 400
 ...
-never certain: no step had 90% of its futures fail this way, so the failing step's own draws decide it (a rare, lucky seed)
+certain after steps 346-368: 7 of 16 the same way at step 345, 16 of 16 at step 368
 ...
-What single change avoids it (steps 628-659, last steps: 34 single changes, all tried; 307 runs):
-  avoids it: at step 653 test/workerpool.Map.func1#39 runs instead of test/workerpool.Map.func3#41
-      test/workerpool.Map.func1#39 was at go workerpool.Map.func1
-      test/workerpool.Map.func3#41 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
-      futures that fail this way: 1 of 32 with the change, 22 of 32 as it was (the original pick)
-      replay: -dst.path='2/@653="test/workerpool.Map.func1#39"'
-  passes on this path only (8: futures fail about as often with the change as without it):
-    at step 653 test/workerpool.Map.func2#40 runs instead of test/workerpool.Map.func3#41 (futures that fail: 8 of 16 with the change, 10 of 16 as it was; -dst.path='2/@653="test/workerpool.Map.func2#40"')
+What single change avoids it (steps 346-368, rise: 25 single changes, all tried; 378 runs):
+  avoids it: at step 367 test/workerpool.Map.func1#38 runs instead of test/workerpool.Map.func3#40
+      test/workerpool.Map.func1#38 was at go workerpool.Map.func1
+      test/workerpool.Map.func3#40 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
+      futures that fail this way: 5 of 32 with the change, 18 of 32 as it was (the original pick)
+      replay: -dst.path='40/@367="test/workerpool.Map.func1#38"'
+  passes on this path only (10: futures fail about as often with the change as without it):
+    at step 367 test/workload3#3 runs instead of test/workerpool.Map.func3#40 (futures that fail: 9 of 16 with the change, 9 of 16 as it was; -dst.path='40/@367="test/workload3#3"')
 ...
-  25 swaps fail the same way
+  14 swaps fail the same way
 ```
 
-At step 653 the closer (`Map.func3`) took the step and ran from its start
+At step 367 the closer (`Map.func3`) took the step and ran from its start
 through `wg.Wait()`, which returned at once, to `results.Close()` at line
 96. The worker (`Map.func1`) hadn't started: its first statement is the
-`wg.Add(1)`. Running the worker there instead avoids the failure, and 31
-of 32 futures after that pass. That pair is the bug. The replay line runs
-that path; `dst debug` and `dst explain` take it too.
+`wg.Add(1)`. Running the worker there instead avoids the failure, and 27
+of 32 futures after that don't fail this way. That pair is the bug. The
+replay line runs that path; `dst debug` and `dst explain` take it too.
 
-The other passes are on this path only: running the producer
-(`Map.func2`) there instead passes on this path, but half the futures
-after it still fail, about as many as without the change.
+The other passes are on this path only: running the caller
+(`workload3`) there instead passes on this path, but about half the
+futures after it still fail, as many as without the change.
 
 The search looks:
 
