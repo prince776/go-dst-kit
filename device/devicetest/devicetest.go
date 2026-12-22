@@ -45,7 +45,8 @@
 // contract, which the net package's semantics don't cover: a partition
 // holds and Heal delivers in order; a powered-off host is silent, and a
 // reset answers its peer after it is back; a killed process's peer reads
-// what it wrote, then EOF; nothing of a boot reaches the next; what a
+// what it wrote, then EOF; a connection it hadn't accepted yet hears
+// nothing of a power loss and is reset by a kill; nothing of a boot reaches the next; what a
 // partition held of a host's writes dies with its power; a host frozen
 // whole answers no dial, and reads what was sent to it when it runs
 // again.

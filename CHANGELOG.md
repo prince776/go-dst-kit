@@ -293,6 +293,11 @@
 - `dst.DialTimeout` with a timeout of 0 failed at once in a simulation, and
   on a real World with a network of your own. As in `net`, 0 now means no
   timeout.
+- A simulated host that lost power sent a reset for each connection waiting
+  to be accepted, so a client of a busy server learned of it at once. It is
+  now silent. `devicetest.NetLifecycle` checks this, and that a killed
+  process resets such connections; `examples/systems/hubnet` ended them
+  with EOF and now resets them.
 
 ## v0.3.0 (2026-12-10), the first release
 

@@ -23,7 +23,8 @@
 //   - A host frozen whole answers nothing: dials to it wait, and what is
 //     sent to it arrives when it runs again.
 //   - A killed process's sockets close: its peers read what it wrote,
-//     then EOF; dials to its ports are refused.
+//     then EOF; dials to its ports are refused. A connection nobody had
+//     accepted is reset when its listener closes.
 //   - Data sent to a closed connection is answered with a reset.
 //   - A port can flap (PortFlap): the switch renegotiates the link under
 //     a Write and the connection is reset at both ends.
@@ -169,17 +170,18 @@ func (h *host) Resume() {
 // the host didn't. Its sockets close as a kernel closes them.
 func (h *host) ProcessGone(p string) {
 	n := h.n
+	// Listeners first: what they hadn't accepted is reset, not ended.
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		if l := h.listeners[port]; l.owner == p {
+			l.close()
+		}
+	}
 	for _, c := range n.conns {
 		if c.owner == p && c.live() && !c.closed {
 			c.close()
 		}
 	}
 	n.deaths[p]++ // from here its sockets are a dead process's
-	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-		if l := h.listeners[port]; l.owner == p {
-			l.close()
-		}
-	}
 	n.forget()
 }
 
@@ -409,14 +411,15 @@ func (l *listener) Close() error {
 	return nil
 }
 
-// close frees the port; connections nobody accepted are closed.
+// close frees the port; connections nobody accepted are reset.
 func (l *listener) close() {
 	l.closed = true
 	if l.h.listeners[l.a.port] == l {
 		delete(l.h.listeners, l.a.port)
 	}
 	for _, c := range l.queue {
-		c.close()
+		c.closed, c.in = true, nil
+		c.send(segment{rst: true})
 	}
 	l.queue = nil
 	l.cond.Broadcast()
@@ -426,6 +429,7 @@ func (l *listener) close() {
 type segment struct {
 	data []byte
 	fin  bool
+	rst  bool          // the peer's kernel gave the connection up
 	due  time.Duration // true time it arrives, if nothing holds it
 }
 
@@ -489,6 +493,8 @@ func (c *conn) pump() {
 		c.flight = c.flight[1:]
 		switch {
 		case c.err != nil:
+		case s.rst:
+			c.err = syscall.ECONNRESET // what had arrived is still read
 		case !c.live() || (c.closed && !s.fin):
 			// A boot or a process that is gone, or a closed end: the
 			// kernel answers with a reset.

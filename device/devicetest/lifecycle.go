@@ -114,6 +114,7 @@ var netLifecycleChecks = []LifecycleCheck{
 	{"lifecycle/partition-holds", partitionHolds},
 	{"lifecycle/power-loss-is-silent", powerLossIsSilent},
 	{"lifecycle/kill-sends-fin", killSendsFIN},
+	{"lifecycle/unaccepted-at-power-loss-and-kill", unacceptedConns},
 	{"lifecycle/nothing-crosses-boots", nothingCrossesBoots},
 	{"lifecycle/senders-power-loss-drops-held", sendersPowerLossDropsHeld},
 	{"lifecycle/frozen-host-answers-nothing", frozenAnswersNothing},
@@ -200,6 +201,36 @@ func powerLossIsSilent(h *dsttest.Harness) func(w *dst.World) {
 		c.Write([]byte("are you there?"))
 		if err := readErr(w, c, 5*time.Second); !errors.Is(err, syscall.ECONNRESET) {
 			failf("a write to a host that lost power and came back: then %v, want a reset", err)
+		}
+	}
+}
+
+// A connection still waiting to be accepted is a connection: a power
+// loss says nothing to its peer, and a kill (the kernel lives on, and
+// closes the listener) resets it.
+func unacceptedConns(h *dsttest.Harness) func(w *dst.World) {
+	b := h.Host("b", func(w *dst.World) {
+		ln, err := w.Net().Listen("tcp", "b:7")
+		if err != nil {
+			panic(err)
+		}
+		defer ln.Close()
+		w.Sleep(time.Hour) // busy: it never accepts
+	})
+	return func(w *dst.World) {
+		c := dialB(w)
+		w.Sleep(100 * time.Millisecond)
+		b.PowerOff()
+		if err := readErr(w, c, time.Second); !errors.Is(err, os.ErrDeadlineExceeded) {
+			failf("a read of a connection not yet accepted, its host powered off: %v, want silence until the deadline", err)
+		}
+		c.Close()
+		b.PowerOn()
+		c = dialB(w)
+		w.Sleep(100 * time.Millisecond)
+		b.Kill()
+		if err := readErr(w, c, time.Second); !errors.Is(err, syscall.ECONNRESET) {
+			failf("a read of a connection not yet accepted, its process killed: %v, want a reset", err)
 		}
 	}
 }

@@ -108,7 +108,8 @@
 //     the Heal, and what the sender writes in between arrives with it,
 //     not sooner. Healed after the last retransmission, it never
 //     arrives: the timer's next firing ends the connection.
-//   - [crash-is-silent] A crashed host's peers see no EOF; after it
+//   - [crash-is-silent] A crashed host's peers see no EOF and no reset,
+//     those of connections it hadn't accepted yet included; after it
 //     restarts, their next write leads to a reset.
 //   - [power-loss-drops-held] What a partition holds of a host's writes
 //     dies with the host's power: after Heal its peer receives none of
@@ -496,7 +497,9 @@ func (n *Network) hostDown(host string) {
 		}
 	}
 	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-		h.listeners[port].closeNow()
+		l := h.listeners[port]
+		l.queue = nil // no kernel is left to reset what was never accepted
+		l.closeNow()
 	}
 	for _, port := range slices.Sorted(maps.Keys(h.packets)) {
 		h.packets[port].close()

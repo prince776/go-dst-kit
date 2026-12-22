@@ -191,6 +191,59 @@ func TestCrashIsSilent(t *testing.T) {
 	}
 }
 
+// Verifies: [crash-is-silent]
+// Fails if: the peer of a connection still waiting to be accepted hears
+// anything when the listener's machine loses power, at once or (across a
+// partition) after the Heal; or (negative) the same peer isn't reset when
+// only the listener's process is killed.
+func TestCrashIsSilentUnaccepted(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		cut, kill bool
+		want      error
+	}{
+		{"power loss", false, false, os.ErrDeadlineExceeded},
+		{"power loss across a partition", true, false, os.ErrDeadlineExceeded},
+		{"kill", false, true, syscall.ECONNRESET},
+	} {
+		sim := simworld.New(simworld.Options{Seed: 5})
+		srv := sim.Machine("srv")
+		srv.Start = func(w *dst.World) {
+			if _, err := w.Net().Listen("tcp", "srv:7"); err != nil {
+				panic(err)
+			}
+			w.Sleep(time.Hour) // never accepts
+		}
+		res := sim.Run(func(w *dst.World) {
+			srv.Boot()
+			w.Sleep(10 * time.Millisecond)
+			conn, err := w.Net().Dial("tcp", "srv:7")
+			if err != nil {
+				t.Errorf("%s: dial: %v", c.name, err)
+				return
+			}
+			if c.cut {
+				sim.SimNet().Block("main", "srv")
+				sim.SimNet().Block("srv", "main")
+			}
+			if c.kill {
+				srv.Kill()
+			} else {
+				srv.Crash()
+			}
+			w.Sleep(time.Second)
+			sim.SimNet().Heal()
+			conn.SetReadDeadline(w.Now().Add(10 * time.Second))
+			if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, c.want) {
+				t.Errorf("%s: read: %v, want %v", c.name, err, c.want)
+			}
+		})
+		if res.Err != nil {
+			t.Fatal(res.Err)
+		}
+	}
+}
+
 // Verifies: [kill-closes-sockets]
 // Fails if: a killed process's peer doesn't read what it wrote and then
 // EOF promptly, its next write isn't reset, or a dial isn't refused; or

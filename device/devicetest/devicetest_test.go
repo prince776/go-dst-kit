@@ -377,7 +377,7 @@ func TestLifecycleCatches(t *testing.T) {
 		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
 			return keepsSockets{dsttest.DefaultNetwork(env).(*simnet.Network)}
 		})
-	}, []string{"lifecycle/nothing-crosses-boots", "lifecycle/power-loss-is-silent", "lifecycle/senders-power-loss-drops-held"})
+	}, []string{"lifecycle/nothing-crosses-boots", "lifecycle/power-loss-is-silent", "lifecycle/senders-power-loss-drops-held", "lifecycle/unaccepted-at-power-loss-and-kill"})
 	expect("simnet, blind to a freeze", func(r *recorder) {
 		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
 			return blindNet{dsttest.DefaultNetwork(env).(*simnet.Network)}
@@ -387,5 +387,5 @@ func TestLifecycleCatches(t *testing.T) {
 		devicetest.NetLifecycle(r, func(env sim.Env) device.Network {
 			return keepsDead{dsttest.DefaultNetwork(env).(*simnet.Network)}
 		})
-	}, []string{"lifecycle/kill-sends-fin"})
+	}, []string{"lifecycle/kill-sends-fin", "lifecycle/unaccepted-at-power-loss-and-kill"})
 }
