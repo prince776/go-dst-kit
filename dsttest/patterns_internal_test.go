@@ -60,6 +60,9 @@ func TestFaultNamesChecked(t *testing.T) {
 		{fault.Enable("objstore.*").Off("objstore.get"), "objstore.put"},
 		{fault.Enable(fault.Points).Off("objstore.put"), "mail.send objstore.get"},
 		{fault.Enable("host.pause"), ""},
+		{fault.Enable("*").Off(fault.Points, "service.outage", "points.latency"), ""},
+		{fault.Enable("objstore.*").Off(fault.Points), ""},
+		{fault.Enable("host.pause", "objstore.gone").Off("objstore.gone"), ""},
 	} {
 		rep := sweep(c.mix)
 		var got []string

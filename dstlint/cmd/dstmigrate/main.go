@@ -165,7 +165,8 @@
 //   - [added-field-nil-safe] A -world type that gets its World field from
 //     the migration works as it did where nothing sets the field (a zero
 //     value, new, another package's literal): its methods read the field
-//     through dst.Or, a second run's too.
+//     through dst.Or, a second run's too. One with a variable named dst,
+//     which hides the package, gets __w and is reported.
 //   - [world-from-context] With -world-ctx, a function with a
 //     context.Context parameter and no World in reach (not a -world
 //     receiver, a -world-param function, a World parameter, or a
@@ -936,12 +937,15 @@ func (m *migrator) file(f *ast.File) bool {
 				m.gosched[m.funcName] = true
 			}
 		}
-		mapped := false
+		mapped, shadowed := false, false
 		if ok && fd.Recv != nil && len(fd.Recv.List) == 1 {
 			tname := recvType(fd.Recv.List[0].Type)
 			if tmpl, ok := m.worlds[tname]; ok && len(fd.Recv.List[0].Names) == 1 {
 				m.world = strings.ReplaceAll(tmpl, "$", fd.Recv.List[0].Names[0].Name)
 				mapped = true
+				if strings.HasPrefix(tmpl, "dst.Or(") && declaresDst(fd) {
+					m.world, shadowed = "__w", true
+				}
 			}
 		}
 		fallback := ""
@@ -969,6 +973,9 @@ func (m *migrator) file(f *ast.File) bool {
 		}
 		uses := m.wUses
 		m.decl(d)
+		if shadowed && m.wUses > uses {
+			m.warn(fd, m.funcName+" has a variable named dst, which hides the package its World is read with (dst.Or): rename it, and fill in the __w")
+		}
 		if fallback != "" && m.wUses > uses {
 			if strings.HasPrefix(fallback, "ctx:") {
 				m.worldFromCtxInsert(f, fd, strings.TrimPrefix(fallback, "ctx:"))

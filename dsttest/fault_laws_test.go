@@ -575,6 +575,9 @@ func TestPointsOverridesNotDropped(t *testing.T) {
 	if r, failed := run(fault.Enable("svc.put"), always); r.Err != nil || failed == 0 {
 		t.Fatalf("overrides of a point enabled by name: err %v, %d failed calls; want them applied", r.Err, failed)
 	}
+	if r, _ := run(fault.Enable("disk.*"), map[string]dsttest.Point{"disk.put": {Fail: 1}}); r.Err != nil {
+		t.Fatalf("overrides of a point in an enabled fault's family: %v", r.Err)
+	}
 	r, failed := run(fault.Enable(fault.Points, "points.latency"), always)
 	if r.Err != nil || failed == 0 {
 		t.Fatalf("overrides with fault.Points enabled: err %v, %d failed calls; want them applied (calls failing), no problem", r.Err, failed)

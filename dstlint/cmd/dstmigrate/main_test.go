@@ -1086,7 +1086,9 @@ func TestMigrateProcess(t *testing.T) {
 // Verifies: [added-field-nil-safe]
 // Fails if: a program that uses a type as a zero value, from new, or from
 // a literal with no World at hand panics, or prints otherwise, once the
-// migration has given the type a World field; or a second run, after new
+// migration has given the type a World field; a method with a parameter
+// named dst reads it through that instead of the package, or isn't
+// reported (or one that needs no World is); or a second run, after new
 // code was added to the type, reads the field bare.
 func TestMigrateAddedFieldNilSafe(t *testing.T) {
 	want, got, migrated, _ := beforeAndAfter(t, "zerovalue", "-world", "Group=$.w")
@@ -1095,6 +1097,27 @@ func TestMigrateAddedFieldNilSafe(t *testing.T) {
 	}
 	if !strings.Contains(migrated, "dst.Or(g.w).Go(") || strings.Contains(migrated, "__w") {
 		t.Errorf("the methods don't read the added field through dst.Or:\n%s", migrated)
+	}
+
+	// A parameter named dst hides the package: a placeholder, reported.
+	dir := t.TempDir()
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shadow\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), []byte("package p\n\nimport \"time\"\n\ntype C struct{ n int }\n\nfunc (c *C) Move(dst string) { time.Sleep(1) }\n\nfunc (c *C) Nap(d time.Duration) { time.Sleep(d) }\n\nfunc (c *C) Name(dst string) string { return dst }\n"), 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	cmd.Dir = filepath.Dir(here)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd = exec.Command(bin, "-world", "C=$.w", ".")
+	cmd.Dir = dir
+	report, err := cmd.CombinedOutput()
+	src, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if err != nil || !strings.Contains(string(src), "Move(dst string) { __w.Sleep(1) }") || !strings.Contains(string(src), "dst.Or(c.w).Sleep(d)") ||
+		strings.Count(string(report), "has a variable named dst") != 1 || !strings.Contains(string(report), "C.Move has a variable named dst") {
+		t.Errorf("a parameter named dst: %v\n%s\n%s", err, report, src)
 	}
 
 	// The migrated source, with a new raw call, migrated again.

@@ -14599,7 +14599,7 @@ over workers.
 - A name in `Options.Faults` that is neither a fault's nor that of a fault
   point some seed reached fails the sweep, and says which fault it looks
   like. `fault.Enable("host.powerloss")` used to run with no fault at all,
-  and pass. A single-seed run never fails for it.
+  and pass. A replay of one seed (`-dst.seed`) never fails for it.
 - Fault points can be enabled by name (`fault.Enable("objstore.put")`,
   `"objstore.*"`) and turned off by name, as the docs said: both were
   accepted and did nothing.

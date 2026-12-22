@@ -547,7 +547,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
-	h.requirePatterns()
+	h.requirePatterns(opts.Faults)
 	h.points.Gate = func(caller, svc string) points.Gate {
 		if m := h.hostNamed(svc); m != nil && m.service {
 			return gate{h, caller, svc, m}

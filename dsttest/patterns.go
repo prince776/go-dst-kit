@@ -12,12 +12,23 @@ import (
 	"github.com/prince776/go-dst-kit/internal/injector"
 )
 
-// pointPatterns are the Mix's patterns that match no fault: each must be
-// a fault point's name, or it is a mistake.
-func pointPatterns(run *injector.Faults) []string {
+// pointOn reports whether mix turns the fault point name on. Off(Points)
+// turns every point off, whatever pattern names it.
+func pointOn(mix fault.Mix, name string) bool {
+	return mix.Enable(fault.Points).Enables(fault.Points) && mix.Enables(name)
+}
+
+// pointPatterns are mix's patterns that match no fault: each must be a
+// fault point's name, or it is a mistake. One that Off takes back asks
+// for nothing.
+func pointPatterns(mix fault.Mix, run *injector.Faults) []string {
 	var out []string
 	for _, p := range run.Resolved.Unmatched {
-		if p != fault.Points {
+		name := p // one it matches
+		if family, ok := strings.CutSuffix(p, "*"); ok {
+			name = family + "x"
+		}
+		if p != fault.Points && pointOn(mix, name) {
 			out = append(out, p)
 		}
 	}
@@ -33,8 +44,8 @@ func patternMark(pattern string) string { return patternPrefix + pattern }
 const patternPrefix = "Options.Faults pattern "
 
 // requirePatterns makes the run's point patterns required of the sweep.
-func (h *Harness) requirePatterns() {
-	pats := pointPatterns(h.faults)
+func (h *Harness) requirePatterns(mix fault.Mix) {
+	pats := pointPatterns(mix, h.faults)
 	if len(pats) == 0 {
 		return
 	}

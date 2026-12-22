@@ -596,7 +596,8 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 		ov[prefix] = points.Config(p)
 	}
 	r = points.New(seed, ov)
-	r.Cover, r.Logf, r.Enabled = cover, logf, opts.Faults.Enables
+	r.Cover, r.Logf = cover, logf
+	r.Enabled = func(name string) bool { return pointOn(opts.Faults, name) }
 	if opts.Faults.Enables(fault.Points) {
 		return r, ""
 	}
@@ -607,7 +608,11 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 		r.SlowOnly = true
 		r.Slowed = func() { cover(run.Call(latency).Marker) }
 	}
-	if len(opts.Points) > 0 && len(pointPatterns(run)) == 0 {
+	some := len(pointPatterns(opts.Faults, run)) > 0
+	for prefix := range opts.Points { // a fault's family (disk.*) has the test's points of that name in it too
+		some = some || r.Enabled(prefix) || r.Enabled(prefix+"x")
+	}
+	if len(opts.Points) > 0 && !some {
 		why := "fault points aren't on"
 		if opts.Faults.Enables(latency) {
 			why = "points.latency is on and fault.Points isn't, so the points only add latency and never fail"
