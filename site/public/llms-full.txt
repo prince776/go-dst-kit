@@ -14877,6 +14877,9 @@ over workers.
   interceptor given with grpc's own option (`grpc.UnaryInterceptor` and
   kin): it was ignored, so a test passed without it ever running. Use
   `dstgrpc.UnaryInterceptorOption` and kin, which `dstmigrate` writes.
+- Race detection no longer reports data races inside `dstgrpc`, which failed
+  any simulated run with two calls at once. A `dstgrpc` seed may replay
+  differently.
 
 ## v0.3.0 (2026-12-10), the first release
 
