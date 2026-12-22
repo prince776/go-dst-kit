@@ -554,11 +554,11 @@ type Scheduler struct {
 	hash        uint64
 	steps       uint64
 	checks      []uint64
-	failMu      sync.Mutex  // a goroutine outside the World may report misuse
-	foreign     atomic.Bool // a goroutine of no run used the run: Release leaves it whole
+	failMu      sync.Mutex // a goroutine outside the World may report misuse
 	failure     error
 	machines    []*Machine
 	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
+	foreign     atomic.Bool  // a goroutine of no run used the run: Release leaves it whole
 	// PCT state.
 	pctRng      *rand.Rand
 	drops       []uint64 // steps at which the running task's priority drops
