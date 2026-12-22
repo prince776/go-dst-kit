@@ -9564,8 +9564,11 @@ Every World operation is a **scheduling point**. That includes `Lock`,
 both races between critical sections and lock-free races are explored.
 Operations that only let others go on (`Unlock`, `RUnlock`, `Done`, and
 `Signal` with the lock held) aren't, because nobody could tell when they
-happened. Nor is the `Do` of a `Once` that has finished. The exceptions are the unlocks of a lock that the run has called
-`TryLock` or `TryRLock` on, and `Signal` or `Broadcast` without the lock.
+happened. There are two exceptions: the unlocks of a lock that the run has
+called `TryLock` or `TryRLock` on, and `Signal` or `Broadcast` without the
+lock. The `Do` of a `Once` that has finished and a `Wait` whose count is
+already zero aren't scheduling points either: the code around them runs as
+one piece.
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need [race
 detection](https://go-dst-kit.prince776.dev/guides/race.md) or ordinary tests under `-race`
@@ -14875,9 +14878,6 @@ over workers.
 - `Cond.Signal` and `Broadcast` called without the Cond's lock are
   scheduling points: another goroutine may begin to wait just before, as
   in Go. Seeds of programs that do this, or call a Try, play differently.
-- `WaitGroup.Wait` is a scheduling point, also when the count is zero:
-  the code before and after it used to run as one piece. Seeds of programs
-  that call it play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -19032,12 +19032,14 @@ type WaitGroup struct {
     goroutines wait on the group, fails the run as misuse (a check made only
     while a simulation runs).
 
+    In a simulation a Wait that finds the count at zero returns at once and is
+    no scheduling point. (As one, it made a Wait that comes before the Add it
+    should have waited for, a common bug, a quarter rarer.)
+
     Verified:
       - [wait-follows-done] Outside a simulation, Wait returns only after every
         Done has returned, as sync.WaitGroup's does, so a group reused straight
         after Wait (Pebble's batches) stays consistent.
-      - [wait-is-a-scheduling-point] In a simulation another goroutine may run
-        before Wait looks at the count, at zero too.
       - [wg-reuse-panics] In a simulation, an Add that comes after the count
         reached zero and before a waiting Wait has returned makes that Wait
         panic with sync.WaitGroup's own message ("sync: WaitGroup is reused

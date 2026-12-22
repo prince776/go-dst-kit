@@ -177,12 +177,13 @@ func count(def int) int {
 
 var families = []string{"mutex", "rwmutex", "wait", "atomic", "time", "held"}
 
-// Verifies: [sync-matches-go] [timers-match-go] [lock-is-a-scheduling-point] [unlocked-signal-yields] [wait-is-a-scheduling-point]
+// Verifies: [sync-matches-go] [timers-match-go] [lock-is-a-scheduling-point] [unlocked-signal-yields]
 // Fails if: a small program of locks, a WaitGroup, a Cond, a Once, an
 // atomic or timers has an outcome in a simulation that Go's rules don't
 // allow (in a seed with exact time, one that would need time to pass
 // during work), or no seed finds one that they do: every order of its
-// operations, for a lock's releases only once a Try was called on it.
+// operations, for a lock's releases only once a Try was called on it, and
+// not around a finished Once's Do or a Wait at zero.
 // (The model it is compared with is held to real Go by
 // TestModelMatchesRealGo.)
 func TestOutcomesMatchGo(t *testing.T) {

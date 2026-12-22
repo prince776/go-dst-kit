@@ -331,9 +331,8 @@ func unchangedProgram(w *dst.World) {
 
 // unchangedFingerprints are unchangedProgram's fingerprints for seeds 1 to
 // 8, recorded before the typed atomics (main at 8416a3d) and again when
-// events due together began to fire in a seeded order, and when
-// WaitGroup.Wait became a scheduling point.
-var unchangedFingerprints = []uint64{0xcf4ebb29877f71ed, 0x5920eaa661f2a713, 0x4f2ef4705461813b, 0x5109f76d3cfefb69, 0x6e1aab73ba4ebf8f, 0x406706b996a4eb7d, 0xd14c847cabdb4bc9, 0x7653c44f7687a201}
+// events due together began to fire in a seeded order.
+var unchangedFingerprints = []uint64{0x1aee16494b8a7877, 0xc9332d13bb85e3e7, 0x2fef8b23bb430e31, 0x23682246d696c55b, 0x9826dd4d2768a41, 0x627ed0a109224e8f, 0x1332c4e87226a4a3, 0x84c75a137c4ad029}
 
 // Verifies: [atomic-unchanged-elsewhere]
 // Fails if: a program with no dst atomics gets another fingerprint, for

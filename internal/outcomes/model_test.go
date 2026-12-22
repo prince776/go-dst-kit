@@ -330,8 +330,8 @@ func (m model) next(s state) (out []state) {
 
 // plain runs what follows an operation with it, for it is no scheduling
 // point: the plain code, and the release of a lock no goroutine has called
-// a Try on (dst's [lock-is-a-scheduling-point]), and a finished Once's Do.
-// In the fine model each is apart.
+// a Try on (dst's [lock-is-a-scheduling-point]), a finished Once's Do and
+// a Wait at zero. In the fine model each is apart.
 func (m model) plain(s state, i int) state {
 	for {
 		g := &s.g[i]
@@ -347,7 +347,7 @@ func (m model) plain(s state, i int) state {
 			g.pc++
 		case !m.fine && (o.k == kUnlock && !s.tried[o.n] || (o.k == kRUnlock || o.k == kWUnlock) && !s.tried[2]):
 			s = m.step(s, i)[0]
-		case !m.fine && o.k == kOnce && s.once == 2:
+		case !m.fine && (o.k == kOnce && s.once == 2 || o.k == kWait && s.wg == 0):
 			g.pc++
 		default:
 			return s

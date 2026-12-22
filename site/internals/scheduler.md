@@ -25,8 +25,11 @@ Every World operation is a **scheduling point**. That includes `Lock`,
 both races between critical sections and lock-free races are explored.
 Operations that only let others go on (`Unlock`, `RUnlock`, `Done`, and
 `Signal` with the lock held) aren't, because nobody could tell when they
-happened. Nor is the `Do` of a `Once` that has finished. The exceptions are the unlocks of a lock that the run has called
-`TryLock` or `TryRLock` on, and `Signal` or `Broadcast` without the lock.
+happened. There are two exceptions: the unlocks of a lock that the run has
+called `TryLock` or `TryRLock` on, and `Signal` or `Broadcast` without the
+lock. The `Do` of a `Once` that has finished and a `Wait` whose count is
+already zero aren't scheduling points either: the code around them runs as
+one piece.
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need [race
 detection](/guides/race) or ordinary tests under `-race`
