@@ -2827,7 +2827,12 @@ shape is known.
 
 ## Step 2: let dstmigrate do the substitutions
 
+Commit first: dstmigrate rewrites files in place. Add the kit to your
+module, then run it:
+
 ```sh
+go get github.com/prince776/go-dst-kit
+
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
@@ -2858,6 +2863,18 @@ rather than leave a silent escape. Its summary lists each of these by
 line and column. Every substitution it can make is in
 [Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md). Code it can't rewrite is
 kept and reported, with the reason.
+
+It then type-checks what it wrote, tests included, and names every place
+that doesn't compile. It exits 3 if only `__w` places are left and 1 if
+anything else is. Files that build constraints leave out on your machine
+(`_linux.go`, `//go:build windows`) are **not** migrated: it names them,
+and checks that the result still compiles for their platforms.
+
+It also reports what it changes that callers see: an exported channel
+(`<-chan int` becomes `dst.Chan[int]`, so a `Done()` method no longer
+satisfies `context.Context`). A retyped `sync/atomic` value prints
+differently with `%v`. A package-level variable such as
+`var now = time.Now` has no World to use: move it into a type that does.
 
 Useful flags:
 
@@ -13074,6 +13091,16 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `http.Serve`, `ListenAndServe`, `srv.Serve`, `srv.Shutdown`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, srv, ln)`, `dsthttp.ListenAndServe(w, srv)`, `dsthttp.Shutdown(w, srv, ctx)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers and the `*http.Server` are unchanged; the real World is the net/http call with the objects given; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServer(w, opts...)`, `dstgrpc.NewClient(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
+| `tls.Dial`, `DialWithDialer`, `tls.Dialer`, `tls.Listen` | `tls.Client` and `tls.NewListener` over `w.Net()`'s conns and listeners | by hand; dstlint reports these |
+| `smtp.Dial`, `SendMail`, `textproto.Dial`, `net/rpc` (and `jsonrpc`), `log/syslog` | the package's constructor over a `w.Net()` conn where it starts no goroutine (`smtp.NewClient`, `textproto.NewConn`); else a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) | dstlint reports these |
+| `net.Interfaces`, `InterfaceAddrs`, `InterfaceByName`, `InterfaceByIndex` | none | the real host's network cards |
+| `tls.LoadX509KeyPair`, `http.ServeFile`, `http.Dir`, `zip.OpenReader`, `template.ParseFiles`, `ParseGlob`, `debug/*`'s `Open`, `plugin.Open` | the form that takes a reader or an `fs.FS`, over `w.FS()` (`dst.Open`, `dst.DirFS`) | they read the real disk while the program writes the World's; dstlint reports them |
+| `httputil.ReverseProxy` and `NewSingleHostReverseProxy` without a `Transport` | `Transport: dsthttp.Transport(w)` | a nil Transport is the real network |
+| `os.StartProcess`, `FindProcess`, `exec.LookPath`, `os/user`, `net/http/cgi`, `fcgi.Serve` | none | processes and the host's databases are the test process's; dstlint reports them |
+| `os.Stdin`, `fmt.Scan`, `Scanf`, `Scanln` | an `io.Reader` the program is given | the test process's input |
+| `sql.Open`, `OpenDB` | a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) behind your own interface | database/sql runs goroutines of its own and its driver does real I/O |
+| `cookiejar.New` | none | the jar reads the real clock to expire cookies (rule `real-clock`) |
+| `syscall`'s file, socket, process and time calls (`Open`, `Write`, `Socket`, `Kill`, `Syscall`, ...) | `w.FS()`, `w.Net()`, `w.Now()`, or none | a raw system call goes to the real kernel; dstlint reports them |
 <!-- end generated -->
 
 **Why `Yield` and `Gosched` both exist.** In the real World both are
@@ -13339,6 +13366,27 @@ nothing.
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
 
+Having written, it type-checks what it wrote: every package of the
+module, tests included, for this platform and for those built by the files
+that build constraints left out of the run. Each of those files is named as
+not migrated: check it by hand. An error in a package that compiled for
+that platform before the run is listed with its position, and the files
+stay rewritten (`__w` leaves them unfinished anyway, and version control
+has the originals):
+
+| Exit status | The result |
+|---|---|
+| 0 | compiles |
+| 3 | compiles except for the listed `__w` places |
+| 1 | does not compile elsewhere (or the run failed) |
+
+The module must require go-dst-kit first (`go get
+github.com/prince776/go-dst-kit`), or the check can't get past the import.
+With `-n` the same check runs and nothing is written. A cgo package
+that cgo can't run on (a package it imports doesn't compile, or there is no
+C compiler for that platform) is named as not checked; the exit status
+doesn't count it.
+
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
 a World in: the summary lists each `__w` by line and column, and counts
@@ -13371,7 +13419,8 @@ Other flags and rewrites:
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
-  owner to hold a World. In a method that sets up its receiver (an
+  owner to hold a World. A function that declares `w` already is reported
+  and left as it is, its calls too. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
   (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
@@ -13420,7 +13469,9 @@ Other flags and rewrites:
   type and `make`, and are reported. A select case receiving from one
   receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
   real World; a simulated World can't, as reported. A select sending on
-  one is reported and left. A statement `<-ctx.Done()` becomes
+  one is reported and left, and the other channels in that select stay raw
+  with it; so does a select sending on a named channel type with methods.
+  A statement `<-ctx.Done()` becomes
   `dst.Done(ctx).Recv()`.
 - A receive used as a value in any other assignment or expression
   (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once
@@ -13432,6 +13483,8 @@ Other flags and rewrites:
   hand: set those by hand.
 - A dot import of a package it rewrites (`. "time"`) is reported: its
   names are rewritten only when qualified, so import it by name first.
+- A local variable or parameter named `dst` would hide package `dst`: it
+  is renamed (`dest`), and reported.
 - `-n` prints the rewritten files instead of writing them.
 
 Any change to dstmigrate's output, including one from a newer version,
@@ -13471,7 +13524,8 @@ An unknown name is an error that lists the rules, and so does
 reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
-World operations made in map iteration order, and the runner's
+World operations made in map iteration order (`maps.Keys`, `Values` and
+`All` too, unless sorted), and the runner's
 determinism check catches the rest.
 
 ## dstbench
@@ -14953,6 +15007,51 @@ over workers.
 - A simulated `dstgrpc` call sends `grpc.CallAuthority` and
   `grpc.CallContentSubtype("proto")`, which it ignored. Another content
   subtype now fails the call: a simulation marshals only proto.
+- `dstmigrate` could leave code that didn't compile and exit 0, on this
+  platform or, through files their build constraints left out without a
+  word, on another. It now names each such file, type-checks what it wrote
+  (tests included, for the platforms those files build on) and names every
+  place that doesn't compile. It exits 1 then, and 3 when only the `__w`
+  places are left to wire.
+- `dstmigrate -world-param` passed the World to calls it had not changed
+  the signature of: to a function that declares `w` already, and to
+  `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
+- `dstmigrate` retyped a channel that shares a `select` with a send on a
+  channel it had to leave raw (a named channel type with methods), which
+  did not compile, and gave a wrong reason. Those channels now stay raw
+  too, and the report says why.
+- `dstmigrate` wrote code that didn't compile where a file imports a
+  package under another name (a `select` receiving `*pb.Msg`, or both
+  `html/template` and `text/template`), and where a variable or parameter
+  is named `dst`, as `io.Copy`'s are. It now names types as the file
+  does, and renames such a variable (and says so).
+- `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
+  or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
+- `dstlint` said nothing about many ways to reach the real network, disk,
+  processes and clock: `tls.Dial`, `syscall.Open`, `os.StartProcess`,
+  `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
+  `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
+  (see the substitutions page). `dstmigrate` names them too.
+- `dstmigrate` kept a channel raw when it was handed to any function of
+  another package, so one `log.Println(c)` left it unmigrated, with a false
+  reason. Only a parameter declared a channel counts now.
+- `dstmigrate -world-field` wrote `__w` in every method of the config type
+  it added the field to. Methods now read it as `dst.Or(c.World)`.
+- `dstmigrate` changed the type of exported channels without a word. It now
+  names each, since callers, and interfaces that ask for the channel, see it.
+- `dstmigrate` deleted a comment between `select {` and its first case.
+- `dstmigrate` gave no reason for the `__w` it writes in a package-level
+  variable (`var now = time.Now`), and `dstlint` told you to "use nothing
+  in the World stands for it".
+- `dstmigrate` left `ctx.Done()` where the channel it goes into was
+  retyped (a `return`, a field, an argument), which didn't compile. It
+  becomes `dst.Done(ctx)` there.
+- `dstmigrate` rewrote operations on a channel type another module
+  declares (ginkgo's `Done`) into methods that type doesn't have. They now
+  stay raw, and are reported.
+- `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
+  the migration (or as broken before it). It now says the package was not
+  checked.
 
 ## v0.3.0 (2026-12-10), the first release
 

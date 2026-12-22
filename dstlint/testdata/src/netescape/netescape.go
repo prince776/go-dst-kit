@@ -46,7 +46,7 @@ func resolve(ctx context.Context) {
 	net.ResolveTCPAddr("tcp", "db:1")         // want `net.ResolveTCPAddr escapes the World`
 	var lc net.ListenConfig                   // want `net.ListenConfig escapes the World`
 	_ = lc                                    //
-	net.ListenUnix("unix", nil)               // want `net.ListenUnix escapes the World; use nothing in the World stands for it`
+	net.ListenUnix("unix", nil)               // want `net.ListenUnix escapes the World; nothing in the World stands for it`
 	os.Symlink("a", "b")                      // want `os.Symlink escapes the World`
 	os.Pipe()                                 // want `os.Pipe escapes the World; use dst.Pipe\(w\)`
 	os.OpenRoot("/")                          // want `os.OpenRoot escapes the World`

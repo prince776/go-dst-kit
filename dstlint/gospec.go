@@ -76,9 +76,13 @@ func runtimeRules(pass *analysis.Pass, f *ast.File, worldFuncs map[types.Object]
 				}
 			case *ast.RangeStmt:
 				if t := pass.TypesInfo.TypeOf(n.X); t != nil {
-					if _, isMap := t.Underlying().(*types.Map); isMap && makesWorldOp(pass, n.Body, worldFuncs) {
-						report(ruleMapOrder)(n.Pos(), "range over a map makes World operations in map order, which Go randomizes, so a seed's runs differ: "+
-							"range over sorted keys (slices.Sorted(maps.Keys(m)))")
+					what := mapOrdered(pass, f, n.X, map[types.Object]bool{})
+					if _, isMap := t.Underlying().(*types.Map); isMap {
+						what = "a map"
+					}
+					if what != "" && makesWorldOp(pass, n.Body, worldFuncs) {
+						report(ruleMapOrder)(n.Pos(), "range over %s makes World operations in map order, which Go randomizes, so a seed's runs differ: "+
+							"range over sorted keys (slices.Sorted(maps.Keys(m)))", what)
 					}
 				}
 			case *ast.BinaryExpr:
@@ -268,4 +272,87 @@ func worldFuncs(pass *analysis.Pass) map[types.Object]bool {
 		}
 	}
 	return set
+}
+
+// mapOrdered names the maps function (maps.Keys, Values or All) whose
+// order e's elements come in, or "": the call itself, slices.Collect or
+// AppendSeq of it, or a variable f sets from one and never hands to a
+// sort.
+func mapOrdered(pass *analysis.Pass, f *ast.File, e ast.Expr, seen map[types.Object]bool) string {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.CallExpr:
+		fn := callee(pass, x)
+		if fn == nil || fn.Pkg() == nil {
+			return ""
+		}
+		switch path, name := fn.Pkg().Path(), fn.Name(); {
+		case path == "maps" && (name == "Keys" || name == "Values" || name == "All"):
+			return "maps." + name
+		case path == "slices" && name == "Collect" && len(x.Args) == 1:
+			return mapOrdered(pass, f, x.Args[0], seen)
+		case path == "slices" && name == "AppendSeq" && len(x.Args) == 2:
+			return mapOrdered(pass, f, x.Args[1], seen)
+		}
+	case *ast.Ident:
+		v, ok := pass.TypesInfo.Uses[x].(*types.Var)
+		if !ok || seen[v] || sortedSomewhere(pass, f, v) {
+			return ""
+		}
+		seen[v] = true
+		what := ""
+		set := func(lhs, rhs ast.Expr) {
+			if id, ok := lhs.(*ast.Ident); ok && what == "" && pass.TypesInfo.ObjectOf(id) == v {
+				what = mapOrdered(pass, f, rhs, seen)
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.AssignStmt:
+				if len(n.Lhs) == len(n.Rhs) {
+					for i := range n.Lhs {
+						set(n.Lhs[i], n.Rhs[i])
+					}
+				}
+			case *ast.ValueSpec:
+				if len(n.Names) == len(n.Values) {
+					for i := range n.Names {
+						set(n.Names[i], n.Values[i])
+					}
+				}
+			}
+			return what == ""
+		})
+		return what
+	}
+	return ""
+}
+
+// sortedSomewhere reports whether f hands v to a sort: a function of
+// package sort or slices, or one with "sort" in its name.
+func sortedSomewhere(pass *analysis.Pass, f *ast.File, v *types.Var) bool {
+	found := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || found {
+			return !found
+		}
+		fn := callee(pass, c)
+		if fn == nil || fn.Pkg() == nil {
+			return true
+		}
+		path, name := fn.Pkg().Path(), strings.ToLower(fn.Name())
+		if !(path == "sort" && !strings.HasPrefix(name, "search") || strings.Contains(name, "sort")) {
+			return true
+		}
+		for _, a := range c.Args {
+			ast.Inspect(a, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && pass.TypesInfo.Uses[id] == v {
+					found = true
+				}
+				return !found
+			})
+		}
+		return !found
+	})
+	return found
 }

@@ -1,0 +1,60 @@
+package main
+
+import (
+	"fmt"
+
+	. "example.com/outside/ext"
+	"github.com/prince776/go-dst-kit/dst"
+)
+
+var __w = dst.Or(nil)
+
+type S struct{ b Both }
+
+func send(done Done) { done <- true }
+
+func get() Both { return nil }
+
+func take(b Both) bool { return b == nil }
+
+func all(b Both, done, other Done) {
+	b <- 1
+	v := <-b
+	b <- 2
+	w, ok := <-b
+	fmt.Println(v, w, ok, len(b), cap(b))
+	b <- 3
+	select {
+	case x := <-b:
+		fmt.Println(x)
+	}
+	select {
+	case done <- 1:
+	case other <- 1:
+	}
+	select {
+	case b <- 4:
+	default:
+	}
+	select {
+	case <-b:
+	default:
+	}
+	b <- 5
+	close(b)
+	for x := range b {
+		fmt.Println(x)
+	}
+}
+
+func main() {
+	d := Done(make(chan any, 2))
+	send(d)
+	s := S{b: nil}
+	var b Both = nil
+	b = nil
+	fmt.Println(take(nil), s.b == nil && b == nil && get() == nil)
+	var e Done = make(chan any, 2)
+	all(make(Both, 4), d, e)
+	fmt.Println("ok")
+}

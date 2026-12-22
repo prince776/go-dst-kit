@@ -74,6 +74,14 @@
 // '(example.com/clock.Mono).Elapsed=example.com/app/dstclock.Elapsed'
 // turns m.Elapsed() into dstclock.Elapsed(w, m).
 //
+// Having written, it type-checks what it wrote: every package of the
+// module with its tests, for this platform and for those the files it
+// left out (build constraints) are built on. It exits 0 when the result
+// compiles, 3 when only the __w places listed keep it from compiling, and
+// 1, naming each place, when anything else does. The files stay
+// rewritten then, as they do for __w: the rest of the migration is worth
+// finishing by hand, and version control has the originals.
+//
 // The World expression is chosen by the enclosing method's receiver:
 // -world 'Raft=$.w,NetworkTransport=$.w' uses r.w in methods of Raft
 // whose receiver is named r. Elsewhere it writes __w, which won't
@@ -162,11 +170,20 @@
 //     parameter uses it as the World inside it (func(w *dst.World) {
 //     time.Sleep(d) } is w.Sleep(d)), not __w, unless -world maps its
 //     receiver.
+//   - [names-dont-collide] A local variable or parameter named dst, which
+//     would hide package dst, is renamed (and reported); a type the
+//     generated code names is spelled as its file imports the package,
+//     importing it where the file doesn't; -world-param passes the World
+//     only to calls of the listed functions of the run's packages that
+//     take the parameter.
+//   - [raw-with-its-select] A select sending on a channel that stays raw
+//     can't become dst.Select: the package's other channels in it, and
+//     those assigned to or from them, stay raw too, with their makes and
+//     types, and the reason given is the real one.
 //   - [added-field-nil-safe] A -world type that gets its World field from
 //     the migration works as it did where nothing sets the field (a zero
 //     value, new, another package's literal): its methods read the field
-//     through dst.Or, a second run's too. One with a variable named dst,
-//     which hides the package, gets __w and is reported.
+//     through dst.Or, a second run's too.
 //   - [world-from-context] With -world-ctx, a function with a
 //     context.Context parameter and no World in reach (not a -world
 //     receiver, a -world-param function, a World parameter, or a
@@ -207,6 +224,27 @@
 //     panics or sets a new value, whichever comes first). When the
 //     function shows no such place, the read is guarded (`if opts !=
 //     nil`), after a default the function gives a nil, and reported.
+//   - [reports-no-world-form] A use of a library entry point with no
+//     rewrite (tls.Dial, sql.Open, syscall.Write, ...) is kept and
+//     reported with what to do.
+//   - [takes-chan-params] Only a channel handed to another package's
+//     parameter declared a channel stays raw: one handed to an any, or to
+//     a type parameter (log.Println(c), list.PushBack(c)), is converted.
+//   - [world-field-methods] The methods of a -world-field type read its
+//     World through dst.Or, as -world's do for an added field.
+//   - [warns-exported-channels] Each channel type in exported API that is
+//     retyped is reported.
+//   - [keeps-select-comment] A comment between select { and its first case
+//     is kept, before the dst.Select.
+//   - [done-into-retyped] Where a context's Done() meets a channel the
+//     migration retypes (a result, a field, a parameter, an element, a
+//     send) it becomes dst.Done(ctx). A variable that only holds contexts'
+//     Done stays raw; one that is a parameter or also holds the package's
+//     own channel is retyped.
+//   - [outside-chan-types] A channel type declared by name in a package
+//     the run doesn't migrate (ginkgo.Done) can't be retyped: every
+//     operation on such a value stays raw and is reported, and channels
+//     made to be one stay raw.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -224,6 +262,18 @@
 //     the program behaves the same, deferred functions skipped by Exit
 //     included. log.Fatal and its kin stay (dstlint reports them):
 //     rewriting them would change what is logged.
+//   - [checks-output] What a run writes (or would, with -n) is
+//     type-checked, tests included, for this platform and those its left
+//     out files build on. An error in a package that compiled for that
+//     platform before is named with its position and platforms, and the
+//     run exits 1; with only undeclared __w left, it exits 3.
+//   - [cgo-unchecked] A cgo package that cgo could not run on (a package
+//     it imports doesn't compile, or there is no C compiler for the
+//     platform) is named as not checked, not as an error; it doesn't
+//     change the exit status.
+//   - [ignored-files-reported] Each .go file of a migrated package that
+//     build constraints leave out of the run is named, with platforms
+//     that build it, as not migrated.
 //   - [loads-or-says-why] A run that loads nothing, or whose packages
 //     every one fails to load because the tool's Go is older than the
 //     module's ("package requires newer Go version", "go.mod requires
@@ -488,7 +538,7 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo, Tests: *tests}
+	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedModule | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo, Tests: *tests}
 	pkgs, err := packages.Load(cfg, flag.Args()...)
 	// A load that found nothing, or failed only because the tool's Go is
 	// older than the module's, must not read as a quiet pass
@@ -503,6 +553,9 @@ func main() {
 		os.Exit(1)
 	}
 	seen := map[string]bool{}
+	out := output{written: map[string][]byte{}, original: map[string][]byte{}, placeholders: map[string][]byte{}}
+	ignored := ignoredFiles(pkgs)
+	threading.declare(pkgs)
 	for _, pkg := range pkgs {
 		if *tests && skipForTests(pkg, pkgs) {
 			continue
@@ -513,6 +566,7 @@ func main() {
 		m.worlds = orWorlds(worlds, m.missing, pkg.Syntax)
 		marked := hasMarker(pkg.Syntax)
 		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
+		m.sharedRaw(pkg.Syntax)
 		for i, f := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[i]
 			if strings.HasSuffix(name, ".go") == false || seen[name] {
@@ -543,30 +597,36 @@ func main() {
 			if formatted, err := format.Source(spliced); err == nil {
 				spliced = formatted
 			}
-			out, err := imports.Process(name, spliced, nil)
+			src, err := imports.Process(name, spliced, nil)
 			if err != nil {
-				out = buf.Bytes() // left for the compiler to explain
+				src = buf.Bytes() // left for the compile check to explain
 			}
 			if !marked && !m.inTest {
 				// The package is simulated code now: say so where dstlint
 				// and a reader look ([marks-simulated]).
-				out = markSimulated(out)
+				src = markSimulated(src)
 				marked = true
 				fmt.Fprintf(os.Stderr, "marked %s simulated (//dst:simulated in %s)\n", pkg.Types.Name(), filepath.Base(name))
 			}
-			holes := placeholders(out)
+			orig, err := os.ReadFile(name)
+			if err != nil {
+				fatal(err)
+			}
+			out.original[name], out.written[name] = orig, src
+			holes := placeholders(src)
 			if len(holes) > 0 {
 				unwired.files++
 				unwired.places += len(holes)
+				out.declarePlaceholder(pkg.Types, filepath.Dir(name), f.Name.Name)
 			}
 			if *dryRun {
-				fmt.Printf("// ---- %s\n%s", name, out)
+				fmt.Printf("// ---- %s\n%s", name, src)
 				if len(holes) > 0 {
 					fmt.Fprintf(os.Stderr, "%s: %s: %s\n", name, needWorld(len(holes)), strings.Join(holes, ", "))
 				}
 				continue
 			}
-			if err := os.WriteFile(name, out, 0o644); err != nil {
+			if err := os.WriteFile(name, src, 0o644); err != nil {
 				fatal(err)
 			}
 			fmt.Fprintf(os.Stderr, "rewrote %s (%d changes)\n", name, m.changes)
@@ -574,15 +634,39 @@ func main() {
 				fmt.Fprintf(os.Stderr, "  %s: %s\n", needWorld(len(holes)), strings.Join(holes, ", "))
 			}
 		}
-		if m.needRecv && !*dryRun {
+		if m.needRecv {
 			// The helper for receives used as a value, once per package:
 			// an external test package (p_test) gets its own, in a test
 			// file of its own, beside the package's ([recv-helper-per-package]).
 			dir := filepath.Dir(pkg.CompiledGoFiles[0])
-			if err := os.WriteFile(filepath.Join(dir, recvHelperFile(pkg.Types.Name())), []byte(recvHelper(pkg.Types.Name())), 0o644); err != nil {
-				fatal(err)
+			helper := filepath.Join(dir, recvHelperFile(pkg.Types.Name()))
+			orig, err := os.ReadFile(helper)
+			if err != nil {
+				orig = []byte("package " + pkg.Types.Name() + "\n")
+			}
+			out.original[helper], out.written[helper] = orig, []byte(recvHelper(pkg.Types.Name()))
+			if !*dryRun {
+				if err := os.WriteFile(helper, out.written[helper], 0o644); err != nil {
+					fatal(err)
+				}
 			}
 		}
+	}
+	for _, f := range ignored {
+		where := "no platform tried builds it with this Go (an ignore tag, or a Go version constraint)"
+		if len(f.on) > 0 {
+			var on []string
+			for _, p := range f.on {
+				on = append(on, p.String())
+			}
+			where = "it is built on " + strings.Join(on, ", ")
+		}
+		fmt.Fprintf(os.Stderr, "%s: NOT migrated: build constraints leave it out of this run (%s/%s), and %s; check it by hand (GOOS=... dstlint reports what escapes)\n",
+			f.name, hostPlatform().goos, hostPlatform().goarch, where)
+	}
+	compiles := true
+	if len(out.written) > 0 {
+		compiles = compileCheck(out, checkPatterns(pkgs, flag.Args()), ignored, *dryRun, *tests)
 	}
 	if unwired.places > 0 {
 		fmt.Fprintf(os.Stderr, "dstmigrate: %s, in %d files (listed above): the code won't compile until each is given one (-world, -world-param or -world-field, or by hand)\n",
@@ -603,6 +687,31 @@ func main() {
 			fmt.Fprintf(os.Stderr, "dstmigrate: -world-field names %s, which no migrated package declares\n", name)
 		}
 	}
+	// [checks-output]
+	switch {
+	case !compiles:
+		os.Exit(1)
+	case len(out.placeholders) > 0: // a __w the package doesn't declare
+		os.Exit(exitPlaceholders)
+	}
+}
+
+// exitPlaceholders is the exit status when the only thing that keeps the
+// result from compiling is the __w places left for a person.
+const exitPlaceholders = 3
+
+// declarePlaceholder declares __w for the compile check in the package
+// name at dir, unless the package declares one of its own.
+func (o output) declarePlaceholder(pkg *types.Package, dir, name string) {
+	if pkg.Name() == name && pkg.Scope().Lookup("__w") != nil {
+		return
+	}
+	file := "zz_dstmigrate_placeholder.go"
+	if strings.HasSuffix(name, "_test") {
+		file = "zz_dstmigrate_placeholder_x_test.go"
+	}
+	file = filepath.Join(dir, file)
+	o.placeholders[file] = []byte("package " + name + "\n\nimport dstPlaceholder \"" + dstPath + "\"\n\nvar __w *dstPlaceholder.World\n")
 }
 
 // hasMarker reports whether any of files has a //dst:simulated comment.
@@ -745,6 +854,13 @@ type migrator struct {
 	// field they lack (Client=$.w, Client without w): the field is added,
 	// and their keyed literals get it (missingWorldFields).
 	missing map[string]string
+	// pkgRaw are the package's channels that stay raw because of the
+	// selects they are in (sharedRaw).
+	pkgRaw  map[types.Object]bool
+	curFile *ast.File // the file being rewritten
+	// typeImports are the imports generated types need that the file
+	// lacks: path to the name it is imported under.
+	typeImports map[string]string
 }
 
 // isChan reports whether e is a channel this migration converts: one of
@@ -759,6 +875,41 @@ func (m *migrator) namedChan(t types.Type) (*types.Named, bool) {
 	}
 	_, isChan := n.Underlying().(*types.Chan)
 	return n, isChan
+}
+
+// retypes reports whether the channel type t is one the migration
+// rewrites: not another kind of type, nor a named one that stays raw.
+func (m *migrator) retypes(t types.Type) bool {
+	if _, ok := t.Underlying().(*types.Chan); !ok {
+		return false
+	}
+	if m.outsideChan(t) != nil {
+		return false
+	}
+	named, ok := m.namedChan(t)
+	return !ok || m.aliasable(named)
+}
+
+// outsideChan is t if it is a channel type declared by name in a package
+// this run doesn't migrate (ginkgo.Done), which therefore stays what it is,
+// or one a run's package declares that can't be an alias.
+func (m *migrator) outsideChan(t types.Type) *types.Named {
+	n, ok := types.Unalias(t).(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg() == m.pkg {
+		return nil
+	}
+	if _, isChan := n.Underlying().(*types.Chan); !isChan {
+		return nil
+	}
+	if m.ours(n.Obj().Pkg()) && n.Origin().NumMethods() == 0 {
+		return nil // its own package makes it an alias of dst.Chan
+	}
+	return n
+}
+
+// whyOutside says why a value of the type n stays a raw channel.
+func whyOutside(n *types.Named) string {
+	return "a " + n.Obj().Pkg().Name() + "." + n.Obj().Name() + ", a channel type " + n.Obj().Pkg().Path() + " declares, which dstmigrate can't retype"
 }
 
 // aliasable reports whether a named channel type can become an alias of
@@ -785,7 +936,14 @@ func (m *migrator) isChan(e ast.Expr) bool {
 	if t == nil {
 		return false
 	}
+	if o := m.chanObj(e); o != nil && m.pkgRaw[o] {
+		return false // reported where it was found (sharedRaw)
+	}
 	if _, ok := t.Underlying().(*types.Chan); !ok {
+		return false
+	}
+	if n := m.outsideChan(t); n != nil {
+		m.warn(e, m.exprString(e)+" is "+whyOutside(n)+": its operations stay raw, and waiting on it can't be simulated")
 		return false
 	}
 	if named, ok := m.namedChan(t); ok && !m.aliasable(named) {
@@ -868,15 +1026,6 @@ func (m *migrator) typeString(t types.Type) string {
 	return types.TypeString(t, m.qualifier)
 }
 
-// qualifier names types as code in the migrated package would: its own
-// unqualified, others by package name.
-func (m *migrator) qualifier(p *types.Package) string {
-	if p == m.pkg {
-		return ""
-	}
-	return p.Name()
-}
-
 func expr(src string) ast.Expr {
 	e, err := parseExpr(src)
 	if err != nil {
@@ -913,8 +1062,12 @@ func worldImport(e string) (expr, path string) {
 // file rewrites f; it reports whether anything changed.
 func (m *migrator) file(f *ast.File) bool {
 	before := m.changes
+	m.curFile, m.typeImports = f, nil
+	shadows, newName := m.unshadow(f)
 	m.mutated = m.mutatedIn(f)
 	m.raw, m.keep = m.rawChans(f)
+	m.keepRawSelectTimers(f)
+	m.keepOutsideMakes(f)
 	m.atomicDecls(f)
 	for _, im := range f.Imports {
 		if p, _ := strconv.Unquote(im.Path.Value); im.Name != nil && im.Name.Name == "." && rewrittenPkgs[p] {
@@ -937,15 +1090,16 @@ func (m *migrator) file(f *ast.File) bool {
 				m.gosched[m.funcName] = true
 			}
 		}
-		mapped, shadowed := false, false
+		mapped := false
 		if ok && fd.Recv != nil && len(fd.Recv.List) == 1 {
 			tname := recvType(fd.Recv.List[0].Type)
-			if tmpl, ok := m.worlds[tname]; ok && len(fd.Recv.List[0].Names) == 1 {
+			tmpl, ok := m.worlds[tname]
+			if !ok {
+				tmpl, ok = m.fieldTemplate(tname)
+			}
+			if ok && len(fd.Recv.List[0].Names) == 1 {
 				m.world = strings.ReplaceAll(tmpl, "$", fd.Recv.List[0].Names[0].Name)
 				mapped = true
-				if strings.HasPrefix(tmpl, "dst.Or(") && declaresDst(fd) {
-					m.world, shadowed = "__w", true
-				}
 			}
 		}
 		fallback := ""
@@ -973,8 +1127,12 @@ func (m *migrator) file(f *ast.File) bool {
 		}
 		uses := m.wUses
 		m.decl(d)
-		if shadowed && m.wUses > uses {
-			m.warn(fd, m.funcName+" has a variable named dst, which hides the package its World is read with (dst.Or): rename it, and fill in the __w")
+		if g, isVar := d.(*ast.GenDecl); isVar && g.Tok == token.VAR && m.wUses > uses && m.world == "__w" {
+			for _, spec := range g.Specs {
+				if v := spec.(*ast.ValueSpec); nodeUsesName(v, "__w") {
+					m.warn(v, "the package-level variable "+v.Names[0].Name+" needs a World, and no flag can give one: move it into a type that has one, or pass the World to what uses it")
+				}
+			}
 		}
 		if fallback != "" && m.wUses > uses {
 			if strings.HasPrefix(fallback, "ctx:") {
@@ -989,6 +1147,16 @@ func (m *migrator) file(f *ast.File) bool {
 		astutil.AddImport(m.fset, f, dstPath)
 		for _, p := range slices.Sorted(maps.Keys(m.imports)) {
 			astutil.AddImport(m.fset, f, p)
+		}
+		for _, p := range slices.Sorted(maps.Keys(m.typeImports)) {
+			name := m.typeImports[p]
+			if name == path.Base(p) {
+				name = ""
+			}
+			astutil.AddNamedImport(m.fset, f, name, p)
+		}
+		for _, pos := range shadows {
+			fmt.Fprintf(os.Stderr, "%s: renamed the variable dst to %s: it would hide package dst\n", m.fset.Position(pos), newName)
 		}
 		m.imports = nil
 		return true
@@ -1172,9 +1340,14 @@ func (m *migrator) decl(d ast.Node) {
 			// return nil where a result is a channel: the zero dst.Chan.
 			if len(sigs) > 0 && sigs[len(sigs)-1] != nil {
 				res := sigs[len(sigs)-1].Results()
+				for i := range n.Results {
+					if i < res.Len() && len(n.Results) == res.Len() {
+						m.intoChan(&n.Results[i], res.At(i).Type())
+					}
+				}
 				for i, r := range n.Results {
 					if i < res.Len() && isNil(r) {
-						if ch, ok := res.At(i).Type().Underlying().(*types.Chan); ok {
+						if ch, ok := res.At(i).Type().Underlying().(*types.Chan); ok && m.retypes(res.At(i).Type()) {
 							n.Results[i] = &ast.ParenExpr{X: &ast.CompositeLit{Type: &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: expr(m.typeString(ch.Elem()))}}}
 							setPos(n, n.Pos())
 							m.changes++
@@ -1188,7 +1361,9 @@ func (m *migrator) decl(d ast.Node) {
 			}
 			plan, ok := m.planSelect(n)
 			if !ok {
-				m.warn(n, "a select sending on a channel from another package can't become dst.Select: rewrite it by hand")
+				send, why := m.rawSend(n)
+				m.warn(n, "this select stays a select statement: it sends on "+m.exprString(send)+", "+why+"; rewrite it by hand")
+				m.plans = append(m.plans, selectPlan{pos: n.Pos(), raw: true})
 				break
 			}
 			if l, ok := c.Parent().(*ast.LabeledStmt); ok && gotoTo(d, l.Label.Name) {
@@ -1196,12 +1371,30 @@ func (m *migrator) decl(d ast.Node) {
 			}
 			m.plans = append(m.plans, plan)
 			m.changes++
+		case *ast.ValueSpec:
+			if len(n.Names) == len(n.Values) {
+				for i, id := range n.Names {
+					if v := m.info.Defs[id]; v != nil && m.retypedPlace(id) {
+						m.intoChan(&n.Values[i], v.Type())
+					}
+				}
+			}
 		case *ast.SendStmt:
+			if ch, ok := m.info.TypeOf(n.Chan).Underlying().(*types.Chan); ok && m.isChan(n.Chan) {
+				m.intoChan(&n.Value, ch.Elem())
+			}
 			if !inComm(c) && m.isChan(n.Chan) {
 				m.replace(c, &ast.ExprStmt{X: call(sel(n.Chan, "Send"), n.Value)})
 				m.changes++
 			}
 		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, l := range n.Lhs {
+					if m.retypedPlace(l) {
+						m.intoChan(&n.Rhs[i], m.info.TypeOf(l))
+					}
+				}
+			}
 			// ch = nil: the zero dst.Chan.
 			if len(n.Lhs) == len(n.Rhs) {
 				for i, r := range n.Rhs {
@@ -1269,12 +1462,15 @@ func (m *migrator) decl(d ast.Node) {
 				m.changes++
 			}
 		case *ast.CallExpr:
+			m.doneArgs(n)
 			m.nilChanArgs(n)
 			m.worldParamCall(n)
 			m.callExpr(c, n)
 		case *ast.SelectorExpr:
+			m.noWorldForm(n)
 			m.funcValue(c, n)
 		case *ast.CompositeLit:
+			m.doneElems(n)
 			m.nilChanElems(n)
 			m.fillWorld(n)
 		case *ast.BinaryExpr:
@@ -1308,6 +1504,7 @@ func (m *migrator) decl(d ast.Node) {
 		}
 		return true
 	})
+	m.warnExported(d)
 	var typeWorlds []outer
 	astutil.Apply(d, func(c *astutil.Cursor) bool {
 		if n, ok := c.Node().(*ast.FuncLit); ok {
@@ -1421,6 +1618,100 @@ func (m *migrator) decl(d ast.Node) {
 	})
 }
 
+// reportedRows are the substitutions page's rows whose entries have no
+// rewrite and no case of their own here: noWorldForm reports them.
+var reportedRows = map[string]bool{"tls": true, "protocols": true, "interfaces": true, "real-files": true,
+	"http-real": true, "processes": true, "stdin": true, "sql": true, "clock": true, "syscall-io": true}
+
+// noWorldForm reports a use of a library entry point the World has no
+// rewrite for ([reports-no-world-form]).
+func (m *migrator) noWorldForm(s *ast.SelectorExpr) {
+	obj := m.info.Uses[s.Sel]
+	if obj == nil || obj.Pkg() == nil {
+		return
+	}
+	recv := ""
+	if fn, ok := obj.(*types.Func); ok {
+		if sig := fn.Type().(*types.Signature); sig.Recv() != nil {
+			t := sig.Recv().Type()
+			if p, ok := t.(*types.Pointer); ok {
+				t = p.Elem()
+			}
+			if n, ok := t.(*types.Named); ok {
+				recv = n.Obj().Name()
+			}
+		}
+	} else if v, ok := obj.(*types.Var); ok && v.IsField() {
+		return
+	}
+	e, ok := subst.Lookup(obj.Pkg().Path(), recv, obj.Name())
+	// os's functions are fileCall's to report.
+	if !ok || e.Migrate != subst.Report || !slices.ContainsFunc(e.Rows, func(r string) bool { return reportedRows[r] }) ||
+		e.Pkg == "os" && e.Kind == subst.Func {
+		return
+	}
+	name := obj.Pkg().Name() + "." + obj.Name()
+	if recv != "" {
+		name = obj.Pkg().Name() + "." + recv + "." + obj.Name()
+	}
+	m.warn(s, name+" has no rewrite; kept, it still escapes the World: "+e.Use)
+}
+
+// warnExported reports each channel type in d's exported API that the
+// migration retypes: the package's callers see the change
+// ([warns-exported-channels]).
+func (m *migrator) warnExported(d ast.Node) {
+	warn := func(what string, t ast.Expr) {
+		ast.Inspect(t, func(n ast.Node) bool {
+			ct, ok := n.(*ast.ChanType)
+			if !ok || m.keep[ct] {
+				return true
+			}
+			lost := ""
+			if ct.Dir != ast.SEND|ast.RECV {
+				lost = ", losing its direction"
+			}
+			m.warn(ct, "exported "+what+": its "+m.exprString(ct)+" becomes a dst.Chan"+lost+
+				"; callers must change too, and an interface that asks for the channel (context.Context's Done) is no longer satisfied")
+			return false
+		})
+	}
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		if !d.Name.IsExported() || d.Recv != nil && !ast.IsExported(recvType(d.Recv.List[0].Type)) {
+			return
+		}
+		warn(d.Name.Name, d.Type)
+	case *ast.GenDecl:
+		for _, spec := range d.Specs {
+			switch s := spec.(type) {
+			case *ast.TypeSpec:
+				if !s.Name.IsExported() {
+					continue
+				}
+				st, ok := s.Type.(*ast.StructType)
+				if !ok {
+					warn("type "+s.Name.Name, s.Type)
+					continue
+				}
+				for _, f := range st.Fields.List {
+					for _, id := range f.Names {
+						if id.IsExported() {
+							warn("field "+s.Name.Name+"."+id.Name, f.Type)
+						}
+					}
+				}
+			case *ast.ValueSpec:
+				for _, id := range s.Names {
+					if id.IsExported() && s.Type != nil {
+						warn("variable "+id.Name, s.Type)
+					}
+				}
+			}
+		}
+	}
+}
+
 // gotoTo reports whether d holds a goto to label.
 func gotoTo(d ast.Node, label string) bool {
 	found := false
@@ -1487,7 +1778,7 @@ func (m *migrator) nilChanArgs(n *ast.CallExpr) {
 		default:
 			continue
 		}
-		if ch, ok := pt.Underlying().(*types.Chan); ok {
+		if ch, ok := pt.Underlying().(*types.Chan); ok && m.retypes(pt) {
 			z := &ast.CompositeLit{Type: &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: expr(m.typeString(ch.Elem()))}}
 			setPos(z, a.Pos()) // where nil was, so comments stay put
 			n.Args[i] = z
@@ -1539,7 +1830,7 @@ func (m *migrator) nilChanElems(n *ast.CompositeLit) {
 		if ft == nil {
 			continue
 		}
-		if ch, ok := ft.Underlying().(*types.Chan); ok {
+		if ch, ok := ft.Underlying().(*types.Chan); ok && m.retypes(ft) {
 			z := &ast.CompositeLit{Type: &ast.IndexExpr{X: sel(ast.NewIdent("dst"), "Chan"), Index: expr(m.typeString(ch.Elem()))}}
 			setPos(z, (*val).Pos())
 			*val = z
@@ -1612,6 +1903,9 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 	}
 	switch obj.Imported().Path() {
 	case "time":
+		if m.keep[n] {
+			break // a raw select's (keepRawSelectTimers)
+		}
 		switch s.Sel.Name {
 		case "Now", "Since", "Until", "Sleep", "After", "AfterFunc", "NewTimer", "NewTicker", "Tick":
 			n.Fun = sel(m.w(), s.Sel.Name)
@@ -2209,6 +2503,7 @@ func (m *migrator) mutatedIn(f *ast.File) map[types.Object]bool {
 // types (from the original type information).
 type selectPlan struct {
 	pos   token.Pos
+	raw   bool // the select stays a select statement
 	world string
 	elems []string // per case: the channel's element type ("" for default)
 	// wrap marks the cases receiving from a channel that stays raw (another
@@ -2225,6 +2520,7 @@ type selectPlan struct {
 // them, which stay as they are.
 func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bool) {
 	raw := map[types.Object]bool{}
+	maps.Copy(raw, m.pkgRaw)
 	isChanVar := func(e ast.Expr) types.Object {
 		id, ok := ast.Unparen(e).(*ast.Ident)
 		if !ok {
@@ -2266,8 +2562,8 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 			if !ok || fn.Pkg() == nil || fn.Pkg() == m.pkg {
 				return true
 			}
-			for _, a := range n.Args {
-				if o := isChanVar(a); o != nil && !raw[o] {
+			for i, a := range n.Args {
+				if o := isChanVar(a); o != nil && !raw[o] && takesChan(fn, i) {
 					raw[o] = true
 					m.warn(a, ast.Unparen(a).(*ast.Ident).Name+" is handed to "+fn.Pkg().Name()+"."+fn.Name()+", which takes a raw channel: it stays one, and waiting on it can't be simulated"+
 						map[bool]string{true: " (signal.Notify: use dst.NotifyContext)"}[fn.Pkg().Path() == "os/signal"])
@@ -2276,10 +2572,33 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 		}
 		return true
 	})
+	// A parameter, a result, or a variable also set from the package's own
+	// channel is retyped: a context's Done set in it becomes dst.Done.
+	retyped := map[types.Object]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if ft, ok := n.(*ast.FuncType); ok {
+			for _, l := range []*ast.FieldList{ft.Params, ft.Results} {
+				if l == nil {
+					continue
+				}
+				for _, x := range l.List {
+					for _, id := range x.Names {
+						retyped[m.info.Defs[id]] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	for _, st := range sets {
+		if isMakeChan(st.rhs) || isChanVar(st.rhs) != nil {
+			retyped[st.lhs] = true
+		}
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, st := range sets {
-			if raw[st.lhs] {
+			if raw[st.lhs] || retyped[st.lhs] && m.ctxDone(st.rhs) != "" {
 				continue
 			}
 			from := isChanVar(st.rhs)
@@ -2305,14 +2624,32 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 			}
 		}
 	}
+	keepTypes := func(e ast.Expr) {
+		ast.Inspect(e, func(n ast.Node) bool {
+			if ct, ok := n.(*ast.ChanType); ok {
+				keep[ct] = true
+			}
+			return true
+		})
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			if len(n.Lhs) == len(n.Rhs) {
 				for i, l := range n.Lhs {
-					if o := isChanVar(l); o != nil && raw[o] {
+					if o := m.chanObj(l); o != nil && raw[o] {
 						keepMake(n.Rhs[i])
 					}
+				}
+			}
+		case *ast.KeyValueExpr:
+			if id, ok := n.Key.(*ast.Ident); ok && m.info.Uses[id] != nil && raw[m.info.Uses[id]] {
+				keepMake(n.Value)
+			}
+		case *ast.Field:
+			for _, id := range n.Names {
+				if o := m.info.Defs[id]; o != nil && raw[o] {
+					keepTypes(n.Type)
 				}
 			}
 		case *ast.ValueSpec:
@@ -2346,6 +2683,77 @@ func (m *migrator) foreignExpr(e ast.Expr) bool {
 		return false
 	}
 	return m.foreign(e)
+}
+
+// takesChan reports whether fn's parameter for argument i is declared a
+// channel: one of type any, or a type parameter, takes a dst.Chan as it
+// takes anything.
+func takesChan(fn *types.Func, i int) bool {
+	sig := fn.Origin().Type().(*types.Signature)
+	n := sig.Params().Len()
+	var t types.Type
+	switch {
+	case sig.Variadic() && i >= n-1:
+		s, ok := sig.Params().At(n - 1).Type().Underlying().(*types.Slice)
+		if !ok {
+			return false // append([]byte, string...)
+		}
+		t = s.Elem()
+	case i < n:
+		t = sig.Params().At(i).Type()
+	default:
+		return false
+	}
+	if _, param := types.Unalias(t).(*types.TypeParam); param {
+		return false
+	}
+	_, isChan := t.Underlying().(*types.Chan)
+	return isChan
+}
+
+// isMakeChan reports whether e makes a channel.
+func isMakeChan(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(c.Args) == 0 {
+		return false
+	}
+	id, ok := c.Fun.(*ast.Ident)
+	_, lit := c.Args[0].(*ast.ChanType)
+	return ok && id.Name == "make" && lit
+}
+
+// keepOutsideMakes marks, in f, the channels made to be a value of a
+// type that stays what it is (ginkgo.Done(make(chan any)), var d
+// ginkgo.Done = make(...)): they stay raw.
+func (m *migrator) keepOutsideMakes(f *ast.File) {
+	keep := func(e ast.Expr, t types.Type) {
+		if t == nil || m.outsideChan(t) == nil || !isMakeChan(e) {
+			return
+		}
+		c := ast.Unparen(e).(*ast.CallExpr)
+		m.keep[c], m.keep[c.Args[0]] = true, true
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			if tv := m.info.Types[n.Fun]; tv.IsType() && len(n.Args) == 1 {
+				keep(n.Args[0], tv.Type)
+			}
+		case *ast.ValueSpec:
+			if n.Type != nil {
+				for _, v := range n.Values {
+					keep(v, m.info.TypeOf(n.Type))
+				}
+			}
+		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, l := range n.Lhs {
+					keep(n.Rhs[i], m.info.TypeOf(l))
+				}
+			}
+		}
+		return true
+	})
 }
 
 // typeutilCallee is the function or method a call calls, or nil (a
@@ -2424,7 +2832,7 @@ func (m *migrator) planSelect(s *ast.SelectStmt) (p selectPlan, ok bool) {
 			elem = m.chanElem(comm.Rhs[0].(*ast.UnaryExpr).X)
 			wrap = !m.isChan(comm.Rhs[0].(*ast.UnaryExpr).X)
 		case *ast.SendStmt:
-			if !m.isChan(comm.Chan) {
+			if m.whyRawSend(comm.Chan) != "" {
 				return p, false
 			}
 			// Named only when the value has another type (the send converts
@@ -2464,8 +2872,18 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 			}
 			return true
 		})
-		if len(sels) != i+1 { // the ones after i are spliced already
-			return nil, fmt.Errorf("%d selects left in the rewritten file, want %d (of %d planned)", len(sels), i+1, len(plans))
+		if plans[i].raw {
+			continue
+		}
+		// The planned ones after i are spliced already; raw ones stay.
+		left := i + 1
+		for _, p := range plans[i+1:] {
+			if p.raw {
+				left++
+			}
+		}
+		if len(sels) != left {
+			return nil, fmt.Errorf("%d selects left in the rewritten file, want %d (of %d planned)", len(sels), left, len(plans))
 		}
 		off := func(p token.Pos) int { return fset.Position(p).Offset }
 		text := func(n ast.Node) string { return string(src[off(n.Pos()):off(n.End())]) }
@@ -2474,6 +2892,12 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 		var head, ops, body strings.Builder
 		fmt.Fprintf(&head, "{\nvar %s int\n", id)
 		clauses := s.Body.List
+		if len(clauses) > 0 {
+			// A comment before the first case goes before the Select.
+			if lead := strings.TrimSpace(string(src[off(s.Body.Lbrace)+1 : off(clauses[0].Pos())])); lead != "" {
+				head.WriteString(lead + "\n")
+			}
+		}
 		for k, cl := range clauses {
 			cc := cl.(*ast.CommClause)
 			n := k + 1

@@ -156,7 +156,12 @@ shape is known.
 
 ## Step 2: let dstmigrate do the substitutions
 
+Commit first: dstmigrate rewrites files in place. Add the kit to your
+module, then run it:
+
 ```sh
+go get github.com/prince776/go-dst-kit
+
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
@@ -187,6 +192,18 @@ rather than leave a silent escape. Its summary lists each of these by
 line and column. Every substitution it can make is in
 [Substitutions](/reference/substitutions). Code it can't rewrite is
 kept and reported, with the reason.
+
+It then type-checks what it wrote, tests included, and names every place
+that doesn't compile. It exits 3 if only `__w` places are left and 1 if
+anything else is. Files that build constraints leave out on your machine
+(`_linux.go`, `//go:build windows`) are **not** migrated: it names them,
+and checks that the result still compiles for their platforms.
+
+It also reports what it changes that callers see: an exported channel
+(`<-chan int` becomes `dst.Chan[int]`, so a `Done()` method no longer
+satisfies `context.Context`). A retyped `sync/atomic` value prints
+differently with `%v`. A package-level variable such as
+`var now = time.Now` has no World to use: move it into a type that does.
 
 Useful flags:
 

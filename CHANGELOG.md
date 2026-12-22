@@ -394,6 +394,51 @@
 - A simulated `dstgrpc` call sends `grpc.CallAuthority` and
   `grpc.CallContentSubtype("proto")`, which it ignored. Another content
   subtype now fails the call: a simulation marshals only proto.
+- `dstmigrate` could leave code that didn't compile and exit 0, on this
+  platform or, through files their build constraints left out without a
+  word, on another. It now names each such file, type-checks what it wrote
+  (tests included, for the platforms those files build on) and names every
+  place that doesn't compile. It exits 1 then, and 3 when only the `__w`
+  places are left to wire.
+- `dstmigrate -world-param` passed the World to calls it had not changed
+  the signature of: to a function that declares `w` already, and to
+  `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
+- `dstmigrate` retyped a channel that shares a `select` with a send on a
+  channel it had to leave raw (a named channel type with methods), which
+  did not compile, and gave a wrong reason. Those channels now stay raw
+  too, and the report says why.
+- `dstmigrate` wrote code that didn't compile where a file imports a
+  package under another name (a `select` receiving `*pb.Msg`, or both
+  `html/template` and `text/template`), and where a variable or parameter
+  is named `dst`, as `io.Copy`'s are. It now names types as the file
+  does, and renames such a variable (and says so).
+- `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
+  or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
+- `dstlint` said nothing about many ways to reach the real network, disk,
+  processes and clock: `tls.Dial`, `syscall.Open`, `os.StartProcess`,
+  `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
+  `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
+  (see the substitutions page). `dstmigrate` names them too.
+- `dstmigrate` kept a channel raw when it was handed to any function of
+  another package, so one `log.Println(c)` left it unmigrated, with a false
+  reason. Only a parameter declared a channel counts now.
+- `dstmigrate -world-field` wrote `__w` in every method of the config type
+  it added the field to. Methods now read it as `dst.Or(c.World)`.
+- `dstmigrate` changed the type of exported channels without a word. It now
+  names each, since callers, and interfaces that ask for the channel, see it.
+- `dstmigrate` deleted a comment between `select {` and its first case.
+- `dstmigrate` gave no reason for the `__w` it writes in a package-level
+  variable (`var now = time.Now`), and `dstlint` told you to "use nothing
+  in the World stands for it".
+- `dstmigrate` left `ctx.Done()` where the channel it goes into was
+  retyped (a `return`, a field, an argument), which didn't compile. It
+  becomes `dst.Done(ctx)` there.
+- `dstmigrate` rewrote operations on a channel type another module
+  declares (ginkgo's `Done`) into methods that type doesn't have. They now
+  stay raw, and are reported.
+- `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
+  the migration (or as broken before it). It now says the package was not
+  checked.
 
 ## v0.3.0 (2026-12-10), the first release
 

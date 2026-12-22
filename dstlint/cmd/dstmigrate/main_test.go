@@ -339,6 +339,11 @@ func migrateSource(t *testing.T, name, src string, flags ...string) (want, got, 
 		}
 		t.Skipf("go mod tidy, from the module cache and then the proxy (no network?): %v\n%s", err, out)
 	}
+	if strings.Contains(gomod, "dstgrpc") {
+		// The migrated program imports it: a module that already requires
+		// it, so the tool's compile check can see it.
+		os.WriteFile(filepath.Join(dir, "deps.go"), []byte("package main\n\nimport _ \"github.com/prince776/go-dst-kit/integration/dstgrpc\"\n"), 0o644)
+	}
 	tidy()
 	want = run("go", "run", ".")
 	bin := filepath.Join(dir, "dstmigrate")
@@ -953,10 +958,13 @@ func TestMigrateWorldPositionalReported(t *testing.T) {
 	cmd.Dir = dir
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("dstmigrate: %v\n%s", err, stderr.String())
+	if err := cmd.Run(); cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("dstmigrate: want exit 1 for a result that doesn't build, got %v\n%s", err, stderr.String())
 	}
 	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if !strings.Contains(stderr.String(), "too few values in struct literal of type Client") {
+		t.Errorf("the compile check doesn't name the literal:\n%s", stderr.String())
+	}
 	if !strings.Contains(stderr.String(), "a positional Client literal: the migration adds its field w; add the World by hand") {
 		t.Errorf("the positional literal isn't reported:\n%s\n%s", stderr.String(), got)
 	}
@@ -1099,7 +1107,7 @@ func TestMigrateAddedFieldNilSafe(t *testing.T) {
 		t.Errorf("the methods don't read the added field through dst.Or:\n%s", migrated)
 	}
 
-	// A parameter named dst hides the package: a placeholder, reported.
+	// A parameter named dst would hide the package: renamed.
 	dir := t.TempDir()
 	_, here, _, _ := runtime.Caller(0)
 	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
@@ -1115,8 +1123,8 @@ func TestMigrateAddedFieldNilSafe(t *testing.T) {
 	cmd.Dir = dir
 	report, err := cmd.CombinedOutput()
 	src, _ := os.ReadFile(filepath.Join(dir, "p.go"))
-	if err != nil || !strings.Contains(string(src), "Move(dst string) { __w.Sleep(1) }") || !strings.Contains(string(src), "dst.Or(c.w).Sleep(d)") ||
-		strings.Count(string(report), "has a variable named dst") != 1 || !strings.Contains(string(report), "C.Move has a variable named dst") {
+	if err != nil || !strings.Contains(string(src), "Move(dest string) { dst.Or(c.w).Sleep(1) }") || !strings.Contains(string(src), "Name(dest string) string { return dest }") ||
+		!strings.Contains(string(src), "dst.Or(c.w).Sleep(d)") || !strings.Contains(string(report), "renamed the variable dst to dest") {
 		t.Errorf("a parameter named dst: %v\n%s\n%s", err, report, src)
 	}
 
@@ -1168,7 +1176,13 @@ func Loose() {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
-	report := run(bin, "-world", "S=$.w", ".")
+	first := exec.Command(bin, "-world", "S=$.w", ".")
+	first.Dir = dir
+	out, _ := first.CombinedOutput()
+	report := string(out)
+	if code := first.ProcessState.ExitCode(); code != 3 {
+		t.Errorf("a result with only __w left: exit %d, want 3\n%s", code, report)
+	}
 	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
 	if !strings.HasPrefix(string(got), "// Package p naps.\n//dst:simulated\npackage p\n") || !strings.Contains(report, "marked p simulated") {
 		t.Errorf("not marked simulated:\n%s\n%s", report, got)
@@ -1461,5 +1475,347 @@ func TestMigrateWorldCtxNoContext(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "places need a World (__w)") {
 		t.Errorf("the report doesn't list NewPool's placeholders:\n%s", out)
+	}
+}
+
+// Verifies: [checks-output], [ignored-files-reported]
+// The files left out are never the host's (windows, freebsd, plan9, a
+// custom tag), so the test means the same on every host it runs on.
+// Fails if: a file this platform's build leaves out goes unnamed, by its
+// name's GOOS suffix or its build line; the rewritten code breaking it (a
+// receive from a channel now a dst.Chan) on those systems or under a custom
+// tag isn't reported with its place and platform; the run exits 0 then; -n
+// says nothing of it; a file that didn't compile before is blamed on the
+// migration; or a result that compiles everywhere exits non-zero.
+func TestMigrateChecksOutput(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	bin := filepath.Join(t.TempDir(), "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	// migrate runs the tool on a module of files, returning its report
+	// and exit status.
+	migrate := func(files map[string]string, args ...string) (string, int) {
+		t.Helper()
+		dir := t.TempDir()
+		files["go.mod"] = "module example.com/chk\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n"
+		for name, src := range files {
+			os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644)
+		}
+		cmd := exec.Command(bin, append(args, ".")...)
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	const shared = "package p\n\nimport \"github.com/prince776/go-dst-kit/dst\"\n\ntype S struct {\n\tw  *dst.World\n\tev chan int\n}\n\nfunc (s *S) Put() { s.ev <- 1 }\n"
+	const get = "package p\n\nfunc (s *S) Get() int { return <-s.ev }\n"
+	broken := func() map[string]string {
+		return map[string]string{
+			"a.go":         shared,
+			"b_windows.go": get,
+			"c.go":         "//go:build freebsd\n\n" + get,
+			"d.go":         "//go:build integration && !windows && !freebsd && !plan9\n\n" + get,
+			"f_plan9.go":   "package p\n\nvar _ int = \"already broken\"\n",
+			"gen.go":       "//go:build ignore\n\npackage main\n",
+		}
+	}
+	for _, dry := range []bool{false, true} {
+		args := []string{"-world", "S=$.w"}
+		if dry {
+			args = append(args, "-n")
+		}
+		report, code := migrate(broken(), args...)
+		if code != 1 {
+			t.Errorf("dry run %v: exit %d, want 1\n%s", dry, code, report)
+		}
+		for _, want := range []string{
+			"does NOT compile",
+			`b_windows\.go:3:\d+: invalid operation: cannot receive from non-channel.*\[windows/`,
+			`c\.go:5:\d+: invalid operation.*\[freebsd/`,
+			`d\.go:5:\d+: invalid operation.*-tags=integration\]`,
+			`b_windows\.go: NOT migrated`, `c\.go: NOT migrated`, `d\.go: NOT migrated`, `f_plan9\.go: NOT migrated`, `gen\.go: NOT migrated`,
+			`did not compile for plan9/\S+ before the migration either`,
+		} {
+			if !regexp.MustCompile(want).MatchString(report) {
+				t.Errorf("dry run %v: want %q in:\n%s", dry, want, report)
+			}
+		}
+		if strings.Contains(report, "already broken [") {
+			t.Errorf("an error that was there before is blamed on the migration:\n%s", report)
+		}
+	}
+	report, _ := migrate(map[string]string{"a.go": shared, "a_test.go": "package p\n\nfunc use(s *S) { <-s.ev }\n"}, "-world", "S=$.w")
+	if !strings.Contains(report, "-tests rewrites them") || !strings.Contains(report, "a_test.go:3:") {
+		t.Errorf("a test file the migration breaks:\n%s", report)
+	}
+	if report, code := migrate(map[string]string{"a.go": shared}, "-world", "S=$.w"); code != 0 || strings.Contains(report, "NOT") {
+		t.Errorf("a result that compiles: exit %d\n%s", code, report)
+	}
+}
+
+// Verifies: [renamed-imports], [added-field-nil-safe],
+// [names-dont-collide], [raw-with-its-select]
+// The program builds after migration (the tool's own check passes: exit
+// 0) and prints what it did: selects receiving values of types imported
+// under other names, two packages of one name, and a type the file
+// doesn't import; variables and parameters named dst, and a type switch's;
+// a select sending on a named channel type with methods, beside another
+// channel; -world-param naming Open, which os.Open and dst.Open share,
+// and a function that declares w already.
+// Fails if any of those leaves code that doesn't build (undefined: msg,
+// dst.Open undefined, cannot send to non-channel, too many arguments), the
+// shared channel isn't kept raw with the reason, or the output changes.
+func TestMigrateNames(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	for _, f := range []string{"p.go", "urls.go"} {
+		src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "names", f+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, f), src, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/names\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			p, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+			t.Fatalf("%s %v: %v\n%s\n%s", name, args, err, out, p)
+		}
+		return string(out)
+	}
+	want := run("go", "run", ".")
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, "-world-param", "Open,render", ".")
+	if got := run("go", "run", "."); got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s", got, want)
+	}
+	p, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	for _, re := range []string{`var sel\d+v1 \*htmpl\.Template`, `var sel\d+v2 \*ttmpl\.Template`, `\*url\.URL`, `func copyTo\(dest io\.Writer`,
+		`dst\.Open\(w\.FS\(\), name\)`, `Open\(__w, "does-not-exist"\)`, `render\(&b, compress`, `tasks\s+chan func\(\)`, `p\.tasks = make\(chan func\(\)\)`,
+		`case p\.limiter <- struct\{\}\{\}:`, `results\s+dst\.Chan\[int\]`} {
+		if !regexp.MustCompile(re).Match(p) {
+			t.Errorf("want %s in:\n%s", re, p)
+		}
+	}
+	for _, w := range []string{
+		"p.tasks stays a raw channel: it is in a select that sends on p.limiter, whose type limiter stays a raw channel: it has methods",
+		"this select stays a select statement: it sends on p.limiter",
+		"time.After stays the real clock's",
+		"render already declares w",
+		"renamed the variable dst to dest",
+	} {
+		if !strings.Contains(report, w) {
+			t.Errorf("want %q reported:\n%s", w, report)
+		}
+	}
+}
+
+// Verifies: [reports-no-world-form]
+// Fails if: tls.Dial, sql.Open, os.Stdin, (*template.Template).ParseFiles
+// or os.StartProcess is kept without a word.
+func TestMigrateReportsNoWorldForm(t *testing.T) {
+	_, stderr := migrateSample(t, "noworld", "")
+	for _, want := range []string{"tls.Dial has no rewrite", "sql.Open has no rewrite", "os.Stdin has no rewrite",
+		"template.Template.ParseFiles has no rewrite", "os.StartProcess has no World equivalent"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("want %q reported:\n%s", want, stderr)
+		}
+	}
+}
+
+// Verifies: [takes-chan-params], [world-field-methods],
+// [warns-exported-channels], [keeps-select-comment], [foreign-by-type]
+// Fails if: a channel handed to log.Println or list.PushBack stays raw, or
+// one handed to signal.Notify doesn't; a -world-field type's method gets
+// __w; an exported result, field or Done method retyped goes unreported,
+// or an unexported one is reported; the comment before a select's first
+// case is lost; or a package-level time.Now becomes __w.Now without the
+// reason.
+func TestMigrateSmall(t *testing.T) {
+	_, stderr, got := migrateSmall(t)
+	for _, re := range []string{`c := dst\.MakeChan\[int\]`, `sig := make\(chan os\.Signal, 1\)`, `func \(l \*Logger\) Nap\(\) \{\s+dst\.Or\(l\.World\)\.Sleep`,
+		`(?s)// why: the fast path.*dst\.Select\(`} {
+		if !regexp.MustCompile(re).MatchString(got) {
+			t.Errorf("want %s in:\n%s", re, got)
+		}
+	}
+	for _, w := range []string{"exported Events: its <-chan int becomes a dst.Chan, losing its direction", "exported field Logger.Done: its chan struct{}",
+		"the package-level variable now needs a World, and no flag can give one"} {
+		if !strings.Contains(stderr, w) {
+			t.Errorf("want %q reported:\n%s", w, stderr)
+		}
+	}
+	if strings.Contains(stderr, "exported field Logger.in") || strings.Contains(stderr, "handed to log.Println") || strings.Contains(stderr, "handed to list.") {
+		t.Errorf("reported:\n%s", stderr)
+	}
+}
+
+// migrateSmall migrates testdata/small with -world-field Logger.World and
+// returns the exit status, stderr and source. Its package-level
+// time.Now is left as __w, so it exits 3.
+func migrateSmall(t *testing.T) (int, string, string) {
+	t.Helper()
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "small", "p.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/small\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), src, 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-world-field", "Logger.World", ".")
+	cmd.Dir = dir
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	cmd.Run()
+	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if code := cmd.ProcessState.ExitCode(); code != 3 {
+		t.Errorf("exit %d, want 3 (the package-level __w)\n%s", code, stderr.String())
+	}
+	return cmd.ProcessState.ExitCode(), stderr.String(), string(got)
+}
+
+// Verifies: [done-into-retyped]
+// A context's Done() returned, assigned, put in a literal, sent, appended
+// or passed where the channel is retyped builds and runs as before.
+// Fails if any of those keeps the raw channel (cannot use ctx.Done()), or a
+// variable holding only a context's Done is retyped.
+func TestMigrateContextDone(t *testing.T) {
+	want, got, migrated, _ := beforeAndAfter(t, "done")
+	if got != want || want != "ok\n" {
+		t.Errorf("the migrated program prints %q, the original %q\n%s", got, want, migrated)
+	}
+	for _, re := range []string{`return dst\.Done\(s\.ctx\)`, `done: dst\.Done\(ctx\)`, `var stop <-chan struct\{\} = ctx\.Done\(\)`, `stop2 := ctx\.Done\(\)`} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+}
+
+// Verifies: [outside-chan-types]
+// Send, receive, range, close, len, cap, select and nil on a channel type
+// another module declares by name (dot-imported) stay raw, are reported,
+// and the program builds and prints what it did.
+// Fails if any is rewritten to a dst.Chan's (done.Send undefined), or
+// nothing names it.
+func TestMigrateOutsideChanType(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "ext"), 0o755)
+	for _, f := range []string{"p.go", "ext/e.go"} {
+		src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "outside", f+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, f), src, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "ext", "go.mod"), []byte("module example.com/outside/ext\n\ngo 1.25.0\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/outside\n\ngo 1.25.0\n\nrequire (\n\texample.com/outside/ext v0.0.0\n\tgithub.com/prince776/go-dst-kit v0.0.0\n)\n\nreplace (\n\texample.com/outside/ext => ./ext\n\tgithub.com/prince776/go-dst-kit => "+kit+"\n)\n"), 0o644)
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+		}
+		return string(out)
+	}
+	want := run("go", "run", ".")
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, ".")
+	if got := run("go", "run", "."); got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s", got, want)
+	}
+	for _, w := range []string{"done is a ext.Done, a channel type example.com/outside/ext declares", "b is a ext.Both",
+		"this select stays a select statement: it sends on done"} {
+		if !strings.Contains(report, w) {
+			t.Errorf("want %q reported:\n%s", w, report)
+		}
+	}
+}
+
+// Verifies: [cgo-unchecked]
+// Fails if: a cgo package that cgo couldn't run on (it imports a package
+// the migration left broken, or there is no C compiler for the platform)
+// is reported as an error the migration made ("could not import C"), or as
+// broken before, or goes unmentioned; or a result that otherwise compiles
+// exits non-zero for it.
+func TestMigrateCgoUnchecked(t *testing.T) {
+	out, err := exec.Command("go", "env", "CGO_ENABLED").Output()
+	if err != nil || strings.TrimSpace(string(out)) != "1" {
+		t.Skip("no cgo here")
+	}
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	bin := filepath.Join(t.TempDir(), "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	migrate := func(lib map[string]string) (string, int) {
+		t.Helper()
+		dir := t.TempDir()
+		files := map[string]string{
+			"go.mod": "module example.com/cg\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n",
+			// No C compiles for plan9, whatever the host's compiler can do.
+			"cmd/main.go": "package main\n\n// #cgo plan9 CFLAGS: -DNO_C_HERE\n// #ifdef NO_C_HERE\n// #error no C for this platform\n// #endif\n// #include <stdlib.h>\nimport \"C\"\n\nimport \"example.com/cg/lib\"\n\nfunc main() {\n\tC.free(C.malloc(1))\n\tlib.New(nil).Nap()\n}\n",
+		}
+		for name, src := range lib {
+			files["lib/"+name] = src
+		}
+		for name, src := range files {
+			os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755)
+			os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644)
+		}
+		cmd := exec.Command(bin, "-world", "S=$.w", "./lib")
+		cmd.Dir = dir
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	const s = "package lib\n\nimport (\n\t\"time\"\n\n\t\"github.com/prince776/go-dst-kit/dst\"\n)\n\ntype S struct{ w *dst.World }\n\nfunc New(w *dst.World) *S { return &S{w: w} }\n\nfunc (s *S) Nap() { time.Sleep(1) }\n"
+
+	// Compiles: only plan9's cgo, which there is none of, can't be checked.
+	report, code := migrate(map[string]string{"s.go": s, "a_plan9.go": "package lib\n"})
+	if code != 0 || !strings.Contains(report, "NOT checked: example.com/cg/cmd uses cgo") {
+		t.Errorf("exit %d, want 0 and cmd named as unchecked:\n%s", code, report)
+	}
+	for _, bad := range []string{"could not import C", "before the migration", "does NOT compile"} {
+		if strings.Contains(report, bad) {
+			t.Errorf("%q reported:\n%s", bad, report)
+		}
+	}
+	// lib is left broken (a positional literal of a type that gets a
+	// field): cgo can't run on cmd, which imports it.
+	report, code = migrate(map[string]string{"s.go": "package lib\n\nimport \"time\"\n\ntype S struct{ n int }\n\nfunc New(any) *S { return &S{1} }\n\nfunc (s *S) Nap() { time.Sleep(1) }\n"})
+	if code != 1 || !strings.Contains(report, "NOT checked: example.com/cg/cmd uses cgo") || strings.Contains(report, "could not import C") {
+		t.Errorf("exit %d, want 1, cmd unchecked and no error of its own:\n%s", code, report)
 	}
 }
