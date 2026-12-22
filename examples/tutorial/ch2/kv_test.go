@@ -12,6 +12,7 @@ import (
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/examples/tutorial/ch2"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/fault/faults"
 )
 
 const clients = 3
@@ -56,7 +57,7 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset")}
+var opts = dsttest.Options{Seeds: 100, Faults: fault.With(faults.LinkCut(), faults.LinkReset())}
 
 func TestStore(t *testing.T) {
 	dsttest.Run(t, opts, setup(kv.Bugs{}))

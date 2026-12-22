@@ -30,7 +30,7 @@ acknowledged note after each restart:
 <!-- sample: snippets/readme/readme_test.go#test (checksamples keeps this copy in sync) -->
 ```go
 func TestNotes(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.With(faults.HostPowerLoss()).Enable(faults.PowerLossEffects()...)}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var acked []string // the test's record: it survives the host's crashes
 

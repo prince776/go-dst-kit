@@ -286,6 +286,12 @@
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
 //     fire only during the fault phase, and never with fault.Points and
 //     service.outage off.
+//   - [exact-time] In half the seeds goroutines' work takes a little
+//     simulated time during the fault phase (Settings.WorkChance), which
+//     the report's settings line says; in the others, in the recovery
+//     phase and with Options.ExactTime it takes none.
+//   - [faults-on-time] The faults a run's schedule injects strike at the
+//     times drawn for them, whatever the program does meanwhile.
 //   - [points-overrides-not-dropped] Options.Points set with no fault
 //     point enabled (neither fault.Points nor a point's name), alone or
 //     with points.latency on (the points then only add latency), fails

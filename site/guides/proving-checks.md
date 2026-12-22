@@ -59,7 +59,7 @@ The same kind of switch, inverted, holds a candidate fix. The
 <<< @/snippets/proving/switches.go#fix
 
 ::: danger Keep the off path the code exactly as it was
-A lock, a channel operation or a clock read is a scheduling point.
+A lock or a channel operation is a scheduling point.
 Anything in the switch's *condition* runs even with the fix off, and
 changes every run. The failing seed may then pass "without" the fix,
 and the comparison tells you nothing. Test the switch first, and put

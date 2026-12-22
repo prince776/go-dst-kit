@@ -29,15 +29,17 @@ import (
 //     may run before any operation of a simulated goroutine takes
 //     effect: a lost update across a Load and a Store is found.
 //   - [atomic-skip-when-alone] In a simulation, an operation when no
-//     other goroutine is runnable takes no step: nothing could have run
-//     in between.
+//     other goroutine is runnable and no timer is due takes no step:
+//     nothing could have run in between.
 //   - [atomic-spin-progresses] In a simulation, a goroutine that reads
 //     one atomic spinReads (4) times with nothing else happening waits
 //     until another goroutine takes a step or a timer fires: a spin-wait
 //     on a goroutine that is sleeping lets time advance to its wake-up.
+//     Time creeps there, a microsecond a round at first, so a loop that
+//     reads an atomic once an item, and isn't waiting, takes little.
 //     When nothing else can ever happen it goes on spinning rather than
 //     a deadlock being reported, until spinning is all that has happened
-//     for 1000 rounds: then the run fails as a livelock.
+//     for 30,000 rounds: then the run fails as a livelock.
 //   - [atomic-plain-off-task] An operation that isn't a simulated
 //     goroutine's (a callback between steps: an invariant reading a
 //     counter, a timer; a crash hook; a goroutine of no run: a finalizer)
