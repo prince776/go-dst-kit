@@ -79,10 +79,10 @@ func TestFaultNamesChecked(t *testing.T) {
 	if rep := sweep(fault.Enable("objstore.delete")); rep.OK() {
 		t.Error("a fault point no seed reached: the sweep passed")
 	}
-	for name, ok := range map[string]bool{"objstore.delete": true, "host.powerloss": false} {
+	for _, name := range []string{"objstore.delete", "host.powerloss"} {
 		one := opts(fault.Enable(name))
 		one.Seeds = 1
-		if rep := Sweep(t, one, setup); rep.OK() != ok {
+		if rep := Sweep(t, one, setup); rep.OK() != (name == "objstore.delete") {
 			t.Errorf("a sweep of one seed with %q: OK %v", name, rep.OK())
 		}
 	}
