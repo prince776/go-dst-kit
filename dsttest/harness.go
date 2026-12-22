@@ -595,10 +595,10 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 		ov[prefix] = points.Config(p)
 	}
 	slowOnly := false
+	// E1: points are the registry's until stage 2, which makes them
+	// faults of their own and removes this name.
+	latency := faults.PointsLatency().Name()
 	if !opts.Faults.Enables(fault.Points) {
-		// E1: points are the registry's until stage 2, which makes them
-		// faults of their own and removes this name.
-		latency := faults.PointsLatency().Name()
 		if len(opts.Points) > 0 && opts.Faults.Enables(latency) {
 			var names []string
 			for k := range opts.Points {
@@ -615,6 +615,9 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(str
 	}
 	r = points.New(seed, ov)
 	r.SlowOnly = slowOnly
+	if call := run.Call(latency); call != nil {
+		r.SlowMark = call.Marker
+	}
 	r.Cover, r.Logf = cover, logf
 	return r, problem
 }

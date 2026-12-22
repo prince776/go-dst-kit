@@ -111,6 +111,9 @@ type Registry struct {
 	// never fire): so crashes can land between a request's steps when
 	// fault points are otherwise off.
 	SlowOnly bool
+	// SlowMark, if set, is covered beside "point NAME: slow": the marker
+	// of the fault that slows the points ("fault: points.latency").
+	SlowMark string
 	// NewRand, if set, makes each point's stream of per-call decisions
 	// (so a fork of the run reseeds them); else they come from the seed.
 	NewRand func(label string) *rand.Rand
@@ -252,6 +255,9 @@ func (r *Registry) Inject(name string) (Kind, time.Duration) {
 	if c.Slow > 0 && p.rng.Float64() < c.Slow {
 		lat = time.Duration(min(p.rng.ExpFloat64(), 10) * float64(c.Latency))
 		r.cover("point " + name + ": slow")
+		if r.SlowMark != "" {
+			r.cover(r.SlowMark)
+		}
 	}
 	if c.Fail+c.FailAfter > 0 {
 		switch x := p.rng.Float64(); {

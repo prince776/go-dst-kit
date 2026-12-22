@@ -307,7 +307,9 @@ one of the outcomes that POSIX and real journaling file systems allow.
   inside a directory made a moment ago is there after a crash, even
   though no directory was fsynced. Every file system the crash oracle ran
   on does this. With `disk.fsync-strict`, an `fsync` covers only what it
-  names.
+  names. A test of a missing directory sync should force it on in every
+  seed, since enabling a fault leaves it off in some:
+  `fault.Enable("disk.fsync-strict").Set("disk.fsync-strict", fault.OffShare(0))`.
 - **A kill loses nothing.** The page cache survives, so every completed
   write and directory change is still visible, and still unsynced.
 - **Files opened before a crash** return `ESTALE`.

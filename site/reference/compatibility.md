@@ -180,7 +180,10 @@ The core is tested on:
   on 386;
 - macOS arm64, on the latest stable release, without `-race`.
 
-Windows is vetted (`GOOS=windows go vet`), not tested.
+Windows is vetted (`GOOS=windows go vet`), not tested. What a production
+binary links also builds for `js/wasm`, `wasip1/wasm`, the BSDs, Solaris,
+illumos, AIX and Plan 9 (`dst.LockFile` is unsupported outside Unix, and
+on Solaris and AIX).
 
 ## Go releases
 

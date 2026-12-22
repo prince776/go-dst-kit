@@ -68,13 +68,22 @@ func TestEmptySweepNoted(t *testing.T) {
 // Fails if: a built-in fault that did fire is listed as never fired,
 // because it counts its injections under another name: a system that uses
 // disk, TCP and UDP, with the default faults on in every seed and enough
-// seeds, leaves any unlisted.
+// seeds, leaves one listed (points.latency included, with and without
+// fault.Points).
 func TestDefaultFaultsAllCount(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a longer sweep")
 	}
-	mix := DefaultFaults().Enable("points.latency")
-	rep := Sweep(t, Options{Seeds: 150, Faults: mix, DeterminismChecks: -1, KeepGoing: true}, func(h *Harness) {
+	for _, mix := range []fault.Mix{DefaultFaults().Enable("points.latency"), DefaultFaults().Off(fault.Points).Enable("points.latency")} {
+		if rep := busySweep(t, mix); len(rep.unfired) > 0 {
+			t.Errorf("never fired in %d busy seeds: %v", rep.Runs, rep.unfired)
+		}
+	}
+}
+
+// busySweep runs a system that does all the default faults act on.
+func busySweep(t *testing.T, mix fault.Mix) Report {
+	return Sweep(t, Options{Seeds: 150, Faults: mix, DeterminismChecks: -1, KeepGoing: true}, func(h *Harness) {
 		h.Service("svc", func(w *dst.World) { w.Sleep(time.Hour) })
 		serve := func(w *dst.World) {
 			w.Go(func() {
@@ -112,6 +121,7 @@ func TestDefaultFaultsAllCount(t *testing.T) {
 		h.Host("b", serve)
 		h.Go(func(w *dst.World) {
 			for h.Phase() == Faulty {
+				dst.Inject(w, "svc.op")
 				if c, err := dst.DialTimeout(w, "tcp", "a:9", time.Second); err == nil {
 					c.SetDeadline(w.Now().Add(time.Second))
 					c.Write([]byte("hi"))
@@ -126,7 +136,4 @@ func TestDefaultFaultsAllCount(t *testing.T) {
 			}
 		})
 	})
-	if len(rep.unfired) > 0 {
-		t.Errorf("never fired in %d busy seeds: %v", rep.Runs, rep.unfired)
-	}
 }

@@ -8,25 +8,22 @@ import (
 	"strings"
 
 	"github.com/prince776/go-dst-kit/fault"
-	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/internal/injector"
 )
 
 // unfired are the faults on in this run that count their injections
-// ("fault: NAME" in coverage) and had none. Two kinds have no such count
-// and are never listed: a property (disk.fsync-strict: how the disk
-// behaves all run long), and points.latency, whose slow calls are the
-// fault points' own ("point NAME: slow").
+// ("fault: NAME" in coverage) and had none. A property
+// (disk.fsync-strict: how the disk behaves all run long) has no moment it
+// fires, so it is never listed.
 func unfired(run *injector.Faults, coverage map[string]int) []string {
 	var out []string
 	for _, e := range run.Entries {
 		if e.Inj == nil || coverage["fault: "+e.Fault.Name()] > 0 {
 			continue
 		}
-		if _, ok := fault.Capability[fault.PropertyInjector](e.Inj); ok || e.Fault.Name() == faults.PointsLatency().Name() {
-			continue
+		if _, ok := fault.Capability[fault.PropertyInjector](e.Inj); !ok {
+			out = append(out, e.Fault.Name())
 		}
-		out = append(out, e.Fault.Name())
 	}
 	return out
 }
