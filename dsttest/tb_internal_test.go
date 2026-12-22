@@ -381,7 +381,8 @@ func TestTBTempDirSimulated(t *testing.T) {
 	}
 	run := func() (got, Result) {
 		var g got
-		r := RunSeed(1, Options{FaultPhase: 100 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond}, func(h *Harness) {
+		// ExactTime: the first boot is done before the power goes at 10ms.
+		r := RunSeed(1, Options{ExactTime: true, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 300 * time.Millisecond}, func(h *Harness) {
 			c := h.T("c")
 			boots := 0
 			var db *Host

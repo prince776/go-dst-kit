@@ -219,9 +219,9 @@ func runtimeGosched(w *dst.World) { w.Sleep(0) }
 
 // Verifies: [atomic-spin-progresses]
 // Fails if: a goroutine spinning on a flag that a sleeping goroutine sets
-// at 1s doesn't see it set (time doesn't advance under the spin); three
+// at 1s doesn't see it set (time doesn't advance under the spin); 60
 // reads of an atomic, with a timer pending, move time (they aren't a
-// spin), or nine don't; or a spin that nothing will ever end is reported
+// spin), or 70 don't; or a spin that nothing will ever end is reported
 // as a deadlock, or not as a livelock naming the atomics.
 func TestAtomicSpinProgresses(t *testing.T) {
 	var at time.Duration
@@ -256,11 +256,11 @@ func TestAtomicSpinProgresses(t *testing.T) {
 		}
 		return d
 	}
-	if d := moved(3); d != 0 {
-		t.Fatalf("3 reads moved time by %v: they aren't a spin", d)
+	if d := moved(60); d != 0 {
+		t.Fatalf("60 reads moved time by %v: they aren't a spin", d)
 	}
-	if d := moved(9); d == 0 {
-		t.Fatalf("9 reads with nothing else happening didn't let time pass (a spin)")
+	if d := moved(70); d == 0 {
+		t.Fatalf("70 reads with nothing else happening didn't let time pass (a spin)")
 	}
 	r = simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		var flag dst.Bool
@@ -330,8 +330,9 @@ func unchangedProgram(w *dst.World) {
 }
 
 // unchangedFingerprints are unchangedProgram's fingerprints for seeds 1 to
-// 8, recorded before the typed atomics (main at 8416a3d).
-var unchangedFingerprints = []uint64{0x6f9a77ead333bf9b, 0x18162a218188d7f7, 0x81e7940f234baa93, 0x6b282d171ce85d93, 0x80e932b0c45eff9, 0xc632f4888df5cb4f, 0x5562fdbe25898103, 0xa70246d50cd07729}
+// 8, recorded before the typed atomics (main at 8416a3d) and again when
+// events due together began to fire in a seeded order.
+var unchangedFingerprints = []uint64{0x1aee16494b8a7877, 0xc9332d13bb85e3e7, 0x2fef8b23bb430e31, 0x23682246d696c55b, 0x9826dd4d2768a41, 0x627ed0a109224e8f, 0x1332c4e87226a4a3, 0x84c75a137c4ad029}
 
 // Verifies: [atomic-unchanged-elsewhere]
 // Fails if: a program with no dst atomics gets another fingerprint, for

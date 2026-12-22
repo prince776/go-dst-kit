@@ -60,12 +60,12 @@ what the clients were told survives.
 <!-- recorded: examples/tutorial/ch3 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 580ms (3448x), 1588925 steps
+    100 seeds from 1: 33m20s simulated in 854ms (2342x), 1580003 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
+          a crash lost an unsynced write                      35 seeds ( 35.0%)       48 times
           ...
-          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       31 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...

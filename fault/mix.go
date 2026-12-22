@@ -142,6 +142,11 @@ func (g FaultGroup) Off(settings *rand.Rand, on func(name string) bool) []string
 // Enable is a Mix of the catalog's faults the patterns match (see Match).
 func Enable(patterns ...string) Mix { return Mix{}.Enable(patterns...) }
 
+// With is a Mix of the faults f: the catalog's by their functions, which
+// the compiler checks where Enable takes names
+// (fault.With(faults.HostPowerLoss(), faults.LinkCut())), and a test's own.
+func With(f ...Fault) Mix { return Mix{}.With(f...) }
+
 // Enable adds patterns.
 func (m Mix) Enable(patterns ...string) Mix {
 	m.patterns = append(slices.Clip(m.patterns), patterns...)

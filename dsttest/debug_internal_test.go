@@ -360,7 +360,8 @@ func TestDebugDetectsDrift(t *testing.T) {
 	if got, _, _, _, _ := trapAt(t, dir, b, fmt.Sprint(first-1), 0); got.Integrity != "same" {
 		t.Errorf("step %d, before the edit's first difference (%d): integrity %q", first-1, first, got.Integrity)
 	}
-	for _, n := range []uint64{uint64(first) + 1, fail} {
+	// (The edited run may end before the bundle's failure.)
+	for _, n := range []uint64{uint64(first) + 1, min(fail, uint64(len(edited)))} {
 		got, _, _, _, hit := trapAt(t, dir, b, fmt.Sprint(n), 0)
 		if hit != 1 || got.Integrity != "differs" {
 			t.Errorf("step %d, after the edit's first difference (%d): %d traps, integrity %q", n, first, hit, got.Integrity)

@@ -47,7 +47,7 @@ func forkWorkload(obs *forkObs) func(h *dsttest.Harness) {
 	}
 }
 
-var forkOpts = dsttest.Options{Faults: fault.Enable(fault.Points), FaultPhase: 2 * time.Second, RecoveryPhase: 10 * time.Millisecond,
+var forkOpts = dsttest.Options{ExactTime: true, Faults: fault.Enable(fault.Points), FaultPhase: 2 * time.Second, RecoveryPhase: 10 * time.Millisecond,
 	Points: map[string]dsttest.Point{"svc.": {Fail: 0.5}}}
 
 // Verifies: a fork keeps the run up to its anchor and the configuration,

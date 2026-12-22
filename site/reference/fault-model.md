@@ -117,7 +117,7 @@ under `-race` on the real World to find those.
 | A loop that waits for another goroutine on... | Needs |
 |---|---|
 | a `sync/atomic` | `w.Yield()` in the loop. It returns once another goroutine has taken a step or time has advanced. A spin no one can end is a deadlock. |
-| a dst atomic | nothing. After 4 reads with nothing else happening, it waits the same way. A spin no one can end fails the run as a livelock. |
+| a dst atomic | nothing. After 64 reads with nothing else happening, it waits, and time creeps on. A spin no one can end fails the run as a livelock. |
 
 Half the seeds pick uniformly among the runnable goroutines. The other
 half use PCT (probabilistic concurrency testing). Each goroutine gets a
@@ -139,14 +139,18 @@ counts and pool sizes. Goroutines still run one at a time.
 
 ### Time
 
-Time is virtual. One true timeline advances only when no goroutine can
-run, and then it jumps straight to the next timer. Each host's clock is
+Time is virtual. When no goroutine can run, one true timeline jumps
+straight to the next timer. In half the seeds it also moves a little
+while goroutines work, during the fault phase, so a deadline can pass
+between two steps; `Options.ExactTime` turns that off. Timers due at the
+same moment fire in an order the seed picks
+([how time moves](/internals/scheduler#virtual-time)). Each host's clock is
 true time plus an offset and a rate drift, which it keeps across
 restarts. `Options.Clock` sets the bounds: by default up to 10ms and
 100ppm, with a quarter of the draws at the bounds. The host's `Now`,
-sleeps, timers, and context and connection deadlines follow the host's
-clock. Network latency, disk speed, invariants and the test's own host
-use true time.
+sleeps, timers, context and connection deadlines, and its disk follow
+the host's clock. Network latency, fault times, invariants and the test's
+own host use true time.
 
 ### Clock steps
 

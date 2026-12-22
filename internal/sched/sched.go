@@ -117,6 +117,27 @@
 //   - [timer-livelock-reported] Timers that keep firing at one instant
 //     with no goroutine taking a step (a ticker reset to a zero period)
 //     fail the run with a LimitError instead of spinning forever.
+//   - [same-instant-any-order] Events due at the same instant fire in an
+//     order the seed picks, and what the first one woke may run before
+//     the second fires, or not. Those of one line (AtLine, a device's
+//     sim.Env.After) fire in the order they were armed.
+//   - [work-takes-time] With Options.WorkChance the clock moves now and
+//     then while goroutines can run: never past a pending event, at most
+//     WorkMax beyond the last instant at which none could, a paused
+//     machine's not counting as able to. Without it, and after StopWork,
+//     it doesn't.
+//   - [busy-loop-takes-time] A loop that takes steps until some time has
+//     passed (yielding, locking) ends, with WorkChance zero too: after
+//     100,000 steps in which something could always run, whatever timers
+//     fired meanwhile, each step takes 100ns (a microsecond after a
+//     million).
+//   - [clock-poll-progresses] So does one that only reads the clock: after
+//     100,000 reads within a step each takes 100ns. A read is no
+//     scheduling point (a goroutine may make it under a raw lock), and a
+//     loop that stamps 100,000 entries takes none of the run's time.
+//   - [polls-ignore-addresses] What counts as polling an atomic doesn't
+//     depend on where the variable is: one on a goroutine's stack moves
+//     when the garbage collector shrinks it, and the seed's history stays.
 //   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
 //     is killed before it runs passes to the next waiter on the same key:
 //     a waiter of another machine isn't left parked on a free lock.
@@ -257,6 +278,12 @@ type Options struct {
 	// PCTHorizon is the step range the priority drops are drawn from
 	// (default 10000).
 	PCTHorizon uint64
+	// WorkChance is the chance, before each step, that the clock moves
+	// though goroutines can run: the work they do takes time. WorkMax
+	// bounds what one stretch in which something can always run gains so.
+	// Zero: such work takes none.
+	WorkChance float64
+	WorkMax    time.Duration
 	// Forks continue the run, from each fork's anchor on, with every
 	// stream of choices reseeded from the fork's seed (see Fork). They
 	// apply in order: a fork whose anchor never comes leaves the rest
@@ -614,6 +641,8 @@ type Scheduler struct {
 	ended   atomic.Bool  // Run has returned (Live)
 	stepGen atomic.Uint64
 	permBuf []int // Perm's scratch, reused (see Perm)
+	pass    timePass
+	lines   uint64 // NewLine's
 }
 
 // Machine is a group of tasks that live and die together: one process.
@@ -982,13 +1011,16 @@ type Task struct {
 	// call is the dst.Call whose operation the task is running (dst.Step
 	// finds it here), or nil.
 	call any
-	// The task's atomic reads since the run's epoch last moved
-	// (AtomicPoint): spinAddr is the first variable it read then, and
-	// spinN how often it has read it since.
+	// spinN is the task's atomic reads since the run's epoch was
+	// spinEpoch (AtomicPoint).
 	spinEpoch uint64
-	spinAddr  uintptr
-	spinN     int
-	softSpin  bool // parked in spinners by AtomicPoint, not YieldToOthers
+	spinN     int32
+	softSpin  bool  // parked in spinners by spin, not YieldToOthers
+	rounds    int32 // of polling atomics since it last did anything else
+	yields    int32 // of a Yield's spin since it last waited for anything else
+	reads     int32 // of the clock, in step readStep
+	readStep  uint64
+	polls     bool // the clock: ClockRead made it yield, and it did nothing else since
 	// exiting is set by EndGoroutine: the task's runtime.Goexit is on purpose
 	// (dsttest.T's FailNow), not a stray one ([goexit-reported]).
 	exiting bool
@@ -1079,6 +1111,7 @@ func New(opts Options) *Scheduler {
 		s.nextSwap = opts.Swaps[0].Step
 	}
 	s.rng = s.Rand("sched")
+	s.initTime()
 	if opts.PCTDepth > 0 {
 		s.pctRng = s.Rand("pct")
 		h := opts.PCTHorizon
@@ -2216,6 +2249,7 @@ func (s *Scheduler) Park(why string) {
 	}
 	t.state = parked
 	t.blocked = why
+	t.yields = 0
 	if s.opts.RecordSteps {
 		r := s.recOf(t)
 		r.waitOn = ""
@@ -2236,17 +2270,17 @@ func (s *Scheduler) Park(why string) {
 	raceOn()
 }
 
-// spinReads is how often a task may read one atomic variable, with
+// spinReads is how often a task may read atomic variables, with
 // nothing else happening, before AtomicPoint parks it as spinning;
 // spinLimit is how many times in a row only such spinners may be woken
 // before the run is a livelock.
 const (
-	spinReads = 4
-	spinLimit = 1000
+	spinReads = 64
+	spinLimit = 30_000
 )
 
 // AtomicPoint is the scheduling point before an atomic operation (dst's
-// typed atomics) on the variable at addr by the task holding the baton;
+// typed atomics) by the task holding the baton;
 // write says it writes (a compare-and-swap reads, and reports a write
 // with AtomicWrote). The caller is a task of this run (dst calls it only
 // for one: from the loop or a goroutine of no run an atomic operation is
@@ -2257,14 +2291,14 @@ const (
 // Another task may run first, as at Yield ([atomic-is-a-scheduling-
 // point]), unless no other task is runnable: then nothing could run in
 // between, and the task goes on without a step ([atomic-skip-when-
-// alone]). A task that reads the first variable it read spinReads times
+// alone]). A task that reads atomics spinReads times
 // with nothing else happening (the epoch unmoved) is spinning: it parks
 // until another task takes a step or a timer fires, so time advances
 // under a spin-wait; when nothing else can happen it goes on instead of
 // a deadlock ([atomic-spin-progresses]).
 //
 //go:norace
-func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
+func (s *Scheduler) AtomicPoint(write bool) {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	if s.hooking {
 		raceOn()
@@ -2276,34 +2310,21 @@ func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 		return
 	}
 	if write {
-		t.spinEpoch = 0 // progress: its next read starts a count
+		t.spinEpoch, t.rounds = 0, 0 // progress: its next read starts a count
 	} else {
+		// Of any variable: their addresses may not decide, as one on the
+		// goroutine's stack moves when the collector shrinks it.
 		if t.spinEpoch != s.epoch {
-			t.spinEpoch, t.spinAddr, t.spinN = s.epoch, addr, 0
+			t.spinEpoch, t.spinN = s.epoch, 0
 		}
-		if addr == t.spinAddr {
-			t.spinN++
-		}
-		if t.spinN >= spinReads {
+		if t.spinN++; t.spinN >= spinReads {
 			t.spinN = 0
-			s.atomicStep = true
-			t.state = parked
-			t.softSpin = true
-			t.blocked = "spinning on an atomic (waiting for another goroutine to act, or for time to pass)"
-			s.spinners = append(s.spinners, t)
-			s.spinStep = true
-			s.noteSite(t)
-			s.handOff(t)
-			t.awaitBaton()
-			t.blocked = ""
-			if t.killed {
-				t.end()
-			}
+			s.spin(t)
 			raceOn()
 			return
 		}
 	}
-	if len(s.runnable) == 0 {
+	if len(s.runnable) == 0 && !s.interrupts() {
 		raceOn()
 		return // no one else could run first ([atomic-skip-when-alone])
 	}
@@ -2325,27 +2346,9 @@ func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 func (s *Scheduler) AtomicWrote() {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	if t := s.cur; t != nil && s.HeldByCaller() {
-		t.spinEpoch = 0
+		t.spinEpoch, t.rounds = 0, 0
 	}
 	raceOn()
-}
-
-// wakeSoftSpinners makes AtomicPoint's spinners runnable, and reports
-// whether there were any.
-func (s *Scheduler) wakeSoftSpinners() bool {
-	woke := false
-	kept := s.spinners[:0]
-	for _, t := range s.spinners {
-		if t.softSpin {
-			t.softSpin = false
-			s.Ready(t)
-			woke = woke || t.state == runnable
-			continue
-		}
-		kept = append(kept, t)
-	}
-	s.spinners = kept
-	return woke
 }
 
 // Yield is a scheduling point: the current task stays runnable, but the
@@ -2753,6 +2756,14 @@ func (s *Scheduler) At(when time.Duration, fn func()) Timer {
 //
 //go:norace
 func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
+	return s.AtLine(0, i, when, fn)
+}
+
+// AtLine is AtFor for an event of a line (NewLine): it keeps its place
+// among the line's ([same-instant-any-order]). Line 0 is none.
+//
+//go:norace
+func (s *Scheduler) AtLine(line uint64, i Inc, when time.Duration, fn func()) Timer {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	if !s.Owns() {
 		r := Timer{} // never fires
@@ -2763,7 +2774,7 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 		when = s.now
 	}
 	s.seq++
-	e := &event{at: when, seq: s.seq, fn: fn, owner: i}
+	e := &event{at: when, tie: s.tie(line, when, s.seq), seq: s.seq, fn: fn, owner: i}
 	heap.Push(&s.events, e)
 	r := Timer{e}
 	raceOn()
@@ -2779,7 +2790,7 @@ func (s *Scheduler) AtFor(i Inc, when time.Duration, fn func()) Timer {
 // [race-loop-no-task-clock]). Without race detection it is AtFor.
 func (s *Scheduler) AtGo(i Inc, when time.Duration, fn func()) Timer {
 	if raceSim {
-		return s.DevAfter(i, when, fn)
+		return s.DevAfter(0, i, when, fn)
 	}
 	return s.AtFor(i, when, fn)
 }
@@ -2792,7 +2803,10 @@ type Firer interface{ Fire() }
 // AtFire is AtFor with the callback f.Fire.
 //
 //go:norace
-func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
+func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer { return s.atFire(0, i, when, f) }
+
+//go:norace
+func (s *Scheduler) atFire(line uint64, i Inc, when time.Duration, f Firer) Timer {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	if !s.Owns() {
 		r := Timer{} // never fires
@@ -2803,7 +2817,7 @@ func (s *Scheduler) AtFire(i Inc, when time.Duration, f Firer) Timer {
 		when = s.now
 	}
 	s.seq++
-	e := &event{at: when, seq: s.seq, f: f, owner: i}
+	e := &event{at: when, tie: s.tie(line, when, s.seq), seq: s.seq, f: f, owner: i}
 	heap.Push(&s.events, e)
 	r := Timer{e}
 	raceOn()
@@ -3096,7 +3110,11 @@ func (s *Scheduler) loop(done func() bool) error {
 				s.callback("the fork hook (OnFork)", Inc{}, func() { s.fork(f.Seed) })
 			}
 		}
-		if t := s.pick(); t != nil {
+		var t *Task
+		if !s.eventFirst() {
+			t = s.pick()
+		}
+		if t != nil {
 			t.wokenBy = nil // it takes its wake-up now
 			s.instant = 0
 			s.Trace(uint64(t.ID))
@@ -3178,6 +3196,9 @@ func (s *Scheduler) loop(done func() bool) error {
 			}
 			if !s.spinStep {
 				s.fruitless = 0
+				if !s.atomicStep {
+					t.rounds = 0
+				}
 			}
 			s.lastStepper, s.atomicStep = t, false
 			if !s.spinStep {
@@ -3191,14 +3212,18 @@ func (s *Scheduler) loop(done func() bool) error {
 		if s.swapFailed { // the swap's goroutine couldn't take the step: no step is taken
 			break
 		}
-		if s.events.Len() > 0 {
-			e := heap.Pop(&s.events).(*event)
-			if e.fn == nil && e.f == nil || !e.owner.Alive() {
-				continue // stopped, or its incarnation died ([dead-runs-nothing])
-			}
+		next := s.head()
+		if !s.busy() && s.creep(next) {
+			continue
+		}
+		if next != nil {
+			e := heap.Pop(&s.events).(*event) // next
 			if s.opts.MaxTime > 0 && e.at > s.opts.MaxTime {
-				s.Fail(&LimitError{fmt.Sprintf("the run didn't finish within %v of simulated time; busiest: %s", s.opts.MaxTime, s.busiest())})
+				s.Fail(s.timeLimit())
 				break
+			}
+			if !s.busy() {
+				s.pass.quiet, s.pass.idle = e.at, s.steps
 			}
 			if e.at == s.now {
 				s.instant++
@@ -3221,16 +3246,6 @@ func (s *Scheduler) loop(done func() bool) error {
 			s.fruitless = 0
 			s.wakeSpinners()
 			s.afterStep()
-			continue
-		}
-		// Only spinners of AtomicPoint could go on: they do, as a spin on
-		// an atomic isn't a deadlock ([atomic-spin-progresses]), until
-		// spinning is all that has happened for spinLimit rounds.
-		if s.wakeSoftSpinners() {
-			if s.fruitless++; s.fruitless > spinLimit {
-				s.Fail(&LimitError{fmt.Sprintf("goroutines spun on atomics %d times at t=%v with nothing else able to happen: no other goroutine runnable and no timer pending (%s)", spinLimit, s.now, s.busiest())})
-				break
-			}
 			continue
 		}
 		s.Fail(s.deadlock())
@@ -3522,6 +3537,7 @@ func Unparked() int { return runtime.NumGoroutine() - int(parkedGoroutines.Load(
 
 type event struct {
 	at    time.Duration
+	tie   uint64 // its place among those due at at (Scheduler.tie)
 	seq   uint64
 	fn    func()
 	f     Firer // fn's alternative: AtFire's
@@ -3541,6 +3557,9 @@ func (h eventHeap) Len() int { return len(h) }
 func (h eventHeap) Less(i, j int) bool {
 	if h[i].at != h[j].at {
 		return h[i].at < h[j].at
+	}
+	if h[i].tie != h[j].tie {
+		return h[i].tie < h[j].tie
 	}
 	return h[i].seq < h[j].seq
 }

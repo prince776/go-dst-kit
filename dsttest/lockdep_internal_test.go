@@ -2246,6 +2246,7 @@ func TestLockdepUserDeviceFS(t *testing.T) {
 func deadGraphHeap(t *testing.T, restarts, pairs int, cycle, excuse bool) (uint64, lockdep.Stats) {
 	t.Helper()
 	opts := lockdepOpts(true)
+	opts.ExactTime = true // each incarnation takes its 3000 orders before the kill
 	if excuse {
 		opts.LockdepExcuse = []string{twoCycleExcuse}
 	}

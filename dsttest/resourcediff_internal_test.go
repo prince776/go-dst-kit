@@ -1522,7 +1522,8 @@ func TestResourceDifferential(t *testing.T) {
 	for seed := uint64(1); seed <= 20; seed++ {
 		var yn *yieldNet
 		opts := Options{
-			Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second,
+			Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: 1010 * time.Millisecond, // no round starts as the run ends
+
 			Clock:       ClockOptions{Synchronized: true},
 			Network:     func(env sim.Env) device.Network { yn = newYieldNet(env); return yn },
 			Leaks:       false,

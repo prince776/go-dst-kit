@@ -27,7 +27,7 @@ func spin(w *dst.World, flag *atomic.Bool) int {
 // Verifies: [yield-waits-for-progress]
 // Fails if: a goroutine spinning on Yield while the one it waits for
 // sleeps doesn't end at the sleeper's wake-up (time can't advance under
-// a spin: the run hits its step limit), spins more than a handful of
+// a spin: the run hits its step limit), spins more than a few hundred
 // times, or ends before the flag is set; a spin with a busy third
 // goroutine doesn't let that one run too; or a spin that nothing can end
 // isn't reported as a deadlock naming Yield (it loops to the step limit).
@@ -59,7 +59,7 @@ func TestYieldWaitsForProgress(t *testing.T) {
 		if at < 10*time.Millisecond {
 			t.Fatalf("seed %d: the spin ended at %v, before the flag was set", seed, at)
 		}
-		if spins > 30 {
+		if spins > 250 {
 			t.Fatalf("seed %d: %d spins for one sleeper and 20 steps of another goroutine", seed, spins)
 		}
 	}
