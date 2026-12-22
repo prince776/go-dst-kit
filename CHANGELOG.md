@@ -332,6 +332,8 @@
   It only expired their deadlines: the client heard when the handler returned,
   and a stream under a `WriteTimeout` ran on to its end. A handler's
   `http.ResponseController` `Flush` now reports a failed write.
+- In a simulation a client's `Timeout` covers the whole request. It started
+  again at each redirect.
 
 ## v0.3.0 (2026-12-10), the first release
 

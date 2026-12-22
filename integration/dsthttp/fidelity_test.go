@@ -1,6 +1,7 @@
 package dsthttp_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -195,6 +196,37 @@ func TestCloseCutsAtOnce(t *testing.T) {
 			if h, _ := handler.Recv(); h != "ctx context canceled, flush failed true" {
 				t.Errorf("%s %s: the handler: %s", name, path, h)
 			}
+		}
+	})
+}
+
+// Verifies: [server-options-modelled]
+// Fails if: a client's Timeout starts again at a redirect (four requests
+// of 400ms are answered under a Timeout of 1s), or a request whose
+// redirects fit in the Timeout, or the next request of the same client,
+// isn't answered; in either World.
+func TestClientTimeoutSpansRedirects(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		s := &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			srv.Sleep(400 * time.Millisecond)
+			if left := r.URL.Path[1:]; left != "" {
+				http.Redirect(rw, r, "/"+left[1:], http.StatusFound)
+				return
+			}
+			io.WriteString(rw, "done")
+		})}
+		url, _ := listenAndServe(t, srv, addr, s)
+		defer dsthttp.Close(srv, s)
+		c := dsthttp.Client(cli, &http.Client{Timeout: time.Second})
+		for range 2 { // each request has its own Timeout
+			if got, err := read(c, url+"/x"); err != nil || got != "done" {
+				t.Errorf("%s: one redirect, 800ms: %q, %v", name, got, err)
+			}
+		}
+		start := cli.Now()
+		got, err := read(c, url+"/xxx")
+		if took := cli.Since(start); !errors.Is(err, context.DeadlineExceeded) || took > 1400*time.Millisecond {
+			t.Errorf("%s: three redirects, 1.6s: %q, %v after %v, want the deadline at 1s", name, got, err, took)
 		}
 	})
 }

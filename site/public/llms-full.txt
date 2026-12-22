@@ -14862,6 +14862,8 @@ over workers.
   It only expired their deadlines: the client heard when the handler returned,
   and a stream under a `WriteTimeout` ran on to its end. A handler's
   `http.ResponseController` `Flush` now reports a failed write.
+- In a simulation a client's `Timeout` covers the whole request. It started
+  again at each redirect.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24047,7 +24049,7 @@ Verified:
     beyond MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is refused
     with 431, a nil Handler is http.DefaultServeMux, Shutdown lets a call in
     flight finish while Close cuts it, and a client's Timeout ends a request
-    that outlives it.
+    that outlives it, redirects and all.
   - [client-transport-kept] In a simulated World a client's RoundTripper of its
     own sees every request and its answer is the client's, as in the real World;
     a request it hands to an *http.Transport (http.DefaultTransport among them)

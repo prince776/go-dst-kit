@@ -64,7 +64,8 @@
 //     MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is
 //     refused with 431, a nil Handler is http.DefaultServeMux, Shutdown
 //     lets a call in flight finish while Close cuts it, and a client's
-//     Timeout ends a request that outlives it.
+//     Timeout ends a request that outlives it,
+//     redirects and all.
 //   - [client-transport-kept] In a simulated World a client's
 //     RoundTripper of its own sees every request and its answer is the
 //     client's, as in the real World; a request it hands to an
@@ -837,8 +838,8 @@ func (o ownRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return o.rt.RoundTrip(req.WithContext(ctx))
 }
 
-// timeoutTransport bounds the whole request (to the body's end) on the
-// World's clock, as http.Client.Timeout does.
+// timeoutTransport bounds the whole request (redirects, to the last
+// body's end) on the World's clock, as http.Client.Timeout does.
 type timeoutTransport struct {
 	w  *dst.World
 	d  time.Duration
@@ -846,19 +847,28 @@ type timeoutTransport struct {
 }
 
 func (t *timeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	ctx, cancel := dst.WithTimeout(t.w, req.Context(), t.d)
+	// http.Client calls this once per redirect, naming the response
+	// that redirected: its body carries the request's one deadline.
+	deadline := t.w.Now().Add(t.d)
+	if prev := req.Response; prev != nil {
+		if b, ok := prev.Body.(*timeoutBody); ok {
+			deadline = b.deadline
+		}
+	}
+	ctx, cancel := dst.WithDeadline(t.w, req.Context(), deadline)
 	resp, err := t.rt.RoundTrip(req.Clone(ctx))
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	resp.Body = &timeoutBody{ReadCloser: resp.Body, cancel: cancel}
+	resp.Body = &timeoutBody{ReadCloser: resp.Body, cancel: cancel, deadline: deadline}
 	return resp, nil
 }
 
 type timeoutBody struct {
 	io.ReadCloser
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	deadline time.Time
 }
 
 func (b *timeoutBody) Close() error {
