@@ -208,6 +208,10 @@ func (s *Server) Serve(ln net.Listener) error {
 		s.mu.Lock()
 		if stopped = s.stopped; !stopped {
 			s.calls.Add(1)
+			if s.active == nil {
+				s.active = map[net.Conn]context.CancelFunc{}
+			}
+			s.active[c] = func() {} // until its call has a context; Stop closes c
 		}
 		s.mu.Unlock()
 		if stopped {
@@ -216,6 +220,7 @@ func (s *Server) Serve(ln net.Listener) error {
 		}
 		s.w.GoNamed("grpc "+c.RemoteAddr().String(), func() {
 			defer s.calls.Done()
+			defer s.untrack(c)
 			s.serveCall(c)
 		})
 	}
@@ -257,14 +262,11 @@ func (s *Server) isStopped() bool {
 	return s.stopped
 }
 
-// track notes a call being served on c, for Stop to end; untrack
-// forgets it.
+// track gives the connection c, noted when it was accepted, its call's
+// cancel, for Stop to end the call; untrack forgets c.
 func (s *Server) track(c net.Conn, cancel context.CancelFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.active == nil {
-		s.active = map[net.Conn]context.CancelFunc{}
-	}
 	s.active[c] = cancel
 }
 
@@ -558,7 +560,6 @@ func (s *Server) serveCall(c net.Conn) {
 	defer cancel()
 	stop := cancel
 	s.track(c, cancel)
-	defer s.untrack(c)
 	if timeout > 0 {
 		ctx, cancel = dst.WithTimeout(s.w, ctx, timeout)
 		defer cancel()

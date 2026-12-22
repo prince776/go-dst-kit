@@ -358,6 +358,8 @@
 - A simulated handler's request context ends when a read of its request body
   fails, as in `net/http`: the server was closed, the client went away or
   `ReadTimeout` passed.
+- A simulated `dstgrpc` server's `Stop` missed a call that was just
+  arriving: its handler began after the `Stop` and was never told to end.
 - A simulated `dstgrpc` call sends `grpc.CallAuthority` and
   `grpc.CallContentSubtype("proto")`, which it ignored. Another content
   subtype now fails the call: a simulation marshals only proto.
