@@ -167,6 +167,8 @@ func count(def int) int {
 	switch {
 	case *programs > 0:
 		return *programs
+	case raceBuild:
+		return def / 20
 	case testing.Short():
 		return def / 4
 	}
