@@ -464,6 +464,7 @@
 //     starts with NAME="${NAME?}" for each one that was set (under Bazel,
 //     has --test_env=NAME): run as printed it takes the shell's value, and
 //     fails where there is none.
+//     A name no shell can assign is named beside the line instead.
 //   - [env-per-test] A Run's replay lines name only the variables its own
 //     failing seed's capture found: a later test whose capture fails, or
 //     a parallel one, never shows another test's.

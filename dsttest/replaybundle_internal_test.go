@@ -40,6 +40,7 @@ func TestReplayBundleHelper(t *testing.T) {
 			n = 1 // a sweep's bundle: its rerun must match a later run of a worker
 		}
 		h.Go(func(w *dst.World) {
+			_ = os.Getenv("replay.helper-name") // no shell can assign it
 			for range n {
 				w.Sleep(time.Millisecond)
 			}
@@ -150,5 +151,18 @@ func TestBundleWithholdsFlagValues(t *testing.T) {
 		if want := []string{"-ldflags", "-replayhelper.bug"}; !slices.Equal(manifest.Withheld, want) {
 			t.Errorf("%v: the manifest withholds %q, want %q", how, manifest.Withheld, want)
 		}
+	}
+}
+
+// Verifies: [bundle-names-env] (a name no shell can assign)
+// Fails if: a set variable the replay line can't carry is dropped from a
+// sweep's report without being named, or its value is shown.
+func TestUnassignableVariableIsNamed(t *testing.T) {
+	needWorkers(t)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestReplayBundleHelper$", "-test.count=1", "-test.v", "-dst.bundle=off")
+	cmd.Env = append(os.Environ(), replayBundleHelperEnv+"=sweep", "replay.helper-name=planted-value")
+	out, _ := cmd.CombinedOutput()
+	if !strings.Contains(string(out), `the run also read "replay.helper-name", which no shell can assign`) || strings.Contains(string(out), "planted-value") {
+		t.Errorf("the report:\n%s", out)
 	}
 }

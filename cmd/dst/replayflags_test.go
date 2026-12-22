@@ -57,14 +57,14 @@ func TestDSTReplayWritesNoBundle(t *testing.T) {
 	}
 }
 
-// Verifies: [bundle-withholds-values] (the dst commands)
+// Verifies: [bundle-withholds-values] (the dst commands), [bundle-names-env]
 // Fails if: on a bundle that names flags it doesn't hold, dst explain
 // doesn't say to give them again, dst replay runs the line without them,
 // or the commands that run the test binary don't warn.
 func TestWithheldFlagsAreNamed(t *testing.T) {
 	dir := t.TempDir()
 	b := &bundle.Bundle{Manifest: bundle.Manifest{Format: "dst-bundle/2.1", Package: "example.com/p", Test: "TestX", Seed: 3, Path: "3",
-		Replay: "go test -run '^TestX$' -v example.com/p -dst.seed=3", Withheld: []string{"-ldflags", "-token"}}}
+		Replay: "go test -run '^TestX$' -v example.com/p -dst.seed=3", Withheld: []string{"-ldflags", "-token"}, Env: []bundle.EnvVar{{Name: "a.b", Set: true}}}}
 	if err := bundle.Write(dir, b, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -73,8 +73,16 @@ func TestWithheldFlagsAreNamed(t *testing.T) {
 	if code := run([]string{"explain", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), again) {
 		t.Errorf("explain: exit %d\n%s%s", code, out.String(), errw.String())
 	}
+	const byHand = `the run also read "a.b", which no shell can assign`
+	if !strings.Contains(out.String(), byHand) {
+		t.Errorf("explain doesn't name the variable:\n%s", out.String())
+	}
 	out.Reset()
 	errw.Reset()
+	if code := run([]string{"replay", "-n", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), byHand) {
+		t.Errorf("replay -n: exit %d\n%s", code, out.String())
+	}
+	out.Reset()
 	if code := run([]string{"replay", dir}, &out, &errw); code == 0 || !strings.Contains(out.String(), again) || !strings.Contains(errw.String(), "not run: the run had -ldflags, -token") {
 		t.Errorf("replay: exit %d\n%s%s", code, out.String(), errw.String())
 	}
@@ -83,7 +91,7 @@ func TestWithheldFlagsAreNamed(t *testing.T) {
 	defer func() { warn = prev }()
 	warn = &warned
 	out.Reset()
-	if code := run([]string{"debug", "-print", dir}, &out, &errw); code != 0 || !strings.Contains(warned.String(), "running without -ldflags, -token") {
+	if code := run([]string{"debug", "-print", dir}, &out, &errw); code != 0 || !strings.Contains(warned.String(), "running without -ldflags, -token") || !strings.Contains(warned.String(), byHand) {
 		t.Errorf("debug -print: exit %d, warned %q", code, warned.String())
 	}
 }

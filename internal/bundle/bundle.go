@@ -133,7 +133,8 @@ type EnvVar struct {
 // NAME="${NAME?}" each. Their values are never recorded, so the line takes
 // each from the shell it is pasted into, and the shell refuses to run it
 // where one isn't set rather than replay another run. A variable the test
-// sets itself is left out, as is a name no shell can assign.
+// sets itself is left out, as is a name no shell can assign (SetByHand
+// names those).
 func EnvPrefix(env []EnvVar) string {
 	var b strings.Builder
 	for _, e := range passed(env) {
@@ -165,6 +166,21 @@ func passed(env []EnvVar) []string {
 		}
 	}
 	return out
+}
+
+// SetByHand names the variables a replay needs that its line can't carry,
+// as no shell can assign them, "" for none.
+func SetByHand(env []EnvVar) string {
+	var names []string
+	for _, e := range env {
+		if e.Set && !e.SetByTest && !shellName.MatchString(e.Name) {
+			names = append(names, strconv.Quote(e.Name))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "the run also read " + strings.Join(names, ", ") + ", which no shell can assign, so the replay line lacks it: set it as it was, with env(1)"
 }
 
 var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

@@ -347,6 +347,9 @@
   said to have hung. A healthy seed that only needs longer looks the same,
   so the failure now says it hung or needs more time than it had, and how
   long it ran.
+- A variable the test read whose name a shell cannot assign was left out of
+  the replay line without a word. The report, `dst explain`, `dst replay` and
+  `dst debug` now name it.
 
 
 ## v0.3.0 (2026-12-10), the first release

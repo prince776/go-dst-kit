@@ -93,6 +93,9 @@ func debugCmd(args []string, out io.Writer) error {
 			fmt.Fprintf(warn, "dst debug: warning: %v\n", err)
 		}
 		warnWithheld(b.Manifest.Withheld)
+		if s := bundle.SetByHand(b.Manifest.Env); s != "" {
+			fmt.Fprintf(warn, "dst debug: warning: %s\n", s)
+		}
 		fmt.Fprintln(out, debugCommand(b.Manifest, step))
 		return nil
 	}

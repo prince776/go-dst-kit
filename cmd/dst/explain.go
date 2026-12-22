@@ -23,16 +23,18 @@ type Explanation struct {
 	Path   string `json:"path"`
 	Replay string `json:"replay"`
 	// Withheld are the flags Replay leaves out (bundle.Manifest.Withheld).
-	Withheld []string      `json:"withheld,omitempty"`
-	Kind     string        `json:"kind"`
-	Check    string        `json:"check,omitempty"`
-	Message  string        `json:"message"`
-	Step     uint64        `json:"step"`
-	Time     string        `json:"time"`
-	Site     string        `json:"check_site,omitempty"`
-	Faults   []ActiveFault `json:"faults_active"`
-	Workers  []Goroutine   `json:"goroutines"`
-	Sources  []Source      `json:"look_first"`
+	Withheld []string `json:"withheld,omitempty"`
+	// EnvByHand names the variables Replay can't carry (bundle.SetByHand).
+	EnvByHand string        `json:"env_by_hand,omitempty"`
+	Kind      string        `json:"kind"`
+	Check     string        `json:"check,omitempty"`
+	Message   string        `json:"message"`
+	Step      uint64        `json:"step"`
+	Time      string        `json:"time"`
+	Site      string        `json:"check_site,omitempty"`
+	Faults    []ActiveFault `json:"faults_active"`
+	Workers   []Goroutine   `json:"goroutines"`
+	Sources   []Source      `json:"look_first"`
 	// MoreSources counts the waits of involved goroutines past the
 	// first maxSources places.
 	MoreSources int `json:"more_look_first,omitempty"`
@@ -149,7 +151,7 @@ func explainCmd(args []string, out io.Writer) error {
 func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	m := b.Manifest
 	f := m.Failure
-	x := Explanation{Test: m.Test, Path: m.Path, Withheld: m.Withheld, Replay: bundle.ReplayWithEnv(m.Env, m.Replay), Kind: f.Kind, Check: f.Check, Message: f.Message,
+	x := Explanation{Test: m.Test, Path: m.Path, Withheld: m.Withheld, EnvByHand: bundle.SetByHand(m.Env), Replay: bundle.ReplayWithEnv(m.Env, m.Replay), Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: f.Step, Time: time.Duration(f.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{}}
 	x.EndReport, x.Note = endNote(f)
 	ft := f.Time
@@ -536,8 +538,10 @@ func writeExplanation(out io.Writer, x Explanation) {
 		fmt.Fprintf(out, "  the check: %s\n", x.Site)
 	}
 	fmt.Fprintf(out, "  replay: %s\n", x.Replay)
-	if s := bundle.GiveAgain(x.Withheld); s != "" {
-		fmt.Fprintf(out, "    %s\n", s)
+	for _, s := range []string{bundle.GiveAgain(x.Withheld), x.EnvByHand} {
+		if s != "" {
+			fmt.Fprintf(out, "    %s\n", s)
+		}
 	}
 	fmt.Fprintf(out, "\nfaults active around it:\n")
 	if len(x.Faults) == 0 {
@@ -623,7 +627,7 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 		return Explanation{}, err
 	}
 	f := b.Manifest.Failure
-	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Withheld: b.Manifest.Withheld, Replay: bundle.ReplayWithEnv(b.Manifest.Env, b.Manifest.Replay), Kind: f.Kind, Check: f.Check, Message: f.Message,
+	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Withheld: b.Manifest.Withheld, EnvByHand: bundle.SetByHand(b.Manifest.Env), Replay: bundle.ReplayWithEnv(b.Manifest.Env, b.Manifest.Replay), Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
 		EnvNote: momentEnvNote(b.Manifest, r.Step), Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches,
 		FailStep: f.Step, FailTime: time.Duration(f.Time).String(), dir: bundleDir}

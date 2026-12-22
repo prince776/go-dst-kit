@@ -1081,7 +1081,11 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.ReplayWithEnv(env.vars, replayCommand(t.Name(), k, r.Path, r.detection)), where, tlogReport(r.TLog))
+		byHand := bundle.SetByHand(env.vars)
+		if byHand != "" {
+			byHand = "\n" + byHand
+		}
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.ReplayWithEnv(env.vars, replayCommand(t.Name(), k, r.Path, r.detection)), byHand, where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {

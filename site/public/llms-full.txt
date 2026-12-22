@@ -14906,6 +14906,9 @@ over workers.
   said to have hung. A healthy seed that only needs longer looks the same,
   so the failure now says it hung or needs more time than it had, and how
   long it ran.
+- A variable the test read whose name a shell cannot assign was left out of
+  the replay line without a word. The report, `dst explain`, `dst replay` and
+  `dst debug` now name it.
 
 
 ## v0.3.0 (2026-12-10), the first release
@@ -19755,7 +19758,8 @@ Verified:
     GODEBUG, GORACE and the like, DST_*, the test runner's TEST_*) are left out,
     and the seed's replay line starts with NAME="${NAME?}" for each one that was
     set (under Bazel, has --test_env=NAME): run as printed it takes the shell's
-    value, and fails where there is none.
+    value, and fails where there is none. A name no shell can assign is named
+    beside the line instead.
   - [env-per-test] A Run's replay lines name only the variables its own failing
     seed's capture found: a later test whose capture fails, or a parallel one,
     never shows another test's.
