@@ -517,7 +517,7 @@ type Scheduler struct {
 	// it), nil with no leak detector on. Every World of the run finds it
 	// here, a device's and the fabric's included (dst.Opened).
 	Resources any
-	// Points, if set, decides dst.Inject and dst.Buggify calls.
+	// Points, if set, decides dst.Inject, dst.Buggify and dst.Work calls.
 	Points *points.Registry
 	// OnPanic, if set, is asked about each panic in a task on a machine:
 	// true means the panic is the process dying (fail-stop, as a real
@@ -2852,6 +2852,26 @@ func (s *Scheduler) Sleep(d time.Duration) {
 	}
 	s.Park(sleeping)
 	raceOn()
+}
+
+// Work keeps the current task busy for d of true time in which its
+// machine isn't paused: a paused process gets no work done.
+//
+//go:norace
+func (s *Scheduler) Work(d time.Duration) {
+	t := s.Current()
+	if t == nil {
+		return
+	}
+	for d > 0 {
+		from := s.now
+		s.Sleep(d)
+		d -= s.now - from
+		// It runs, so each pause since from has ended.
+		for i := len(t.Machine.pause) - 1; i >= 0 && t.Machine.pause[i].From >= from; i-- {
+			d += t.Machine.pause[i].To - t.Machine.pause[i].From
+		}
+	}
 }
 
 // Interrupt ends t's Sleep now, if t is sleeping: its Sleep returns

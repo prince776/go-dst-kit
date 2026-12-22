@@ -291,7 +291,8 @@
 //     the report's settings line says; in the others, in the recovery
 //     phase and with Options.ExactTime it takes none, but for the loops
 //     sched's [busy-loop-takes-time] ends, the runner's own goroutine's
-//     (setup, a Final check) included.
+//     (setup, a Final check) included. A dst.Work takes its typical time
+//     there, and a drawn one in the fault phase without ExactTime.
 //   - [faults-on-time] The faults a run's schedule injects strike at the
 //     times drawn for them, whatever the program does meanwhile.
 //   - [points-overrides-not-dropped] Options.Points set with no fault

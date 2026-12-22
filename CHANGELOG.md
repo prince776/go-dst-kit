@@ -191,6 +191,10 @@
   and write `-dst.json`'s records, as `Run` does (they wrote nothing
   before); the seed records gain `use_after_close` and the failure kind
   `leak`, both additions, so `JSONSchema` stays 2.
+- `dst.Work(w, name, typical)` marks work that takes noticeable time in
+  production, such as a merge or a compression: in a simulation other
+  goroutines, deadlines and crashes land during it. It does nothing in
+  production, and moves no seed's history unless it is called.
 
 ### Fixes
 

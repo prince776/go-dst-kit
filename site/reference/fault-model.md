@@ -548,6 +548,10 @@ goroutines run:
   returns true now and then (in about a quarter of the seeds, then for a
   quarter of the calls), so the code takes a legal but rare path
   ([Buggify](/guides/buggify)).
+- **Work.** `dst.Work(w, name, typical)` marks work that takes time. It
+  never fails anything, but takes a drawn time in the fault phase, so
+  other events land during it ([Work that takes time](/guides/work)). It
+  is no fault point: `points` doesn't switch it off.
 - Nothing fires outside the fault phase, or in the real World.
 
 ## Determinism (`dsttest`)

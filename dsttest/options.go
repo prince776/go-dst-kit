@@ -232,7 +232,8 @@ type Options struct {
 	KeepGoing bool
 	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
-	// ExactTime keeps simulated time exact: goroutines' work takes none.
+	// ExactTime keeps simulated time exact: goroutines' work takes none,
+	// and a dst.Work its typical time.
 	// In half the seeds the clock otherwise moves a little while they
 	// work, as it does in production, so a deadline can pass between two
 	// steps, and a Sleep of 100ms may be measured as 100.02ms. Set it for

@@ -560,6 +560,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		return nil
 	}
 	h.points.NewRand = h.sim.S.Rand // per-call decisions fork with the run
+	h.points.ExactWork = opts.ExactTime
 	h.sim.S.Points = h.points
 	h.sim.S.OnPanic = h.panicked
 	h.test = h.sim.Machine("test")

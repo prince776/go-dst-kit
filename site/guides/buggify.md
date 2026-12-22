@@ -64,4 +64,4 @@ so the marker `Sometimes` returns goes unused:
 | **What it tests** | that the code handles a failure | that the rest of the system handles a legal but rare behaviour |
 | **In production** | happens on its own | never: `Buggify` is false |
 
-Next: [Proving your checks work](/guides/proving-checks).
+Next: [Work that takes time](/guides/work).

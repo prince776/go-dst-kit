@@ -1,6 +1,7 @@
 package points
 
 import (
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -214,5 +215,60 @@ func TestStopsOnlyStepped(t *testing.T) {
 	}
 	if set == 0 || unset == 0 {
 		t.Fatalf("Stop set in %d seeds, 0 in %d: want both", set, unset)
+	}
+}
+
+// Verifies: [work-varies-by-seed]
+// Fails if: active, a call's work is under a sixteenth of its typical
+// time or over twelve times it, 300 seeds don't reach both a fifth and
+// five times it, one seed's calls are all alike or differ by more than
+// three times, or another name's calls change a name's times; inactive or
+// with ExactWork, it isn't the typical time, or changes what comes later;
+// or a huge typical time overflows.
+func TestWorkVaries(t *testing.T) {
+	const typical = time.Millisecond
+	times := func(seed uint64, other bool) (out []time.Duration) {
+		r := New(seed, nil)
+		if other { // draws nothing yet
+			for range 5 {
+				if d := r.Work("merge", typical); d != typical {
+					t.Fatalf("inactive: %v", d)
+				}
+			}
+		}
+		r.SetActive(true)
+		for range 20 {
+			if other {
+				r.Work("sort", typical)
+			}
+			out = append(out, r.Work("merge", typical))
+		}
+		return out
+	}
+	least, most := time.Hour, time.Duration(0)
+	for seed := uint64(1); seed <= 300; seed++ {
+		ds := times(seed, false)
+		lo, hi := slices.Min(ds), slices.Max(ds)
+		if lo < typical/16 || hi > 12*typical || lo == hi || hi > 3*lo+3 {
+			t.Fatalf("seed %d: from %v to %v", seed, lo, hi)
+		}
+		least, most = min(least, lo), max(most, hi)
+		if !slices.Equal(ds, times(seed, true)) {
+			t.Fatalf("seed %d: another name's work, or calls while inactive, changed the times", seed)
+		}
+	}
+	if least > typical/5 || most < 5*typical {
+		t.Errorf("300 seeds: from %v to %v", least, most)
+	}
+	r := New(1, nil)
+	r.SetActive(true)
+	for range 100 {
+		if d := r.Work("huge", math.MaxInt64); d <= 0 {
+			t.Fatalf("a huge typical time: %v", d)
+		}
+	}
+	r.ExactWork = true
+	if d := r.Work("merge", typical); d != typical {
+		t.Errorf("ExactWork: %v", d)
 	}
 }

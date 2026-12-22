@@ -4994,6 +4994,90 @@ so the marker `Sometimes` returns goes unused:
 | **What it tests** | that the code handles a failure | that the rest of the system handles a legal but rare behaviour |
 | **In production** | happens on its own | never: `Buggify` is false |
 
+Next: [Work that takes time](https://go-dst-kit.prince776.dev/guides/work.md).
+
+---
+
+<!-- page: guides/work.md -->
+
+# Work that takes time: dst.Work
+
+In a simulation, your code runs in almost no simulated time. A merge of
+two large files that takes a second in production is over in an instant,
+so no write arrives during it, no lease runs out, and the host doesn't
+crash halfway through.
+
+The clock does move a little while goroutines work, in half the seeds
+([how time moves](https://go-dst-kit.prince776.dev/internals/scheduler.md)). But the simulation can't tell a
+merge of a gigabyte from an addition. `dst.Work` tells it.
+
+## What it is
+
+`dst.Work(w, name, typical)` marks a place in your production code where
+real work takes noticeable time, and says how long. Here it is in a
+compaction:
+
+```go
+// Compact merges the tables there are into one.
+func (s *Store) Compact(w *dst.World) {
+	s.mu.Lock()
+	old := s.tables
+	s.mu.Unlock()
+
+	var merged []string
+	for _, t := range old {
+		merged = append(merged, t...)
+	}
+	dst.Work(w, "compact", time.Duration(len(merged))*time.Microsecond) // about 1µs a row
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tables = append([][]string{merged}, s.tables[len(old):]...) // keep what was flushed meanwhile
+}
+```
+In a simulation the goroutine is now busy there for about a microsecond a
+row. Meanwhile other goroutines flush new tables. A version that ended
+with `s.tables = [][]string{merged}` would lose them. In a test of this
+store that counts the rows at the end, all 50 seeds caught that bug.
+Without the marker, 1 of the 50 did.
+
+In production `dst.Work` does nothing. It costs one comparison.
+
+## Where to put it
+
+Mark the few places where the work is long enough for something else to
+happen: a merge, a sort, a compression, a checksum of a large file, a
+snapshot being encoded. File and network calls don't need it, since the
+simulated devices take time of their own.
+
+- **Put it between reading the inputs and publishing the result.** The
+  code around the marker still runs in an instant, so the marker is the
+  one moment when something else can happen.
+- **Keep the locks as they are.** If your code holds a lock during the
+  work, put the marker inside it. Others then wait for that lock, as they
+  would in production.
+- **Compute the time from the size of the work**, as above. A rough
+  figure is enough, because each seed runs it faster or slower.
+
+## How long it takes
+
+| | |
+|---|---|
+| **Per seed** | In the fault phase, each name has a speed of its own, from an eighth of `typical` to eight times it. |
+| **Per call** | Each call takes within half of that, either way. |
+| **Outside the fault phase** | Exactly `typical`: in setup, in the recovery phase, and always with `Options.ExactTime`. A call under way when the recovery phase starts keeps the time it drew. |
+| **A paused host** | Gets no work done. The call takes longer by the length of the pause. |
+| **A crash** | Ends the work, like anything else on that host. |
+| **Coverage** | Each call is counted as the marker `work NAME`. |
+
+To require that a sweep reaches the work, declare it in setup:
+
+```go
+		h.Sometimes("work compact") // some seed must get there
+```
+Two calls on one host run side by side, however few CPUs it has. The
+simulation doesn't model a limited number of cores.
+
 Next: [Proving your checks work](https://go-dst-kit.prince776.dev/guides/proving-checks.md).
 
 ---
@@ -8963,7 +9047,8 @@ simulation the scheduler and the simulated devices handle it.
 | the host | `GOMAXPROCS`, `NumCPU`, `Hostname`, `Getenv` and the rest of the environment, `Exit` |
 
 Also `dst.Simulated(w)`, `dst.ProcessName(w)`, and the testing aids
-`dst.Buggify(w, name)` and `dst.Logf(w, format, ...)`.
+`dst.Buggify(w, name)`, `dst.Work(w, name, typical)` and
+`dst.Logf(w, format, ...)`.
 
 **Channels and select:** `MakeChan[T]`, `Chan[T]` (`Send`, `Recv`,
 `TrySend`, `TryRecv`, `Close`, `All`), `Select` with `OnRecv`, `OnSend`,
@@ -9557,7 +9642,9 @@ moves in four ways:
   stretch may take (10µs to 100ms). The report's `settings:` line shows
   both, and `Options.ExactTime` turns it off, for a test that asserts
   exact times. Faults strike at their drawn times all the same
-  ([faults-on-time]).
+  ([faults-on-time]). Work that takes longer in production can be marked
+  with [`dst.Work`](https://go-dst-kit.prince776.dev/guides/work.md): its goroutine then sleeps for a drawn
+  time, which a pause of its host prolongs.
 - **Polling** ([atomic-spin-progresses], [yield-waits-for-progress]). A
   loop that only reads atomics or calls `w.Yield()` is waiting. Time
   creeps on, a microsecond a round and more the longer the loop goes on.
@@ -12695,7 +12782,8 @@ simulation the scheduler and the simulated devices handle it.
 | the host | `GOMAXPROCS`, `NumCPU`, `Hostname`, `Getenv` and the rest of the environment, `Exit` |
 
 Also `dst.Simulated(w)`, `dst.ProcessName(w)`, and the testing aids
-`dst.Buggify(w, name)` and `dst.Logf(w, format, ...)`.
+`dst.Buggify(w, name)`, `dst.Work(w, name, typical)` and
+`dst.Logf(w, format, ...)`.
 
 **Channels and select:** `MakeChan[T]`, `Chan[T]` (`Send`, `Recv`,
 `TrySend`, `TryRecv`, `Close`, `All`), `Select` with `OnRecv`, `OnSend`,
@@ -13934,6 +14022,10 @@ goroutines run:
   returns true now and then (in about a quarter of the seeds, then for a
   quarter of the calls), so the code takes a legal but rare path
   ([Buggify](https://go-dst-kit.prince776.dev/guides/buggify.md)).
+- **Work.** `dst.Work(w, name, typical)` marks work that takes time. It
+  never fails anything, but takes a drawn time in the fault phase, so
+  other events land during it ([Work that takes time](https://go-dst-kit.prince776.dev/guides/work.md)). It
+  is no fault point: `points` doesn't switch it off.
 - Nothing fires outside the fault phase, or in the real World.
 
 ## Determinism (`dsttest`)
@@ -14620,6 +14712,10 @@ over workers.
   and write `-dst.json`'s records, as `Run` does (they wrote nothing
   before); the seed records gain `use_after_close` and the failure kind
   `leak`, both additions, so `JSONSchema` stays 2.
+- `dst.Work(w, name, typical)` marks work that takes noticeable time in
+  production, such as a merge or a compression: in a simulation other
+  goroutines, deadlines and crashes land during it. It does nothing in
+  production, and moves no seed's history unless it is called.
 
 ### Fixes
 
@@ -17211,6 +17307,10 @@ Verified:
     stop, returns nil and draws nothing: a run whose operations take Steps that
     don't stop is the run without them.
   - [step-real] In the real World Step returns nil.
+  - [work-keeps-busy] In a simulation Work takes simulated time, in which other
+    goroutines run, timers fire and the locks the caller holds stay held;
+    a crash of its host ends it there, and a pause makes it longer by the pause.
+  - [work-real] In the real World Work returns at once.
   - [real-is-std] In the real World every primitive is its std counterpart plus
     at most one branch on a process-wide flag (is any simulation running?):
     no shadow state is read or written there, and each operation allocates
@@ -17883,6 +17983,33 @@ func WithWorld(ctx context.Context, w *World) context.Context
     kit's context constructors, is given its World explicitly; in a simulation,
     a parent context carrying another World is a misuse that fails the run,
     and the new context carries w ([ctx-helper-world-wins]).
+
+func Work(w *World, name string, typical time.Duration)
+    Work marks a stretch of work that takes noticeable time in production,
+    such as sorting a run, compressing a block or merging two files, and says
+    how long that typically is: in a simulation code takes next to no time,
+    so nothing would ever happen during it. In the real World it does nothing,
+    and costs one comparison.
+
+    In a simulation the goroutine is busy for about that long. It holds the
+    locks it holds, the other goroutines run, messages arrive, timers and
+    deadlines pass, and the host may crash or be paused, which stops the work
+    until it resumes. During the fault phase each name has a speed of its own in
+    every seed, from an eighth of typical to eight times it, and each call takes
+    within half of that; before and after the fault phase, and with dsttest's
+    Options.ExactTime, it takes typical.
+
+    Compute typical from the size of the work. The code around the call still
+    runs in an instant, so put it after the work has read its inputs and before
+    it publishes the result:
+
+        run := merge(tables)
+        dst.Work(w, "merge", time.Duration(run.Bytes)*3*time.Nanosecond)
+        t.install(run) // are the tables it read still the current ones?
+
+    Each call is counted as "work NAME", which Harness.Sometimes can require.
+    It is no synchronization between goroutines, and with typical zero or
+    negative it does nothing.
 
 func WriteFile(fsys FS, name string, data []byte, perm fs.FileMode) error
     WriteFile is os.WriteFile on fsys. Like os.WriteFile it doesn't Sync.
@@ -19371,7 +19498,8 @@ Verified:
     the report's settings line says; in the others, in the recovery phase
     and with Options.ExactTime it takes none, but for the loops sched's
     [busy-loop-takes-time] ends, the runner's own goroutine's (setup, a Final
-    check) included.
+    check) included. A dst.Work takes its typical time there, and a drawn one in
+    the fault phase without ExactTime.
   - [faults-on-time] The faults a run's schedule injects strike at the times
     drawn for them, whatever the program does meanwhile.
   - [points-overrides-not-dropped] Options.Points set with no fault point
@@ -20720,9 +20848,10 @@ func (h *Harness) Sometimes(name string) func()
     The name may also be one the runner records: "fault: NAME" for each
     injection of a fault, "point NAME: OUTCOME" for a fault point's outcomes
     (fail, fail-after, slow, stopped, outage), "buggify NAME" for a Buggify
-    point's firings, a host's or process's events ("host powered off", "process
-    killed") and a component's sim.Env.Mark. Declaring one requires a seed of
-    the sweep to reach it; the runner counts it, so the marker goes unused:
+    point's firings, "work NAME" for each dst.Work, a host's or process's events
+    ("host powered off", "process killed") and a component's sim.Env.Mark.
+    Declaring one requires a seed of the sweep to reach it; the runner counts
+    it, so the marker goes unused:
 
         h.Sometimes("fault: host.power-loss")         // a power loss was injected
         h.Sometimes("point objstore.put: fail-after") // a put's reply was lost
@@ -21320,7 +21449,8 @@ type Options struct {
 	KeepGoing bool
 	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
-	// ExactTime keeps simulated time exact: goroutines' work takes none.
+	// ExactTime keeps simulated time exact: goroutines' work takes none,
+	// and a dst.Work its typical time.
 	// In half the seeds the clock otherwise moves a little while they
 	// work, as it does in production, so a deadline can pass between two
 	// steps, and a Sleep of 100ms may be measured as 100.02ms. Set it for

@@ -93,7 +93,11 @@ var kitOps = []struct {
 	}},
 	{"mark", func(w *dst.World, side string) { sched.CurrentTask().Sched().Mark(side) }},
 	{"logf", func(w *dst.World, side string) { sched.CurrentTask().Sched().Logf("kit call %s", side) }},
-	{"points", func(w *dst.World, side string) { _ = dst.Buggify(w, "kit."+side); _ = dst.Inject(w, "kit."+side) }},
+	{"points", func(w *dst.World, side string) {
+		_ = dst.Buggify(w, "kit."+side)
+		_ = dst.Inject(w, "kit."+side)
+		dst.Work(w, "kit."+side, time.Microsecond)
+	}},
 	{"now-rand", func(w *dst.World, side string) { _ = w.Now(); _ = w.Rand().Int64() }},
 	{"opened", func(w *dst.World, side string) { // the leak registry, tinyTypes
 		r := &openedRes{}
