@@ -1479,12 +1479,14 @@ func TestMigrateWorldCtxNoContext(t *testing.T) {
 }
 
 // Verifies: [checks-output], [ignored-files-reported]
-// Fails if: a file this platform's build leaves out goes unnamed; the
-// rewritten code breaking it (a receive from a channel now a dst.Chan) on
-// linux, windows or under a custom tag isn't reported with its place and
-// platform; the run exits 0 then; -n says nothing of it; a file that
-// didn't compile before is blamed on the migration; or a result that
-// compiles everywhere exits non-zero.
+// The files left out are never the host's (windows, freebsd, plan9, a
+// custom tag), so the test means the same on every host it runs on.
+// Fails if: a file this platform's build leaves out goes unnamed, by its
+// name's GOOS suffix or its build line; the rewritten code breaking it (a
+// receive from a channel now a dst.Chan) on those systems or under a custom
+// tag isn't reported with its place and platform; the run exits 0 then; -n
+// says nothing of it; a file that didn't compile before is blamed on the
+// migration; or a result that compiles everywhere exits non-zero.
 func TestMigrateChecksOutput(t *testing.T) {
 	_, here, _, _ := runtime.Caller(0)
 	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
@@ -1512,13 +1514,12 @@ func TestMigrateChecksOutput(t *testing.T) {
 	const get = "package p\n\nfunc (s *S) Get() int { return <-s.ev }\n"
 	broken := func() map[string]string {
 		return map[string]string{
-			"a.go":       shared,
-			"b_linux.go": get,
-			"c.go":       "//go:build windows\n\n" + get,
-			"d.go":       "//go:build integration && !windows && !linux\n\n" + get,
-			"e.go":       "//go:build !linux && !windows && !integration\n\n" + get,
-			"f_plan9.go": "package p\n\nvar _ int = \"already broken\"\n",
-			"gen.go":     "//go:build ignore\n\npackage main\n",
+			"a.go":         shared,
+			"b_windows.go": get,
+			"c.go":         "//go:build freebsd\n\n" + get,
+			"d.go":         "//go:build integration && !windows && !freebsd && !plan9\n\n" + get,
+			"f_plan9.go":   "package p\n\nvar _ int = \"already broken\"\n",
+			"gen.go":       "//go:build ignore\n\npackage main\n",
 		}
 	}
 	for _, dry := range []bool{false, true} {
@@ -1532,10 +1533,10 @@ func TestMigrateChecksOutput(t *testing.T) {
 		}
 		for _, want := range []string{
 			"does NOT compile",
-			`b_linux\.go:3:\d+: invalid operation: cannot receive from non-channel.*\[linux/`,
-			`c\.go:5:\d+: invalid operation.*\[windows/`,
+			`b_windows\.go:3:\d+: invalid operation: cannot receive from non-channel.*\[windows/`,
+			`c\.go:5:\d+: invalid operation.*\[freebsd/`,
 			`d\.go:5:\d+: invalid operation.*-tags=integration\]`,
-			`b_linux\.go: NOT migrated`, `c\.go: NOT migrated`, `d\.go: NOT migrated`, `f_plan9\.go: NOT migrated`, `gen\.go: NOT migrated`,
+			`b_windows\.go: NOT migrated`, `c\.go: NOT migrated`, `d\.go: NOT migrated`, `f_plan9\.go: NOT migrated`, `gen\.go: NOT migrated`,
 			`did not compile for plan9/\S+ before the migration either`,
 		} {
 			if !regexp.MustCompile(want).MatchString(report) {
@@ -1800,8 +1801,8 @@ func TestMigrateCgoUnchecked(t *testing.T) {
 	}
 	const s = "package lib\n\nimport (\n\t\"time\"\n\n\t\"github.com/prince776/go-dst-kit/dst\"\n)\n\ntype S struct{ w *dst.World }\n\nfunc New(w *dst.World) *S { return &S{w: w} }\n\nfunc (s *S) Nap() { time.Sleep(1) }\n"
 
-	// Compiles: only the foreign platforms' cgo can't be checked.
-	report, code := migrate(map[string]string{"s.go": s, "a_linux.go": "package lib\n", "a_darwin.go": "package lib\n"})
+	// Compiles: only plan9's cgo, which there is none of, can't be checked.
+	report, code := migrate(map[string]string{"s.go": s, "a_plan9.go": "package lib\n"})
 	if code != 0 || !strings.Contains(report, "NOT checked: example.com/cg/cmd uses cgo") {
 		t.Errorf("exit %d, want 0 and cmd named as unchecked:\n%s", code, report)
 	}
