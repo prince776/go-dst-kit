@@ -355,6 +355,9 @@
   both are now what `net/http` makes of them.
 - A simulated `dstgrpc` handler blocked in `SendMsg` when its client
   cancels gets `Canceled`, as from gRPC; it got the network's error.
+- A simulated handler's request context ends when a read of its request body
+  fails, as in `net/http`: the server was closed, the client went away or
+  `ReadTimeout` passed.
 
 ## v0.3.0 (2026-12-10), the first release
 

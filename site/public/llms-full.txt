@@ -14885,6 +14885,9 @@ over workers.
   both are now what `net/http` makes of them.
 - A simulated `dstgrpc` handler blocked in `SendMsg` when its client
   cancels gets `Canceled`, as from gRPC; it got the network's error.
+- A simulated handler's request context ends when a read of its request body
+  fails, as in `net/http`: the server was closed, the client went away or
+  `ReadTimeout` passed.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24083,8 +24086,10 @@ Verified:
     net/http would have sent in part.
   - [close-cuts] In both Worlds Close cuts the calls being served at once,
     their handlers still running: a client waiting for an answer gets io.EOF,
-    one reading a stream an error, the handler's context ends and what it
-    flushes fails.
+    one reading a stream an error, and what the handler flushes fails.
+    Its context ends at once if it has read its request body or has none;
+    otherwise when a read of the body fails (a handler that neither reads nor
+    writes isn't told, in either).
   - [serve-returns-on-shutdown] In both Worlds Serve returns
     http.ErrServerClosed as Shutdown begins, not when the calls being served
     end; Shutdown returns when they have.

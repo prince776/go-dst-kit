@@ -80,8 +80,10 @@
 //     would have sent in part.
 //   - [close-cuts] In both Worlds Close cuts the calls being served at
 //     once, their handlers still running: a client waiting for an answer
-//     gets io.EOF, one reading a stream an error, the handler's context
-//     ends and what it flushes fails.
+//     gets io.EOF, one reading a stream an error, and what the handler
+//     flushes fails. Its context ends at once if it has read its request
+//     body or has none; otherwise when a read of the body fails (a
+//     handler that neither reads nor writes isn't told, in either).
 //   - [serve-returns-on-shutdown] In both Worlds Serve returns
 //     http.ErrServerClosed as Shutdown begins, not when the calls being
 //     served end; Shutdown returns when they have.
@@ -416,7 +418,7 @@ func serveConn(w *dst.World, c *countingConn, s *server) {
 				timedOut = new(bool)
 				c.SetReadDeadline(readDeadline)
 			}
-			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start, done: func() { clearReadDeadline(c) }, timedOut: timedOut}
+			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start, done: func() { clearReadDeadline(c) }, fail: cancel, timedOut: timedOut}
 		}
 		req = req.WithContext(ctx)
 		rw := &responseWriter{header: http.Header{}, req: req, c: c, w: w, cancel: cancel}
@@ -531,12 +533,14 @@ func (wt *watcher) stop() {
 	wt.c.SetReadDeadline(time.Time{})
 }
 
-// bodyEOF calls eof once the body has been read to its end, and notes a
-// read that hit the server's ReadTimeout (a timeout, before the end).
+// bodyEOF calls eof once the body has been read to its end, and fail on
+// a read that failed before it (net/http ends the request's context
+// then), noting one that hit the server's ReadTimeout.
 type bodyEOF struct {
 	io.ReadCloser
 	eof      func()
 	done     func()
+	fail     context.CancelFunc
 	timedOut *bool
 	once     bool
 }
@@ -550,8 +554,11 @@ func (b *bodyEOF) Read(p []byte) (int, error) {
 		}
 		b.eof()
 	}
-	if err != nil && err != io.EOF && b.timedOut != nil && isTimeout(err) {
-		*b.timedOut = true
+	if err != nil && err != io.EOF {
+		b.fail()
+		if b.timedOut != nil && isTimeout(err) {
+			*b.timedOut = true
+		}
 	}
 	return n, err
 }

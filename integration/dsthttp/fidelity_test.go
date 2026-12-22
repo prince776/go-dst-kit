@@ -308,3 +308,45 @@ func TestRoundTripperWithoutBody(t *testing.T) {
 		}
 	})
 }
+
+// Verifies: [close-cuts], [handler-ctx-ends-with-client]
+// Fails if: a handler whose read of its request body fails, because the
+// server was closed or the client went away, has a context that goes on;
+// or it ends while the read is still waiting; in either World.
+func TestFailedBodyReadEndsContext(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		for _, cut := range []string{"close", "client gone"} {
+			ctxs := dst.MakeChan[context.Context](srv, 1)
+			got := dst.MakeChan[string](srv, 1)
+			s := &http.Server{Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				ctxs.Send(r.Context())
+				_, err := io.ReadAll(r.Body)
+				got.Send(fmt.Sprintf("read failed %v, ctx %v", err != nil, r.Context().Err()))
+			})}
+			url, _ := listenAndServe(t, srv, addr, s)
+			c, err := cli.Net().Dial("tcp", strings.TrimPrefix(url, "http://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Three bytes of a body of ten.
+			io.WriteString(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")
+			ctx, _ := ctxs.Recv()
+			srv.Sleep(100 * time.Millisecond)
+			if err := ctx.Err(); err != nil {
+				t.Errorf("%s %s: the context ended during the read: %v", name, cut, err)
+			}
+			if cut == "close" {
+				dsthttp.Close(srv, s)
+			} else {
+				c.Close()
+			}
+			if g, _ := got.Recv(); g != "read failed true, ctx context canceled" {
+				t.Errorf("%s %s: the handler: %s", name, cut, g)
+			}
+			c.Close()
+			dsthttp.Close(srv, s)
+			// The same address serves the next round.
+			addr = strings.Replace(addr, "srv:80", "srv:81", 1)
+		}
+	})
+}
