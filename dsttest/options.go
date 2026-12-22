@@ -241,7 +241,7 @@ type Options struct {
 	// for it would never end: polling (64 reads of
 	// atomics or a w.Yield with nothing else to run, 100,000 reads of the
 	// clock in one step), and each step once goroutines could run for
-	// 10,000 steps on end.
+	// 100,000 steps on end.
 	ExactTime bool
 	// Points overrides fault points by name prefix, the longest matching
 	// prefix winning: {"objstore.": {}} silences the objstore points,

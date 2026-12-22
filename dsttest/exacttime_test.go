@@ -62,21 +62,38 @@ func TestExactTime(t *testing.T) {
 
 // Verifies: [faults-on-time]
 // Fails if: the times faults strike at depend on what the program does:
-// a busy program's differ, in any of 20 seeds, from an idle one's.
+// one that takes steps between its sleeps, one that never stops taking
+// them, or one that polls the clock has other fault times, in any of 6
+// seeds, than an idle one.
 func TestFaultsOnTime(t *testing.T) {
+	programs := []struct {
+		name string
+		loop func(w *dst.World)
+	}{
+		{"idle", func(w *dst.World) { w.Sleep(time.Hour) }},
+		{"steps between sleeps", func(w *dst.World) {
+			for range 50 {
+				w.Gosched()
+			}
+			w.Sleep(100 * time.Microsecond)
+		}},
+		{"steps without end", func(w *dst.World) { w.Gosched() }},
+		{"polls the clock", func(w *dst.World) {
+			for t0 := w.Now(); w.Since(t0) < 3*time.Millisecond; {
+			}
+		}},
+	}
 	n := 0
-	for seed := uint64(1); seed <= 20; seed++ {
-		run := func(busy bool) (out string) {
-			mix := fault.With(faults.HostPause()).Set("host.pause", fault.OffShare(0))
-			r := dsttest.RunSeed(seed, dsttest.Options{Faults: mix, FaultPhase: 3 * time.Second, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}, func(h *dsttest.Harness) {
+	for seed := uint64(1); seed <= 6; seed++ {
+		idle := ""
+		for _, p := range programs {
+			mix := fault.With(faults.HostPause()).Set("host.pause", fault.OffShare(0), fault.Every(2*time.Millisecond, 5*time.Millisecond))
+			o := dsttest.Options{Faults: mix, FaultPhase: 30 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond, DeterminismChecks: -1}
+			out := ""
+			r := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
 				h.Host("a", func(w *dst.World) {
 					for {
-						for range 50 {
-							if busy {
-								w.Gosched()
-							}
-						}
-						w.Sleep(time.Millisecond)
+						p.loop(w)
 					}
 				})
 				h.Final("the faults' times", func(*dst.World) error {
@@ -85,13 +102,14 @@ func TestFaultsOnTime(t *testing.T) {
 				})
 			}, nil)
 			if r.Err != nil {
-				t.Fatal(r.Err)
+				t.Fatalf("seed %d, %s: %v", seed, p.name, r.Err)
 			}
 			n += r.Coverage["fault: host.pause"]
-			return out
-		}
-		if a, b := run(false), run(true); a != b {
-			t.Errorf("seed %d: the faults moved:\nidle: %s\nbusy: %s", seed, a, b)
+			if p.name == "idle" {
+				idle = out
+			} else if out != idle {
+				t.Errorf("seed %d: the faults moved:\nidle: %s\n%s: %s", seed, idle, p.name, out)
+			}
 		}
 	}
 	if n == 0 {
@@ -111,7 +129,7 @@ func TestRunnerLoopsEnd(t *testing.T) {
 		return w.Since(start)
 	}
 	var setup, final time.Duration
-	o := dsttest.Options{MaxSteps: 100_000, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	o := dsttest.Options{MaxSteps: 400_000, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
 	r := dsttest.RunSeed(1, o, func(h *dsttest.Harness) {
 		setup = wait(dst.Current())
 		h.Final("a wait", func(w *dst.World) error {

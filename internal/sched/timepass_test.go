@@ -193,7 +193,8 @@ func TestWorkTakesTime(t *testing.T) {
 // an hour away, with one every 1ms or with nothing else pending, never
 // ends (the step limit or the watchdog ends it) or ends much later than
 // asked; or a spin on an atomic, or on Yield, takes more than 100,000
-// steps to wait an hour.
+// steps to wait an hour; or a loop on the clock alone that due events hold up takes more than
+// a few steps, or 100,000 reads, an event to let them happen.
 func TestPollingLoopsEnd(t *testing.T) {
 	var mu dst.Mutex
 	var stop dst.Bool
@@ -244,13 +245,28 @@ func TestPollingLoopsEnd(t *testing.T) {
 			t.Errorf("%s: waiting an hour: %v", name, r.Err)
 		}
 	}
+	for seed := uint64(1); seed <= 10; seed++ {
+		reads := 0
+		s := simworld.New(simworld.Options{Seed: seed, MaxSteps: 100})
+		r := s.Run(func(w *dst.World) {
+			var tick func()
+			tick = func() { s.S.At(s.S.Now()+time.Millisecond, tick) }
+			tick()
+			for start := w.Now(); w.Since(start) < 10*time.Millisecond; {
+				reads++
+			}
+		})
+		if r.Err != nil || reads > 1_000_000 {
+			t.Errorf("seed %d: 10ms on the clock alone, an event each 1ms: %v, %d reads", seed, r.Err, reads)
+		}
+	}
 }
 
 // Verifies: [clock-poll-progresses] [busy-loop-takes-time]
 // Fails if: a loop that isn't waiting loses time by looking like one that
 // is: 100,000 reads of the clock take any, 200,000 more than 10ms,
-// 10,000 reads of an atomic more than a millisecond (also after a spin of
-// a second), 5,000 steps any; or a read of the clock, under a raw lock
+// 100,000 reads of an atomic more than 6ms (also after a spin of a
+// second), 90,000 steps any, 300,000 none or more than 30ms; or a read of the clock, under a raw lock
 // others wait for, lets another goroutine run.
 func TestWorkingLoopsLoseLittle(t *testing.T) {
 	r := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
@@ -270,17 +286,20 @@ func TestWorkingLoopsLoseLittle(t *testing.T) {
 		if d := took(200_000, func() { w.Now() }); d == 0 || d > 11*time.Millisecond {
 			t.Errorf("200,000 clock reads took %v", d)
 		}
-		if d := took(10_000, func() { stop.Load() }); d > time.Millisecond {
-			t.Errorf("10,000 atomic reads took %v", d)
+		if d := took(100_000, func() { stop.Load() }); d > 6*time.Millisecond {
+			t.Errorf("100,000 atomic reads took %v", d)
 		}
 		w.AfterFunc(time.Second, func() { stop.Store(true) })
 		for !stop.Load() {
 		}
-		if d := took(10_000, func() { stop.Load() }); d > time.Millisecond {
-			t.Errorf("10,000 atomic reads after a spin took %v", d)
+		if d := took(100_000, func() { stop.Load() }); d > 6*time.Millisecond {
+			t.Errorf("100,000 atomic reads after a spin took %v", d)
 		}
-		if d := took(5000, w.Gosched); d != 0 {
-			t.Errorf("5,000 steps took %v", d)
+		if d := took(90_000, w.Gosched); d != 0 {
+			t.Errorf("90,000 steps took %v", d)
+		}
+		if d := took(300_000, w.Gosched); d == 0 || d > 30*time.Millisecond {
+			t.Errorf("300,000 steps took %v", d)
 		}
 	})
 	if r.Err != nil {

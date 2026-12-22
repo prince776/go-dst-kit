@@ -71,7 +71,7 @@ progress, and a loop doing its own work needs `Gosched`, which doesn't.
 Using the wrong one shows up in the run. `Yield` in a loop that makes
 its own progress, with nothing else runnable, takes simulated time on
 each turn, more and more of it. `Gosched` in a spin lets time pass only
-after 10,000 steps, and then slowly.
+after 100,000 steps, and then slowly.
 
 ## Choosing who runs next
 
@@ -113,10 +113,13 @@ moves in four ways:
   an item takes little.
 - **Busy for long** ([busy-loop-takes-time], [clock-poll-progresses]). A
   loop that takes other steps until a deadline, such as `w.Gosched()` or a
-  lock, would never see it pass. Once goroutines could run for 10,000 steps
-  on end, each further step takes a microsecond. In the same way, once one
-  step has read the clock 100,000 times, each further read takes 100ns.
-  A clock read is still no scheduling point.
+  lock, would never see it pass. Once goroutines could run for 100,000 steps
+  on end, each further step takes 100ns, and a microsecond after a
+  million. In the same way, once one step has read the clock 100,000
+  times, each further read takes 100ns. A clock read is still no
+  scheduling point, but for one case: a loop that has read it hundreds of
+  thousands of times in one step, and that only a due timer or fault can
+  end, lets that happen.
 
 **What is due together fires in any order** ([same-instant-any-order]).
 Two timers set for the same moment fire in an order the seed picks, and

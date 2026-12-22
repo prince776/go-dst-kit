@@ -128,8 +128,9 @@
 //     it doesn't.
 //   - [busy-loop-takes-time] A loop that takes steps until some time has
 //     passed (yielding, locking) ends, with WorkChance zero too: after
-//     10,000 steps in which something could always run, whatever timers fired
-//     meanwhile, each step takes a microsecond.
+//     100,000 steps in which something could always run, whatever timers
+//     fired meanwhile, each step takes 100ns (a microsecond after a
+//     million).
 //   - [clock-poll-progresses] So does one that only reads the clock: after
 //     100,000 reads within a step each takes 100ns. A read is no
 //     scheduling point (a goroutine may make it under a raw lock), and a
@@ -1019,6 +1020,7 @@ type Task struct {
 	yields    int32 // of a Yield's spin since it last waited for anything else
 	reads     int32 // of the clock, in step readStep
 	readStep  uint64
+	polls     bool // the clock: ClockRead made it yield, and it did nothing else since
 	// exiting is set by EndGoroutine: the task's runtime.Goexit is on purpose
 	// (dsttest.T's FailNow), not a stray one ([goexit-reported]).
 	exiting bool

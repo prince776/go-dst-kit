@@ -15,7 +15,8 @@ import (
 //     (loop);
 //   - while goroutines can run: a little, now and then, as if one had
 //     been preempted (Options.WorkChance), and by stepTime a step once
-//     something could run for busySteps steps on end;
+//     something could run for busySteps steps on end (longTime after
+//     longSteps);
 //   - while all that could run only poll (an atomic, World.Yield): by a
 //     little more each round (creep);
 //   - by readTime a read, within a step that read the clock clockReads
@@ -26,24 +27,33 @@ import (
 
 const (
 	// busySteps is how many steps may pass, something always able to run,
-	// before each further one takes stepTime: a loop waiting for time to
-	// pass ends ([busy-loop-takes-time]).
-	busySteps = 10_000
-	stepTime  = time.Microsecond
+	// before each further one takes stepTime, about what one takes in
+	// production: a loop waiting for time to pass ends
+	// ([busy-loop-takes-time]), and a burst of work loses little. After
+	// longSteps, which no burst should reach, each takes longTime.
+	busySteps = 100_000
+	stepTime  = 100 * time.Nanosecond
+	longSteps = 1_000_000
+	longTime  = time.Microsecond
 	// clockReads is how often a task may read the clock within one step
 	// before each further read takes readTime ([clock-poll-progresses]):
 	// about what one takes in production, so a loop that stamps entries
-	// loses little by it. A read is never a scheduling point, unless the
-	// step's time has stood at the next event's for clockStuck reads: then
-	// only the event could end the loop.
+	// loses little by it. A read is no scheduling point, unless the clock
+	// can't move, for clockStuck further reads: an event is due, or the
+	// runner's goroutine waits (KeepExact), and only they could end the
+	// loop. From then on the task is known to poll, until it does
+	// anything else: pollStuck reads are enough.
 	clockReads = 100_000
 	readTime   = 100 * time.Nanosecond
 	clockStuck = 200_000
-	// creepDouble is the rounds of polling atomics (spinReads reads each)
-	// after which a round takes twice as long. A loop that polls once an
-	// item and does its work takes a fraction of a millisecond for 10,000
-	// items; one that waits an hour gets there in some 3,000 rounds.
-	creepDouble = 128
+	pollStuck  = 1000
+	// creepTime is what the first round of polling takes, creepDouble the
+	// rounds of polling atomics (spinReads reads each) after which one
+	// takes twice as long. A loop that polls once an item and does its
+	// work takes 6ms for 100,000 items; one that waits an hour gets there
+	// in some 11,000 rounds.
+	creepTime   = time.Microsecond
+	creepDouble = 512
 	// yieldDouble is the same for World.Yield, which says that it waits: an
 	// hour takes some 450 rounds.
 	yieldDouble = 16
@@ -157,20 +167,29 @@ func (s *Scheduler) eventFirst() bool {
 //go:norace
 func (s *Scheduler) work(next *event) {
 	p := &s.pass
-	exact := p.exact != nil && p.exact.state == runnable
+	exact := s.exactWaits()
 	var d time.Duration
 	if (p.move || s.drawWork()) && !exact {
 		d = s.drawMove(s.workLeft())
 	}
 	p.move = false
 	// The exact task's own loop takes time as any other's.
-	if d <= 0 && s.steps-p.idle >= busySteps && (!exact || s.lastStepper == p.exact) {
+	if n := s.steps - p.idle; d <= 0 && n >= busySteps && (!exact || s.lastStepper == p.exact) {
 		d = stepTime
+		if n >= longSteps {
+			d = longTime
+		}
 	}
 	if d > 0 {
 		s.moveTo(SatAdd(s.now, d), next)
 	}
 }
+
+// exactWaits reports whether the exact task (KeepExact) waits for its
+// step, which it takes at the time it woke.
+//
+//go:norace
+func (s *Scheduler) exactWaits() bool { return s.pass.exact != nil && s.pass.exact.state == runnable }
 
 // drawWork draws whether the clock moves before this step.
 //
@@ -236,20 +255,25 @@ func (s *Scheduler) ClockRead() {
 		return // a callback's, an invariant's; a crash hook's
 	}
 	if t.readStep != s.steps {
-		t.readStep, t.reads = s.steps, 0
+		t.readStep, t.reads, t.polls = s.steps, 0, false
 	}
 	if t.reads++; t.reads <= clockReads {
 		return
 	}
 	next := s.head()
-	if next == nil || next.at > s.now {
+	if (next == nil || next.at > s.now) && !s.exactWaits() {
 		s.moveTo(SatAdd(s.now, readTime), next)
 		t.reads = clockReads
 		return
 	}
-	if t.reads > clockReads+clockStuck {
-		s.pass.fire = true
+	stuck := int32(clockStuck)
+	if t.polls {
+		stuck = pollStuck
+	}
+	if t.reads > clockReads+stuck {
+		s.pass.fire = next != nil && next.at <= s.now
 		s.Yield()
+		t.readStep, t.reads, t.polls = s.steps, clockReads, true
 	}
 }
 
@@ -282,9 +306,6 @@ func (s *Scheduler) creep(next *event) bool {
 	atomics := false
 	d := time.Duration(-1) // the least of any one's
 	for _, t := range s.spinners {
-		if t.Machine.paused || t.killed {
-			continue
-		}
 		n := creepBy(t.yields, yieldDouble)
 		if t.softSpin {
 			n, atomics = creepBy(t.rounds, creepDouble), true
@@ -321,11 +342,11 @@ func (s *Scheduler) creep(next *event) bool {
 	return true
 }
 
-// creepBy is how long the given round of polling takes: stepTime, twice
+// creepBy is how long the given round of polling takes: creepTime, twice
 // that after double rounds, and so on, evenly in between.
 func creepBy(rounds, double int32) time.Duration {
-	rounds = min(rounds, 40*double)
-	d := stepTime << (rounds / double)
+	rounds = min(rounds, 32*double) // over an hour a round
+	d := creepTime << (rounds / double)
 	return d + d*time.Duration(rounds%double)/time.Duration(double)
 }
 

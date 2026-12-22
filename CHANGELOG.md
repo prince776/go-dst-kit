@@ -210,9 +210,10 @@
   moves with the stack, decided when it counted as a spin.
 - A loop that polls no longer jumps to the next timer, however far off, on
   the fourth read of an atomic or the first lone `w.Yield()`: time creeps
-  on. One that waits for time to
-  pass with `w.Gosched()`, a lock or `w.Since` alone now ends; it ran into
-  the step limit or the watchdog.
+  on. One that waits for some
+  milliseconds to pass with `w.Gosched()`, a lock or `w.Since` alone now
+  ends; it ran into the step limit or the watchdog, as a wait of minutes
+  still does.
 - `dsthttp` and `dstgrpc` clients return the context's error when a
   request's deadline passes. The connection's own deadline, due at the same
   moment, could show as an I/O timeout or `Unavailable`.
