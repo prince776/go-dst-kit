@@ -290,6 +290,9 @@
   ran (a worker ends with `os.Exit`, which skips the testing package's
   cleanups). A worker process's TMPDIR is now its own directory, removed
   when the worker exits, however it exits.
+- `dst.DialTimeout` with a timeout of 0 failed at once in a simulation, and
+  on a real World with a network of your own. As in `net`, 0 now means no
+  timeout.
 
 ## v0.3.0 (2026-12-10), the first release
 

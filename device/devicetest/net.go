@@ -586,7 +586,8 @@ func udpClose(w *dst.World) {
 }
 
 // netDialTimeout: DialTimeout connects as Dial does, and fails as it does
-// on a closed listener.
+// on a closed listener; a timeout of 0 is none, and a negative one fails
+// with a timeout.
 func netDialTimeout(w *dst.World) {
 	ln := listen(w)
 	// Serves every connection, not just the first: on a real network
@@ -610,6 +611,21 @@ func netDialTimeout(w *dst.World) {
 	c.Close()
 	if string(b) != "hi" {
 		failf("read %q (%v) over DialTimeout's connection", b, err)
+	}
+	// As in net: 0 is no timeout, and a negative one has already passed.
+	c, err = dst.DialTimeout(w, "tcp", ln.Addr().String(), 0)
+	if err != nil {
+		failf("DialTimeout with timeout 0 (no timeout): %v", err)
+	}
+	c.Close()
+	c, err = dst.DialTimeout(w, "tcp", ln.Addr().String(), -time.Second)
+	if err == nil {
+		c.Close()
+		failf("DialTimeout with a negative timeout connected: it has already passed")
+	}
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() {
+		failf("DialTimeout with a negative timeout: %v, want a timeout", err)
 	}
 	addr := ln.Addr().String()
 	ln.Close()
