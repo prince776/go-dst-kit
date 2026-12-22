@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // The sample (every construct the tool rewrites) migrates to code that
@@ -1758,6 +1761,24 @@ func TestMigrateOutsideChanType(t *testing.T) {
 		if !strings.Contains(report, w) {
 			t.Errorf("want %q reported:\n%s", w, report)
 		}
+	}
+}
+
+// Verifies: [cgo-unchecked]
+// Fails if: the C compiler's own output, which only some hosts give, is
+// kept as an error of the package beside its "NOT checked"; or an error of
+// the package's Go code, or of what it imports, is dropped with it.
+func TestWithoutCgoKeepsOtherErrors(t *testing.T) {
+	own := []packages.Error{
+		{Kind: packages.TypeError, Msg: "undefined: x"},
+		{Kind: packages.ListError, Msg: "import cycle not allowed"},
+	}
+	got := withoutCgo(append([]packages.Error{
+		{Kind: packages.ListError, Msg: "# example.com/cg/cmd\ncmd/main.go:5:3: error: #error no C for this platform"},
+		{Kind: packages.TypeError, Msg: noCgo},
+	}, own...))
+	if !slices.Equal(got, own) {
+		t.Errorf("left %v, want %v", got, own)
 	}
 }
 
