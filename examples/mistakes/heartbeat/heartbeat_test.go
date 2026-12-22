@@ -57,21 +57,27 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 				wk.Run(leaveAfter[name])
 			})
 		}
-		// [complete]: a worker down for Timeout plus the worst network
-		// delay is suspected by a monitor running unpaused that long (a
-		// paused monitor reads stale heartbeats when it resumes).
-		downSince := map[string]time.Time{}
+		// [complete]: once a worker has been down for the worst network
+		// delay and the monitor is idle, it has handled every heartbeat the
+		// worker sent; it suspects the worker by Timeout later. (A monitor
+		// that was paused, or whose work takes time, can have old
+		// heartbeats still to read.)
+		downSince, handled := map[string]time.Time{}, map[string]time.Time{}
+		idle := func() bool { // the monitor waits for the next heartbeat
+			ws := monM.Waiting() // "name: what it waits on", or "name" if it can run
+			return len(ws) == 1 && strings.Contains(ws[0], ": ")
+		}
 		sw := h.Settings()
 		// The worst delay includes the link's added latency when it is slow
 		// (Gray), which h.Link reports.
 		delay := func(worker string) time.Duration { // the worst delay of a heartbeat (latency is capped at 10x the mean)
 			return sw.MinLatency + 10*sw.MeanLatency + h.Link(worker, "monitor").Extra + 10*time.Millisecond
 		}
-		bound := func(worker string) time.Duration { return heartbeat.Timeout + delay(worker) }
 		h.Always("a worker down long enough is suspected", func() error {
 			t := now()
 			if monM.Dead() || monM.Paused() {
 				monRunning = time.Time{}
+				clear(handled)
 			} else if monRunning.IsZero() {
 				monRunning = t
 			}
@@ -79,6 +85,7 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 				m := machines[name]
 				if !m.Dead() {
 					delete(downSince, name)
+					delete(handled, name)
 					continue
 				}
 				if _, ok := downSince[name]; !ok {
@@ -87,11 +94,13 @@ func harness(bugs heartbeat.Bugs) func(h *dsttest.Harness) {
 				if mon == nil || monRunning.IsZero() {
 					continue
 				}
-				from := downSince[name]
-				if monRunning.After(from) {
-					from = monRunning
+				if _, ok := handled[name]; !ok {
+					if t.Sub(downSince[name]) < delay(name) || !idle() {
+						continue
+					}
+					handled[name] = t
 				}
-				if t.Sub(from) > bound(name) {
+				if t.Sub(handled[name]) > heartbeat.Timeout+10*time.Millisecond {
 					if !mon.Suspected(name) {
 						return fmt.Errorf("%s has been down for %v, the monitor running for %v, and it isn't suspected", name, t.Sub(downSince[name]), t.Sub(monRunning))
 					}

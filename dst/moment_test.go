@@ -203,8 +203,8 @@ func TestUnlockedSignalNeverMissesASureWaiter(t *testing.T) {
 }
 
 // Verifies: [try-may-find-it-held], [unlocked-signal-may-miss] (checks)
-// Fails if: a check between steps that takes and releases the lock changes
-// a run: which Try fails, which Signal misses, or its fingerprint.
+// Fails if: a check between steps that takes and releases the lock, or
+// asks what the goroutines wait on, changes a run: which Try fails, which Signal misses, or its fingerprint.
 func TestCheckUnderTheLockChangesNothing(t *testing.T) {
 	run := func(seed uint64, check bool) (string, uint64) {
 		var mu dst.Mutex
@@ -218,7 +218,12 @@ func TestCheckUnderTheLockChangesNothing(t *testing.T) {
 			}
 		}
 		tried := ""
-		r := simworld.Run(o, func(w *dst.World) {
+		var sim *simworld.Sim
+		if lock := o.AfterStep; check {
+			o.AfterStep = func() error { sim.Machine("main").M.Waiting(); return lock() }
+		}
+		sim = simworld.New(o)
+		r := sim.Run(func(w *dst.World) {
 			cond := dst.NewCond(&mu)
 			var ready dst.Bool
 			var wg dst.WaitGroup

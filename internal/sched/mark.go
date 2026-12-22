@@ -44,7 +44,11 @@ func (s *Scheduler) LookedSince(v uint64) bool {
 }
 
 //go:norace
-func (s *Scheduler) look() { s.looked = s.steps }
+func (s *Scheduler) look() {
+	if !s.checking { // a check's asking changes no run
+		s.looked = s.steps
+	}
+}
 
 //go:norace
 func (s *Scheduler) setChecking(on bool) { s.checking = on }
