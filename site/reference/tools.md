@@ -253,7 +253,8 @@ An unknown name is an error that lists the rules, and so does
 reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
-World operations made in map iteration order, and the runner's
+World operations made in map iteration order (`maps.Keys`, `Values` and
+`All` too, unless sorted), and the runner's
 determinism check catches the rest.
 
 ## dstbench
