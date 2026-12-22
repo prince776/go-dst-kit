@@ -170,11 +170,20 @@
 //     parameter uses it as the World inside it (func(w *dst.World) {
 //     time.Sleep(d) } is w.Sleep(d)), not __w, unless -world maps its
 //     receiver.
+//   - [names-dont-collide] A local variable or parameter named dst, which
+//     would hide package dst, is renamed (and reported); a type the
+//     generated code names is spelled as its file imports the package,
+//     importing it where the file doesn't; -world-param passes the World
+//     only to calls of the listed functions of the run's packages that
+//     take the parameter.
+//   - [raw-with-its-select] A select sending on a channel that stays raw
+//     can't become dst.Select: the package's other channels in it, and
+//     those assigned to or from them, stay raw too, with their makes and
+//     types, and the reason given is the real one.
 //   - [added-field-nil-safe] A -world type that gets its World field from
 //     the migration works as it did where nothing sets the field (a zero
 //     value, new, another package's literal): its methods read the field
-//     through dst.Or, a second run's too. One with a variable named dst,
-//     which hides the package, gets __w and is reported.
+//     through dst.Or, a second run's too.
 //   - [world-from-context] With -world-ctx, a function with a
 //     context.Context parameter and no World in reach (not a -world
 //     receiver, a -world-param function, a World parameter, or a
@@ -953,15 +962,6 @@ func (m *migrator) typeString(t types.Type) string {
 	return types.TypeString(t, m.qualifier)
 }
 
-// qualifier names types as code in the migrated package would: its own
-// unqualified, others by package name.
-func (m *migrator) qualifier(p *types.Package) string {
-	if p == m.pkg {
-		return ""
-	}
-	return p.Name()
-}
-
 func expr(src string) ast.Expr {
 	e, err := parseExpr(src)
 	if err != nil {
@@ -998,8 +998,11 @@ func worldImport(e string) (expr, path string) {
 // file rewrites f; it reports whether anything changed.
 func (m *migrator) file(f *ast.File) bool {
 	before := m.changes
+	m.curFile, m.typeImports = f, nil
+	shadows, newName := m.unshadow(f)
 	m.mutated = m.mutatedIn(f)
 	m.raw, m.keep = m.rawChans(f)
+	m.keepRawSelectTimers(f)
 	m.atomicDecls(f)
 	for _, im := range f.Imports {
 		if p, _ := strconv.Unquote(im.Path.Value); im.Name != nil && im.Name.Name == "." && rewrittenPkgs[p] {
@@ -1022,15 +1025,12 @@ func (m *migrator) file(f *ast.File) bool {
 				m.gosched[m.funcName] = true
 			}
 		}
-		mapped, shadowed := false, false
+		mapped := false
 		if ok && fd.Recv != nil && len(fd.Recv.List) == 1 {
 			tname := recvType(fd.Recv.List[0].Type)
 			if tmpl, ok := m.worlds[tname]; ok && len(fd.Recv.List[0].Names) == 1 {
 				m.world = strings.ReplaceAll(tmpl, "$", fd.Recv.List[0].Names[0].Name)
 				mapped = true
-				if strings.HasPrefix(tmpl, "dst.Or(") && declaresDst(fd) {
-					m.world, shadowed = "__w", true
-				}
 			}
 		}
 		fallback := ""
@@ -1058,9 +1058,6 @@ func (m *migrator) file(f *ast.File) bool {
 		}
 		uses := m.wUses
 		m.decl(d)
-		if shadowed && m.wUses > uses {
-			m.warn(fd, m.funcName+" has a variable named dst, which hides the package its World is read with (dst.Or): rename it, and fill in the __w")
-		}
 		if fallback != "" && m.wUses > uses {
 			if strings.HasPrefix(fallback, "ctx:") {
 				m.worldFromCtxInsert(f, fd, strings.TrimPrefix(fallback, "ctx:"))
@@ -1074,6 +1071,16 @@ func (m *migrator) file(f *ast.File) bool {
 		astutil.AddImport(m.fset, f, dstPath)
 		for _, p := range slices.Sorted(maps.Keys(m.imports)) {
 			astutil.AddImport(m.fset, f, p)
+		}
+		for _, p := range slices.Sorted(maps.Keys(m.typeImports)) {
+			name := m.typeImports[p]
+			if name == path.Base(p) {
+				name = ""
+			}
+			astutil.AddNamedImport(m.fset, f, name, p)
+		}
+		for _, pos := range shadows {
+			fmt.Fprintf(os.Stderr, "%s: renamed the variable dst to %s: it would hide package dst\n", m.fset.Position(pos), newName)
 		}
 		m.imports = nil
 		return true

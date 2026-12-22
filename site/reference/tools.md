@@ -148,7 +148,8 @@ Other flags and rewrites:
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
-  owner to hold a World. In a method that sets up its receiver (an
+  owner to hold a World. A function that declares `w` already is reported
+  and left as it is, its calls too. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
   (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
@@ -211,6 +212,8 @@ Other flags and rewrites:
   hand: set those by hand.
 - A dot import of a package it rewrites (`. "time"`) is reported: its
   names are rewritten only when qualified, so import it by name first.
+- A local variable or parameter named `dst` would hide package `dst`: it
+  is renamed (`dest`), and reported.
 - `-n` prints the rewritten files instead of writing them.
 
 Any change to dstmigrate's output, including one from a newer version,

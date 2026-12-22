@@ -1107,7 +1107,7 @@ func TestMigrateAddedFieldNilSafe(t *testing.T) {
 		t.Errorf("the methods don't read the added field through dst.Or:\n%s", migrated)
 	}
 
-	// A parameter named dst hides the package: a placeholder, reported.
+	// A parameter named dst would hide the package: renamed.
 	dir := t.TempDir()
 	_, here, _, _ := runtime.Caller(0)
 	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
@@ -1123,8 +1123,8 @@ func TestMigrateAddedFieldNilSafe(t *testing.T) {
 	cmd.Dir = dir
 	report, err := cmd.CombinedOutput()
 	src, _ := os.ReadFile(filepath.Join(dir, "p.go"))
-	if cmd.ProcessState.ExitCode() != 3 || !strings.Contains(string(src), "Move(dst string) { __w.Sleep(1) }") || !strings.Contains(string(src), "dst.Or(c.w).Sleep(d)") ||
-		strings.Count(string(report), "has a variable named dst") != 1 || !strings.Contains(string(report), "C.Move has a variable named dst") {
+	if err != nil || !strings.Contains(string(src), "Move(dest string) { dst.Or(c.w).Sleep(1) }") || !strings.Contains(string(src), "Name(dest string) string { return dest }") ||
+		!strings.Contains(string(src), "dst.Or(c.w).Sleep(d)") || !strings.Contains(string(report), "renamed the variable dst to dest") {
 		t.Errorf("a parameter named dst: %v\n%s\n%s", err, report, src)
 	}
 
@@ -1548,5 +1548,71 @@ func TestMigrateChecksOutput(t *testing.T) {
 	}
 	if report, code := migrate(map[string]string{"a.go": shared}, "-world", "S=$.w"); code != 0 || strings.Contains(report, "NOT") {
 		t.Errorf("a result that compiles: exit %d\n%s", code, report)
+	}
+}
+
+// Verifies: [renamed-imports], [added-field-nil-safe],
+// [names-dont-collide], [raw-with-its-select]
+// The program builds after migration (the tool's own check passes: exit
+// 0) and prints what it did: selects receiving values of types imported
+// under other names, two packages of one name, and a type the file
+// doesn't import; variables and parameters named dst, and a type switch's;
+// a select sending on a named channel type with methods, beside another
+// channel; -world-param naming Open, which os.Open and dst.Open share,
+// and a function that declares w already.
+// Fails if any of those leaves code that doesn't build (undefined: msg,
+// dst.Open undefined, cannot send to non-channel, too many arguments), the
+// shared channel isn't kept raw with the reason, or the output changes.
+func TestMigrateNames(t *testing.T) {
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	for _, f := range []string{"p.go", "urls.go"} {
+		src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "names", f+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, f), src, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/names\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	run := func(name string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(name, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			p, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+			t.Fatalf("%s %v: %v\n%s\n%s", name, args, err, out, p)
+		}
+		return string(out)
+	}
+	want := run("go", "run", ".")
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	report := run(bin, "-world-param", "Open,render", ".")
+	if got := run("go", "run", "."); got != want {
+		t.Errorf("the migrated program prints\n%s\nthe original\n%s", got, want)
+	}
+	p, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	for _, re := range []string{`var sel\d+v1 \*htmpl\.Template`, `var sel\d+v2 \*ttmpl\.Template`, `\*url\.URL`, `func copyTo\(dest io\.Writer`,
+		`dst\.Open\(w\.FS\(\), name\)`, `Open\(__w, "does-not-exist"\)`, `render\(&b, compress`, `tasks\s+chan func\(\)`, `p\.tasks = make\(chan func\(\)\)`,
+		`case p\.limiter <- struct\{\}\{\}:`, `results\s+dst\.Chan\[int\]`} {
+		if !regexp.MustCompile(re).Match(p) {
+			t.Errorf("want %s in:\n%s", re, p)
+		}
+	}
+	for _, w := range []string{
+		"p.tasks stays a raw channel: it is in a select that sends on p.limiter, whose type limiter stays a raw channel: it has methods",
+		"this select stays a select statement: it sends on p.limiter",
+		"render already declares w",
+		"renamed the variable dst to dest",
+	} {
+		if !strings.Contains(report, w) {
+			t.Errorf("want %q reported:\n%s", w, report)
+		}
 	}
 }

@@ -333,6 +333,11 @@
   channel it had to leave raw (a named channel type with methods), which
   did not compile, and gave a wrong reason. Those channels now stay raw
   too, and the report says why.
+- `dstmigrate` wrote code that didn't compile where a file imports a
+  package under another name (a `select` receiving `*pb.Msg`, or both
+  `html/template` and `text/template`), and where a variable or parameter
+  is named `dst`, as `io.Copy`'s are. It now names types as the file
+  does, and renames such a variable (and says so).
 
 ## v0.3.0 (2026-12-10), the first release
 

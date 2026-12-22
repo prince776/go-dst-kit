@@ -559,36 +559,6 @@ func orWorlds(worlds, missing map[string]string, files []*ast.File) map[string]s
 	return out
 }
 
-// declaresDst reports whether fd declares a name dst (its receiver, a
-// parameter, a local), hiding the package there.
-func declaresDst(fd *ast.FuncDecl) bool {
-	found := false
-	ast.Inspect(fd, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.Field:
-			for _, id := range n.Names {
-				found = found || id.Name == "dst"
-			}
-		case *ast.ValueSpec:
-			for _, id := range n.Names {
-				found = found || id.Name == "dst"
-			}
-		case *ast.AssignStmt:
-			for _, e := range n.Lhs {
-				id, ok := e.(*ast.Ident)
-				found = found || ok && n.Tok == token.DEFINE && id.Name == "dst"
-			}
-		case *ast.RangeStmt:
-			for _, e := range []ast.Expr{n.Key, n.Value} {
-				id, ok := e.(*ast.Ident)
-				found = found || ok && n.Tok == token.DEFINE && id.Name == "dst"
-			}
-		}
-		return !found
-	})
-	return found
-}
-
 // addedFieldDoc is what the comment of a field the migration added says
 // (spliceWorld), its lines joined.
 const addedFieldDoc = "Nil is the World the code runs on (dst.Or)"
