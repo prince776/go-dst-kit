@@ -327,6 +327,9 @@
 - `Cond.Signal` and `Broadcast` called without the Cond's lock are
   scheduling points: another goroutine may begin to wait just before, as
   in Go. Seeds of programs that do this, or call a Try, play differently.
+- `WaitGroup.Wait` is a scheduling point, also when the count is zero:
+  the code before and after it used to run as one piece. Seeds of programs
+  that call it play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 

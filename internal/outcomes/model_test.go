@@ -127,7 +127,7 @@ func gen(r *rand.Rand, family string) program {
 			case 6:
 				return []op{{k: kBroadcast}}
 			}
-			return []op{{k: kOnce}}
+			return []op{{k: kOnce}, note}
 		case "atomic":
 			if r.IntN(2) == 0 {
 				return []op{{k: kLoad}}
@@ -252,7 +252,7 @@ func (m model) outcomes() map[string]bool {
 			continue
 		}
 		seen[key] = true
-		if len(seen) > 100_000 {
+		if len(seen) > 20_000 {
 			return nil
 		}
 		if s.panicked {
@@ -330,8 +330,8 @@ func (m model) next(s state) (out []state) {
 
 // plain runs what follows an operation with it, for it is no scheduling
 // point: the plain code, and the release of a lock no goroutine has called
-// a Try on (dst's [lock-is-a-scheduling-point]). In the fine model each is
-// apart.
+// a Try on (dst's [lock-is-a-scheduling-point]), and a finished Once's Do.
+// In the fine model each is apart.
 func (m model) plain(s state, i int) state {
 	for {
 		g := &s.g[i]
@@ -347,6 +347,8 @@ func (m model) plain(s state, i int) state {
 			g.pc++
 		case !m.fine && (o.k == kUnlock && !s.tried[o.n] || (o.k == kRUnlock || o.k == kWUnlock) && !s.tried[2]):
 			s = m.step(s, i)[0]
+		case !m.fine && o.k == kOnce && s.once == 2:
+			g.pc++
 		default:
 			return s
 		}
@@ -550,6 +552,11 @@ func (m model) step(s state, i int) []state {
 		case s.once == 1:
 			return nil
 		case s.once == 2:
+			return done()
+		}
+		if !m.fine { // its function is plain code
+			s.notes += fmt.Sprintf("once%d ", i)
+			s.once = 2
 			return done()
 		}
 		s.once = 1

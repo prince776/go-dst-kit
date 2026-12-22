@@ -24,6 +24,7 @@ func edges(w *dst.World) {
 	w.GoNamed("nap", func() { defer done.Done(); w.Sleep(5 * time.Millisecond) })
 	w.Sleep(time.Millisecond) // both have blocked
 	c.Send(1)
+	w.Sleep(time.Millisecond) // so recv takes the next step, in every seed
 	done.Wait()
 }
 

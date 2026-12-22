@@ -177,7 +177,7 @@ func count(def int) int {
 
 var families = []string{"mutex", "rwmutex", "wait", "atomic", "time", "held"}
 
-// Verifies: [sync-matches-go] [timers-match-go] [lock-is-a-scheduling-point] [unlocked-signal-yields]
+// Verifies: [sync-matches-go] [timers-match-go] [lock-is-a-scheduling-point] [unlocked-signal-yields] [wait-is-a-scheduling-point]
 // Fails if: a small program of locks, a WaitGroup, a Cond, a Once, an
 // atomic or timers has an outcome in a simulation that Go's rules don't
 // allow (in a seed with exact time, one that would need time to pass

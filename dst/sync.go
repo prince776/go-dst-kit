@@ -731,6 +731,8 @@ func (m *RWMutex) beforeRelease() (s *sched.Scheduler, wake bool) {
 //   - [wait-follows-done] Outside a simulation, Wait returns only after
 //     every Done has returned, as sync.WaitGroup's does, so a group
 //     reused straight after Wait (Pebble's batches) stays consistent.
+//   - [wait-is-a-scheduling-point] In a simulation another goroutine may
+//     run before Wait looks at the count, at zero too.
 //   - [wg-reuse-panics] In a simulation, an Add that comes after the
 //     count reached zero and before a waiting Wait has returned makes
 //     that Wait panic with sync.WaitGroup's own message ("sync:
@@ -835,6 +837,7 @@ func (g *WaitGroup) Wait() {
 		}
 		if t := sched.CurrentTask(); t != nil {
 			s := t.Sched()
+			s.Yield() // another goroutine may go first, at zero too ([wait-is-a-scheduling-point])
 			prev := g.s.Swap(s)
 			for g.n.Load() != 0 {
 				checkShared(s, "dst.WaitGroup", false, prev, g.s.Load())
