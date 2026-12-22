@@ -195,8 +195,9 @@ func TestCrashIsSilent(t *testing.T) {
 // Verifies: [crash-is-silent]
 // Fails if: the peer of a connection still waiting to be accepted hears
 // anything when the listener's machine loses power, at once or (across a
-// partition) after the Heal; or (negative) the same peer isn't reset when
-// only the listener's process is killed.
+// partition) after the Heal; its write once the machine is back isn't
+// answered with a reset; or (negative) the same peer isn't reset when only
+// the listener's process is killed.
 func TestCrashIsSilentUnaccepted(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -237,6 +238,16 @@ func TestCrashIsSilentUnaccepted(t *testing.T) {
 			conn.SetReadDeadline(w.Now().Add(10 * time.Second))
 			if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, c.want) {
 				t.Errorf("%s: read: %v, want %v", c.name, err, c.want)
+			}
+			if c.kill {
+				return
+			}
+			srv.Restart()
+			w.Sleep(10 * time.Millisecond)
+			conn.SetReadDeadline(w.Now().Add(10 * time.Second))
+			conn.Write([]byte("x"))
+			if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNRESET) {
+				t.Errorf("%s: after the restart: %v, want a reset", c.name, err)
 			}
 		})
 		if res.Err != nil {
