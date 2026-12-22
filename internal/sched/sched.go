@@ -558,7 +558,7 @@ type Scheduler struct {
 	failure     error
 	machines    []*Machine
 	nMachines   atomic.Int32 // len(machines), for the watcher ([watcher-reads-concurrent-state])
-	foreign     atomic.Bool  // a goroutine of no run used the run: Release leaves it whole
+	foreign     atomic.Bool  // a goroutine of no run used the run while it was on: Release leaves it whole
 	// PCT state.
 	pctRng      *rand.Rand
 	drops       []uint64 // steps at which the running task's priority drops
@@ -1815,7 +1815,7 @@ func (s *Scheduler) stranger() {
 	if h := s.running.Load(); h != nil {
 		msg += " while " + h.Name + " was running"
 	}
-	s.foreign.Store(true)
+	s.noteForeign()
 	s.Fail(&MisuseError{msg: msg, Stack: stack})
 }
 
@@ -1964,6 +1964,20 @@ func (s *Scheduler) HeldByCaller() bool {
 	return r
 }
 
+// noteForeign records that a goroutine of no run used the run while it was
+// on. One that comes after Run returned (a finalizer the leak check's
+// collection ran) doesn't count: that run has its outcome, and is
+// released.
+func (s *Scheduler) noteForeign() {
+	if !s.ended.Load() {
+		s.foreign.Store(true)
+	}
+}
+
+// Aborted reports whether the watchdog gave up on the run: its last
+// goroutine may still be running.
+func (s *Scheduler) Aborted() bool { return s.over.Load() }
+
 // Live reports whether goroutines of this run may still run: some are
 // alive and Run hasn't returned (an aborted run's parked goroutines stay
 // alive, but never run again). Any goroutine may ask.
@@ -2021,7 +2035,7 @@ func (s *Scheduler) raise(err error) {
 	}
 	t := CurrentTask()
 	if t == nil {
-		s.foreign.Store(true)
+		s.noteForeign()
 		return
 	}
 	if t.s.running.Load() == t {

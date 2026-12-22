@@ -311,22 +311,41 @@ func TestLateCallersSurvive(t *testing.T) {
 }
 
 // Verifies: [released-runs-hollow]
-// Fails if: a goroutine left parked for good that holds nothing but its
-// World keeps what the run's callbacks close over (a variable of setup
-// that a host's start function captured, a note) alive after the run.
+// Fails if: a goroutine left parked for good that holds its World, a file
+// and a connection keeps what the run's callbacks close over (a variable
+// of setup that a host's start function captured) alive after the run.
 func TestParkedGoroutineKeepsNoState(t *testing.T) {
 	o := dsttest.Options{FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}
 	const runs = 20
-	var freed atomic.Int64
+	var freed, parked atomic.Int64
 	for seed := uint64(1); seed <= runs; seed++ {
 		dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
 			state := &struct{ b [64 << 10]byte }{}
 			runtime.SetFinalizer(state, func(any) { freed.Add(1) })
+			h.Host("b", func(w *dst.World) {
+				if ln, err := w.Net().Listen("tcp", ":1"); err == nil {
+					ln.Accept()
+				}
+			})
 			h.Host("a", func(w *dst.World) {
 				state.b[0]++
-				func(w *dst.World) { w.Sleep(1000 * time.Hour) }(w)
+				func(w *dst.World) {
+					w.Sleep(time.Millisecond)
+					f, ferr := w.FS().OpenFile("f", os.O_CREATE|os.O_RDWR, 0o644)
+					c, cerr := w.Net().Dial("tcp", "b:1")
+					if ferr == nil && cerr == nil {
+						parked.Add(1)
+					}
+					w.Sleep(1000 * time.Hour)
+					runtime.KeepAlive(w)
+					runtime.KeepAlive(f)
+					runtime.KeepAlive(c)
+				}(w)
 			})
 		}, nil)
+	}
+	if parked.Load() != runs {
+		t.Fatalf("%d of %d runs parked a goroutine holding a file and a connection", parked.Load(), runs)
 	}
 	for end := time.Now().Add(10 * time.Second); freed.Load() < runs-1 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		runtime.GC()

@@ -589,7 +589,7 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 // can't apply ("" if they can): set with points.latency enabled and
 // fault.Points not, the points only add latency and the overrides go
 // unused ([points-overrides-not-dropped]).
-func newRegistry(seed uint64, opts Options, run *injector.Faults, cover, mark func(string), logf func(string, ...any)) (r *points.Registry, problem string) {
+func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(string), logf func(string, ...any)) (r *points.Registry, problem string) {
 	ov := map[string]points.Config{}
 	for prefix, p := range opts.Points {
 		ov[prefix] = points.Config(p)
@@ -610,7 +610,7 @@ func newRegistry(seed uint64, opts Options, run *injector.Faults, cover, mark fu
 		}
 		if run.Call(latency) != nil {
 			slowOnly, ov = true, nil // latency only: no overrides
-			slowed = func() { mark(run.Call(latency).Marker) }
+			slowed = func() { cover(run.Call(latency).Marker) }
 		} else {
 			ov = map[string]points.Config{"": {}}
 		}

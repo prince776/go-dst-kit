@@ -6,6 +6,8 @@
 package dsttest_test
 
 import (
+	"os"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -133,3 +135,38 @@ func TestForeignCallerKeepsUserDevice(t *testing.T) {
 		t.Fatalf("err=%v released=%v rows=%d; want a failed run, its device left whole", r.Err, released.Load(), len(d.rows))
 	}
 }
+
+// closer closes what it wraps when it is collected, as os.File does.
+type closer struct{ c interface{ Close() error } }
+
+// Verifies: [late-callers-survive] [leaks-unreachable-while-open]
+// Fails if: a finalizer that closes a socket of the run, run by the leak
+// check's own collection, makes the run lose its leak report or keep its
+// devices; or, the negative case, no finalizer ran that late.
+func TestFinalizerKeepsLeakReport(t *testing.T) {
+	var ran, released atomic.Int64
+	o := dsttest.Options{Leaks: true, FaultPhase: 5 * time.Millisecond, RecoveryPhase: 5 * time.Millisecond}
+	for seed := uint64(1); seed <= 20; seed++ {
+		r := dsttest.RunSeed(seed, o, func(h *dsttest.Harness) {
+			h.Host("a", func(w *dst.World) {
+				func() {
+					w.FS().OpenFile("leaked", os.O_CREATE|os.O_RDWR, 0o644)
+					if ln, err := w.Net().Listen("tcp", ":1"); err == nil {
+						runtime.SetFinalizer(&closer{ln}, func(x *closer) { ran.Add(1); x.c.Close() })
+					}
+				}()
+				w.Sleep(time.Millisecond)
+			}, dsttest.Device("counted", func(sim.Env) any { return &countedRelease{&released} }))
+		}, nil)
+		if r.Kind != "leak" {
+			t.Errorf("seed %d: kind %q, err %v; want the leaked file reported", seed, r.Kind, r.Err)
+		}
+	}
+	if ran.Load() == 0 || released.Load() != 20 {
+		t.Fatalf("%d finalizers ran (want some), %d of 20 runs released their device", ran.Load(), released.Load())
+	}
+}
+
+type countedRelease struct{ n *atomic.Int64 }
+
+func (d *countedRelease) Release() { d.n.Add(1) }

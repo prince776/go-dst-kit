@@ -543,7 +543,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 		h.Fail(errors.New("dsttest: Options.Faults: " + p))
 	}
 	var problem string
-	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.coverAdd(name) }, h.Mark, h.Logf)
+	h.points, problem = newRegistry(seed, opts, h.faults, func(name string) { h.coverAdd(name) }, h.Logf)
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
@@ -692,7 +692,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	// handle only a pending callback reaches (w.AfterFunc(idle, func(){
 	// f.Close() }), the reaper idiom) is still reachable, as it is at an
 	// incarnation's end ([leak-judged-at-end]). A run the watchdog
-	// aborts (Release false, below) isn't judged: its last goroutine may
+	// aborts (Aborted, below) isn't judged: its last goroutine may
 	// still be running, and its report is dropped.
 	if opts.racePass {
 		res.devTypes = h.sim.DeviceTypes()
@@ -708,13 +708,13 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 			fn()
 		}
 		h.release()
-		if leaksOn {
-			res.leaks = leakSt
-			if leakReport != "" {
-				res.Err = joinFinding(res.Err, "leak", leakReport)
-				res.Kind = failureOf(res.Err).Kind
-				res.TLog = tlog
-			}
+	}
+	if leaksOn && !h.sim.S.Aborted() {
+		res.leaks = leakSt
+		if leakReport != "" {
+			res.Err = joinFinding(res.Err, "leak", leakReport)
+			res.Kind = failureOf(res.Err).Kind
+			res.TLog = tlog
 		}
 	}
 	return res

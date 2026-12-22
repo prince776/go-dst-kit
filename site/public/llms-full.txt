@@ -19465,6 +19465,8 @@ Verified:
     devices of the test's own included. A run it first uses afterwards is
     released: a built-in device's socket or file handle answers that it is
     closed, the disk is empty, and the World's clock and goroutines do nothing.
+    Not covered, being data races of its own: two such goroutines on one disk at
+    once, and a first use in the instant the run is being released.
   - [nondeterminism-located] Run, Sweep and Plants report a nondeterministic
     seed alike (Run and Plants as a failure, Sweep in its log, the test judging
     the report): with where its runs first differed when reruns recording every

@@ -2413,7 +2413,10 @@ func (f *Disk) Release() {
 		}
 		seen[n] = true
 		live, durable := n.liveDents, n.durableDents
-		n.live, n.durable, n.liveDents, n.durableDents = nil, nil, nil, nil
+		n.live, n.durable = nil, nil
+		if n.dir { // never nil: an outside goroutine may be creating a file in it now
+			n.liveDents, n.durableDents = map[string]*inode{}, map[string]*inode{}
+		}
 		for _, c := range live {
 			hollow(c)
 		}
