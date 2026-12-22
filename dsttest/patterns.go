@@ -5,6 +5,7 @@ package dsttest
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/prince776/go-dst-kit/fault"
@@ -59,6 +60,17 @@ func (h *Harness) requirePatterns(mix fault.Mix) {
 			}
 		}
 	}
+}
+
+// dropUnsure is the names in NeverHappened that a sweep of part of the
+// seeds (a shard, or one seed) may report: a fault point these seeds
+// didn't reach may be reached by the others, so a pattern is a mistake
+// only if it looks like a fault's name.
+func dropUnsure(never []string) []string {
+	return slices.DeleteFunc(never, func(name string) bool {
+		p, ok := strings.CutPrefix(name, patternPrefix)
+		return ok && nearestFault(p) == ""
+	})
 }
 
 // neverMsg is Run's error for a name in Report.NeverHappened.

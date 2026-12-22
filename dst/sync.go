@@ -377,6 +377,15 @@ func (m *RWMutex) pending(s *sched.Scheduler) bool {
 	return false
 }
 
+// holder is the simulated goroutine that holds the write lock, nil if it
+// isn't known (or only waits for the lock).
+func (m *RWMutex) holder(s *sched.Scheduler) *sched.Task {
+	if m.pending(s) {
+		return nil
+	}
+	return m.writer.Load()
+}
+
 // writeLocked reports whether the lock is held for writing.
 func (m *RWMutex) writeLocked() bool {
 	if m.mu.TryRLock() {
@@ -393,7 +402,7 @@ func (m *RWMutex) Lock() {
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
-				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.writer.Load())
+				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.holder(s))
 				m.loopAcquired(s, true)
 				if !m.pending(s) { // a waiting writer keeps its place
 					m.writer.Store(nil)
@@ -405,9 +414,7 @@ func (m *RWMutex) Lock() {
 			s.YieldOn("dst.RWMutex", &m.obj)
 			wait := func() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
-				if !m.pending(s) {
-					checkHolder(s, "dst.RWMutex", m.writer.Load())
-				}
+				checkHolder(s, "dst.RWMutex", m.holder(s))
 				m.waiters.Add(1)
 				s.ParkOnLock(m, "lock (write)", rwHeldElsewhere)
 				m.waiters.Add(-1)
@@ -525,7 +532,7 @@ func (m *RWMutex) RLock() {
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
-				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.writer.Load())
+				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.holder(s))
 				m.loopAcquired(s, false)
 				m.loopReaders.Add(1)
 				sched.RaceOn()
@@ -535,9 +542,7 @@ func (m *RWMutex) RLock() {
 			waited := false
 			for !s.RWAdmitted(m) && m.pending(s) || !m.seen(m.mu.TryRLock) {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
-				if !m.pending(s) {
-					checkHolder(s, "dst.RWMutex", m.writer.Load())
-				}
+				checkHolder(s, "dst.RWMutex", m.holder(s))
 				waited = true
 				s.RWWait(m)
 				m.waiters.Add(1)

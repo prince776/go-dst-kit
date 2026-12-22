@@ -14,7 +14,8 @@ import (
 // error doesn't name it and the fault meant; a fault point enabled by name
 // or family stays quiet, another point fails beside it, or the sweep that
 // reached it fails; one no seed reached passes; a point turned Off by name
-// fails; or a single run fails for a name.
+// fails; a single run fails for a name; or a sweep of one seed does for
+// a point's, or doesn't for a mistyped fault's.
 func TestFaultNamesChecked(t *testing.T) {
 	opts := func(mix fault.Mix) Options {
 		return Options{Seeds: 20, Parallel: 1, Faults: mix, FaultPhase: 200 * time.Millisecond, RecoveryPhase: 10 * time.Minute, DeterminismChecks: -1}
@@ -77,5 +78,12 @@ func TestFaultNamesChecked(t *testing.T) {
 	}
 	if rep := sweep(fault.Enable("objstore.delete")); rep.OK() {
 		t.Error("a fault point no seed reached: the sweep passed")
+	}
+	for name, ok := range map[string]bool{"objstore.delete": true, "host.powerloss": false} {
+		one := opts(fault.Enable(name))
+		one.Seeds = 1
+		if rep := Sweep(t, one, setup); rep.OK() != ok {
+			t.Errorf("a sweep of one seed with %q: OK %v", name, rep.OK())
+		}
 	}
 }

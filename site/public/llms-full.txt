@@ -19311,7 +19311,8 @@ Verified:
     as are those Off names. A sweep in which no seed reached such a point fails,
     naming it (and the fault it looks like): a mistyped fault would leave the
     test running with no faults. As with Sometimes, a single run never fails for
-    it.
+    it; a shard, or a sweep of one seed, fails only for a name that looks like a
+    fault's.
   - [outages-explore] With service.outage the runner takes whole services down:
     every point of the service fails together.
   - [faults-independent] Turning faults on or off leaves the times of every

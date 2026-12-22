@@ -160,33 +160,71 @@ func TestRWMutexKilledWaiter(t *testing.T) {
 	}
 }
 
-// Verifies: [in-step-wakes]
-// Fails if: a callback between steps that takes a free RWMutex while a
-// writer woken for it hasn't run yet makes that writer lose its place or
-// the run fail.
-func TestRWMutexCallbackBesideWriter(t *testing.T) {
-	for seed := uint64(1); seed <= 50; seed++ {
-		var mu dst.RWMutex
-		looked, wrote := 0, false
-		sim := simworld.New(simworld.Options{Seed: seed, AfterStep: func() error {
-			if mu.TryLock() {
-				mu.Unlock()
-				mu.Lock()
-				looked++
-				mu.Unlock()
-			}
-			return nil
-		}})
-		r := sim.RunOn(sim.Machine("test"), func(w *dst.World) {
+// Verifies: [rw-readers-then-writer], [wakeup-survives-kill]
+// Fails if: a reader whom only a waiting writer held up goes on waiting
+// once that writer is killed (its holder waits for it here: a deadlock).
+// (Hand-broken: crash without its last WakeAll loop.)
+func TestRWMutexKilledWriterFreesReaders(t *testing.T) {
+	for seed := uint64(1); seed <= 100; seed++ {
+		rwRun(t, seed, func(w *dst.World, m2 *simworld.Machine, mu *dst.RWMutex, note func(string)) {
 			mu.RLock()
-			w.Go(func() { mu.Lock(); w.Sleep(time.Millisecond); wrote = true; mu.Unlock() })
-			w.Go(func() { mu.RLock(); mu.RUnlock() })
+			m2.World.Go(func() { mu.Lock(); mu.Unlock() })
 			w.Sleep(time.Millisecond)
+			var in dst.WaitGroup
+			in.Add(1)
+			w.Go(func() { mu.RLock(); in.Done(); mu.RUnlock() })
+			w.Sleep(time.Millisecond)
+			m2.Kill()
+			in.Wait()
 			mu.RUnlock()
-			w.Sleep(5 * time.Millisecond)
 		})
-		if r.Err != nil || !wrote || looked == 0 {
-			t.Fatalf("seed %d: err %v, wrote %v, the callback had the lock %d times", seed, r.Err, wrote, looked)
+	}
+}
+
+// Verifies: [in-step-wakes]
+// Fails if: a callback that takes the free lock and releases it, after
+// the last RUnlock and before the step of the writer it woke, changes who
+// gets the lock or when. (Hand-broken: the callback's Lock clears the
+// waiting writer.)
+func TestRWMutexCallbackBesideWriter(t *testing.T) {
+	for seed := uint64(1); seed <= 100; seed++ {
+		run := func(callback bool) (string, int) {
+			var mu dst.RWMutex
+			free, wrote, hits, got := false, false, 0, ""
+			sim := simworld.New(simworld.Options{Seed: seed, AfterStep: func() error {
+				if callback && free && !wrote && hits == 0 {
+					hits++
+					mu.Lock()
+					mu.Unlock()
+				}
+				return nil
+			}})
+			r := sim.RunOn(sim.Machine("test"), func(w *dst.World) {
+				mu.RLock()
+				w.Go(func() { mu.Lock(); wrote = true; got += "W"; mu.Unlock() })
+				w.Sleep(time.Millisecond)
+				for range 2 {
+					w.Go(func() { mu.RLock(); got += "r"; mu.RUnlock() })
+				}
+				w.Sleep(time.Millisecond)
+				mu.RUnlock()
+				free = true
+				w.Gosched()
+				if mu.TryRLock() {
+					got += "t"
+					mu.RUnlock()
+				}
+				w.Sleep(5 * time.Millisecond)
+			})
+			if r.Err != nil {
+				t.Fatalf("seed %d: %v", seed, r.Err)
+			}
+			return got, hits
+		}
+		without, _ := run(false)
+		with, n := run(true)
+		if with != without || n != 1 {
+			t.Fatalf("seed %d: %s without the callback, %s with it (it ran %d times)", seed, without, with, n)
 		}
 	}
 }

@@ -808,6 +808,9 @@ func (r *runner) sweep() Report {
 	}
 	results, divs := r.runAll(paths, opts.DeterminismChecks, false)
 	rep := aggregate(opts, results, divs)
+	if r.shard.on() || rep.Runs == 1 {
+		rep.NeverHappened = dropUnsure(rep.NeverHappened)
+	}
 	rep.Wall = time.Since(start)
 	if r.cut {
 		first := uint64(0)
