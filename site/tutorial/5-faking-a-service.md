@@ -83,13 +83,13 @@ The test passes with every kind of point failure:
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 3.042s (658x), 4834474 steps
+    100 seeds from 1: 33m20.001s simulated in 5.378s (372x), 4832393 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      370 times
-          point index.add: fail-after                         24 seeds ( 24.0%)      282 times
-          point index.add: slow                               28 seeds ( 28.0%)      611 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2130 times
+          point index.add: fail                               29 seeds ( 29.0%)      368 times
+          point index.add: fail-after                         24 seeds ( 24.0%)      276 times
+          point index.add: slow                               28 seeds ( 28.0%)      610 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2087 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -113,7 +113,7 @@ $ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
 227.888544ms mirror c0-3: attempt 2 as c0-3: index: request refused
 247.890545ms mirror c0-3: attempt 3 as c0-3-2: index: request refused
 ...
-10.000058261s mirror c0-3: attempt 245 as c0-3-244: <nil>
+10.000218665s mirror c2-3: attempt 430 as c2-3-429: <nil>
 ...
 10.166368023s mirror c0-3: attempt 1 as c0-3: <nil>
 ```

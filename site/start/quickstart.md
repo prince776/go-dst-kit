@@ -69,7 +69,7 @@ step of the run. It lives in an ordinary `_test.go` file:
 $ go test -run TestOneWriter
 --- FAIL: TestOneWriter (0.12s)
     8 seeds from 1: 2m35.255s simulated in 87ms (1785x), 88875 steps
-    seed 2 failed: invariant "one writer at a time" broken: worker1 wrote under lease 11 after worker2 wrote under lease 12
+    seed 2 failed: invariant "one writer at a time" broken: worker2 wrote under lease 6 after worker1 wrote under lease 7
         faults: link.latency-spike (100% of targets); 1 off
         replay: go test -run '^TestOneWriter$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/lease/naive -dst.seed=2 -dst.v
 ```
@@ -80,11 +80,11 @@ history again, step for step:
 <!-- recorded: site/snippets/quickstart/lease/naive -->
 ```text
 $ go test -run '^TestOneWriter$' -dst.seed=2 -dst.v
-14.532367504s store: worker1 wrote under lease 11
-14.911589262s lock: lease 12 to worker2
-14.955595276s store: worker1 wrote under lease 11
-15.230908037s store: worker2 wrote under lease 12
-15.255227652s store: worker1 wrote under lease 11
+1.101608122s store: worker1 wrote under lease 1
+1.230260959s lock: lease 2 to worker2
+1.60973199s store: worker2 wrote under lease 2
+1.992581607s store: worker2 wrote under lease 2
+2.244969358s store: worker2 wrote under lease 2
 ```
 
 The lock gave lease 12 to worker2, so lease 11 had expired, but worker1
@@ -151,7 +151,7 @@ packets), pauses, and clock jumps.
 <!-- recorded: site/snippets/quickstart/lease/fenced -->
 ```text
 $ go test -v -run TestOneWriter
-    100 seeds from 1: 33m20s simulated in 362ms (5529x), 863182 steps
+    100 seeds from 1: 33m20.001s simulated in 1.023s (1954x), 861594 steps
 --- PASS: TestOneWriter (0.36s)
 ```
 

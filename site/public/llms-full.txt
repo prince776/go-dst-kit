@@ -325,7 +325,7 @@ func TestOneWriter(t *testing.T) {
 $ go test -run TestOneWriter
 --- FAIL: TestOneWriter (0.12s)
     8 seeds from 1: 2m35.255s simulated in 87ms (1785x), 88875 steps
-    seed 2 failed: invariant "one writer at a time" broken: worker1 wrote under lease 11 after worker2 wrote under lease 12
+    seed 2 failed: invariant "one writer at a time" broken: worker2 wrote under lease 6 after worker1 wrote under lease 7
         faults: link.latency-spike (100% of targets); 1 off
         replay: go test -run '^TestOneWriter$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/lease/naive -dst.seed=2 -dst.v
 ```
@@ -335,11 +335,11 @@ history again, step for step:
 
 ```text
 $ go test -run '^TestOneWriter$' -dst.seed=2 -dst.v
-14.532367504s store: worker1 wrote under lease 11
-14.911589262s lock: lease 12 to worker2
-14.955595276s store: worker1 wrote under lease 11
-15.230908037s store: worker2 wrote under lease 12
-15.255227652s store: worker1 wrote under lease 11
+1.101608122s store: worker1 wrote under lease 1
+1.230260959s lock: lease 2 to worker2
+1.60973199s store: worker2 wrote under lease 2
+1.992581607s store: worker2 wrote under lease 2
+2.244969358s store: worker2 wrote under lease 2
 ```
 
 The lock gave lease 12 to worker2, so lease 11 had expired, but worker1
@@ -431,7 +431,7 @@ packets), pauses, and clock jumps.
 ```
 ```text
 $ go test -v -run TestOneWriter
-    100 seeds from 1: 33m20s simulated in 362ms (5529x), 863182 steps
+    100 seeds from 1: 33m20.001s simulated in 1.023s (1954x), 861594 steps
 --- PASS: TestOneWriter (0.36s)
 ```
 
@@ -1358,7 +1358,7 @@ gives the same one.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 17ms (115538x), 5267 steps
+    100 seeds from 1: 33m20.001s simulated in 76ms (26334x), 5268 steps
 --- PASS: TestStore (0.02s)
 ```
 
@@ -1622,10 +1622,10 @@ others. The run reports how often each one fired:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 856ms (2336x), 2455249 steps
+    100 seeds from 1: 33m20.001s simulated in 2.754s (726x), 2445295 steps
     coverage (seeds that reached it, and times summed over seeds):
           fault: link.cut                                     67 seeds ( 67.0%)      255 times
-          fault: link.reset                                   43 seeds ( 43.0%)      162 times
+          fault: link.reset                                   43 seeds ( 43.0%)      161 times
 --- PASS: TestStore (3.02s)
 ```
 
@@ -1636,7 +1636,7 @@ request id, and seed 2 fails:
 
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
-seed 2 failed: final check "every write applied once" failed: 599 writes acknowledged, the store applied 601
+seed 2 failed: final check "every write applied once" failed: 589 writes acknowledged, the store applied 593
     faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
 ```
 
@@ -1802,12 +1802,12 @@ what the clients were told survives.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 580ms (3448x), 1588925 steps
+    100 seeds from 1: 33m20.001s simulated in 2.495s (801x), 1582892 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
+          a crash lost an unsynced write                      37 seeds ( 37.0%)       52 times
           ...
-          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
+          disk wrote a file back out of order (holes)         23 seeds ( 23.0%)       35 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
@@ -1998,7 +1998,7 @@ map. With chapter 3's faults, the store passes:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 999ms (2002x), 2499960 steps
+    100 seeds from 1: 33m20.001s simulated in 3.175s (630x), 2491960 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -2010,15 +2010,15 @@ seed 1 fails right away:
 ```text
 $ KV_PLANT=ReadFromReplica go test -run TestPlanted -v
 seed 1 failed: final check "the clients' history is linearizable" failed: not linearizable (partition "x"):
-    111 operations; the longest valid order found places 5 of them.
+    111 operations; the longest valid order found places 4 of them.
     No valid order can place this one before it returned:
-      client 2  [12.842077ms, 15.757982ms]  get("x") -> <none>
+      client 2  [12.50775ms, 16.268798ms]  get("x") -> <none>
     Operations (by call time; * = placed in that order):
-      * client 0   [0s, 1.433524ms]  put("x", "c0-w0")
-      * client 1   [0s, 3.232885ms]  put("x", "c1-w0")
-      * client 2   [0s, 2.842077ms]  put("x", "c2-w0")
-      * client 0   [11.433524ms, 15.611165ms]  put("x", "c0-w1")
-        client 2   [12.842077ms, 15.757982ms]  get("x") -> <none>
+      * client 0   [0s, 1.632119ms]  put("x", "c0-w0")
+      * client 1   [0s, 6.268798ms]  put("x", "c1-w0")
+      * client 2   [0s, 2.50775ms]  put("x", "c2-w0")
+      * client 0   [11.632119ms, 16.049151ms]  put("x", "c0-w1")
+        client 2   [12.50775ms, 16.268798ms]  get("x") -> <none>
     ...
 ```
 
@@ -2213,13 +2213,13 @@ The test passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 3.042s (658x), 4834474 steps
+    100 seeds from 1: 33m20.001s simulated in 5.378s (372x), 4832393 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      370 times
-          point index.add: fail-after                         24 seeds ( 24.0%)      282 times
-          point index.add: slow                               28 seeds ( 28.0%)      611 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2130 times
+          point index.add: fail                               29 seeds ( 29.0%)      368 times
+          point index.add: fail-after                         24 seeds ( 24.0%)      276 times
+          point index.add: slow                               28 seeds ( 28.0%)      610 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2087 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -2241,7 +2241,7 @@ $ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
 227.888544ms mirror c0-3: attempt 2 as c0-3: index: request refused
 247.890545ms mirror c0-3: attempt 3 as c0-3-2: index: request refused
 ...
-10.000058261s mirror c0-3: attempt 245 as c0-3-244: <nil>
+10.000218665s mirror c2-3: attempt 430 as c2-3-429: <nil>
 ...
 10.166368023s mirror c0-3: attempt 1 as c0-3: <nil>
 ```
@@ -2537,7 +2537,7 @@ The default is then 100 seeds, or 10 under `go test -short`:
 
 ```text
 $ go test -short -run TestStore -v
-    10 seeds from 1: 3m20s simulated in 463ms (432x), 465043 steps
+    10 seeds from 1: 3m20s simulated in 834ms (240x), 462929 steps
 --- PASS: TestStore (0.88s)
 ```
 
@@ -2604,8 +2604,8 @@ The test reports the gauge to the runner as a progress quantity:
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 29.675s (202x), 20447918 steps
-          a fork struck                                       73 seeds ( 24.3%)       83 times
+    300 seeds from 1: 1h40m0.001s simulated in 59.187s (101x), 20628343 steps
+          a fork struck                                       68 seeds ( 22.7%)       71 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
