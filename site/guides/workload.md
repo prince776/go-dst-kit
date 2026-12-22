@@ -125,7 +125,7 @@ those, add a [`dst.Buggify`](/guides/buggify) or a fault point.
 
 `Options.Faults` is empty by default. Find the concurrency bugs first,
 with exact checks. Then add power loss and its effects on the disk
-(`fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)`),
+(`fault.With(faults.HostPowerLoss()).Enable(faults.PowerLossEffects()...)`),
 and then the other faults. Relax a check only where the system's
 contract allows it. `dsttest.DefaultFaults()` is a broad mix that a
 typical system should survive, and [the fault

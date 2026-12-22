@@ -8,6 +8,7 @@ import (
 	"github.com/prince776/go-dst-kit/dst"
 	"github.com/prince776/go-dst-kit/dsttest"
 	"github.com/prince776/go-dst-kit/fault"
+	"github.com/prince776/go-dst-kit/fault/faults"
 	"github.com/prince776/go-dst-kit/integration/dsthttp"
 	lease "github.com/prince776/go-dst-kit/site/snippets/quickstart/lease/margin"
 )
@@ -15,7 +16,7 @@ import (
 // #region test
 func TestOneWriter(t *testing.T) {
 	// #region faults
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("link.slow", "link.latency-spike", "process.pause")}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.With(faults.LinkSlow(), faults.LinkLatencySpike(), faults.ProcessPause())}
 	// #endregion faults
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var store *lease.Store // in the test, so the check can read it
