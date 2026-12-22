@@ -43,6 +43,11 @@
 // Verified:
 //   - [same-code-both-worlds] The contract suite passes unchanged against
 //     the real World and the simulated one.
+//   - [unlocked-signal-yields] In a simulation, a Cond's Signal or
+//     Broadcast by a goroutine that doesn't hold its L (a *Mutex or
+//     *RWMutex) is a scheduling point, before it wakes anyone: a goroutine
+//     that checked the condition just before may be waiting by then, or
+//     not yet. With L held it isn't: no one could begin to wait.
 //   - [cond-wakes-within-step] In a simulation, a Cond's Signal and
 //     Broadcast wake its waiters from a goroutine, from a callback the
 //     scheduler runs between steps (a timer, a crash hook), and from a

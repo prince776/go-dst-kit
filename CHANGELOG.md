@@ -320,6 +320,13 @@
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- A `TryLock` or `TryRLock` never failed against a goroutine whose locked
+  section did nothing another could see, so the code for a taken lock went
+  untested. Once a run has called a Try on a lock, its unlocks are
+  scheduling points.
+- `Cond.Signal` and `Broadcast` called without the Cond's lock are
+  scheduling points: another goroutine may begin to wait just before, as
+  in Go. Seeds of programs that do this, or call a Try, play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 
