@@ -10481,6 +10481,10 @@ On top of either mode, these effects apply:
   another directory is still pending, which is what Btrfs does.
   `disk.fsync-strict` turns this off and leaves only what POSIX
   promises.
+- **A removed directory keeps its moves.** When a `Sync` makes the
+  removal of a directory durable, the disk makes durable with it the
+  moves and removals that emptied the directory. A file moved out is
+  never lost with the directory it left.
 - **Holes.** In some seeds, a crash writes a file's unsynced pages back
   out of order, as ext4 with `data=ordered` and XFS do. Each page of
   what was durable holds its old or its new content, independently. A
@@ -13770,11 +13774,14 @@ one of the outcomes that POSIX and real journaling file systems allow.
 
 ### What a power loss keeps
 
-- **File data** is durable only after the file's `Sync`. A file opened
-  with `O_SYNC` or `O_DSYNC` syncs on every write, and power can fail
-  inside that sync. If the sync fails, the write returns EIO, yet its
-  bytes are in the file and the offset is past them, as on Linux. Those
-  bytes are then never made durable (see `disk.errors.fsync`).
+- **File data** is durable only after the file's `Sync`. On a file
+  opened with `O_SYNC` or `O_DSYNC`, a write is durable when it returns,
+  with the rest of the pages it wrote to and the size needed to read it
+  back; the file's earlier unsynced writes to other pages are not (except with `Ordered`, where any sync commits
+  everything before it). Power can fail inside that write. If its sync
+  fails, the write returns EIO, yet its bytes are in the file and the
+  offset is past them, as on Linux. Those bytes are then never made
+  durable (see `disk.errors.fsync`).
 - **Directory changes** (create, mkdir, link, rename, remove) form one
   ordered journal. A crash keeps a prefix of the unsynced ones, and a
   directory `Sync` (`dst.SyncDir`) makes it durable up to that
@@ -14830,6 +14837,19 @@ over workers.
   another is refused, a UDP socket so bound gets none of their datagrams,
   and it cannot send to them. Listen on `:port` to serve other hosts.
   `devicetest.NetLifecycle` checks a network for this.
+- The simulated disk could lose a durable file in a crash: moved out of a
+  directory that was then removed and made again, it was gone once a
+  `Sync` made the removal durable and not the move. A durable removal of
+  a directory now keeps the moves and removals that emptied it. With
+  `disk.dirs-unordered`, a crash without a `Sync` could do the same.
+- A write to a file opened with `O_SYNC` or `O_DSYNC` made all of the
+  file's unsynced writes durable, so a crash never lost a record written
+  through another handle before a synchronous commit mark. It now makes
+  durable only the pages it wrote to and the file's size, as Linux does
+  (with `disk.fsync-strict`, only its own bytes).
+- A write inside a range reserved with `dst.Preallocate` could fail with
+  `ENOSPC` on a full disk, against its promise. The simulated disk now
+  holds the reserved space, and `dst.FreeSpace` counts it.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24462,6 +24482,8 @@ real journaling filesystems allow, chosen by the seed:
     (tools/oracle/crash, workload nest). With disk.fsync-strict a Sync covers
     only what it names, which is all POSIX promises: a file's Sync its data,
     a directory's its own entries.
+  - A durable removal of a directory keeps the moves and removals that emptied
+    it: a file moved out is never lost with the directory.
   - By default each file's unsynced writes survive independently of other
     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
     own data only. With Ordered, everything is one queue in issue order and any
@@ -24598,6 +24620,13 @@ Verified:
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
+  - [removal-keeps-moves] A Sync that makes the removal of a directory durable
+    makes durable with it the moves and removals that emptied the directory: a
+    file moved out of a directory that is then removed, and perhaps made again,
+    is at its new name after a crash, whatever Sync made the removal durable,
+    in either mode, with disk.dirs-unordered too. Nor does a crash without a
+    Sync keep the removal and lose the move. (With disk.fsync-strict a Sync
+    still doesn't cover the creation of a new directory the file moved into.)
   - [sync-covers-before] A Sync covers only what was issued before it started:
     a write to the file, or a change to the directory, made while the Sync is
     in flight may be lost by a crash after it returns; what came before it is
@@ -24672,6 +24701,12 @@ Verified:
   - [kill-keeps-cache] After a kill, every completed write and directory change
     is visible, and none became durable: a later power loss may still lose any
     of it.
+  - [preallocate-reserves] After Preallocate(off, n) succeeds, no write or
+    truncate that stays below off+n fails with ENOSPC, on a full disk too, after
+    a crash too, until a truncate shrinks the file below it. The disk holds the
+    reserved bytes from then on (FreeSpace, Fill), until such a truncate or the
+    file's removal. Files have no holes here, so it reserves from the file's
+    start.
   - [full-stays-full] After Fill, nothing grows the disk past what it held:
     a write writes exactly the bytes that fit and fails with ENOSPC, creates
     fail with ENOSPC while no byte is free, removing or truncating frees space
@@ -24685,15 +24720,24 @@ Verified:
     transfers no bytes and moves no offset (an O_SYNC write whose Sync fails is
     [o-sync]'s).
   - [capabilities] dst.Fdatasync is Sync (its faults included); Preallocate
-    past what a full disk holds fails with ENOSPC and otherwise changes nothing;
-    FreeSpace is what a full disk still takes (else a terabyte less what it
-    holds); MmapRead gives the contents when called, later writes not showing.
-  - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is a write
-    and then a Sync of the file: once it returns, what it wrote survives every
-    crash; a power loss can land inside it, after the write and before it is
-    durable, and then may keep or drop it; a Sync that fails fails the write
-    with EIO, the bytes written and the offset moved (as on Linux), non-durable
-    as [fsync-error-forgets] says.
+    past what a full disk holds fails with ENOSPC and changes nothing,
+    and one that succeeds changes only the space held ([preallocate-reserves]),
+    never the size or contents; FreeSpace is what a full disk still takes (else
+    a terabyte less what it holds); MmapRead gives the contents when called,
+    later writes not showing.
+  - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC is durable
+    when it returns, and not the file's other writes with it: the bytes it
+    wrote survive every crash, with what reading them needs (the file's size,
+    its earlier truncates, and its names as [fsync-keeps-path] says of a Sync),
+    and so does the rest of the pages it wrote to, but for disk.fsync-strict:
+    the page cache writes whole pages. Earlier unsynced writes to other pages,
+    through any handle, may still be lost; where they overlap it, what survives
+    is its bytes. With Ordered it commits the queue, as any Sync does.
+    O_SYNC is O_DSYNC here: the metadata it adds (times) is durable at once.
+    A power loss can land inside the write, before it is durable, and then
+    may keep or drop it; if its sync fails the write fails with EIO, the bytes
+    written and the offset moved (as on Linux), that write alone never durable,
+    the others still unsynced.
   - [flags-rejected] OpenFile with a flag bit the disk doesn't model (O_DIRECT,
     O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK, ...) fails, changing nothing,
     with an error wrapping ErrUnsupportedFlag that names the bits. It models

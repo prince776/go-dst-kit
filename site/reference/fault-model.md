@@ -294,11 +294,14 @@ one of the outcomes that POSIX and real journaling file systems allow.
 
 ### What a power loss keeps
 
-- **File data** is durable only after the file's `Sync`. A file opened
-  with `O_SYNC` or `O_DSYNC` syncs on every write, and power can fail
-  inside that sync. If the sync fails, the write returns EIO, yet its
-  bytes are in the file and the offset is past them, as on Linux. Those
-  bytes are then never made durable (see `disk.errors.fsync`).
+- **File data** is durable only after the file's `Sync`. On a file
+  opened with `O_SYNC` or `O_DSYNC`, a write is durable when it returns,
+  with the rest of the pages it wrote to and the size needed to read it
+  back; the file's earlier unsynced writes to other pages are not (except with `Ordered`, where any sync commits
+  everything before it). Power can fail inside that write. If its sync
+  fails, the write returns EIO, yet its bytes are in the file and the
+  offset is past them, as on Linux. Those bytes are then never made
+  durable (see `disk.errors.fsync`).
 - **Directory changes** (create, mkdir, link, rename, remove) form one
   ordered journal. A crash keeps a prefix of the unsynced ones, and a
   directory `Sync` (`dst.SyncDir`) makes it durable up to that

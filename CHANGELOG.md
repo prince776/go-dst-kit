@@ -307,6 +307,19 @@
   another is refused, a UDP socket so bound gets none of their datagrams,
   and it cannot send to them. Listen on `:port` to serve other hosts.
   `devicetest.NetLifecycle` checks a network for this.
+- The simulated disk could lose a durable file in a crash: moved out of a
+  directory that was then removed and made again, it was gone once a
+  `Sync` made the removal durable and not the move. A durable removal of
+  a directory now keeps the moves and removals that emptied it. With
+  `disk.dirs-unordered`, a crash without a `Sync` could do the same.
+- A write to a file opened with `O_SYNC` or `O_DSYNC` made all of the
+  file's unsynced writes durable, so a crash never lost a record written
+  through another handle before a synchronous commit mark. It now makes
+  durable only the pages it wrote to and the file's size, as Linux does
+  (with `disk.fsync-strict`, only its own bytes).
+- A write inside a range reserved with `dst.Preallocate` could fail with
+  `ENOSPC` on a full disk, against its promise. The simulated disk now
+  holds the reserved space, and `dst.FreeSpace` counts it.
 
 ## v0.3.0 (2026-12-10), the first release
 
