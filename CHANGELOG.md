@@ -353,6 +353,8 @@
 - A simulated `dsthttp` client with a `Timeout` panicked on a
   `RoundTripper` of its own answering with no `Body`, or with nothing;
   both are now what `net/http` makes of them.
+- A simulated `dstgrpc` handler blocked in `SendMsg` when its client
+  cancels gets `Canceled`, as from gRPC; it got the network's error.
 
 ## v0.3.0 (2026-12-10), the first release
 

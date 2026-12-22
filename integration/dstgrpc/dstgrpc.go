@@ -527,6 +527,7 @@ type serverCall struct {
 	f          *framer
 	in         *inbox
 	ctx        context.Context
+	cancel     context.CancelFunc // the client is gone
 	method     string
 	header     metadata.MD
 	trailer    metadata.MD
@@ -559,7 +560,7 @@ func (s *Server) serveCall(c net.Conn) {
 		ctx, cancel = dst.WithTimeout(s.w, ctx, timeout)
 		defer cancel()
 	}
-	call := &serverCall{w: s.w, f: f, method: method, header: metadata.MD{}, trailer: metadata.MD{}}
+	call := &serverCall{w: s.w, f: f, cancel: stop, method: method, header: metadata.MD{}, trailer: metadata.MD{}}
 	call.in = &inbox{arrived: dst.MakeChan[struct{}](s.w, 1), taken: dst.MakeChan[struct{}](s.w, 1)}
 	ctx = peer.NewContext(ctx, &peer.Peer{Addr: c.RemoteAddr(), LocalAddr: c.LocalAddr()})
 	ctx = metadata.NewIncomingContext(ctx, md)
@@ -677,7 +678,18 @@ func (c *serverCall) sendHeader() error {
 		return nil
 	}
 	c.headerSent = true
-	return c.f.write(fHeader, putMD(nil, c.header))
+	return c.write(fHeader, putMD(nil, c.header))
+}
+
+// write sends one frame of the response. A connection that can't be
+// written is a client that is gone: the call's context ends, and the
+// error is its status, as grpc's, not the network's.
+func (c *serverCall) write(t byte, payload []byte) error {
+	if err := c.f.write(t, payload); err != nil {
+		c.cancel()
+		return status.FromContextError(c.ctx.Err()).Err()
+	}
+	return nil
 }
 
 func (c *serverCall) SetTrailer(md metadata.MD) {
@@ -697,7 +709,7 @@ func (c *serverCall) SendMsg(m any) error {
 	if err != nil {
 		return err
 	}
-	return c.f.write(fMessage, b)
+	return c.write(fMessage, b)
 }
 
 func (c *serverCall) RecvMsg(m any) error {

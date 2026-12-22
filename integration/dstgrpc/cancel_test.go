@@ -2,6 +2,7 @@ package dstgrpc_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"testing"
 	"time"
@@ -113,6 +114,53 @@ func TestCancelEndsStreamHandler(t *testing.T) {
 			if err := st.RecvMsg(&emptypb.Empty{}); status.Code(err) != codes.Canceled {
 				t.Errorf("%s %s: the client's Recv: %v", name, c.name, err)
 			}
+		}
+	})
+}
+
+// flood's Chat only sends, until that fails.
+type flood struct {
+	cancelSvc
+}
+
+func (s flood) Chat(st grpc.BidiStreamingServer[emptypb.Empty, emptypb.Empty]) error {
+	big := wrapperspb.Bytes(make([]byte, 100<<10))
+	for {
+		if err := st.SendMsg(big); err != nil {
+			s.ended.Send(fmt.Sprint(status.Code(err), ", ctx ", st.Context().Err()))
+			return err
+		}
+	}
+}
+
+// Verifies: [client-cancel-ends-handler]
+// Fails if: a handler blocked sending to a client that isn't receiving,
+// when the client cancels, gets anything but Canceled and a cancelled
+// context; in either World.
+func TestCancelEndsBlockedSend(t *testing.T) {
+	bothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		ln, err := srv.Net().Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc := flood{cancelSvc{w: srv, ended: dst.MakeChan[string](srv, 1)}}
+		s := dstgrpc.NewServer(srv)
+		s.RegisterService(&emptyDesc, svc)
+		srv.Go(func() { s.Serve(ln) })
+		defer s.Stop()
+		conn := dial(t, cli, ln.Addr().String())
+		defer conn.Close()
+		ctx, cancel := dst.WithCancel(cli, context.Background())
+		if _, err := conn.NewStream(ctx, &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, "/echo.Echo/Chat"); err != nil {
+			t.Fatal(err)
+		}
+		cli.Sleep(500 * time.Millisecond) // the handler is stuck in Send
+		if v, _, ok := svc.ended.TryRecv(); ok {
+			t.Fatalf("%s: the handler ended before the cancel: %s", name, v)
+		}
+		cancel()
+		if got, _ := svc.ended.Recv(); got != "Canceled, ctx context canceled" {
+			t.Errorf("%s: the handler's Send: %s", name, got)
 		}
 	})
 }
