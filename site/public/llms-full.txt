@@ -3729,17 +3729,18 @@ func (h *host) Resume() {
 // the host didn't. Its sockets close as a kernel closes them.
 func (h *host) ProcessGone(p string) {
 	n := h.n
+	// Listeners first: what they hadn't accepted is reset, not ended.
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		if l := h.listeners[port]; l.owner == p {
+			l.close()
+		}
+	}
 	for _, c := range n.conns {
 		if c.owner == p && c.live() && !c.closed {
 			c.close()
 		}
 	}
 	n.deaths[p]++ // from here its sockets are a dead process's
-	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-		if l := h.listeners[port]; l.owner == p {
-			l.close()
-		}
-	}
 	n.forget()
 }
 
@@ -14811,6 +14812,19 @@ over workers.
   ran (a worker ends with `os.Exit`, which skips the testing package's
   cleanups). A worker process's TMPDIR is now its own directory, removed
   when the worker exits, however it exits.
+- `dst.DialTimeout` with a timeout of 0 failed at once in a simulation, and
+  on a real World with a network of your own. As in `net`, 0 now means no
+  timeout.
+- A simulated host that lost power sent a reset for each connection waiting
+  to be accepted, so a client of a busy server learned of it at once. It is
+  now silent. `devicetest.NetLifecycle` checks this, and that a killed
+  process resets such connections; `examples/systems/hubnet` ended them
+  with EOF and now resets them.
+- A simulated server listening on `localhost`, `127.0.0.1` or `::1` was
+  reachable from other hosts. Now only its own host reaches it: a dial from
+  another is refused, a UDP socket so bound gets none of their datagrams,
+  and it cannot send to them. Listen on `:port` to serve other hosts.
+  `devicetest.NetLifecycle` checks a network for this.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -17583,6 +17597,11 @@ func DialTimeout(w *World, network, address string, timeout time.Duration) (net.
     DialTimeout is net.DialTimeout for a World: a Dial through w's network that
     gives up after timeout (by the World's clock). In the real World with the
     operating system's network it is net.DialTimeout.
+
+    Verified:
+      - [dial-timeout-is-net] As in package net, a timeout of 0 means none
+        (the Dial gives up only when the network does), and a negative one has
+        already passed: the Dial fails with a timeout.
 
 func DirFS(fsys FS, dir string) fs.FS
     DirFS is os.DirFS on fsys: an fs.FS of the tree at dir. On a filesystem with
@@ -24332,10 +24351,12 @@ Verified:
 NetLifecycle holds a simulated network to the runner's side of its contract,
 which the net package's semantics don't cover: a partition holds and Heal
 delivers in order; a powered-off host is silent, and a reset answers its peer
-after it is back; a killed process's peer reads what it wrote, then EOF; nothing
-of a boot reaches the next; what a partition held of a host's writes dies with
-its power; a host frozen whole answers no dial, and reads what was sent to it
-when it runs again.
+after it is back; a killed process's peer reads what it wrote, then EOF; a
+connection it hadn't accepted yet hears nothing of a power loss and is reset by
+a kill; a server bound to a loopback address is reached from its own host only;
+nothing of a boot reaches the next; what a partition held of a host's writes
+dies with its power; a host frozen whole answers no dial, and reads what was
+sent to it when it runs again.
 
 Depends on: device, dst, dsttest, realworld
 
@@ -24943,7 +24964,9 @@ Its model of TCP:
     answers its next packet with a reset), else it carries on with what was
     held.
 
-Addresses are "host:port"; "localhost" is the dialing host. A host named by an
+Addresses are "host:port"; "localhost" is the dialing host. A socket bound
+to "localhost", "127.0.0.1" or "::1" is reachable from its own host only,
+by any of its names (its Addr is "host:port" as any other's). A host named by an
 IP literal in canonical form ("10.0.0.1") has the net package's address types:
 *net.TCPAddr for listeners and connections, *net.UDPAddr for sockets and
 datagrams' sources, so code that type-asserts them works; other names are
@@ -24970,8 +24993,9 @@ Verified:
     sender writes in between arrives with it, not sooner. Healed after the
     last retransmission, it never arrives: the timer's next firing ends the
     connection.
-  - [crash-is-silent] A crashed host's peers see no EOF; after it restarts,
-    their next write leads to a reset.
+  - [crash-is-silent] A crashed host's peers see no EOF and no reset, those of
+    connections it hadn't accepted yet included; after it restarts, their next
+    write leads to a reset.
   - [power-loss-drops-held] What a partition holds of a host's writes dies with
     the host's power: after Heal its peer receives none of it; what the host
     wrote on an uncut link before the loss still arrives.
@@ -25079,6 +25103,11 @@ Verified:
     or by the kill of its process) resets it instead of sending a FIN: the peer
     reads what was written before, then ECONNRESET, never EOF; a close with
     nothing unread sends a FIN.
+  - [loopback-is-local] A listener bound to "localhost", "127.0.0.1" or "::1"
+    is reached from its own host (its processes included) and from no other:
+    a dial from elsewhere is refused. A UDP socket so bound receives no other
+    host's datagrams, and a send from it to another host fails with EINVAL,
+    as Linux's does.
   - [ip-hosts] A host named by an IP literal in canonical form has *net.TCPAddr
     addresses (listener, both ends of a connection) and *net.UDPAddr ones (a
     socket's local address, a datagram's source, a connected socket's peer),
