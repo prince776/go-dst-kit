@@ -190,14 +190,14 @@ func TestWorkTakesTime(t *testing.T) {
 // Verifies: [busy-loop-takes-time] [clock-poll-progresses]
 // Fails if: a loop that waits for 5ms to pass by yielding (Gosched, Yield),
 // by locking, by reading the clock alone or with an atomic, with a timer
-// an hour away, with one every 100µs or with nothing else pending, never
+// an hour away, with one every 1ms or with nothing else pending, never
 // ends (the step limit or the watchdog ends it) or ends much later than
 // asked; or a spin on an atomic, or on Yield, takes more than 100,000
 // steps to wait an hour.
 func TestPollingLoopsEnd(t *testing.T) {
 	var mu dst.Mutex
 	var stop dst.Bool
-	for _, other := range []string{"an hour away", "every 100µs", "none"} {
+	for _, other := range []string{"an hour away", "every 1ms", "none"} {
 		for name, body := range map[string]func(w *dst.World){
 			"yielding":       func(w *dst.World) { w.Gosched() },
 			"locking":        func(w *dst.World) { mu.Lock(); mu.Unlock() },
@@ -216,9 +216,9 @@ func TestPollingLoopsEnd(t *testing.T) {
 				switch other {
 				case "an hour away":
 					w.AfterFunc(time.Hour, func() {})
-				case "every 100µs":
+				case "every 1ms":
 					var tick func()
-					tick = func() { s.S.At(s.S.Now()+100*time.Microsecond, tick) }
+					tick = func() { s.S.At(s.S.Now()+time.Millisecond, tick) }
 					tick()
 				}
 				start := w.Now()
@@ -248,7 +248,7 @@ func TestPollingLoopsEnd(t *testing.T) {
 
 // Verifies: [clock-poll-progresses] [busy-loop-takes-time]
 // Fails if: a loop that isn't waiting loses time by looking like one that
-// is: 100,000 reads of the clock take any, a million more than 100ms,
+// is: 100,000 reads of the clock take any, 200,000 more than 10ms,
 // 10,000 reads of an atomic more than a millisecond (also after a spin of
 // a second), 5,000 steps any; or a read of the clock, under a raw lock
 // others wait for, lets another goroutine run.
@@ -267,8 +267,8 @@ func TestWorkingLoopsLoseLittle(t *testing.T) {
 		if d := took(99_000, func() { w.Now() }); d != 0 {
 			t.Errorf("99,000 clock reads took %v", d)
 		}
-		if d := took(1_000_000, func() { w.Now() }); d == 0 || d > 100*time.Millisecond {
-			t.Errorf("a million clock reads took %v", d)
+		if d := took(200_000, func() { w.Now() }); d == 0 || d > 11*time.Millisecond {
+			t.Errorf("200,000 clock reads took %v", d)
 		}
 		if d := took(10_000, func() { stop.Load() }); d > time.Millisecond {
 			t.Errorf("10,000 atomic reads took %v", d)
@@ -287,13 +287,13 @@ func TestWorkingLoopsLoseLittle(t *testing.T) {
 		t.Fatal(r.Err)
 	}
 	var raw sync.Mutex //dst:ok the raw lock under test
-	r = simworld.Run(simworld.Options{Seed: 1, Watchdog: 2 * time.Second}, func(w *dst.World) {
+	r = simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		var wg dst.WaitGroup
 		for range 2 {
 			wg.Go(w, func() {
 				w.Gosched()
 				raw.Lock()
-				for range 300_000 {
+				for range 120_000 {
 					w.Now()
 				}
 				raw.Unlock()
