@@ -39,6 +39,12 @@
 //     call, unary or streaming, ends its handler's context and fails the
 //     handler's receives and sends, whether or not either side is
 //     receiving at the time.
+//   - [server-knows-the-caller] In both Worlds a handler's context has
+//     the client's peer (its address, and the server's) and incoming
+//     metadata with ":authority", "user-agent" and "content-type" as
+//     grpc's client would send them, whatever the caller put in those
+//     keys; grpc.Peer gives the client the server's address. A simulated
+//     peer has no AuthInfo, as a real one without transport security.
 //   - [interceptors-run] Unary and stream interceptors wrap every call, on
 //     both sides.
 //   - [no-unpassable-option] NewServer and NewClient take grpc's own
@@ -89,6 +95,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -96,6 +103,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
@@ -472,6 +480,7 @@ func (s *Server) serveCall(c net.Conn) {
 	}
 	call := &serverCall{w: s.w, f: f, method: method, header: metadata.MD{}, trailer: metadata.MD{}}
 	call.in = &inbox{arrived: dst.MakeChan[struct{}](s.w, 1), taken: dst.MakeChan[struct{}](s.w, 1)}
+	ctx = peer.NewContext(ctx, &peer.Peer{Addr: c.RemoteAddr(), LocalAddr: c.LocalAddr()})
 	ctx = metadata.NewIncomingContext(ctx, md)
 	ctx = grpc.NewContextWithServerTransportStream(ctx, transportStream{call})
 	call.ctx = ctx
@@ -687,12 +696,33 @@ func ownNet(w *dst.World, target string) (string, grpc.DialOption, bool) {
 	}), true
 }
 
+// identity is what cc would send as ":authority" and "user-agent".
+// grpc works them out from the target and the options (WithAuthority,
+// WithUserAgent, ...), which only cc knows and doesn't tell, so they are
+// read from its fields.
+func identity(cc *grpc.ClientConn) (authority, userAgent string, err error) {
+	v := reflect.ValueOf(cc).Elem()
+	a := v.FieldByName("authority")
+	var u reflect.Value
+	if o := v.FieldByName("dopts"); o.Kind() == reflect.Struct {
+		if c := o.FieldByName("copts"); c.Kind() == reflect.Struct {
+			u = c.FieldByName("UserAgent")
+		}
+	}
+	if a.Kind() != reflect.String || u.Kind() != reflect.String {
+		return "", "", fmt.Errorf("dstgrpc: grpc %s keeps a ClientConn's authority and user agent where this adapter doesn't know to look", grpc.Version)
+	}
+	return a.String(), u.String(), nil
+}
+
 type client struct {
-	w      *dst.World
-	target string
-	unary  grpc.UnaryClientInterceptor
-	stream grpc.StreamClientInterceptor
-	closed bool
+	w         *dst.World
+	target    string
+	authority string
+	userAgent string
+	unary     grpc.UnaryClientInterceptor
+	stream    grpc.StreamClientInterceptor
+	closed    bool
 }
 
 // Close closes the connection: later calls fail with Canceled, as on a
@@ -798,6 +828,17 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 	// the server hears of it, as from grpc's RST_STREAM.
 	cs.stop = dst.AfterDone(ctx, func() { c.Close() })
 	md, _ := metadata.FromOutgoingContext(ctx)
+	md = md.Copy()
+	// grpc doesn't send the caller's values of the headers it sets
+	// itself.
+	for k := range md {
+		if reservedHeader(k) {
+			delete(md, k)
+		}
+	}
+	md.Set(":authority", cc.authority)
+	md.Set("content-type", "application/grpc")
+	md.Set("user-agent", cc.userAgent)
 	p := putString(nil, method)
 	p = binary.BigEndian.AppendUint64(p, uint64(timeout))
 	p = putMD(p, md)
@@ -806,6 +847,16 @@ func (cc *client) open(ctx context.Context, method string, wait bool) (*clientCa
 		return nil, cs.toStatus(err)
 	}
 	return cs, nil
+}
+
+// reservedHeader reports whether grpc keeps the metadata key k for
+// itself.
+func reservedHeader(k string) bool {
+	switch k {
+	case "content-type", "user-agent", "grpc-message-type", "grpc-encoding", "grpc-message", "grpc-status", "grpc-timeout", "te":
+		return true
+	}
+	return strings.HasPrefix(k, ":")
 }
 
 // ctxStatus is the status of a call its connection's err ended: ctx's
@@ -960,6 +1011,8 @@ func (cs *clientCall) applyCallOptions(opts []grpc.CallOption) {
 			*o.HeaderAddr = cs.header
 		case grpc.TrailerCallOption:
 			*o.TrailerAddr = cs.trailer
+		case grpc.PeerCallOption:
+			*o.PeerAddr = peer.Peer{Addr: cs.f.c.RemoteAddr(), LocalAddr: cs.f.c.LocalAddr()}
 		}
 	}
 }

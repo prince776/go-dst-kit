@@ -115,7 +115,11 @@ func NewClient(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn
 	if err != nil {
 		return nil, err
 	}
-	cc := &client{w: w, target: addr}
+	authority, agent, err := identity(check)
+	if err != nil {
+		return nil, err
+	}
+	cc := &client{w: w, target: addr, authority: authority, userAgent: agent}
 	var unary grpc.UnaryClientInterceptor
 	var stream grpc.StreamClientInterceptor
 	var chainU []grpc.UnaryClientInterceptor

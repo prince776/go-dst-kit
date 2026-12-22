@@ -340,6 +340,9 @@
 - In a simulation, cancelling a streaming `dstgrpc` call ends the server
   handler's context. It never did, so a subscription ran on after its client
   left. The client's `CloseSend` now returns nil, as gRPC's does.
+- A simulated `dstgrpc` handler's context has the client's `peer`,
+  `:authority`, `user-agent` and `content-type`, and `grpc.Peer` is filled
+  in. All were missing.
 
 ## v0.3.0 (2026-12-10), the first release
 
