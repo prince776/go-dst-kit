@@ -640,7 +640,7 @@ func main() {
 		}
 	}
 	for _, f := range ignored {
-		where := "it is built only with a tag this run can't guess, or never"
+		where := "no platform tried builds it with this Go (an ignore tag, or a Go version constraint)"
 		if len(f.on) > 0 {
 			var on []string
 			for _, p := range f.on {
@@ -1075,7 +1075,11 @@ func (m *migrator) file(f *ast.File) bool {
 		uses := m.wUses
 		m.decl(d)
 		if g, isVar := d.(*ast.GenDecl); isVar && g.Tok == token.VAR && m.wUses > uses && m.world == "__w" {
-			m.warn(g, "a package-level variable needs a World, and no flag can give one: move it into a type that has one, or pass the World to what uses it")
+			for _, spec := range g.Specs {
+				if v := spec.(*ast.ValueSpec); nodeUsesName(v, "__w") {
+					m.warn(v, "the package-level variable "+v.Names[0].Name+" needs a World, and no flag can give one: move it into a type that has one, or pass the World to what uses it")
+				}
+			}
 		}
 		if fallback != "" && m.wUses > uses {
 			if strings.HasPrefix(fallback, "ctx:") {

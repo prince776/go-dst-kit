@@ -1647,7 +1647,7 @@ func TestMigrateSmall(t *testing.T) {
 		}
 	}
 	for _, w := range []string{"exported Events: its <-chan int becomes a dst.Chan, losing its direction", "exported field Logger.Done: its chan struct{}",
-		"a package-level variable needs a World, and no flag can give one"} {
+		"the package-level variable now needs a World, and no flag can give one"} {
 		if !strings.Contains(stderr, w) {
 			t.Errorf("want %q reported:\n%s", w, stderr)
 		}
