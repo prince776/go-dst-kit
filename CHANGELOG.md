@@ -338,6 +338,8 @@
   `html/template` and `text/template`), and where a variable or parameter
   is named `dst`, as `io.Copy`'s are. It now names types as the file
   does, and renames such a variable (and says so).
+- `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
+  or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
 
 ## v0.3.0 (2026-12-10), the first release
 

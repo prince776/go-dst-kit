@@ -13056,6 +13056,16 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `http.Serve`, `ListenAndServe`, `srv.Serve`, `srv.Shutdown`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, srv, ln)`, `dsthttp.ListenAndServe(w, srv)`, `dsthttp.Shutdown(w, srv, ctx)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers and the `*http.Server` are unchanged; the real World is the net/http call with the objects given; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServer(w, opts...)`, `dstgrpc.NewClient(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
+| `tls.Dial`, `DialWithDialer`, `tls.Dialer`, `tls.Listen` | `tls.Client` and `tls.NewListener` over `w.Net()`'s conns and listeners | by hand; dstlint reports these |
+| `smtp.Dial`, `SendMail`, `textproto.Dial`, `net/rpc` (and `jsonrpc`), `log/syslog` | the package's constructor over a `w.Net()` conn where it starts no goroutine (`smtp.NewClient`, `textproto.NewConn`); else a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) | dstlint reports these |
+| `net.Interfaces`, `InterfaceAddrs`, `InterfaceByName`, `InterfaceByIndex` | none | the real host's network cards |
+| `tls.LoadX509KeyPair`, `http.ServeFile`, `http.Dir`, `zip.OpenReader`, `template.ParseFiles`, `ParseGlob`, `debug/*`'s `Open`, `plugin.Open` | the form that takes a reader or an `fs.FS`, over `w.FS()` (`dst.Open`, `dst.DirFS`) | they read the real disk while the program writes the World's; dstlint reports them |
+| `httputil.ReverseProxy` and `NewSingleHostReverseProxy` without a `Transport` | `Transport: dsthttp.Transport(w)` | a nil Transport is the real network |
+| `os.StartProcess`, `FindProcess`, `exec.LookPath`, `os/user`, `net/http/cgi`, `fcgi.Serve` | none | processes and the host's databases are the test process's; dstlint reports them |
+| `os.Stdin`, `fmt.Scan`, `Scanf`, `Scanln` | an `io.Reader` the program is given | the test process's input |
+| `sql.Open`, `OpenDB` | a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) behind your own interface | database/sql runs goroutines of its own and its driver does real I/O |
+| `cookiejar.New` | none | the jar reads the real clock to expire cookies (rule `real-clock`) |
+| `syscall`'s file, socket, process and time calls (`Open`, `Write`, `Socket`, `Kill`, `Syscall`, ...) | `w.FS()`, `w.Net()`, `w.Now()`, or none | a raw system call goes to the real kernel; dstlint reports them |
 <!-- end generated -->
 
 **Why `Yield` and `Gosched` both exist.** In the real World both are
@@ -14902,6 +14912,8 @@ over workers.
   `html/template` and `text/template`), and where a variable or parameter
   is named `dst`, as `io.Copy`'s are. It now names types as the file
   does, and renames such a variable (and says so).
+- `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
+  or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
 
 ## v0.3.0 (2026-12-10), the first release
 

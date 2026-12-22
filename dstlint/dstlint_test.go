@@ -290,3 +290,11 @@ func TestRootContext(t *testing.T) {
 func TestCallOpCtx(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "callopctx")
 }
+
+// Verifies: [flags-map-order]
+// Fails if: a range over maps.Keys, Values or All (directly, collected,
+// or through a variable) making World operations goes unreported, or one
+// over a sorted copy is reported.
+func TestMapsOrder(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "maporder")
+}
