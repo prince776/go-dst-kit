@@ -113,7 +113,10 @@ func (c *Cond) WaitAsFor(why string, d time.Duration) {
 	tm.Stop()
 }
 
-// Signal wakes one goroutine waiting on c, if there is any.
+// Signal wakes one goroutine waiting on c, if there is any. In a
+// simulated World, Signal and Broadcast without c.L held (a *Mutex or
+// *RWMutex) are scheduling points: another goroutine may begin to wait
+// first, or not ([unlocked-signal-yields]).
 func (c *Cond) Signal() {
 	if sched.Active() && c.simWake(false) { // inlined: the real World's cost is the flag
 		return
@@ -134,6 +137,9 @@ func (c *Cond) Broadcast() {
 // a callback of their scheduler's loop, reporting whether it did.
 func (c *Cond) simWake(all bool) bool {
 	sched.RaceOff() // race detection: the bookkeeping's sync hidden
+	if t := sched.CurrentTask(); t != nil && !c.locked(t) {
+		t.Sched().Yield()
+	}
 	if c.waiters.Load() == 0 {
 		sched.RaceOn()
 		return false
@@ -151,6 +157,19 @@ func (c *Cond) simWake(all bool) bool {
 		s.WakeOne(c)
 	}
 	sched.RaceOn()
+	return true
+}
+
+// locked reports whether t holds c.L, as far as can be told: a lock of
+// another type counts as held. Then no goroutine can begin to wait before
+// t unlocks it, and the Signal's moment makes no difference.
+func (c *Cond) locked(t *sched.Task) bool {
+	switch l := c.L.(type) {
+	case *Mutex:
+		return l.holder.Load() == t
+	case *RWMutex:
+		return l.writer.Load() == t && l.wstate.Load()&rwPending == 0
+	}
 	return true
 }
 

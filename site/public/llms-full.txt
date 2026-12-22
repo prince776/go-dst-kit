@@ -9590,6 +9590,13 @@ is a function of the seed.
 Every World operation is a **scheduling point**. That includes `Lock`,
 `RLock` and dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so
 both races between critical sections and lock-free races are explored.
+Operations that only let others go on (`Unlock`, `RUnlock`, `Done`, and
+`Signal` with the lock held) aren't, because nobody could tell when they
+happened. There are two exceptions: the unlocks of a lock that the run has
+called `TryLock` or `TryRLock` on, and `Signal` or `Broadcast` without the
+lock. The `Do` of a `Once` that has finished and a `Wait` whose count is
+already zero aren't scheduling points either: the code around them runs as
+one piece.
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need [race
 detection](https://go-dst-kit.prince776.dev/guides/race.md) or ordinary tests under `-race`
@@ -10926,6 +10933,20 @@ differences](https://go-dst-kit.prince776.dev/reference/fault-spec.md#where-linu
   function of package `dst` that takes one. It fails if any of them is
   neither exercised by the model nor listed with the reason it isn't, so
   a new method fails it until someone decides how to check it.
+
+**Goroutines.** Locks, channels and timers have no single right answer,
+so here the *set* of outcomes is compared. `internal/outcomes` and
+`internal/sched`'s `TestChanMatchesGo` generate small programs of two to
+four goroutines, and a model of Go's rules lists every outcome each
+program can have. Then:
+
+- **The simulation reaches all of them, and no other**
+  ([sync-matches-go], [timers-match-go], [chan-matches-go]). An outcome
+  that no seed finds is a class of bugs the kit would miss. One that Go
+  can't produce is a false alarm.
+- **Real Go stays within the model.** For locks, `WaitGroup`, `Cond`,
+  `Once`, atomics and timers, `TestModelMatchesRealGo` runs the programs
+  on real Go with random delays, so the model itself is checked.
 
 **The network.** `TestNetIsTheModel` ([net-behaves-like-os]) runs random
 scripts of 60 socket operations, each with the result a network must
@@ -15052,6 +15073,13 @@ over workers.
 - `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
   the migration (or as broken before it). It now says the package was not
   checked.
+- A `TryLock` or `TryRLock` never failed against a goroutine whose locked
+  section did nothing another could see, so the code for a taken lock went
+  untested. Once a run has called a Try on a lock, its unlocks are
+  scheduling points.
+- `Cond.Signal` and `Broadcast` called without the Cond's lock are
+  scheduling points: another goroutine may begin to wait just before, as
+  in Go. Seeds of programs that do this, or call a Try, play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -17464,6 +17492,11 @@ finds them before running.
 Verified:
   - [same-code-both-worlds] The contract suite passes unchanged against the real
     World and the simulated one.
+  - [unlocked-signal-yields] In a simulation, a Cond's Signal or Broadcast by
+    a goroutine that doesn't hold its L (a *Mutex or *RWMutex) is a scheduling
+    point, before it wakes anyone: a goroutine that checked the condition just
+    before may be waiting by then, or not yet. With L held it isn't: no one
+    could begin to wait.
   - [cond-wakes-within-step] In a simulation, a Cond's Signal and Broadcast
     wake its waiters from a goroutine, from a callback the scheduler runs
     between steps (a timer, a crash hook), and from a goroutine's deferred end;
@@ -18387,7 +18420,10 @@ func (c *Cond) Broadcast()
     Broadcast wakes all goroutines waiting on c.
 
 func (c *Cond) Signal()
-    Signal wakes one goroutine waiting on c, if there is any.
+    Signal wakes one goroutine waiting on c, if there is any. In a simulated
+    World, Signal and Broadcast without c.L held (a *Mutex or *RWMutex) are
+    scheduling points: another goroutine may begin to wait first, or not
+    ([unlocked-signal-yields]).
 
 func (c *Cond) Wait()
     Wait atomically unlocks c.L and suspends the caller until Signal or
@@ -18628,7 +18664,14 @@ type Mutex struct {
     Verified:
       - [lock-is-a-scheduling-point] Another goroutine may run before Lock or
         TryLock (of a Mutex or an RWMutex) acquires. So a lost update across two
-        locked sections is found.
+        locked sections is found. And once a run has called TryLock or TryRLock
+        on a lock, before an Unlock or RUnlock of it releases: so a Try can find
+        the lock held by a section that does nothing else another goroutine
+        could see.
+      - [sync-matches-go] A small program of Mutexes, RWMutexes, a WaitGroup,
+        a Cond, a Once and atomics has in a simulation, over the seeds, the
+        outcomes Go's rules allow it and no other: every order of its operations
+        (internal/outcomes).
       - [no-touch-after-release] Outside a simulation, an Unlock or RUnlock (of
         a Mutex or RWMutex) and a WaitGroup's Done don't touch their primitive
         once they have released it, as sync's don't: whoever goes next (the next
@@ -18924,6 +18967,12 @@ type Timer struct {
     Timer is time.Timer for a World.
 
     Verified:
+      - [timers-match-go] A small program of Sleeps, AfterFuncs with their
+        Stops, selects on two timers and a Mutex has in a simulation, over the
+        seeds, the outcomes Go's rules allow it and no other; with exact time,
+        those in which time passes only while all goroutines wait, and then
+        goroutines that hold and ask for locks at different times get them in
+        the order Go gives them (internal/outcomes).
       - [timer-chans-receive-only] A Timer's and a Ticker's C, and Done's
         channel, are receive-only in both Worlds, as time.Timer.C and ctx.Done()
         are: Send, TrySend, OnSend and Close panic on them.
@@ -19184,6 +19233,10 @@ type WaitGroup struct {
     an Add or Done from a goroutine the simulation didn't start, while simulated
     goroutines wait on the group, fails the run as misuse (a check made only
     while a simulation runs).
+
+    In a simulation a Wait that finds the count at zero returns at once and is
+    no scheduling point. (As one, it made a Wait that comes before the Add it
+    should have waited for, a common bug, a quarter rarer.)
 
     Verified:
       - [wait-follows-done] Outside a simulation, Wait returns only after every
