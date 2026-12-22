@@ -290,7 +290,7 @@ func TestRaceLoopTakesNoTaskClock(t *testing.T) {
 	run := func(c clockCase, mode string, seed uint64) (int, string) {
 		label := fmt.Sprintf("%s %s %d", c.name, mode, seed)
 		logBase := filepath.Join(dir, strings.NewReplacer("/", "_", " ", "_").Replace(label))
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopTakesNoTaskClock$", "-test.count=1")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopTakesNoTaskClock$", "-test.count=1", "-test.timeout=5m")
 		cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s@%s@%d", loopClockEnv, c.name, mode, seed),
 			"GORACE=log_path="+logBase+" halt_on_error=0 history_size=7")
 		if mode == "sim" {

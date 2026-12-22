@@ -141,14 +141,14 @@ func TestRaceTimerTokenPerArm(t *testing.T) {
 	dir := t.TempDir()
 	run := func(c tokCase, mode string, seed uint64) int {
 		logBase := filepath.Join(dir, fmt.Sprintf("%s-%s-%d", c.name, mode, seed))
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceTimerTokenPerArm$", "-test.count=1")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceTimerTokenPerArm$", "-test.count=1", "-test.timeout=5m")
 		cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s@%s@%d", timerTokEnv, c.name, mode, seed),
 			"GORACE=log_path="+logBase+" halt_on_error=0 history_size=7")
 		if mode == "sim" {
 			cmd.Env = append(cmd.Env, sched.RaceEnv+"=1")
 		}
 		out, _ := cmd.CombinedOutput()
-		if strings.Contains(string(out), "TIMERTOK-ERR") {
+		if o := string(out); strings.Contains(o, "TIMERTOK-ERR") || strings.Contains(o, "panic: test timed out") { // a plain one hung once, in CI: its stacks say where
 			t.Fatalf("%s %s seed %d: %s", c.name, mode, seed, out)
 		}
 		n := 0
