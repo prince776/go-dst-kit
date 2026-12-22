@@ -808,6 +808,10 @@ func TestCutSeedsAreNotHung(t *testing.T) {
 	if !strings.Contains(reported, "cut short") || !strings.Contains(reported, "counted as not run, not as hung: seeds ") {
 		t.Fatalf("the report doesn't say which seeds were cut off:\n%.2000s", reported)
 	}
+	// Rerunning the hung seed for a bundle would outlast the test.
+	if !strings.Contains(reported, "bundle: none: the seed hung, and the test's time is up") {
+		t.Fatalf("the hung seed was run again for its bundle:\n%.2000s", reported[max(0, len(reported)-2000):])
+	}
 }
 
 // Verifies: [sweep-honours-deadline] (which ended seeds hung)
