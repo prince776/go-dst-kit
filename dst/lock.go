@@ -4,14 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
 
 	"github.com/prince776/go-dst-kit/internal/devmark"
 )
 
 // ErrLocked is returned by LockFile when another holder has the lock. It
-// wraps syscall.EWOULDBLOCK, as flock(2)'s error does.
-var ErrLocked = fmt.Errorf("file is locked: %w", syscall.EWOULDBLOCK)
+// wraps syscall.EWOULDBLOCK, as flock(2)'s error does (EAGAIN, the same
+// error, on wasip1, whose syscall package has no other name for it).
+var ErrLocked = fmt.Errorf("file is locked: %w", errWouldBlock)
 
 // FileLocker is a filesystem with advisory file locks. The real World's (on
 // unix) and the simulated disk are FileLockers.

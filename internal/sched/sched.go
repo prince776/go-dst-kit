@@ -3440,6 +3440,8 @@ func (s *Scheduler) Shutdown() {
 // it every task, timer, log and machine of the run) kept all of it alive
 // until the process ended. After Release a parked goroutine's Task is a
 // shell: no Scheduler, no Machine state, no timer ([released-runs-hollow]).
+// A World a goroutine of no run still holds stays usable: its operations
+// do nothing and its clock stands still ([late-callers-survive]).
 // A run the watchdog aborted is left as it is: the goroutine that held
 // the baton may still be running, and will halt at its next World
 // operation, through the Scheduler. Release reports whether it let go,
@@ -3455,7 +3457,10 @@ func (s *Scheduler) Release() bool {
 		}
 	}
 	for _, m := range s.machines {
-		m.s, m.onCrash, m.sigs, m.onDrain, m.World, m.host = nil, nil, nil, nil, nil, nil
+		// It keeps the Scheduler (emptied below) and a host with no steps
+		// or drift: a goroutine of no run may still read the clock
+		// ([late-callers-survive]).
+		m.onCrash, m.sigs, m.onDrain, m.World, m.host = nil, nil, nil, nil, releasedHost
 	}
 	s.tasks, s.runnable, s.cur, s.spinners, s.lastStepper, s.lastPick = nil, nil, nil, nil, nil, nil
 	s.events, s.machines, s.queues, s.locals, s.streams = nil, nil, nil, nil, nil
@@ -3467,6 +3472,10 @@ func (s *Scheduler) Release() bool {
 	s.running.Store(nil)
 	return true
 }
+
+// releasedHost is every released machine's host: a clock that was never
+// touched.
+var releasedHost = &Host{}
 
 // parkedGoroutines and parkedRuns are Parked's counts.
 var parkedGoroutines, parkedRuns atomic.Int64

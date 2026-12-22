@@ -12,6 +12,7 @@ type Case interface {
 	isNil() bool
 	isDefault() bool
 	// simulated World
+	isNative() bool // on a native Go channel, which no simulated wait sees
 	ready() bool
 	commit()
 	// enqueue waits on the case, as arm idx of sel, and returns its
@@ -61,6 +62,17 @@ func Default(fn func()) Case { return defaultCase{fn} }
 // ready. Cases on nil channels are never ready; with no cases it blocks
 // forever.
 //
+// In a simulated World a case on a native Go channel (one wrapped by
+// RecvOnly) fails the run with an EscapeError: the simulation can't wait
+// on it, and a case that is quietly never ready would hide a bug.
+//
+// Verified:
+//   - [native-select-fails] In a simulation, Select, Select2 and Select3
+//     with a case on a native channel, in any position, with or without a
+//     Default, ready or not, fail the run with an EscapeError naming the
+//     select's line. A nil native channel stays a nil channel, and the
+//     real World waits on a native one as before.
+//
 // In the real World it uses reflection (about 4x the cost of a native
 // select); Select2 and Select3 are native for two or three cases.
 func Select(w *World, cases ...Case) {
@@ -71,6 +83,11 @@ func Select(w *World, cases ...Case) {
 	s := w.s
 	if !s.Yield() {
 		return // a goroutine of no run: no case runs ([foreign-caller-survives])
+	}
+	for _, c := range cases {
+		if c.isNative() {
+			s.Escape(nativeInSelect)
+		}
 	}
 	var def Case
 	for _, i := range s.Perm(len(cases)) {
@@ -135,6 +152,9 @@ func (o Op[T]) fire(v T, ok bool) {
 
 func (o Op[T]) isNil() bool     { return o.c.sim == nil }
 func (o Op[T]) isDefault() bool { return false }
+func (o Op[T]) isNative() bool  { return o.c.sim == nil && o.c.ro != nil }
+
+const nativeInSelect = "a select has a case on a native Go channel (dst.RecvOnly wraps one, or a real World made it): a simulated World can't wait on it, so the case would never be ready. Make the channel with dst.MakeChan(w, n), or fake the library that hands it out"
 
 // ready polls the case, as selectgo's first pass: for a send, with
 // selectgo's read of the channel under race detection
@@ -201,6 +221,7 @@ type defaultCase struct{ fn func() }
 
 func (d defaultCase) isNil() bool                      { return false }
 func (d defaultCase) isDefault() bool                  { return true }
+func (d defaultCase) isNative() bool                   { return false }
 func (d defaultCase) ready() bool                      { return true }
 func (d defaultCase) commit()                          { d.run() }
 func (d defaultCase) enqueue(*sched.SelState, int) any { return nil }

@@ -245,6 +245,11 @@
 //     seed meets it. A single run (-dst.seed, RunSeed) never fails for it.
 //     Mark counts a name (Count, Report.Coverage), at any time, without
 //     requiring it.
+//   - [empty-sweep-noted] Run logs, for a sweep that passes, what it can't
+//     have tested: the faults that were on in some seed and fired in none
+//     (built-in or the test's own; a property has no moment it fires and
+//     isn't listed), and that no behaviour was declared with Sometimes. A
+//     note never fails the test, and a failing sweep has none.
 //   - [sometimes-in-setup] Sometimes called once setup has returned
 //     panics, naming the behaviour: a requirement declared only where it
 //     happens could never fail.
@@ -508,6 +513,11 @@
 //     goroutines it left parked for good keep only shells, their stacks,
 //     and what their own frames hold; a run the watchdog aborted is left
 //     whole (its last goroutine may still be running).
+//   - [late-callers-survive] A goroutine the World didn't start, still
+//     running once the run's Result is complete, can use what it holds of
+//     the run without crashing the process: a socket or a file handle
+//     answers that it is closed, the disk is empty, and the World's
+//     operations do nothing.
 //   - [nondeterminism-located] Run, Sweep and Plants report a
 //     nondeterministic seed alike (Run and Plants as a failure, Sweep in
 //     its log, the test judging the report): with where its runs first

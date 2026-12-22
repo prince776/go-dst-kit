@@ -103,6 +103,9 @@ jobs:
           key: platforms
       - run: go test -count=1 -tags purego ./internal/goid ./internal/sched
       - run: CGO_ENABLED=0 GOARCH=386 go test -count=1 ./internal/goid ./internal/sched
+      # What production links builds on the targets CI never runs: wasm,
+      # the BSDs, Solaris, AIX, Plan 9.
+      - run: tools/build-targets.sh
 
   macos:
     # The core on macOS arm64, the latest Go, without -race: what Linux

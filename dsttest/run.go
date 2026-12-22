@@ -203,6 +203,7 @@ type Result struct {
 	// worker pipe in a runRecord.
 	checkpoints []uint64 // the fingerprint every CheckpointEvery steps
 	expect      []string // the names the setup declared with Sometimes
+	unfired     []string // the faults on in the run that never fired (unfired.go)
 	// watchProblems are the warnings of the watches turned off for
 	// misbehaving (a run that records events: Harness.Watch).
 	watchProblems []string
@@ -663,6 +664,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if res.Err != nil {
 		res.Kind = failureOf(res.Err).Kind
 	}
+	res.unfired = unfired(h.faults, h.cover)
 	res.Notes = h.notes
 	res.watchProblems = h.watchProblems
 	if res.Err != nil {
@@ -994,6 +996,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 	t.Logf("%d seeds from %d: %v simulated in %v (%.0fx), %d steps%s", rep.Runs, rep.FirstSeed, rep.SimTime.Round(time.Millisecond), rep.Wall.Round(time.Millisecond), float64(rep.SimTime)/float64(max(rep.Wall, 1)), rep.Steps, cappedBy)
 	if len(rep.Coverage) > 0 {
 		t.Logf("coverage (seeds that reached it, and times summed over seeds):%s", coverageTable(rep))
+	}
+	for _, line := range emptySweepNotes(rep) {
+		t.Logf("%s", line)
 	}
 	if line := statesLine(rep); line != "" {
 		t.Logf("%s", line)

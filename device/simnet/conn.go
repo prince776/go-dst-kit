@@ -111,16 +111,19 @@ func (n *Network) prune() {
 // connection it can reach (live, pruned but still held, queued at a
 // listener, being dialed) loses its unread and in-flight data, every UDP
 // socket its datagrams, and the network its tables. A goroutine the run
-// left parked may hold a connection in its frame; it keeps a shell.
-// Nothing uses the network again ([released-runs-hollow]).
+// left parked may hold a connection in its frame; it keeps a shell
+// ([released-runs-hollow]). Every socket is closed: a goroutine the World
+// didn't start (net/http's, for a connection) may use one later, and gets
+// net.ErrClosed ([late-callers-survive]).
 func (n *Network) Release() {
 	hollow := func(e *endpoint) {
 		if e == nil || e.peer == nil {
 			return // nil, or hollowed already
 		}
 		for _, x := range []*endpoint{e, e.peer} {
+			x.closed = true
 			x.out.segs, x.out.n, x.out.from, x.out.to = nil, nil, nil, nil
-			x.buf, x.err, x.n, x.h, x.out = nil, nil, nil, nil, nil
+			x.buf, x.err, x.h, x.out = nil, nil, nil, nil
 		}
 		e.peer.peer, e.peer = nil, nil
 	}
@@ -141,10 +144,10 @@ func (n *Network) Release() {
 			for _, e := range l.queue {
 				hollow(e)
 			}
-			l.queue = nil
+			l.queue, l.closed = nil, true
 		}
 		for _, pc := range h.packets {
-			pc.buf = nil
+			pc.buf, pc.closed = nil, true
 		}
 		h.listeners, h.packets = nil, nil
 	}
@@ -363,6 +366,9 @@ func (n *Network) misused(what string, h *host, owner string, inc, born int) {
 }
 
 func (e *endpoint) live(op string) {
+	if e.out == nil {
+		return // released: closed, and no host to ask ([late-callers-survive])
+	}
 	e.n.misused(op+" on "+e.local.String()+"->"+e.rem.String(), e.h, e.owner, e.inc, e.born)
 }
 
