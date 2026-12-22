@@ -644,6 +644,11 @@ func allPOCCases() []pocCase {
 	out = append(out, leakCases(builtinDisk, "builtin")...)
 	out = append(out, leakCases(userDisk, "user")...)
 	out = append(out, userVariants()...)
+	if os.Getenv("DST_POC_REVIEW") != "" {
+		out = append(out, reviewCases()...)
+		out = append(out, reviewCases2()...)
+		out = append(out, reviewCases3()...)
+	}
 	if os.Getenv("DST_POC_EXTRAS") != "" {
 		out = append(out, awExtras()...)  // race POC AW's extra cases, outside the 94-case comparison
 		out = append(out, aw2Extras()...) // race POC AW2's extra cases

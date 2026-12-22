@@ -10,6 +10,7 @@ package racereport
 
 import (
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -551,6 +552,8 @@ func (ru Rules) markedRules() Rules {
 // kit goroutine, a kit frame, two test-file accesses); kept otherwise. A
 // device-code access is the device's whoever wrote the frames on top (a
 // dst primitive the device calls, the kit's own mount table).
+var reviewDevLoop = os.Getenv("DST_REV_DEVLOOP") == "1"
+
 func (ru Rules) classifyMarked(r Report) Verdict {
 	mr := ru.markedRules()
 	var v Verdict
@@ -582,6 +585,9 @@ func (ru Rules) classifyMarked(r Report) Verdict {
 		return v
 	}
 	for k, a := range r.Accesses {
+		if reviewDevLoop && dev[k] {
+			continue // review: the kit-goroutine rule only for sides that aren't device code (POC-AW2 §5.1 8.4)
+		}
 		if !a.Main && mr.KitGoroutine(r.Goroutines[a.Goroutine]) {
 			v.Why = "access " + strconv.Itoa(k) + " is by the scheduler's goroutine " + strconv.Itoa(a.Goroutine) + " (created at " + r.Goroutines[a.Goroutine].Created[0].String() + ")"
 			return v
