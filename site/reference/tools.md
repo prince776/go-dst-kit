@@ -70,7 +70,7 @@ binary they build once and keep in the bundle's `.dst-at` directory
 names the one to use. The bundle names the environment variables the test
 read (never their values), and both commands stop when one that was set is
 unset now, or the reverse: set it as it was, as the seed's `replay:` line
-shows (`KV_PLANT=… go test ...`).
+shows (`KV_PLANT="${KV_PLANT?}" go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran

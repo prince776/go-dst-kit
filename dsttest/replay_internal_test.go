@@ -72,6 +72,7 @@ func TestReplayCommand(t *testing.T) {
 // the path, or a recorded detection flag as --test_arg, or rules_go's
 // race setting for a run with race detection.
 func TestBazelReplayCommand(t *testing.T) {
+	noProcessReplayFlags(t)
 	t.Setenv(envTestTarget, "//store:store_test")
 	got := replayCommand("TestStore/sub", 1, Path{Seed: 42}, nil)
 	want := "bazel test //store:store_test --test_filter='^TestStore$/^sub$' --test_arg=-dst.seed=42 --test_arg=-dst.v --test_output=streamed --cache_test_results=no"
@@ -98,4 +99,12 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// noProcessReplayFlags leaves this binary's own build and flags (-race,
+// -short) out of replay lines a test compares in full.
+func noProcessReplayFlags(t *testing.T) {
+	prev := processReplayFlags
+	t.Cleanup(func() { processReplayFlags = prev })
+	processReplayFlags = func() []string { return nil }
 }

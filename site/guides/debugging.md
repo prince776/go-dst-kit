@@ -16,7 +16,7 @@ seed 2 failed: final check "every write applied once" failed: 599 writes acknowl
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 6f8f21f814d3dcee
-    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
+    replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
 
@@ -71,6 +71,13 @@ dst explain DIR 'fault 4'    # the cluster just after fault 4
 dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
 dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
 ```
+
+The `replay:` line carries what decides the run: `-race`, build tags,
+`-short`, the `-dst` flags such as `-dst.strict` and `-dst.lockdep`, and,
+after `-args`, your test's own flags. It can't carry the values of the
+environment variables the test read, which are never recorded:
+`NAME="${NAME?}"` takes each from your shell, and fails where it isn't
+set.
 
 If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
 partition, restart and lost write, in simulated time. To add your own

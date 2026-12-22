@@ -1,12 +1,14 @@
 package dsttest
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
+	"testing"
 
 	"github.com/prince776/go-dst-kit/internal/execution"
 	"github.com/prince776/go-dst-kit/internal/sched"
@@ -286,12 +288,12 @@ func runFlag(k int) string { return fmt.Sprintf("-dst.run=%d", k) }
 // when it is not the first): -race when the run had race detection, the
 // build tags the test binary was built with, -run for the test, each
 // level of a subtest's path anchored and quoted, -v so the event log shows,
-// the package, then the path, -dst.v and the detection flags the run had
-// by flag, as its record carries them (Result.detection: -dst.leaks,
-// -dst.leaksatexit, -dst.useafterclose, -dst.lockdep, -dst.lockdepmax=N,
-// -dst.race; and "-race" when race detection was on, which is the
-// build's; [replay-command]).
+// the package, then the path, -dst.v, the -dst flags the run had, as its
+// record carries them (Result.detection, from detectionFlags), and what
+// this process was built and run with (processReplayFlags:
+// [replay-command]).
 func replayCommand(name string, call int, p Path, detection []string) string {
+	detection = append(slices.Clone(detection), processReplayFlags()...)
 	if target := os.Getenv(envTestTarget); target != "" {
 		return bazelReplayLine(target, name, call, p, detection)
 	}
@@ -322,7 +324,9 @@ func bazelReplayLine(target, name string, call int, p Path, detection []string) 
 		cmd += " --test_arg=" + runFlag(call)
 	}
 	for _, f := range detection {
-		cmd += " --test_arg=" + f
+		if !isBuildFlag(f) { // Bazel's own configuration builds the test
+			cmd += " --test_arg=" + quoteArg(f)
+		}
 	}
 	return cmd + " --test_output=streamed --cache_test_results=no"
 }
@@ -332,6 +336,22 @@ func replayLine(name string, call int, p Path, tags, pkg string, detection []str
 	cmd := "go test"
 	if race {
 		cmd += " -race"
+	}
+	// The flags by where go test takes them: a build's, its own (-short),
+	// the kit's, and the test's, after -args.
+	var kit, test []string
+	short := false
+	for _, f := range detection {
+		switch {
+		case isBuildFlag(f):
+			cmd += " " + quoteArg(f)
+		case f == shortFlag:
+			short = true
+		case strings.HasPrefix(f, "-dst."):
+			kit = append(kit, f)
+		default:
+			test = append(test, f)
+		}
 	}
 	if tags != "" {
 		cmd += " -tags " + tags
@@ -344,15 +364,68 @@ func replayLine(name string, call int, p Path, tags, pkg string, detection []str
 	if call >= 2 {
 		cmd += " " + runFlag(call)
 	}
-	// The detection flags the run had by flag, as its record carries
-	// them ([replay-command]): a replay is a fresh process, and without
-	// them a leak or lockorder seed's replay passes. Options' own Leaks,
-	// LeaksAtExit, UseAfterClose, Lockdep and LockdepMaxOrders the test
-	// sets itself.
-	for _, f := range detection {
-		cmd += " " + f
+	// Without them a leak, lockorder or strict seed's replay passes: it is
+	// a fresh process. What Options say the test sets itself.
+	for _, f := range kit {
+		cmd += " " + quoteArg(f)
+	}
+	if short {
+		cmd += " -short"
+	}
+	if len(test) > 0 { // -args: go test takes none of these for its own
+		cmd += " -args"
+		for _, f := range test {
+			cmd += " " + quoteArg(f)
+		}
 	}
 	return cmd
+}
+
+const shortFlag = "-test.short"
+
+// isBuildFlag reports whether f, one of processReplayFlags', shapes the
+// test binary's build.
+func isBuildFlag(f string) bool {
+	return f == "-asan" || f == "-msan" || strings.HasPrefix(f, "-ldflags=")
+}
+
+// quoteArg is s as one shell word, quoted only if it has to be.
+func quoteArg(s string) string {
+	for _, r := range s {
+		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-", r) {
+			return shellQuote(s)
+		}
+	}
+	return s
+}
+
+// processReplayFlags is what this process was built and run with that a
+// replay needs too, and that no run's record carries: the build's -race,
+// -asan, -msan and -ldflags (-tags the line has by itself), -short, and
+// every flag the command line gave that is neither go test's nor the
+// kit's, so the test's own. A variable: a test of the line's text clears
+// it.
+var processReplayFlags = func() []string {
+	var out []string
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			switch {
+			case (s.Key == "-race" || s.Key == "-asan" || s.Key == "-msan") && s.Value == "true":
+				out = append(out, s.Key)
+			case s.Key == "-ldflags" && s.Value != "":
+				out = append(out, "-ldflags="+s.Value)
+			}
+		}
+	}
+	if testing.Testing() && testing.Short() {
+		out = append(out, shortFlag)
+	}
+	flag.Visit(func(f *flag.Flag) {
+		if !strings.HasPrefix(f.Name, "test.") && !strings.HasPrefix(f.Name, "dst.") {
+			out = append(out, "-"+f.Name+"="+f.Value.String())
+		}
+	})
+	return out
 }
 
 // raceBuildFlag takes "-race" out of a run's detection flags: the run had

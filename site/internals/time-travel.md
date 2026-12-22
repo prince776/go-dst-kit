@@ -379,8 +379,9 @@ kit read them on every run.
 
 `dst explain` and `dst debug` compare the names with their environment
 before they build or replay, and stop at a difference. The seed's
-`replay:` line starts with `NAME=…` for each that was set, the `…`
-standing for the value it had. So do the commands the tools hand out for
+`replay:` line starts with `NAME="${NAME?}"` for each that was set: the
+value was never recorded, so it comes from your shell, and the line refuses
+to run where there is none (a Bazel line has `--test_env=NAME`). So do the commands the tools hand out for
 the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
 "look there" lines. `dst debug -vscode`'s configuration has the names in
 its `env`, each with a placeholder for the value, never the value. A value
@@ -394,7 +395,7 @@ compares: a variable that now differs from it was set by the test before
 its `Run`. The capture's replay compares again at the end of its `Run`,
 for variables set inside the run (a setup's `os.Setenv`). Such a name is
 marked `set_by_test` in the manifest (name only), left out of the
-replay line's `NAME=…`, and skipped by the environment check, since the
+replay line's `NAME="${NAME?}"`, and skipped by the environment check, since the
 test sets it again in every replay. A variable the test sets back to its
 first value, or unsets before the `Run` ends, isn't seen, and counts as
 the user's, as before.

@@ -147,7 +147,7 @@ func explainCmd(args []string, out io.Writer) error {
 func explain(b *bundle.Bundle, window time.Duration, last int) Explanation {
 	m := b.Manifest
 	f := m.Failure
-	x := Explanation{Test: m.Test, Path: m.Path, Replay: bundle.EnvPrefix(m.Env) + m.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
+	x := Explanation{Test: m.Test, Path: m.Path, Replay: bundle.ReplayWithEnv(m.Env, m.Replay), Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: f.Step, Time: time.Duration(f.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{}}
 	x.EndReport, x.Note = endNote(f)
 	ft := f.Time
@@ -618,7 +618,7 @@ func explainAtCtx(ctx context.Context, b *bundle.Bundle, bundleDir, modDir, m st
 		return Explanation{}, err
 	}
 	f := b.Manifest.Failure
-	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: bundle.EnvPrefix(b.Manifest.Env) + b.Manifest.Replay, Kind: f.Kind, Check: f.Check, Message: f.Message,
+	x := Explanation{Test: b.Manifest.Test, Path: b.Manifest.Path, Replay: bundle.ReplayWithEnv(b.Manifest.Env, b.Manifest.Replay), Kind: f.Kind, Check: f.Check, Message: f.Message,
 		Step: at.Step, Time: time.Duration(at.Time).String(), Site: f.Site, Faults: []ActiveFault{}, Workers: []Goroutine{}, Sources: []Source{},
 		EnvNote: momentEnvNote(b.Manifest, r.Step), Moment: m, MomentIs: r.How, MomentAfter: r.After, MomentEvent: r.Event, Next: at.Next, Components: at.Components, Watches: at.Watches,
 		FailStep: f.Step, FailTime: time.Duration(f.Time).String(), dir: bundleDir}

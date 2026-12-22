@@ -25,7 +25,7 @@ func TestHandedOutCommandsCarryTheEnvNames(t *testing.T) {
 	t.Setenv("KV_PLANT", "SECRET-VALUE")
 	m := bundle.Manifest{Package: "example.com/p", Replay: `go test -run '^TestX$' -v example.com/p -dst.seed=3`,
 		Env: []bundle.EnvVar{{Name: "KV_PLANT", Set: true}, {Name: "OTHER", Set: false}}}
-	if got := debugCommand(m, 9); !strings.HasPrefix(got, "KV_PLANT=… dlv test ") || strings.Contains(got, "OTHER") || strings.Contains(got, "SECRET") {
+	if got := debugCommand(m, 9); !strings.HasPrefix(got, "KV_PLANT=\"${KV_PLANT?}\" dlv test ") || strings.Contains(got, "OTHER") || strings.Contains(got, "SECRET") {
 		t.Errorf("-print: %s", got)
 	}
 	var out bytes.Buffer
@@ -47,7 +47,7 @@ func TestHandedOutCommandsCarryTheEnvNames(t *testing.T) {
 		Verdict: why.CertainAfter, Window: &why.Gap{From: 4, To: 9}}}}
 	out.Reset()
 	writeWhy(&out, o)
-	if !strings.Contains(out.String(), "look there: KV_PLANT=… dst explain B 9; KV_PLANT=… dst debug B 5") {
+	if !strings.Contains(out.String(), "look there: KV_PLANT=\"${KV_PLANT?}\" dst explain B 9; KV_PLANT=\"${KV_PLANT?}\" dst debug B 5") {
 		t.Errorf("why's look-there line:\n%s", out.String())
 	}
 }

@@ -1380,7 +1380,7 @@ $ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times
     faults: none
     ...
-    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
+    replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
 ```
 
 All three clients read version 0, then slept while the others ran. With
@@ -2300,7 +2300,7 @@ $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
           workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
           workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
@@ -5257,7 +5257,7 @@ seed 2 failed: final check "every write applied once" failed: 599 writes acknowl
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 6f8f21f814d3dcee
-    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
+    replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
 
@@ -5312,6 +5312,13 @@ dst explain DIR 'fault 4'    # the cluster just after fault 4
 dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
 dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
 ```
+
+The `replay:` line carries what decides the run: `-race`, build tags,
+`-short`, the `-dst` flags such as `-dst.strict` and `-dst.lockdep`, and,
+after `-args`, your test's own flags. It can't carry the values of the
+environment variables the test read, which are never recorded:
+`NAME="${NAME?}"` takes each from your shell, and fails where it isn't
+set.
 
 If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
 partition, restart and lost write, in simulated time. To add your own
@@ -5579,7 +5586,7 @@ run:
 - **The environment differs.** The bundle records the names of the
   variables the run read, never their values (a value can be a secret). If
   one that was set is unset now, or the reverse, the command says which,
-  and how to run it: `KV_PLANT=… dst explain DIR MOMENT`. A variable that
+  and how to run it: `KV_PLANT="${KV_PLANT?}" dst explain DIR MOMENT`. A variable that
   is set to *another value* than when the seed failed can't be told from
   its name, so the checks below are what catch it. A variable the test
   sets itself (`os.Setenv` or `t.Setenv`, before the `Run` or inside it)
@@ -5827,15 +5834,15 @@ moment, change it and restart the session. Your breakpoints stay.
   frames and the last events.
 
 For GoLand and other IDEs, use `dst debug DIR MOMENT -print`. It prints the
-`dlv test` command for the moment's step, starting with the `NAME=…` of each
-variable the test read (put their values where the dots are). If a variable
+`dlv test` command for the moment's step, starting with the
+`NAME="${NAME?}"` of each variable the test read (export them as they were). If a variable
 the test read is set now and wasn't when the seed failed, or the reverse,
 it warns on stderr, as the commands that start the run refuse. Start a run
 configuration with the same program arguments:
 
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6 fail -print
-KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
+KV_PLANT="${KV_PLANT?}" dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
 ```
 
 To start Delve yourself, `dst debug DIR MOMENT -script` prints the path of
@@ -5997,7 +6004,7 @@ in steps 18199-18220:
 ...
      18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 ...
-look there: KV_PLANT=… dst explain … 18220; KV_PLANT=… dst debug … 18199
+look there: KV_PLANT="${KV_PLANT?}" dst explain … 18220; KV_PLANT="${KV_PLANT?}" dst debug … 18199
 
 What it needs (11 runs):
   1 of its 8 numbered faults (some only took effect once others were dropped); with the other 7 dropped it still fails the same way, and dropping one of these too doesn't:
@@ -12410,8 +12417,9 @@ kit read them on every run.
 
 `dst explain` and `dst debug` compare the names with their environment
 before they build or replay, and stop at a difference. The seed's
-`replay:` line starts with `NAME=…` for each that was set, the `…`
-standing for the value it had. So do the commands the tools hand out for
+`replay:` line starts with `NAME="${NAME?}"` for each that was set: the
+value was never recorded, so it comes from your shell, and the line refuses
+to run where there is none (a Bazel line has `--test_env=NAME`). So do the commands the tools hand out for
 the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
 "look there" lines. `dst debug -vscode`'s configuration has the names in
 its `env`, each with a placeholder for the value, never the value. A value
@@ -12425,7 +12433,7 @@ compares: a variable that now differs from it was set by the test before
 its `Run`. The capture's replay compares again at the end of its `Run`,
 for variables set inside the run (a setup's `os.Setenv`). Such a name is
 marked `set_by_test` in the manifest (name only), left out of the
-replay line's `NAME=…`, and skipped by the environment check, since the
+replay line's `NAME="${NAME?}"`, and skipped by the environment check, since the
 test sets it again in every replay. A variable the test sets back to its
 first value, or unsets before the `Run` ends, isn't seen, and counts as
 the user's, as before.
@@ -13286,7 +13294,7 @@ binary they build once and keep in the bundle's `.dst-at` directory
 names the one to use. The bundle names the environment variables the test
 read (never their values), and both commands stop when one that was set is
 unset now, or the reverse: set it as it was, as the seed's `replay:` line
-shows (`KV_PLANT=… go test ...`).
+shows (`KV_PLANT="${KV_PLANT?}" go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran
@@ -14862,6 +14870,13 @@ over workers.
 - A large sweep slowed down per seed: handing out a seed copied and searched
   all those still waiting. 40,000 cheap seeds took 40 s on 4 workers, and
   now take 5 s. Seeds run and are reported in the same order.
+- A failing seed's replay line could pass when pasted: it left out
+  `-dst.strict`, `-dst.freshpools`, `-short`, the test's own flags, `-race`
+  when race detection was off, `-ldflags`, `-asan` and `-msan`. It carries
+  them now, the test's flags after `-args`, and `dst debug` passes them on.
+  A variable the test read is now written `NAME="${NAME?}"`, not `NAME=…`:
+  pasted, it takes the shell's value instead of setting the variable to
+  `…`, and fails where it is not set. A Bazel line has `--test_env=NAME`.
 
 
 ## v0.3.0 (2026-12-10), the first release
@@ -19707,7 +19722,9 @@ Verified:
     the seed's replay read (os.Getenv and os.LookupEnv, from Go's test log) and
     whether each was set, never a value; Go's and the kit's own (GOMAXPROCS,
     GODEBUG, GORACE and the like, DST_*, the test runner's TEST_*) are left out,
-    and the seed's replay line starts with NAME=… for each one that was set.
+    and the seed's replay line starts with NAME="${NAME?}" for each one that was
+    set (under Bazel, has --test_env=NAME): run as printed it takes the shell's
+    value, and fails where there is none.
   - [env-per-test] A Run's replay lines name only the variables its own failing
     seed's capture found: a later test whose capture fails, or a parallel one,
     never shows another test's.
@@ -19813,18 +19830,18 @@ Verified:
     never an obscure parse error. The entries every earlier release saved
     (internal/compat/testdata/vX.Y.Z/corpus) load.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
-    is a command that replays it: -race when the run had race detection
-    (Options.Race or -dst.race in a -race build; Bazel's race setting under
-    Bazel), the test binary's build tags, -run for the test, a subtest's
-    every level anchored and quoted (-run '^TestSub$/^limit-35$'; Bazel's
-    --test_filter the same), -v, the package, the seed or path, -dst.v, and the
-    detection flags the run had by flag (-dst.lockdep when detection was on by
-    it, -dst.lockdepmax=N when the cap was set by it, -dst.race): a replay is a
-    fresh process, and without them a lockorder seed's replay passes; Options'
-    own Lockdep and LockdepMaxOrders the test sets itself. The run's record
-    carries those flags (the run's record), and every replay line -- go test,
-    Bazel, the corpus, the JSON output, the bundle -- appends what it recorded,
-    so a new detection flag plugs into the same list.
+    is a command that replays it: -race when the test binary is a -race build
+    (Bazel's race setting under Bazel, when the run had race detection or the
+    build is one), its build tags, -asan, -msan and -ldflags, -run for the test,
+    a subtest's every level anchored and quoted (-run '^TestSub$/^limit-35$';
+    Bazel's --test_filter the same), -v, the package, the seed or path,
+    -dst.v, the -dst flags the run had that decide its outcome (-dst.strict,
+    -dst.freshpools, -dst.lockdep, -dst.lockdepmax=N, -dst.race and the other
+    detectors'), -short, and, after -args, every flag of the test's own the
+    command line gave: a replay is a fresh process, and without them it can
+    pass; what Options say the test sets itself. The run's record carries the
+    -dst flags, and every replay line -- go test, Bazel, the corpus, the JSON
+    output, the bundle -- appends them, so a new one plugs into the same list.
   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls are
     numbered in the order it makes them, from 1. A bundle of call k >= 2 is in a
     directory of its own (TEST#k) and its manifest's "run" is k; the replay line

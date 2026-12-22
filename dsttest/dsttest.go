@@ -458,7 +458,9 @@
 //     Go's test log) and whether each was set, never a value; Go's and
 //     the kit's own (GOMAXPROCS, GODEBUG, GORACE and the like, DST_*, the
 //     test runner's TEST_*) are left out, and the seed's replay line
-//     starts with NAME=… for each one that was set.
+//     starts with NAME="${NAME?}" for each one that was set (under Bazel,
+//     has --test_env=NAME): run as printed it takes the shell's value, and
+//     fails where there is none.
 //   - [env-per-test] A Run's replay lines name only the variables its own
 //     failing seed's capture found: a later test whose capture fails, or
 //     a parallel one, never shows another test's.
@@ -576,19 +578,20 @@
 //     every earlier release saved (internal/compat/testdata/vX.Y.Z/corpus)
 //     load.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
-//     entry's, is a command that replays it: -race when the run had race
-//     detection (Options.Race or -dst.race in a -race build; Bazel's race
-//     setting under Bazel), the test binary's build tags,
+//     entry's, is a command that replays it: -race when the test binary is
+//     a -race build (Bazel's race setting under Bazel, when the run had
+//     race detection or the build is one), its build tags, -asan, -msan and
+//     -ldflags,
 //     -run for the test, a subtest's every level anchored and quoted
 //     (-run '^TestSub$/^limit-35$'; Bazel's --test_filter the same), -v, the package, the seed or path,
-//     -dst.v, and the detection flags the run had by flag (-dst.lockdep
-//     when detection was on by it, -dst.lockdepmax=N when the cap was
-//     set by it, -dst.race): a replay is a fresh process, and without them a
-//     lockorder seed's replay passes; Options' own Lockdep and
-//     LockdepMaxOrders the test sets itself. The run's record carries
-//     those flags (the run's record), and every replay line -- go test,
-//     Bazel, the corpus, the JSON output, the bundle -- appends what it
-//     recorded, so a new detection flag plugs into the same list.
+//     -dst.v, the -dst flags the run had that decide its outcome
+//     (-dst.strict, -dst.freshpools, -dst.lockdep, -dst.lockdepmax=N,
+//     -dst.race and the other detectors'), -short, and, after -args, every
+//     flag of the test's own the command line gave: a replay is a fresh
+//     process, and without them it can pass; what Options say the test sets
+//     itself. The run's record carries the -dst flags, and every replay
+//     line -- go test, Bazel, the corpus, the JSON output, the bundle --
+//     appends them, so a new one plugs into the same list.
 //   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls
 //     are numbered in the order it makes them, from 1. A bundle of call
 //     k >= 2 is in a directory of its own (TEST#k) and its manifest's

@@ -328,6 +328,13 @@
 - A large sweep slowed down per seed: handing out a seed copied and searched
   all those still waiting. 40,000 cheap seeds took 40 s on 4 workers, and
   now take 5 s. Seeds run and are reported in the same order.
+- A failing seed's replay line could pass when pasted: it left out
+  `-dst.strict`, `-dst.freshpools`, `-short`, the test's own flags, `-race`
+  when race detection was off, `-ldflags`, `-asan` and `-msan`. It carries
+  them now, the test's flags after `-args`, and `dst debug` passes them on.
+  A variable the test read is now written `NAME="${NAME?}"`, not `NAME=…`:
+  pasted, it takes the shell's value instead of setting the variable to
+  `…`, and fails where it is not set. A Bazel line has `--test_env=NAME`.
 
 
 ## v0.3.0 (2026-12-10), the first release

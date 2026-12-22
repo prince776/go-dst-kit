@@ -59,7 +59,8 @@ func checkEnv(m bundle.Manifest, command string) error {
 
 // replayArgs is a bundle's replay command, taken apart: the build flags a
 // test binary needs, its package, and the test flags that reproduce the
-// run (the bundle's -dst.* flags, minus the ones that print or write).
+// run (the bundle's -dst.* flags, minus the ones that print or write, -short and
+// the test's own).
 type replayArgs struct {
 	pkg   string
 	build []string // "-race", "-tags", "x"
@@ -90,6 +91,13 @@ func parseReplay(m bundle.Manifest) (replayArgs, error) {
 			a.test = append(a.test, "-test.run", words[i+1])
 			i++
 		case w == "-v":
+		case w == "-short":
+			a.test = append(a.test, "-test.short")
+		case w == "-asan" || w == "-msan" || strings.HasPrefix(w, "-ldflags="):
+			a.build = append(a.build, w)
+		case w == "-args": // the test's own flags, to the end
+			a.test = append(a.test, words[i+1:]...)
+			i = len(words)
 		case strings.HasPrefix(w, "-dst."):
 			name, _, _ := strings.Cut(w, "=")
 			switch name {

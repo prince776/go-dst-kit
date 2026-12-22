@@ -512,7 +512,29 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 			run = words[i+1]
 		}
 	}
-	// The variables the run read, as the replay line has them ("NAME=… "):
+	// The flags the replay needs beside its path: the kit's, -short and the
+	// test's own, and the build's.
+	var rest, build string
+	if a, err := parseReplay(m); err == nil {
+		for i := 0; i < len(a.test); i++ {
+			switch w := a.test[i]; {
+			case w == "-test.run":
+				i++
+			case strings.HasPrefix(w, "-dst.seed="), strings.HasPrefix(w, "-dst.path="), strings.HasPrefix(w, "-dst.run="):
+			default:
+				rest += " " + quoteIf(w)
+			}
+		}
+		for _, w := range a.build {
+			if w != "-tags" && !strings.HasPrefix(w, "-tags=") && w != m.Tags {
+				if strings.Contains(w, " ") {
+					w = "'" + w + "'" // as Delve splits --build-flags
+				}
+				build += " " + w
+			}
+		}
+	}
+	// The variables the run read, as the replay line has them:
 	// without them a test that plants a bug or picks a configuration from
 	// the environment plays another run, or skips.
 	cmd := bundle.EnvPrefix(m.Env) + "dlv test " + m.Package
@@ -523,8 +545,11 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 	if m.Tags != "" {
 		flags = "-tags=" + m.Tags + " " + flags
 	}
-	cmd += " --build-flags='" + flags + "'"
-	return fmt.Sprintf("%s -- -test.run %s %s%s -dst.breakat=%d", cmd, quoteIf(run), quoteIf(path), call, at)
+	if build != "" {
+		flags = strings.TrimSpace(build) + " " + flags
+	}
+	cmd += " --build-flags='" + strings.ReplaceAll(flags, "'", `'\''`) + "'"
+	return fmt.Sprintf("%s -- -test.run %s %s%s -dst.breakat=%d%s", cmd, quoteIf(run), quoteIf(path), call, at, rest)
 }
 
 func quoteIf(s string) string {

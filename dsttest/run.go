@@ -1068,7 +1068,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.EnvPrefix(env.vars)+replayCommand(t.Name(), k, r.Path, r.detection), where, tlogReport(r.TLog))
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.ReplayWithEnv(env.vars, replayCommand(t.Name(), k, r.Path, r.detection)), where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {
@@ -1139,8 +1139,8 @@ func (o Options) stallAfter(d time.Duration) time.Duration {
 	return d
 }
 
-// detectionFlags are the detection flags a run had by flag, for its replay
-// line; race says race detection was on (a build flag: -race first).
+// detectionFlags are the -dst flags a run had that decide its outcome
+// (the detectors', -dst.strict, -dst.freshpools), for its replay line; race says race detection was on (a build flag: -race first).
 func detectionFlags(race bool) []string {
 	var d []string
 	if race {
@@ -1157,6 +1157,12 @@ func detectionFlags(race bool) []string {
 	}
 	if *flagUseAfterClose {
 		d = append(d, "-dst.useafterclose")
+	}
+	if *flagStrict {
+		d = append(d, "-dst.strict")
+	}
+	if *flagFreshPools {
+		d = append(d, "-dst.freshpools")
 	}
 	if *flagLockdep {
 		d = append(d, "-dst.lockdep")

@@ -140,7 +140,7 @@ run:
 - **The environment differs.** The bundle records the names of the
   variables the run read, never their values (a value can be a secret). If
   one that was set is unset now, or the reverse, the command says which,
-  and how to run it: `KV_PLANT=… dst explain DIR MOMENT`. A variable that
+  and how to run it: `KV_PLANT="${KV_PLANT?}" dst explain DIR MOMENT`. A variable that
   is set to *another value* than when the seed failed can't be told from
   its name, so the checks below are what catch it. A variable the test
   sets itself (`os.Setenv` or `t.Setenv`, before the `Run` or inside it)
@@ -388,8 +388,8 @@ moment, change it and restart the session. Your breakpoints stay.
   frames and the last events.
 
 For GoLand and other IDEs, use `dst debug DIR MOMENT -print`. It prints the
-`dlv test` command for the moment's step, starting with the `NAME=…` of each
-variable the test read (put their values where the dots are). If a variable
+`dlv test` command for the moment's step, starting with the
+`NAME="${NAME?}"` of each variable the test read (export them as they were). If a variable
 the test read is set now and wasn't when the seed failed, or the reverse,
 it warns on stderr, as the commands that start the run refuse. Start a run
 configuration with the same program arguments:
@@ -397,7 +397,7 @@ configuration with the same program arguments:
 <!-- recorded: examples/tutorial/ch6 -->
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6 fail -print
-KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
+KV_PLANT="${KV_PLANT?}" dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
 ```
 
 To start Delve yourself, `dst debug DIR MOMENT -script` prints the path of
@@ -560,7 +560,7 @@ in steps 18199-18220:
 ...
      18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 ...
-look there: KV_PLANT=… dst explain … 18220; KV_PLANT=… dst debug … 18199
+look there: KV_PLANT="${KV_PLANT?}" dst explain … 18220; KV_PLANT="${KV_PLANT?}" dst debug … 18199
 
 What it needs (11 runs):
   1 of its 8 numbered faults (some only took effect once others were dropped); with the other 7 dropped it still fails the same way, and dropping one of these too doesn't:

@@ -55,6 +55,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,17 +117,44 @@ type EnvVar struct {
 }
 
 // EnvPrefix is the replay command's start for the variables that were set:
-// "NAME=… " each, the … standing for the value it had (never recorded). A
-// variable the test sets itself is left out.
+// NAME="${NAME?}" each. Their values are never recorded, so the line takes
+// each from the shell it is pasted into, and the shell refuses to run it
+// where one isn't set rather than replay another run. A variable the test
+// sets itself is left out, as is a name no shell can assign.
 func EnvPrefix(env []EnvVar) string {
 	var b strings.Builder
-	for _, e := range env {
-		if e.Set && !e.SetByTest {
-			b.WriteString(e.Name + "=… ")
-		}
+	for _, e := range passed(env) {
+		b.WriteString(e + `="${` + e + `?}" `)
 	}
 	return b.String()
 }
+
+// ReplayWithEnv is the replay command with the variables it needs: before
+// a go test line EnvPrefix, in a bazel test line a --test_env=NAME each.
+func ReplayWithEnv(env []EnvVar, replay string) string {
+	rest, ok := strings.CutPrefix(replay, "bazel test ")
+	if !ok {
+		return EnvPrefix(env) + replay
+	}
+	cmd := "bazel test "
+	for _, e := range passed(env) {
+		cmd += "--test_env=" + e + " "
+	}
+	return cmd + rest
+}
+
+// passed are the names a replay takes from its shell.
+func passed(env []EnvVar) []string {
+	var out []string
+	for _, e := range env {
+		if e.Set && !e.SetByTest && shellName.MatchString(e.Name) {
+			out = append(out, e.Name)
+		}
+	}
+	return out
+}
+
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Failure is what failed.
 type Failure struct {

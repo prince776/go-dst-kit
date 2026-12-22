@@ -187,7 +187,7 @@ func TestEnvPerTest(t *testing.T) {
 	if len(a.errs) == 0 || len(b.errs) == 0 || calls != 2 {
 		t.Fatalf("the sweeps didn't both fail (captures %d)", calls)
 	}
-	if !strings.Contains(a.errs[0], "replay: ENVPROBE_A=… ") {
+	if !strings.Contains(a.errs[0], "replay: ENVPROBE_A=\"${ENVPROBE_A?}\" ") {
 		t.Errorf("the first test's replay line lacks its variable:\n%s", a.errs[0])
 	}
 	if strings.Contains(b.errs[0], "ENVPROBE_A") || !strings.Contains(b.errs[0], "environment: not recorded: no log") {
