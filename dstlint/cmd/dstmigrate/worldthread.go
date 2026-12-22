@@ -53,6 +53,21 @@ func parseWorldThreading(params, fields string) worldThreading {
 	return wt
 }
 
+// fieldTemplate is the World expression in the methods of a -world-field
+// type: the field, read as the library pattern does ([world-field-methods]).
+func (m *migrator) fieldTemplate(name string) (string, bool) {
+	fld, ok := m.threading.fields[name]
+	if !ok {
+		return "", false
+	}
+	if tn, ok := m.pkg.Scope().Lookup(name).(*types.TypeName); !ok {
+		return "", false
+	} else if _, ok := tn.Type().Underlying().(*types.Struct); !ok {
+		return "", false
+	}
+	return "dst.Or($." + fld + ")", true
+}
+
 // declare notes, before any file is rewritten, which functions of pkgs
 // -world-param will leave as they are.
 func (wt *worldThreading) declare(pkgs []*packages.Package) {

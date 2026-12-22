@@ -348,6 +348,8 @@
 - `dstmigrate` kept a channel raw when it was handed to any function of
   another package, so one `log.Println(c)` left it unmigrated, with a false
   reason. Only a parameter declared a channel counts now.
+- `dstmigrate -world-field` wrote `__w` in every method of the config type
+  it added the field to. Methods now read it as `dst.Or(c.World)`.
 
 ## v0.3.0 (2026-12-10), the first release
 

@@ -1031,7 +1031,11 @@ func (m *migrator) file(f *ast.File) bool {
 		mapped := false
 		if ok && fd.Recv != nil && len(fd.Recv.List) == 1 {
 			tname := recvType(fd.Recv.List[0].Type)
-			if tmpl, ok := m.worlds[tname]; ok && len(fd.Recv.List[0].Names) == 1 {
+			tmpl, ok := m.worlds[tname]
+			if !ok {
+				tmpl, ok = m.fieldTemplate(tname)
+			}
+			if ok && len(fd.Recv.List[0].Names) == 1 {
 				m.world = strings.ReplaceAll(tmpl, "$", fd.Recv.List[0].Names[0].Name)
 				mapped = true
 			}
