@@ -199,6 +199,12 @@ anything else is. Files that build constraints leave out on your machine
 (`_linux.go`, `//go:build windows`) are **not** migrated: it names them,
 and checks that the result still compiles for their platforms.
 
+It also reports what it changes that callers see: an exported channel
+(`<-chan int` becomes `dst.Chan[int]`, so a `Done()` method no longer
+satisfies `context.Context`). A retyped `sync/atomic` value prints
+differently with `%v`. A package-level variable such as
+`var now = time.Now` has no World to use: move it into a type that does.
+
 Useful flags:
 
 - `-tests` also migrates `_test.go` files, and `-test-world` names

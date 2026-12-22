@@ -352,6 +352,10 @@
   it added the field to. Methods now read it as `dst.Or(c.World)`.
 - `dstmigrate` changed the type of exported channels without a word. It now
   names each, since callers, and interfaces that ask for the channel, see it.
+- `dstmigrate` deleted a comment between `select {` and its first case.
+- `dstmigrate` gave no reason for the `__w` it writes in a package-level
+  variable (`var now = time.Now`), and `dstlint` told you to "use nothing
+  in the World stands for it".
 
 ## v0.3.0 (2026-12-10), the first release
 

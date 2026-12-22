@@ -2870,6 +2870,12 @@ anything else is. Files that build constraints leave out on your machine
 (`_linux.go`, `//go:build windows`) are **not** migrated: it names them,
 and checks that the result still compiles for their platforms.
 
+It also reports what it changes that callers see: an exported channel
+(`<-chan int` becomes `dst.Chan[int]`, so a `Done()` method no longer
+satisfies `context.Context`). A retyped `sync/atomic` value prints
+differently with `%v`. A package-level variable such as
+`var now = time.Now` has no World to use: move it into a type that does.
+
 Useful flags:
 
 - `-tests` also migrates `_test.go` files, and `-test-world` names
@@ -14919,6 +14925,17 @@ over workers.
   `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
   `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
   (see the substitutions page). `dstmigrate` names them too.
+- `dstmigrate` kept a channel raw when it was handed to any function of
+  another package, so one `log.Println(c)` left it unmigrated, with a false
+  reason. Only a parameter declared a channel counts now.
+- `dstmigrate -world-field` wrote `__w` in every method of the config type
+  it added the field to. Methods now read it as `dst.Or(c.World)`.
+- `dstmigrate` changed the type of exported channels without a word. It now
+  names each, since callers, and interfaces that ask for the channel, see it.
+- `dstmigrate` deleted a comment between `select {` and its first case.
+- `dstmigrate` gave no reason for the `__w` it writes in a package-level
+  variable (`var now = time.Now`), and `dstlint` told you to "use nothing
+  in the World stands for it".
 
 ## v0.3.0 (2026-12-10), the first release
 

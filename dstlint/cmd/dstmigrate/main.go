@@ -227,6 +227,15 @@
 //   - [reports-no-world-form] A use of a library entry point with no
 //     rewrite (tls.Dial, sql.Open, syscall.Write, ...) is kept and
 //     reported with what to do.
+//   - [takes-chan-params] Only a channel handed to another package's
+//     parameter declared a channel stays raw: one handed to an any, or to
+//     a type parameter (log.Println(c), list.PushBack(c)), is converted.
+//   - [world-field-methods] The methods of a -world-field type read its
+//     World through dst.Or, as -world's do for an added field.
+//   - [warns-exported-channels] Each channel type in exported API that is
+//     retyped is reported.
+//   - [keeps-select-comment] A comment between select { and its first case
+//     is kept, before the dst.Select.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -1065,6 +1074,9 @@ func (m *migrator) file(f *ast.File) bool {
 		}
 		uses := m.wUses
 		m.decl(d)
+		if g, isVar := d.(*ast.GenDecl); isVar && g.Tok == token.VAR && m.wUses > uses && m.world == "__w" {
+			m.warn(g, "a package-level variable needs a World, and no flag can give one: move it into a type that has one, or pass the World to what uses it")
+		}
 		if fallback != "" && m.wUses > uses {
 			if strings.HasPrefix(fallback, "ctx:") {
 				m.worldFromCtxInsert(f, fd, strings.TrimPrefix(fallback, "ctx:"))
@@ -2730,6 +2742,12 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 		var head, ops, body strings.Builder
 		fmt.Fprintf(&head, "{\nvar %s int\n", id)
 		clauses := s.Body.List
+		if len(clauses) > 0 {
+			// A comment before the first case goes before the Select.
+			if lead := strings.TrimSpace(string(src[off(s.Body.Lbrace)+1 : off(clauses[0].Pos())])); lead != "" {
+				head.WriteString(lead + "\n")
+			}
+		}
 		for k, cl := range clauses {
 			cc := cl.(*ast.CommClause)
 			n := k + 1

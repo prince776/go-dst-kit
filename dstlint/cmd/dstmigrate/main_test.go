@@ -1629,3 +1629,62 @@ func TestMigrateReportsNoWorldForm(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [takes-chan-params], [world-field-methods],
+// [warns-exported-channels], [keeps-select-comment], [foreign-by-type]
+// Fails if: a channel handed to log.Println or list.PushBack stays raw, or
+// one handed to signal.Notify doesn't; a -world-field type's method gets
+// __w; an exported result, field or Done method retyped goes unreported,
+// or an unexported one is reported; the comment before a select's first
+// case is lost; or a package-level time.Now becomes __w.Now without the
+// reason.
+func TestMigrateSmall(t *testing.T) {
+	_, stderr, got := migrateSmall(t)
+	for _, re := range []string{`c := dst\.MakeChan\[int\]`, `sig := make\(chan os\.Signal, 1\)`, `func \(l \*Logger\) Nap\(\) \{\s+dst\.Or\(l\.World\)\.Sleep`,
+		`(?s)// why: the fast path.*dst\.Select\(`} {
+		if !regexp.MustCompile(re).MatchString(got) {
+			t.Errorf("want %s in:\n%s", re, got)
+		}
+	}
+	for _, w := range []string{"exported Events: its <-chan int becomes a dst.Chan, losing its direction", "exported field Logger.Done: its chan struct{}",
+		"a package-level variable needs a World, and no flag can give one"} {
+		if !strings.Contains(stderr, w) {
+			t.Errorf("want %q reported:\n%s", w, stderr)
+		}
+	}
+	if strings.Contains(stderr, "exported field Logger.in") || strings.Contains(stderr, "handed to log.Println") || strings.Contains(stderr, "handed to list.") {
+		t.Errorf("reported:\n%s", stderr)
+	}
+}
+
+// migrateSmall migrates testdata/small with -world-field Logger.World and
+// returns the exit status, stderr and source. Its package-level
+// time.Now is left as __w, so it exits 3.
+func migrateSmall(t *testing.T) (int, string, string) {
+	t.Helper()
+	_, here, _, _ := runtime.Caller(0)
+	kit := filepath.Join(filepath.Dir(here), "..", "..", "..")
+	dir := t.TempDir()
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(here), "testdata", "small", "p.go.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/small\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => "+kit+"\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "p.go"), src, 0o644)
+	bin := filepath.Join(dir, "dstmigrate")
+	build := exec.Command("go", "build", "-o", bin, ".")
+	build.Dir = filepath.Dir(here)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	cmd := exec.Command(bin, "-world-field", "Logger.World", ".")
+	cmd.Dir = dir
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	cmd.Run()
+	got, _ := os.ReadFile(filepath.Join(dir, "p.go"))
+	if code := cmd.ProcessState.ExitCode(); code != 3 {
+		t.Errorf("exit %d, want 3 (the package-level __w)\n%s", code, stderr.String())
+	}
+	return cmd.ProcessState.ExitCode(), stderr.String(), string(got)
+}
