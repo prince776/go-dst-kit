@@ -76,7 +76,16 @@ func (c tokCase) sim(seed uint64) error {
 	return r.Err
 }
 
+// plain is the plain-Go reference: rounds until one in which the timer
+// fired, and its value was received, before B's reset. On a stalled
+// machine the sleep can end first; B's Reset then says the timer was
+// still active, and waiting for it would take its hour.
 func (c tokCase) plain() {
+	for !c.plainRound() {
+	}
+}
+
+func (c tokCase) plainRound() bool {
 	st := &tokState{}
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -90,8 +99,11 @@ func (c tokCase) plain() {
 	go func() { st.x = 1; tm.Reset(time.Millisecond) }()
 	time.Sleep(3 * time.Millisecond)
 	st.y = 1
-	tm.Reset(time.Hour)
+	if tm.Reset(time.Hour) {
+		return false // not fired yet: another round, with its own state
+	}
 	wg.Wait()
+	return true
 }
 
 const timerTokEnv = "DST_RACETIMERTOK"

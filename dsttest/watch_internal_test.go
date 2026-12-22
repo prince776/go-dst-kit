@@ -2,6 +2,7 @@ package dsttest
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,12 +246,14 @@ func TestWatchIsDeterministic(t *testing.T) {
 				return ks
 			})
 			if bad {
+				// A map's order, made to differ at every read: two of a
+				// real map's reads are now and then the same.
+				reads := 0
 				h.Watch("keys in map order", func() any {
-					var ks []string
-					for k := range m {
-						ks = append(ks, k)
-					}
-					return ks
+					ks := slices.Sorted(maps.Keys(m))
+					reads++
+					i := reads % len(ks)
+					return slices.Concat(ks[i:], ks[:i])
 				})
 			}
 		}
