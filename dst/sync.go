@@ -243,6 +243,7 @@ func (m *Mutex) TryLock() bool {
 				came := s.Steps()
 				s.YieldOn("dst.Mutex", &m.obj)
 				if m.last.After(s, came) && s.OneIn(2) { // [try-may-find-it-held]
+					s.Logf("a Try finds the lock held, as it was since %s came to it", s.Running())
 					sched.RaceOn()
 					return false
 				}
@@ -290,8 +291,8 @@ func (m *Mutex) Unlock() {
 			}
 			quiet = m.holder.Load() == nil && s.OnLoop()
 			m.holder.Store(nil)
+			m.last.Set(s)
 			if !quiet {
-				m.last.Set(s)
 				// A callback releasing what a goroutine took is reported
 				// ([in-step-wakes]); a callback's own lock never was taken
 				// to the detector, and a release reported for it would
@@ -531,6 +532,8 @@ func (m *RWMutex) Unlock() {
 		own := s.OnLoop() && (m.writer.Load() == nil || m.wstate.Load()&rwLoop != 0)
 		if own {
 			wake = false // a callback's own lock
+			m.last.Set(s)
+			m.lastWrite.Set(s)
 			m.wstate.And(^rwLoop)
 		} else {
 			m.writer.Store(nil)
@@ -602,6 +605,7 @@ func (m *RWMutex) RUnlock() {
 		if m.loopReaders.Load() > 0 && s.OnLoop() {
 			m.loopReaders.Add(-1)
 			wake = false // a callback's own read lock
+			m.last.Set(s)
 			own = true
 		}
 		if !own {
@@ -633,6 +637,7 @@ func (m *RWMutex) TryLock() bool {
 				came := s.Steps()
 				s.YieldOn("dst.RWMutex", &m.obj)
 				if m.last.After(s, came) && s.OneIn(2) { // [try-may-find-it-held]
+					s.Logf("a Try finds the lock held, as it was since %s came to it", s.Running())
 					sched.RaceOn()
 					return false
 				}
@@ -671,6 +676,7 @@ func (m *RWMutex) TryRLock() bool {
 				came := s.Steps()
 				s.YieldOn("dst.RWMutex", &m.obj)
 				if m.lastWrite.After(s, came) && s.OneIn(2) { // [try-may-find-it-held]
+					s.Logf("a Try finds the lock held, as it was since %s came to it", s.Running())
 					sched.RaceOn()
 					return false
 				}

@@ -19,7 +19,7 @@ import (
 // (sched.Scheduler on d7b71c4, which added Resources and nMachines; 88
 // bytes more with dst why's swaps and runnable lists, 80 with the state
 // of the clock's moves, which added 16 to Task, as the name of its
-// dst.Work did, and 8 with OneIn's count; Mutex 8 bytes and RWMutex 16
+// dst.Work did, and 24 with what OneIn and Mark need; Mutex 8 bytes and RWMutex 16
 // with the step they were last held at, for TryLock and Cond: none of them
 // race detection's). Race detection's state lives in build-tagged fields
 // that are empty without -race (sched's taskRace, schedRace, chanRace; dst's timerRace,
@@ -29,7 +29,7 @@ import (
 func TestRaceOffMainPath(t *testing.T) {
 	sizes := map[string][2]uintptr{
 		"sched.Task":      {unsafe.Sizeof(sched.Task{}), 264},
-		"sched.Scheduler": {unsafe.Sizeof(sched.Scheduler{}), 1224},
+		"sched.Scheduler": {unsafe.Sizeof(sched.Scheduler{}), 1240},
 		"sched.Machine":   {unsafe.Sizeof(sched.Machine{}), 272},
 		"sched.Chan":      {unsafe.Sizeof(sched.Chan[int]{}), 120},
 		"sched.Waiter":    {unsafe.Sizeof(sched.Waiter[int]{}), 40},

@@ -463,6 +463,9 @@ func (s *Scheduler) streamsHash() uint64 {
 			h = (h ^ uint64(c)) * 1099511628211
 		}
 	}
+	if s.asked > 0 { // OneIn's
+		h = (h ^ s.asked) * 1099511628211
+	}
 	return h
 }
 
@@ -552,6 +555,8 @@ type Scheduler struct {
 	woke         []string          // with RecordSteps: the goroutines made runnable since the last step
 	serial       uint32            // this run's, for ObjID and LockID
 	asked        uint64            // OneIn's calls
+	looked       uint64            // the last step that called Machine.Waiting
+	checking     bool              // AfterStep is running
 	objs         uint32            // with RecordSteps: the objects YieldOn has numbered
 	locks        uint32            // with an observer: the locks ObserveLock has numbered
 	pendingOn    string            // with RecordSteps: the object of the YieldOn under way
@@ -956,6 +961,7 @@ func (m *Machine) Live() []string {
 // chan recv"; a goroutine that can run has no wait): for liveness
 // failures, where the question is what a stuck machine is blocked on.
 func (m *Machine) Waiting() []string {
+	m.s.look() // who asks knows that they wait (LookedSince)
 	var out []string
 	for _, t := range m.s.tasks {
 		if t.Machine == m && t.state != finished && !t.killed {
@@ -3425,6 +3431,8 @@ func (s *Scheduler) afterStep() {
 	if s.opts.AfterStep == nil || s.failed() {
 		return
 	}
+	s.setChecking(true)
+	defer s.setChecking(false)
 	if s.raceAfterStep() {
 		return // race detection: on a goroutine of its own (rule L)
 	}

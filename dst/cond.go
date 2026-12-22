@@ -26,7 +26,9 @@ type Cond struct {
 	waiters atomic.Int32                    // simulated goroutines parked in Wait
 	s       atomic.Pointer[sched.Scheduler] // the last waiters' (checkShared)
 
-	// The last wait's: L's mark once it was released, and the time (missable).
+	// The last wait's: whose, L's mark once it was released, and the time
+	// (missable).
+	waitBy   atomic.Pointer[sched.Task]
 	waitMark atomic.Uint64
 	waitAt   atomic.Int64
 }
@@ -64,6 +66,7 @@ func (c *Cond) WaitAs(why string) {
 		// the lock from the other simulation's goroutines.
 		sched.RaceOff()
 		checkShared(s, "dst.Cond", false, prev)
+		c.waitBy.Store(t)
 		c.waitMark.Store(lockMark(c.L))
 		c.waitAt.Store(int64(s.Now()))
 		c.waiters.Add(1)
@@ -154,9 +157,9 @@ func (c *Cond) simWake(all bool) bool {
 		sched.RaceOn()
 		return false
 	} // else the waiters' scheduler, running a callback between steps
-	if c.missable(s) {
-		// The last to wait isn't waiting yet, as far as anyone can tell.
-		for n := s.Waiting(c); n > 1; n-- {
+	if n, last := s.Waiting(c); c.missable(s, last) {
+		s.Logf("a Signal or Broadcast without the lock comes before %s waits: it is missed", last)
+		for ; n > 1; n-- {
 			s.WakeOne(c)
 			if !all {
 				break
@@ -175,13 +178,14 @@ func (c *Cond) simWake(all bool) bool {
 }
 
 // missable reports whether a Signal or Broadcast by the running goroutine
-// misses the goroutine that began to wait last. In Go that one may still
-// be between its check of the condition and its Wait, holding c.L, until
-// someone else takes c.L: so while no one has, and at the instant it began
-// to wait, a quarter of the signals miss it.
-func (c *Cond) missable(s *sched.Scheduler) bool {
+// misses last, the last goroutine in c's queue. In Go that one may still be
+// between its check of the condition and its Wait, holding c.L, until
+// someone else takes c.L: so while no one has (nor asked who waits), and at
+// the instant it began to wait, a quarter of the signals miss it.
+func (c *Cond) missable(s *sched.Scheduler, last *sched.Task) bool {
 	mark := lockMark(c.L)
-	return mark != 0 && mark == c.waitMark.Load() && int64(s.Now()) == c.waitAt.Load() &&
+	return mark != 0 && mark == c.waitMark.Load() && last != nil && last == c.waitBy.Load() &&
+		int64(s.Now()) == c.waitAt.Load() && !s.LookedSince(mark) &&
 		s.InTask() && !s.Hooking() && s.OneIn(4)
 }
 
