@@ -65,7 +65,7 @@ func TestKillInRunUnchanged(t *testing.T) {
 		}
 		fmt.Fprintf(h, "%d %x %d\n", seed, res.Fingerprint, res.Steps)
 	}
-	const want uint64 = 0xaa64f3ef9390523e
+	const want uint64 = 0xa9333ad1c3e60522 // re-recorded when events due together began to fire in a seeded order
 	if got := h.Sum64(); got != want {
 		t.Fatalf("fingerprints hash %#x, want %#x", got, want)
 	}
