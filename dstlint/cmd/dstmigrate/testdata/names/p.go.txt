@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	ttmpl "text/template"
 
 	"github.com/prince776/go-dst-kit/dst"
@@ -19,9 +20,13 @@ var __w = dst.Or(nil)
 func templates() {
 	h := make(chan *htmpl.Template, 1)
 	t := make(chan *ttmpl.Template, 1)
-	h <- htmpl.New("h")
-	t <- ttmpl.New("t")
-	for range 2 {
+	// One ready at a time: the output doesn't depend on the pick.
+	for i := range 2 {
+		if i == 0 {
+			h <- htmpl.New("h")
+		} else {
+			t <- ttmpl.New("t")
+		}
 		select {
 		case v := <-h:
 			fmt.Println("html", v.Name())
@@ -91,6 +96,8 @@ func (p *pool) submit(f func()) {
 		p.tasks <- f
 	case p.tasks <- f:
 		p.limiter <- struct{}{}
+	case <-time.After(time.Minute):
+		panic("stuck")
 	}
 }
 

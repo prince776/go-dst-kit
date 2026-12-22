@@ -1546,6 +1546,10 @@ func TestMigrateChecksOutput(t *testing.T) {
 			t.Errorf("an error that was there before is blamed on the migration:\n%s", report)
 		}
 	}
+	report, _ := migrate(map[string]string{"a.go": shared, "a_test.go": "package p\n\nfunc use(s *S) { <-s.ev }\n"}, "-world", "S=$.w")
+	if !strings.Contains(report, "-tests rewrites them") || !strings.Contains(report, "a_test.go:3:") {
+		t.Errorf("a test file the migration breaks:\n%s", report)
+	}
 	if report, code := migrate(map[string]string{"a.go": shared}, "-world", "S=$.w"); code != 0 || strings.Contains(report, "NOT") {
 		t.Errorf("a result that compiles: exit %d\n%s", code, report)
 	}
@@ -1608,6 +1612,7 @@ func TestMigrateNames(t *testing.T) {
 	for _, w := range []string{
 		"p.tasks stays a raw channel: it is in a select that sends on p.limiter, whose type limiter stays a raw channel: it has methods",
 		"this select stays a select statement: it sends on p.limiter",
+		"time.After stays the real clock's",
 		"render already declares w",
 		"renamed the variable dst to dest",
 	} {

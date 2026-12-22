@@ -653,7 +653,7 @@ func main() {
 	}
 	compiles := true
 	if len(out.written) > 0 {
-		compiles = compileCheck(out, checkPatterns(pkgs, flag.Args()), ignored, *dryRun)
+		compiles = compileCheck(out, checkPatterns(pkgs, flag.Args()), ignored, *dryRun, *tests)
 	}
 	if unwired.places > 0 {
 		fmt.Fprintf(os.Stderr, "dstmigrate: %s, in %d files (listed above): the code won't compile until each is given one (-world, -world-param or -world-field, or by hand)\n",

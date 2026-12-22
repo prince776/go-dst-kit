@@ -283,7 +283,7 @@ type output struct {
 // platform before. __w, the deliberate placeholder, is declared for the
 // check, so it hides no other error and is none itself. It reports
 // whether the result compiles.
-func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun bool) bool {
+func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, tests bool) bool {
 	platforms := []platform{hostPlatform()}
 	for _, f := range ignored {
 		for _, p := range f.on {
@@ -343,6 +343,9 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun b
 	fmt.Fprintf(os.Stderr, "dstmigrate: the rewritten code does NOT compile, beyond any __w listed above:\n")
 	for _, line := range order {
 		fmt.Fprintf(os.Stderr, "  %s [%s]\n", line, strings.Join(found[line], ", "))
+	}
+	if !tests && slices.ContainsFunc(order, func(l string) bool { return strings.Contains(l, "_test.go:") }) {
+		fmt.Fprintln(os.Stderr, "Test files were not rewritten: -tests rewrites them too.")
 	}
 	fmt.Fprintln(os.Stderr, left)
 	return false
