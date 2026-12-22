@@ -1,0 +1,20 @@
+package p
+
+import (
+	"crypto/tls"
+	"database/sql"
+	"os"
+	"text/template"
+	"time"
+)
+
+var __w *dst.World
+
+func f(t *template.Template) {
+	time.Sleep(0)
+	tls.Dial("tcp", "x:443", nil)
+	sql.Open("x", "")
+	_ = os.Stdin
+	t.ParseFiles("a")
+	os.StartProcess("a", nil, nil)
+}

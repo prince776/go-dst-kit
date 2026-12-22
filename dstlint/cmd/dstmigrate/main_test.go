@@ -1616,3 +1616,16 @@ func TestMigrateNames(t *testing.T) {
 		}
 	}
 }
+
+// Verifies: [reports-no-world-form]
+// Fails if: tls.Dial, sql.Open, os.Stdin, (*template.Template).ParseFiles
+// or os.StartProcess is kept without a word.
+func TestMigrateReportsNoWorldForm(t *testing.T) {
+	_, stderr := migrateSample(t, "noworld", "")
+	for _, want := range []string{"tls.Dial has no rewrite", "sql.Open has no rewrite", "os.Stdin has no rewrite",
+		"template.Template.ParseFiles has no rewrite", "os.StartProcess has no World equivalent"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("want %q reported:\n%s", want, stderr)
+		}
+	}
+}

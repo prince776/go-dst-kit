@@ -14914,6 +14914,11 @@ over workers.
   does, and renames such a variable (and says so).
 - `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
   or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
+- `dstlint` said nothing about many ways to reach the real network, disk,
+  processes and clock: `tls.Dial`, `syscall.Open`, `os.StartProcess`,
+  `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
+  `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
+  (see the substitutions page). `dstmigrate` names them too.
 
 ## v0.3.0 (2026-12-10), the first release
 

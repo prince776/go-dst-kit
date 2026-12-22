@@ -224,6 +224,9 @@
 //     panics or sets a new value, whichever comes first). When the
 //     function shows no such place, the read is guarded (`if opts !=
 //     nil`), after a default the function gives a nil, and reported.
+//   - [reports-no-world-form] A use of a library entry point with no
+//     rewrite (tls.Dial, sql.Open, syscall.Write, ...) is kept and
+//     reported with what to do.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -1367,6 +1370,7 @@ func (m *migrator) decl(d ast.Node) {
 			m.worldParamCall(n)
 			m.callExpr(c, n)
 		case *ast.SelectorExpr:
+			m.noWorldForm(n)
 			m.funcValue(c, n)
 		case *ast.CompositeLit:
 			m.nilChanElems(n)
@@ -1513,6 +1517,45 @@ func (m *migrator) decl(d ast.Node) {
 		}
 		return true
 	})
+}
+
+// reportedRows are the substitutions page's rows whose entries have no
+// rewrite and no case of their own here: noWorldForm reports them.
+var reportedRows = map[string]bool{"tls": true, "protocols": true, "interfaces": true, "real-files": true,
+	"http-real": true, "processes": true, "stdin": true, "sql": true, "clock": true, "syscall-io": true}
+
+// noWorldForm reports a use of a library entry point the World has no
+// rewrite for ([reports-no-world-form]).
+func (m *migrator) noWorldForm(s *ast.SelectorExpr) {
+	obj := m.info.Uses[s.Sel]
+	if obj == nil || obj.Pkg() == nil {
+		return
+	}
+	recv := ""
+	if fn, ok := obj.(*types.Func); ok {
+		if sig := fn.Type().(*types.Signature); sig.Recv() != nil {
+			t := sig.Recv().Type()
+			if p, ok := t.(*types.Pointer); ok {
+				t = p.Elem()
+			}
+			if n, ok := t.(*types.Named); ok {
+				recv = n.Obj().Name()
+			}
+		}
+	} else if v, ok := obj.(*types.Var); ok && v.IsField() {
+		return
+	}
+	e, ok := subst.Lookup(obj.Pkg().Path(), recv, obj.Name())
+	// os's functions are fileCall's to report.
+	if !ok || e.Migrate != subst.Report || !slices.ContainsFunc(e.Rows, func(r string) bool { return reportedRows[r] }) ||
+		e.Pkg == "os" && e.Kind == subst.Func {
+		return
+	}
+	name := obj.Pkg().Name() + "." + obj.Name()
+	if recv != "" {
+		name = obj.Pkg().Name() + "." + recv + "." + obj.Name()
+	}
+	m.warn(s, name+" has no rewrite; kept, it still escapes the World: "+e.Use)
 }
 
 // gotoTo reports whether d holds a goto to label.
