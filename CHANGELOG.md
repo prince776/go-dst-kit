@@ -205,6 +205,9 @@
   the goroutine one wakes may be under way when the next fires. They fired
   in the order they were set, each goroutine running until it waited, so
   goroutines that woke together never raced.
+- A seed's history no longer depends on the garbage collector when a
+  goroutine polls an atomic on its own stack: the variable's address, which
+  moves with the stack, decided when it counted as a spin.
 - A loop that polls no longer jumps to the next timer, however far off, on
   the fourth read of an atomic or the first lone `w.Yield()`: time creeps
   on. One that waits for time to

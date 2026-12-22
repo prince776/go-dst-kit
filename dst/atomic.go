@@ -32,11 +32,12 @@ import (
 //     other goroutine is runnable and no timer is due takes no step:
 //     nothing could have run in between.
 //   - [atomic-spin-progresses] In a simulation, a goroutine that reads
-//     one atomic spinReads (4) times with nothing else happening waits
+//     atomics spinReads (64) times with nothing else happening waits
 //     until another goroutine takes a step or a timer fires: a spin-wait
 //     on a goroutine that is sleeping lets time advance to its wake-up.
-//     Time creeps there, a microsecond a round at first, so a loop that
-//     reads an atomic once an item, and isn't waiting, takes little.
+//     Time creeps there, a microsecond a round of 64 reads at first, so a
+//     loop that reads an atomic once an item, and isn't waiting, takes
+//     little.
 //     When nothing else can ever happen it goes on spinning rather than
 //     a deadlock being reported, until spinning is all that has happened
 //     for 30,000 rounds: then the run fails as a livelock.
@@ -56,28 +57,28 @@ type noCopy struct{}
 func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
-// atomicPoint is the scheduling point before an atomic operation on the
-// variable at p, for a simulated goroutine; it returns that goroutine's
+// atomicPoint is the scheduling point before an atomic operation, for a
+// simulated goroutine; it returns that goroutine's
 // scheduler (nil for any other caller: [atomic-plain-off-task]).
-func atomicPoint(p unsafe.Pointer, write bool) *sched.Scheduler {
+func atomicPoint(write bool) *sched.Scheduler {
 	t := sched.CurrentTask()
 	if t == nil {
 		return nil
 	}
 	s := t.Sched()
-	s.AtomicPoint(uintptr(p), write)
+	s.AtomicPoint(write)
 	return s
 }
 
 // atomicRead and atomicWrite are atomicPoint for an operation that
-// reads, and one that writes (one argument each: the methods stay
-// within the inliner's budget).
+// reads, and one that writes (no argument: the methods stay within the
+// inliner's budget).
 //
 //go:noinline
-func atomicRead(p unsafe.Pointer) { atomicPoint(p, false) }
+func atomicRead() { atomicPoint(false) }
 
 //go:noinline
-func atomicWrite(p unsafe.Pointer) { atomicPoint(p, true) }
+func atomicWrite() { atomicPoint(true) }
 
 // atomicCAS is a compare-and-swap's ending: a swap is a write.
 func atomicCAS(s *sched.Scheduler, swapped bool) bool {
@@ -94,7 +95,7 @@ type Int32 struct{ v atomic.Int32 }
 // Load is (*atomic.Int32).Load.
 func (x *Int32) Load() int32 {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return x.v.Load()
 }
@@ -102,7 +103,7 @@ func (x *Int32) Load() int32 {
 // Store is (*atomic.Int32).Store.
 func (x *Int32) Store(val int32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	x.v.Store(val)
 }
@@ -110,7 +111,7 @@ func (x *Int32) Store(val int32) {
 // Swap is (*atomic.Int32).Swap.
 func (x *Int32) Swap(new int32) (old int32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Swap(new)
 }
@@ -125,14 +126,14 @@ func (x *Int32) CompareAndSwap(old, new int32) (swapped bool) {
 
 //go:noinline
 func (x *Int32) casSim(old, new int32) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, x.v.CompareAndSwap(old, new))
 }
 
 // Add is (*atomic.Int32).Add.
 func (x *Int32) Add(delta int32) (new int32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Add(delta)
 }
@@ -140,7 +141,7 @@ func (x *Int32) Add(delta int32) (new int32) {
 // And is (*atomic.Int32).And.
 func (x *Int32) And(mask int32) (old int32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.And(mask)
 }
@@ -148,7 +149,7 @@ func (x *Int32) And(mask int32) (old int32) {
 // Or is (*atomic.Int32).Or.
 func (x *Int32) Or(mask int32) (old int32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Or(mask)
 }
@@ -160,7 +161,7 @@ type Int64 struct{ v atomic.Int64 }
 // Load is (*atomic.Int64).Load.
 func (x *Int64) Load() int64 {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return x.v.Load()
 }
@@ -168,7 +169,7 @@ func (x *Int64) Load() int64 {
 // Store is (*atomic.Int64).Store.
 func (x *Int64) Store(val int64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	x.v.Store(val)
 }
@@ -176,7 +177,7 @@ func (x *Int64) Store(val int64) {
 // Swap is (*atomic.Int64).Swap.
 func (x *Int64) Swap(new int64) (old int64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Swap(new)
 }
@@ -191,14 +192,14 @@ func (x *Int64) CompareAndSwap(old, new int64) (swapped bool) {
 
 //go:noinline
 func (x *Int64) casSim(old, new int64) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, x.v.CompareAndSwap(old, new))
 }
 
 // Add is (*atomic.Int64).Add.
 func (x *Int64) Add(delta int64) (new int64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Add(delta)
 }
@@ -206,7 +207,7 @@ func (x *Int64) Add(delta int64) (new int64) {
 // And is (*atomic.Int64).And.
 func (x *Int64) And(mask int64) (old int64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.And(mask)
 }
@@ -214,7 +215,7 @@ func (x *Int64) And(mask int64) (old int64) {
 // Or is (*atomic.Int64).Or.
 func (x *Int64) Or(mask int64) (old int64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Or(mask)
 }
@@ -226,7 +227,7 @@ type Uint32 struct{ v atomic.Uint32 }
 // Load is (*atomic.Uint32).Load.
 func (x *Uint32) Load() uint32 {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return x.v.Load()
 }
@@ -234,7 +235,7 @@ func (x *Uint32) Load() uint32 {
 // Store is (*atomic.Uint32).Store.
 func (x *Uint32) Store(val uint32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	x.v.Store(val)
 }
@@ -242,7 +243,7 @@ func (x *Uint32) Store(val uint32) {
 // Swap is (*atomic.Uint32).Swap.
 func (x *Uint32) Swap(new uint32) (old uint32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Swap(new)
 }
@@ -257,14 +258,14 @@ func (x *Uint32) CompareAndSwap(old, new uint32) (swapped bool) {
 
 //go:noinline
 func (x *Uint32) casSim(old, new uint32) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, x.v.CompareAndSwap(old, new))
 }
 
 // Add is (*atomic.Uint32).Add.
 func (x *Uint32) Add(delta uint32) (new uint32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Add(delta)
 }
@@ -272,7 +273,7 @@ func (x *Uint32) Add(delta uint32) (new uint32) {
 // And is (*atomic.Uint32).And.
 func (x *Uint32) And(mask uint32) (old uint32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.And(mask)
 }
@@ -280,7 +281,7 @@ func (x *Uint32) And(mask uint32) (old uint32) {
 // Or is (*atomic.Uint32).Or.
 func (x *Uint32) Or(mask uint32) (old uint32) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Or(mask)
 }
@@ -292,7 +293,7 @@ type Uint64 struct{ v atomic.Uint64 }
 // Load is (*atomic.Uint64).Load.
 func (x *Uint64) Load() uint64 {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return x.v.Load()
 }
@@ -300,7 +301,7 @@ func (x *Uint64) Load() uint64 {
 // Store is (*atomic.Uint64).Store.
 func (x *Uint64) Store(val uint64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	x.v.Store(val)
 }
@@ -308,7 +309,7 @@ func (x *Uint64) Store(val uint64) {
 // Swap is (*atomic.Uint64).Swap.
 func (x *Uint64) Swap(new uint64) (old uint64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Swap(new)
 }
@@ -323,14 +324,14 @@ func (x *Uint64) CompareAndSwap(old, new uint64) (swapped bool) {
 
 //go:noinline
 func (x *Uint64) casSim(old, new uint64) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, x.v.CompareAndSwap(old, new))
 }
 
 // Add is (*atomic.Uint64).Add.
 func (x *Uint64) Add(delta uint64) (new uint64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Add(delta)
 }
@@ -338,7 +339,7 @@ func (x *Uint64) Add(delta uint64) (new uint64) {
 // And is (*atomic.Uint64).And.
 func (x *Uint64) And(mask uint64) (old uint64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.And(mask)
 }
@@ -346,7 +347,7 @@ func (x *Uint64) And(mask uint64) (old uint64) {
 // Or is (*atomic.Uint64).Or.
 func (x *Uint64) Or(mask uint64) (old uint64) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Or(mask)
 }
@@ -358,7 +359,7 @@ type Uintptr struct{ v atomic.Uintptr }
 // Load is (*atomic.Uintptr).Load.
 func (x *Uintptr) Load() uintptr {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return x.v.Load()
 }
@@ -366,7 +367,7 @@ func (x *Uintptr) Load() uintptr {
 // Store is (*atomic.Uintptr).Store.
 func (x *Uintptr) Store(val uintptr) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	x.v.Store(val)
 }
@@ -374,7 +375,7 @@ func (x *Uintptr) Store(val uintptr) {
 // Swap is (*atomic.Uintptr).Swap.
 func (x *Uintptr) Swap(new uintptr) (old uintptr) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Swap(new)
 }
@@ -389,14 +390,14 @@ func (x *Uintptr) CompareAndSwap(old, new uintptr) (swapped bool) {
 
 //go:noinline
 func (x *Uintptr) casSim(old, new uintptr) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, x.v.CompareAndSwap(old, new))
 }
 
 // Add is (*atomic.Uintptr).Add.
 func (x *Uintptr) Add(delta uintptr) (new uintptr) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Add(delta)
 }
@@ -404,7 +405,7 @@ func (x *Uintptr) Add(delta uintptr) (new uintptr) {
 // And is (*atomic.Uintptr).And.
 func (x *Uintptr) And(mask uintptr) (old uintptr) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.And(mask)
 }
@@ -412,7 +413,7 @@ func (x *Uintptr) And(mask uintptr) (old uintptr) {
 // Or is (*atomic.Uintptr).Or.
 func (x *Uintptr) Or(mask uintptr) (old uintptr) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Or(mask)
 }
@@ -433,7 +434,7 @@ func b32(val bool) uint32 { return uint32(*(*uint8)(unsafe.Pointer(&val))) }
 // Load is (*atomic.Bool).Load.
 func (x *Bool) Load() bool {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return atomic.LoadUint32(&x.v) != 0
 }
@@ -441,7 +442,7 @@ func (x *Bool) Load() bool {
 // Store is (*atomic.Bool).Store.
 func (x *Bool) Store(val bool) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	atomic.StoreUint32(&x.v, b32(val))
 }
@@ -449,7 +450,7 @@ func (x *Bool) Store(val bool) {
 // Swap is (*atomic.Bool).Swap.
 func (x *Bool) Swap(new bool) (old bool) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return atomic.SwapUint32(&x.v, b32(new)) != 0
 }
@@ -464,7 +465,7 @@ func (x *Bool) CompareAndSwap(old, new bool) (swapped bool) {
 
 //go:noinline
 func (x *Bool) casSim(old, new bool) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, atomic.CompareAndSwapUint32(&x.v, b32(old), b32(new)))
 }
 
@@ -480,7 +481,7 @@ type Pointer[T any] struct {
 // Load is (*atomic.Pointer[T]).Load.
 func (x *Pointer[T]) Load() *T {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return (*T)(atomic.LoadPointer(&x.v))
 }
@@ -494,7 +495,7 @@ func (x *Pointer[T]) Store(val *T) { storePointer(&x.v, unsafe.Pointer(val)) }
 // this, called from the inlined Store, is the one call more.
 func storePointer(p *unsafe.Pointer, val unsafe.Pointer) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(p))
+		atomicWrite()
 	}
 	atomic.StorePointer(p, val)
 }
@@ -505,7 +506,7 @@ func (x *Pointer[T]) Swap(new *T) (old *T) { return (*T)(swapPointer(&x.v, unsaf
 // swapPointer is Pointer's Swap, on no type parameter (as storePointer).
 func swapPointer(p *unsafe.Pointer, new unsafe.Pointer) unsafe.Pointer {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(p))
+		atomicWrite()
 	}
 	return atomic.SwapPointer(p, new)
 }
@@ -520,7 +521,7 @@ func (x *Pointer[T]) CompareAndSwap(old, new *T) (swapped bool) {
 
 //go:noinline
 func (x *Pointer[T]) casSim(old, new *T) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, atomic.CompareAndSwapPointer(&x.v, unsafe.Pointer(old), unsafe.Pointer(new)))
 }
 
@@ -533,7 +534,7 @@ type Value struct{ v atomic.Value }
 // Load is (*atomic.Value).Load.
 func (x *Value) Load() any {
 	if sched.Active() {
-		atomicRead(unsafe.Pointer(x))
+		atomicRead()
 	}
 	return x.v.Load()
 }
@@ -541,7 +542,7 @@ func (x *Value) Load() any {
 // Store is (*atomic.Value).Store.
 func (x *Value) Store(val any) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	x.v.Store(val)
 }
@@ -549,7 +550,7 @@ func (x *Value) Store(val any) {
 // Swap is (*atomic.Value).Swap.
 func (x *Value) Swap(new any) (old any) {
 	if sched.Active() {
-		atomicWrite(unsafe.Pointer(x))
+		atomicWrite()
 	}
 	return x.v.Swap(new)
 }
@@ -564,6 +565,6 @@ func (x *Value) CompareAndSwap(old, new any) (swapped bool) {
 
 //go:noinline
 func (x *Value) casSim(old, new any) bool {
-	s := atomicPoint(unsafe.Pointer(x), false)
+	s := atomicPoint(false)
 	return atomicCAS(s, x.v.CompareAndSwap(old, new))
 }

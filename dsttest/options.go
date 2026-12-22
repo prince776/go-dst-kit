@@ -238,8 +238,10 @@ type Options struct {
 	// steps, and a Sleep of 100ms may be measured as 100.02ms. Set it for
 	// a test that asserts exact times; better, let the test accept a
 	// later one. Two things take time all the same, or a loop that waits
-	// for it would never end: polling an atomic or the clock, and each
-	// step after 10,000 at one instant.
+	// for it would never end: polling (64 reads of
+	// atomics or a w.Yield with nothing else to run, 100,000 reads of the
+	// clock in one step), and each step once goroutines could run for
+	// 10,000 steps on end.
 	ExactTime bool
 	// Points overrides fault points by name prefix, the longest matching
 	// prefix winning: {"objstore.": {}} silences the objstore points,

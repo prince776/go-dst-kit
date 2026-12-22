@@ -289,7 +289,9 @@
 //   - [exact-time] In half the seeds goroutines' work takes a little
 //     simulated time during the fault phase (Settings.WorkChance), which
 //     the report's settings line says; in the others, in the recovery
-//     phase and with Options.ExactTime it takes none.
+//     phase and with Options.ExactTime it takes none, but for the loops
+//     sched's [busy-loop-takes-time] ends, the runner's own goroutine's
+//     (setup, a Final check) included.
 //   - [faults-on-time] The faults a run's schedule injects strike at the
 //     times drawn for them, whatever the program does meanwhile.
 //   - [points-overrides-not-dropped] Options.Points set with no fault

@@ -128,9 +128,15 @@
 //     it doesn't.
 //   - [busy-loop-takes-time] A loop that takes steps until some time has
 //     passed (yielding, locking) ends, with WorkChance zero too: after
-//     10,000 steps at one instant each step takes a microsecond.
-//   - [clock-poll-progresses] So does one that only reads the clock, and
-//     one that also reads an atomic.
+//     10,000 steps in which something could always run, whatever timers fired
+//     meanwhile, each step takes a microsecond.
+//   - [clock-poll-progresses] So does one that only reads the clock: after
+//     100,000 reads within a step each takes 100ns. A read is no
+//     scheduling point (a goroutine may make it under a raw lock), and a
+//     loop that stamps 100,000 entries takes none of the run's time.
+//   - [polls-ignore-addresses] What counts as polling an atomic doesn't
+//     depend on where the variable is: one on a goroutine's stack moves
+//     when the garbage collector shrinks it, and the seed's history stays.
 //   - [wakeup-survives-kill] A wake-up WakeOne handed to a goroutine that
 //     is killed before it runs passes to the next waiter on the same key:
 //     a waiter of another machine isn't left parked on a free lock.
@@ -1004,16 +1010,13 @@ type Task struct {
 	// call is the dst.Call whose operation the task is running (dst.Step
 	// finds it here), or nil.
 	call any
-	// The task's atomic reads since the run's epoch last moved
-	// (AtomicPoint): spinAddr is the first variable it read then, and
-	// spinN how often it has read it since.
+	// spinN is the task's atomic reads since the run's epoch was
+	// spinEpoch (AtomicPoint).
 	spinEpoch uint64
-	spinAddr  uintptr
 	spinN     int32
 	softSpin  bool  // parked in spinners by spin, not YieldToOthers
-	spinOther int32 // reads of other variables than spinAddr
-	rounds    int32 // of polling (spin) since it last did anything else
-	yields    int32 // YieldToOthers since it last waited for anything else
+	rounds    int32 // of polling atomics since it last did anything else
+	yields    int32 // of a Yield's spin since it last waited for anything else
 	reads     int32 // of the clock, in step readStep
 	readStep  uint64
 	// exiting is set by EndGoroutine: the task's runtime.Goexit is on purpose
@@ -2265,20 +2268,17 @@ func (s *Scheduler) Park(why string) {
 	raceOn()
 }
 
-// spinReads is how often a task may read one atomic variable, with
+// spinReads is how often a task may read atomic variables, with
 // nothing else happening, before AtomicPoint parks it as spinning;
 // spinLimit is how many times in a row only such spinners may be woken
 // before the run is a livelock.
 const (
-	spinReads = 4
+	spinReads = 64
 	spinLimit = 30_000
-	// spinOthers is how many reads of other variables end the wait for the
-	// first one: a variable on the goroutine's stack moves with it.
-	spinOthers = 64
 )
 
 // AtomicPoint is the scheduling point before an atomic operation (dst's
-// typed atomics) on the variable at addr by the task holding the baton;
+// typed atomics) by the task holding the baton;
 // write says it writes (a compare-and-swap reads, and reports a write
 // with AtomicWrote). The caller is a task of this run (dst calls it only
 // for one: from the loop or a goroutine of no run an atomic operation is
@@ -2289,14 +2289,14 @@ const (
 // Another task may run first, as at Yield ([atomic-is-a-scheduling-
 // point]), unless no other task is runnable: then nothing could run in
 // between, and the task goes on without a step ([atomic-skip-when-
-// alone]). A task that reads the first variable it read spinReads times
+// alone]). A task that reads atomics spinReads times
 // with nothing else happening (the epoch unmoved) is spinning: it parks
 // until another task takes a step or a timer fires, so time advances
 // under a spin-wait; when nothing else can happen it goes on instead of
 // a deadlock ([atomic-spin-progresses]).
 //
 //go:norace
-func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
+func (s *Scheduler) AtomicPoint(write bool) {
 	raceOff() // race detection: the kit's sync hidden (nothing without it)
 	if s.hooking {
 		raceOn()
@@ -2310,17 +2310,14 @@ func (s *Scheduler) AtomicPoint(addr uintptr, write bool) {
 	if write {
 		t.spinEpoch, t.rounds = 0, 0 // progress: its next read starts a count
 	} else {
-		if t.spinEpoch != s.epoch || t.spinOther >= spinOthers {
-			t.spinEpoch, t.spinAddr, t.spinN, t.spinOther = s.epoch, addr, 0, 0
+		// Of any variable: their addresses may not decide, as one on the
+		// goroutine's stack moves when the collector shrinks it.
+		if t.spinEpoch != s.epoch {
+			t.spinEpoch, t.spinN = s.epoch, 0
 		}
-		if addr == t.spinAddr {
-			t.spinN++
-		} else {
-			t.spinOther++
-		}
-		if t.spinN >= spinReads {
-			t.spinEpoch = 0 // the next read says which variable again
-			s.spin(t, "spinning on an atomic (waiting for another goroutine to act, or for time to pass)")
+		if t.spinN++; t.spinN >= spinReads {
+			t.spinN = 0
+			s.spin(t)
 			raceOn()
 			return
 		}
@@ -2350,24 +2347,6 @@ func (s *Scheduler) AtomicWrote() {
 		t.spinEpoch, t.rounds = 0, 0
 	}
 	raceOn()
-}
-
-// wakeSoftSpinners makes AtomicPoint's spinners runnable, and reports
-// whether there were any.
-func (s *Scheduler) wakeSoftSpinners() bool {
-	woke := false
-	kept := s.spinners[:0]
-	for _, t := range s.spinners {
-		if t.softSpin {
-			t.softSpin = false
-			s.Ready(t)
-			woke = woke || t.state == runnable
-			continue
-		}
-		kept = append(kept, t)
-	}
-	s.spinners = kept
-	return woke
 }
 
 // Yield is a scheduling point: the current task stays runnable, but the
@@ -2470,7 +2449,6 @@ func (s *Scheduler) YieldToOthers() {
 		return
 	}
 	t.state = parked
-	t.yields++
 	t.blocked = "Yield (spinning: waiting for another goroutine to make progress)"
 	if s.opts.RecordSteps {
 		s.recOf(t).waitOn = "" // a spin waits on no object: not its last Park's ([wake-names-its-object])
@@ -3243,9 +3221,8 @@ func (s *Scheduler) loop(done func() bool) error {
 				break
 			}
 			if !s.busy() {
-				s.pass.quiet = e.at
+				s.pass.quiet, s.pass.idle = e.at, s.steps
 			}
-			s.pass.stillFrom = s.steps
 			if e.at == s.now {
 				s.instant++
 			} else {

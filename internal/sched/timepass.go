@@ -14,28 +14,36 @@ import (
 //   - when no goroutine of a running machine can run: to the next event
 //     (loop);
 //   - while goroutines can run: a little, now and then, as if one had
-//     been preempted (Options.WorkChance), and by stepTime a step once it
-//     has stood still for stillSteps steps;
-//   - while all that could run only poll (an atomic, the clock, World.Yield):
-//     by a little more each round (creep).
+//     been preempted (Options.WorkChance), and by stepTime a step once
+//     something could run for busySteps steps on end;
+//   - while all that could run only poll (an atomic, World.Yield): by a
+//     little more each round (creep);
+//   - by readTime a read, within a step that read the clock clockReads
+//     times.
 //
 // What is due fires before the next step or a few steps later, and
 // what is due together fires in an order the seed picks.
 
 const (
-	// stillSteps is how many steps may pass at one instant before each
-	// further one takes stepTime: a loop waiting for the time to pass
-	// ends ([busy-loop-takes-time]).
-	stillSteps = 10_000
-	stepTime   = time.Microsecond
+	// busySteps is how many steps may pass, something always able to run,
+	// before each further one takes stepTime: a loop waiting for time to
+	// pass ends ([busy-loop-takes-time]).
+	busySteps = 10_000
+	stepTime  = time.Microsecond
 	// clockReads is how often a task may read the clock within one step
-	// before it is polling it.
-	clockReads = 1000
-	// creepDouble is the rounds of polling after which a round takes
-	// twice as long. A loop that polls once an item and does its work
-	// takes about 8ms for 10,000 items; one that waits an hour gets
-	// there in some 20,000 rounds.
-	creepDouble = 1024
+	// before each further read takes readTime ([clock-poll-progresses]):
+	// about what one takes in production, so a loop that stamps entries
+	// loses little by it. A read is never a scheduling point, unless the
+	// step's time has stood at the next event's for clockStuck reads: then
+	// only the event could end the loop.
+	clockReads = 100_000
+	readTime   = 100 * time.Nanosecond
+	clockStuck = 200_000
+	// creepDouble is the rounds of polling atomics (spinReads reads each)
+	// after which a round takes twice as long. A loop that polls once an
+	// item and does its work takes a fraction of a millisecond for 10,000
+	// items; one that waits an hour gets there in some 3,000 rounds.
+	creepDouble = 128
 	// yieldDouble is the same for World.Yield, which says that it waits: an
 	// hour takes some 450 rounds.
 	yieldDouble = 16
@@ -48,11 +56,10 @@ type timePass struct {
 
 	quiet time.Duration // the last instant nothing could run: WorkMax counts from it
 	move  bool          // AtomicPoint drew a move: the loop makes it
+	fire  bool          // ClockRead waits for what is due: it fires next
 
-	exact *Task // KeepExact's
-
-	stillAt   time.Duration // the clock, stillFrom the step since which it stands there
-	stillFrom uint64
+	exact *Task  // KeepExact's
+	idle  uint64 // the steps taken when nothing could run last
 }
 
 func (s *Scheduler) initTime() {
@@ -139,7 +146,9 @@ func (s *Scheduler) eventFirst() bool {
 	if e == nil || e.at > s.now {
 		s.work(e)
 	}
-	return e != nil && e.at <= s.now && s.pass.rng.Float64() < s.pass.due
+	fire := s.pass.fire
+	s.pass.fire = false
+	return e != nil && e.at <= s.now && (fire || s.pass.rng.Float64() < s.pass.due)
 }
 
 // work moves the clock while goroutines can run, next being the next
@@ -148,28 +157,18 @@ func (s *Scheduler) eventFirst() bool {
 //go:norace
 func (s *Scheduler) work(next *event) {
 	p := &s.pass
-	if p.exact != nil && p.exact.state == runnable {
-		p.move = false
-		return
-	}
-	if s.now != p.stillAt {
-		p.stillAt, p.stillFrom = s.now, s.steps
-	}
+	exact := p.exact != nil && p.exact.state == runnable
 	var d time.Duration
-	if p.move || s.drawWork() {
-		p.move = false
+	if (p.move || s.drawWork()) && !exact {
 		d = s.drawMove(s.workLeft())
 	}
-	still := s.steps-p.stillFrom >= stillSteps
-	if d <= 0 && still {
+	p.move = false
+	// The exact task's own loop takes time as any other's.
+	if d <= 0 && s.steps-p.idle >= busySteps && (!exact || s.lastStepper == p.exact) {
 		d = stepTime
 	}
-	if d <= 0 {
-		return
-	}
-	s.moveTo(SatAdd(s.now, d), next)
-	if still {
-		p.stillAt, p.stillFrom = s.now, s.steps-stillSteps // the next step takes its time too
+	if d > 0 {
+		s.moveTo(SatAdd(s.now, d), next)
 	}
 }
 
@@ -228,9 +227,7 @@ func (s *Scheduler) interrupts() bool {
 }
 
 // ClockRead tells the scheduler that its caller, which Reads let through,
-// read the clock. A task
-// that does nothing else is polling it: it parks as a spinner, and the
-// clock creeps on ([clock-poll-progresses]).
+// read the clock ([clock-poll-progresses]).
 //
 //go:norace
 func (s *Scheduler) ClockRead() {
@@ -241,28 +238,30 @@ func (s *Scheduler) ClockRead() {
 	if t.readStep != s.steps {
 		t.readStep, t.reads = s.steps, 0
 	}
-	n := int32(clockReads)
-	if t.rounds > 0 { // known to be polling
-		n = spinReads
-	}
-	if t.reads++; t.reads < n {
+	if t.reads++; t.reads <= clockReads {
 		return
 	}
-	raceOff()
-	s.spin(t, "polling the clock (waiting for time to pass)")
-	raceOn()
+	next := s.head()
+	if next == nil || next.at > s.now {
+		s.moveTo(SatAdd(s.now, readTime), next)
+		t.reads = clockReads
+		return
+	}
+	if t.reads > clockReads+clockStuck {
+		s.pass.fire = true
+		s.Yield()
+	}
 }
 
-// spin parks t, which is polling, until something else happens or the
-// clock has crept on.
+// spin parks t, which is polling atomics, until something else happens or
+// the clock has crept on.
 //
 //go:norace
-func (s *Scheduler) spin(t *Task, why string) {
-	t.rounds++
+func (s *Scheduler) spin(t *Task) {
 	s.atomicStep = true
 	t.state = parked
 	t.softSpin = true
-	t.blocked = why
+	t.blocked = "spinning on an atomic (waiting for another goroutine to act, or for time to pass)"
 	s.spinners = append(s.spinners, t)
 	s.spinStep = true
 	s.noteSite(t)
@@ -280,30 +279,29 @@ func (s *Scheduler) spin(t *Task, why string) {
 //
 //go:norace
 func (s *Scheduler) creep(next *event) bool {
+	atomics := false
 	d := time.Duration(-1) // the least of any one's
 	for _, t := range s.spinners {
-		if t.Machine.paused || !t.softSpin && next == nil {
-			continue // with nothing pending, a Yield's spin is a deadlock
+		if t.Machine.paused || t.killed {
+			continue
 		}
 		n := creepBy(t.yields, yieldDouble)
 		if t.softSpin {
-			n = creepBy(t.rounds, creepDouble)
+			n, atomics = creepBy(t.rounds, creepDouble), true
 		}
 		if d < 0 || n < d {
 			d = n
 		}
 	}
-	if d < 0 {
-		return false
+	if d < 0 || next == nil && !atomics {
+		return false // with nothing pending, a Yield's spin is a deadlock
 	}
 	if next != nil && next.at <= SatAdd(s.now, d) {
 		return false
 	}
 	if next == nil {
-		// Nothing else can happen: a poll of the clock ends, and one of an
-		// atomic is a livelock.
 		if s.fruitless++; s.fruitless > spinLimit {
-			s.Fail(&LimitError{fmt.Sprintf("goroutines spun on atomics or the clock %d times until t=%v with nothing else able to happen: no other goroutine runnable and no timer pending (%s)", spinLimit, s.now, s.busiest())})
+			s.Fail(&LimitError{fmt.Sprintf("goroutines spun on atomics %d times until t=%v with nothing else able to happen: no other goroutine runnable and no timer pending (%s)", spinLimit, s.now, s.busiest())})
 			return true
 		}
 	}
@@ -312,8 +310,12 @@ func (s *Scheduler) creep(next *event) bool {
 		s.Fail(s.timeLimit())
 		return true
 	}
-	if next == nil {
-		return s.wakeSoftSpinners()
+	for _, t := range s.spinners {
+		if t.softSpin {
+			t.rounds++
+		} else {
+			t.yields++
+		}
 	}
 	s.wakeSpinners()
 	return true

@@ -98,3 +98,28 @@ func TestFaultsOnTime(t *testing.T) {
 		t.Fatal("vacuous: no fault struck")
 	}
 }
+
+// Verifies: [exact-time]
+// Fails if: a loop that yields until 5ms have passed never ends in setup
+// or in a Final check, whose goroutine the runner keeps to exact times.
+func TestRunnerLoopsEnd(t *testing.T) {
+	wait := func(w *dst.World) time.Duration {
+		start := w.Now()
+		for w.Since(start) < 5*time.Millisecond {
+			w.Gosched()
+		}
+		return w.Since(start)
+	}
+	var setup, final time.Duration
+	o := dsttest.Options{MaxSteps: 100_000, FaultPhase: 100 * time.Millisecond, RecoveryPhase: 100 * time.Millisecond, DeterminismChecks: -1}
+	r := dsttest.RunSeed(1, o, func(h *dsttest.Harness) {
+		setup = wait(dst.Current())
+		h.Final("a wait", func(w *dst.World) error {
+			final = wait(w)
+			return nil
+		})
+	}, nil)
+	if r.Err != nil || setup > 6*time.Millisecond || final > 6*time.Millisecond {
+		t.Fatalf("%v; setup waited %v, the Final check %v, want 5ms or a little more", r.Err, setup, final)
+	}
+}

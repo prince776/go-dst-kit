@@ -42,7 +42,7 @@ has, with no allocation. In a simulation:
   goroutine is runnable and no timer is due, nothing could run in between, so the seed's
   schedule doesn't grow.
 - **A spin-wait parks** ([atomic-spin-progresses]). A goroutine that
-  reads one atomic 4 times with nothing else happening waits until
+  reads atomics 64 times with nothing else happening waits until
   another goroutine takes a step or a timer fires, and meanwhile time
   creeps on ([Virtual time](#virtual-time)). Spinning on a sleeping
   goroutine therefore lets time advance to its wake-up. If nothing else
@@ -93,7 +93,7 @@ wait is demoted, so a polling loop can't starve what it waits for.
 
 There is one true timeline. It never goes back, and never passes a
 pending event (a timer, a message's arrival, the end of an fsync). It
-moves in three ways:
+moves in four ways:
 
 - **Idle.** When no goroutine can run, it jumps straight to the next
   event, so sleeping is free. A paused host's goroutines can't run.
@@ -106,13 +106,17 @@ moves in three ways:
   both, and `Options.ExactTime` turns it off, for a test that asserts
   exact times. Faults strike at their drawn times all the same
   ([faults-on-time]).
-- **Polling** ([clock-poll-progresses]). A loop that only reads an atomic
-  or the clock, or calls `w.Yield()`, is waiting. Time creeps on, a
-  microsecond a round and more the longer the loop goes on, so a loop that waits an hour ends soon and
-  one that checks a flag once an item takes little. A loop that takes
-  other steps but never lets time pass, such as one that yields until a
-  deadline, takes a microsecond a step after 10,000 steps
-  ([busy-loop-takes-time]).
+- **Polling** ([atomic-spin-progresses], [yield-waits-for-progress]). A
+  loop that only reads atomics or calls `w.Yield()` is waiting. Time
+  creeps on, a microsecond a round and more the longer the loop goes on.
+  So a loop that waits an hour ends soon, and one that checks a flag once
+  an item takes little.
+- **Busy for long** ([busy-loop-takes-time], [clock-poll-progresses]). A
+  loop that takes other steps until a deadline, such as `w.Gosched()` or a
+  lock, would never see it pass. Once goroutines could run for 10,000 steps
+  on end, each further step takes a microsecond. In the same way, once one
+  step has read the clock 100,000 times, each further read takes 100ns.
+  A clock read is still no scheduling point.
 
 **What is due together fires in any order** ([same-instant-any-order]).
 Two timers set for the same moment fire in an order the seed picks, and

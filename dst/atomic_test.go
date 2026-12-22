@@ -219,9 +219,9 @@ func runtimeGosched(w *dst.World) { w.Sleep(0) }
 
 // Verifies: [atomic-spin-progresses]
 // Fails if: a goroutine spinning on a flag that a sleeping goroutine sets
-// at 1s doesn't see it set (time doesn't advance under the spin); three
+// at 1s doesn't see it set (time doesn't advance under the spin); 60
 // reads of an atomic, with a timer pending, move time (they aren't a
-// spin), or nine don't; or a spin that nothing will ever end is reported
+// spin), or 70 don't; or a spin that nothing will ever end is reported
 // as a deadlock, or not as a livelock naming the atomics.
 func TestAtomicSpinProgresses(t *testing.T) {
 	var at time.Duration
@@ -256,11 +256,11 @@ func TestAtomicSpinProgresses(t *testing.T) {
 		}
 		return d
 	}
-	if d := moved(3); d != 0 {
-		t.Fatalf("3 reads moved time by %v: they aren't a spin", d)
+	if d := moved(60); d != 0 {
+		t.Fatalf("60 reads moved time by %v: they aren't a spin", d)
 	}
-	if d := moved(9); d == 0 {
-		t.Fatalf("9 reads with nothing else happening didn't let time pass (a spin)")
+	if d := moved(70); d == 0 {
+		t.Fatalf("70 reads with nothing else happening didn't let time pass (a spin)")
 	}
 	r = simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
 		var flag dst.Bool

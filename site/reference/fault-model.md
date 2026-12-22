@@ -117,7 +117,7 @@ under `-race` on the real World to find those.
 | A loop that waits for another goroutine on... | Needs |
 |---|---|
 | a `sync/atomic` | `w.Yield()` in the loop. It returns once another goroutine has taken a step or time has advanced. A spin no one can end is a deadlock. |
-| a dst atomic | nothing. After 4 reads with nothing else happening, it waits, and time creeps on. A spin no one can end fails the run as a livelock. |
+| a dst atomic | nothing. After 64 reads with nothing else happening, it waits, and time creeps on. A spin no one can end fails the run as a livelock. |
 
 Half the seeds pick uniformly among the runnable goroutines. The other
 half use PCT (probabilistic concurrency testing). Each goroutine gets a
