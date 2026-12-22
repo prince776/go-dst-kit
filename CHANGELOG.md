@@ -328,7 +328,8 @@
   sent without the lock, just before a goroutine that has checked its
   condition begins to wait. Such a signal can now miss it, as in Go. One
   sent under the lock, or after changing the condition under it, never
-  does.
+  does. A verbose run (`-dst.v`) says when one was missed. Seeds and paths
+  of programs that do either may play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 

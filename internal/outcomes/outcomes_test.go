@@ -197,7 +197,8 @@ var families = []string{"mutex", "rwmutex", "wait", "cond", "atomic", "time", "h
 // allow (in a seed with exact time, one that would need time to pass
 // during work), or no seed finds one that some order of its goroutines'
 // steps gives. For locks held over time (held) only the first is tested,
-// and only with exact time. (The model it is compared with is held to
+// and only with exact time. Or under half the programs are small enough to
+// test. (The model it is compared with is held to
 // real Go by TestModelMatchesRealGo.)
 func TestOutcomesMatchGo(t *testing.T) {
 	for _, family := range families {
@@ -269,7 +270,10 @@ func TestOutcomesMatchGo(t *testing.T) {
 					t.FailNow()
 				}
 			}
-			t.Logf("%d programs, %d outcomes, %d runs", kept, sizes, runs)
+			if kept*2 < count(200) {
+				t.Errorf("only %d of %d programs were small enough to test", kept, count(200))
+			}
+			t.Logf("%d of %d programs, %d outcomes, %d runs", kept, count(200), sizes, runs)
 		})
 	}
 }
