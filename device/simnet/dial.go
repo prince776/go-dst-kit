@@ -147,7 +147,10 @@ func (d *dial) send() {
 			return
 		}
 		l := dst.listeners[d.to.port]
-		if l == nil {
+		if l == nil || l.local && dst != d.h {
+			if l != nil {
+				n.env.Logf("network: dial %s -> %s refused: it listens on a loopback address, for its own host only", d.h.name, l.a)
+			}
 			reply(func() { d.finish(nil, syscall.ECONNREFUSED) })
 			return
 		}

@@ -81,7 +81,10 @@
 //     the connection answers its next packet with a reset), else it
 //     carries on with what was held.
 //
-// Addresses are "host:port"; "localhost" is the dialing host. A
+// Addresses are "host:port"; "localhost" is the dialing host. A socket
+// bound to "localhost", "127.0.0.1" or "::1" is reachable from its own
+// host only, by any of its names (its Addr is "host:port" as any other's).
+// A
 // host named by an IP literal in canonical form ("10.0.0.1") has the
 // net package's address types: *net.TCPAddr for listeners and
 // connections, *net.UDPAddr for sockets and datagrams' sources, so code
@@ -108,7 +111,8 @@
 //     the Heal, and what the sender writes in between arrives with it,
 //     not sooner. Healed after the last retransmission, it never
 //     arrives: the timer's next firing ends the connection.
-//   - [crash-is-silent] A crashed host's peers see no EOF; after it
+//   - [crash-is-silent] A crashed host's peers see no EOF and no reset,
+//     those of connections it hadn't accepted yet included; after it
 //     restarts, their next write leads to a reset.
 //   - [power-loss-drops-held] What a partition holds of a host's writes
 //     dies with the host's power: after Heal its peer receives none of
@@ -230,6 +234,11 @@
 //     Close, or by the kill of its process) resets it instead of sending
 //     a FIN: the peer reads what was written before, then ECONNRESET,
 //     never EOF; a close with nothing unread sends a FIN.
+//   - [loopback-is-local] A listener bound to "localhost", "127.0.0.1" or
+//     "::1" is reached from its own host (its processes included) and
+//     from no other: a dial from elsewhere is refused. A UDP socket so
+//     bound receives no other host's datagrams, and a send from it to
+//     another host fails with EINVAL, as Linux's does.
 //   - [ip-hosts] A host named by an IP literal in canonical form has
 //     *net.TCPAddr addresses (listener, both ends of a connection) and
 //     *net.UDPAddr ones (a socket's local address, a datagram's source, a
@@ -496,7 +505,9 @@ func (n *Network) hostDown(host string) {
 		}
 	}
 	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-		h.listeners[port].closeNow()
+		l := h.listeners[port]
+		l.queue = nil // no kernel is left to reset what was never accepted
+		l.closeNow()
 	}
 	for _, port := range slices.Sorted(maps.Keys(h.packets)) {
 		h.packets[port].close()
@@ -710,6 +721,15 @@ func (h *host) resolve(address string) (addr, error) {
 		host = h.name
 	}
 	return addr{host, port}, nil
+}
+
+// loopback reports whether address names the loopback interface only.
+func loopback(address string) bool {
+	switch host, _, _ := net.SplitHostPort(address); host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 func checkNetwork(network string) error {

@@ -24,6 +24,7 @@ type listener struct {
 	a      addr
 	queue  []*endpoint
 	closed bool
+	local  bool // bound to loopback: its own host's dials only ([loopback-is-local])
 	// deadline is SetDeadline's: Accept gives up once it has passed.
 	deadline time.Time
 }
@@ -55,7 +56,7 @@ func (h *host) Listen(network, address string) (net.Listener, error) {
 	if h.listeners[a.port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	l := &listener{h: h, a: a, w: newCond(), owner: h.owner(), inc: h.m.Boots()}
+	l := &listener{h: h, a: a, w: newCond(), owner: h.owner(), inc: h.m.Boots(), local: loopback(address)}
 	l.born = h.n.deaths[l.owner]
 	h.listeners[a.port] = l
 	return l, nil

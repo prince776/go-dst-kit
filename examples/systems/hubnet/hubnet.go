@@ -23,7 +23,10 @@
 //   - A host frozen whole answers nothing: dials to it wait, and what is
 //     sent to it arrives when it runs again.
 //   - A killed process's sockets close: its peers read what it wrote,
-//     then EOF; dials to its ports are refused.
+//     then EOF; dials to its ports are refused. A connection nobody had
+//     accepted is reset when its listener closes.
+//   - A listener on a loopback address is its own host's: a dial from
+//     another is refused.
 //   - Data sent to a closed connection is answered with a reset.
 //   - A port can flap (PortFlap): the switch renegotiates the link under
 //     a Write and the connection is reset at both ends.
@@ -169,17 +172,18 @@ func (h *host) Resume() {
 // the host didn't. Its sockets close as a kernel closes them.
 func (h *host) ProcessGone(p string) {
 	n := h.n
+	// Listeners first: what they hadn't accepted is reset, not ended.
+	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
+		if l := h.listeners[port]; l.owner == p {
+			l.close()
+		}
+	}
 	for _, c := range n.conns {
 		if c.owner == p && c.live() && !c.closed {
 			c.close()
 		}
 	}
 	n.deaths[p]++ // from here its sockets are a dead process's
-	for _, port := range slices.Sorted(maps.Keys(h.listeners)) {
-		if l := h.listeners[port]; l.owner == p {
-			l.close()
-		}
-	}
 	n.forget()
 }
 
@@ -288,10 +292,14 @@ func (h *host) resolve(network, address string) (addr, error) {
 	if err != nil || port < 0 || port > 65535 {
 		return addr{}, fmt.Errorf("invalid port %q", ps)
 	}
-	if name == "" || name == "localhost" {
+	if name == "" || loopback(name) {
 		name = h.name
 	}
 	return addr{name, port}, nil
+}
+
+func loopback(name string) bool {
+	return name == "localhost" || name == "127.0.0.1" || name == "::1"
 }
 
 func (h *host) ListenPacket(network, address string) (net.PacketConn, error) {
@@ -317,7 +325,8 @@ func (h *host) Listen(network, address string) (net.Listener, error) {
 	if h.listeners[a.port] != nil {
 		return nil, opErr(syscall.EADDRINUSE)
 	}
-	l := &listener{h: h, a: a, owner: h.owner(), cond: newCond()}
+	name, _, _ := net.SplitHostPort(address) // resolve parsed it
+	l := &listener{h: h, a: a, owner: h.owner(), local: loopback(name), cond: newCond()}
 	h.listeners[a.port] = l
 	return l, nil
 }
@@ -361,7 +370,7 @@ func (h *host) DialContext(ctx context.Context, network, address string) (net.Co
 		return nil, opErr(err)
 	}
 	l := th.listeners[to.port]
-	if l == nil || !th.h.Up() {
+	if l == nil || l.local && th != h || !th.h.Up() {
 		return nil, opErr(syscall.ECONNREFUSED)
 	}
 	h.nextPort++
@@ -381,6 +390,7 @@ type listener struct {
 	owner  string
 	queue  []*conn
 	closed bool
+	local  bool // bound to loopback
 	cond   *dst.Cond
 }
 
@@ -409,14 +419,15 @@ func (l *listener) Close() error {
 	return nil
 }
 
-// close frees the port; connections nobody accepted are closed.
+// close frees the port; connections nobody accepted are reset.
 func (l *listener) close() {
 	l.closed = true
 	if l.h.listeners[l.a.port] == l {
 		delete(l.h.listeners, l.a.port)
 	}
 	for _, c := range l.queue {
-		c.close()
+		c.closed, c.in = true, nil
+		c.send(segment{rst: true})
 	}
 	l.queue = nil
 	l.cond.Broadcast()
@@ -426,6 +437,7 @@ func (l *listener) close() {
 type segment struct {
 	data []byte
 	fin  bool
+	rst  bool          // the peer's kernel gave the connection up
 	due  time.Duration // true time it arrives, if nothing holds it
 }
 
@@ -489,6 +501,8 @@ func (c *conn) pump() {
 		c.flight = c.flight[1:]
 		switch {
 		case c.err != nil:
+		case s.rst:
+			c.err = syscall.ECONNRESET // what had arrived is still read
 		case !c.live() || (c.closed && !s.fin):
 			// A boot or a process that is gone, or a closed end: the
 			// kernel answers with a reset.

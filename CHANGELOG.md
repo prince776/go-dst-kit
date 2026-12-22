@@ -294,6 +294,19 @@
   the simulation didn't start could crash the test process with
   "concurrent map writes". They now fail the run and name the misuse, as
   other World calls do.
+- `dst.DialTimeout` with a timeout of 0 failed at once in a simulation, and
+  on a real World with a network of your own. As in `net`, 0 now means no
+  timeout.
+- A simulated host that lost power sent a reset for each connection waiting
+  to be accepted, so a client of a busy server learned of it at once. It is
+  now silent. `devicetest.NetLifecycle` checks this, and that a killed
+  process resets such connections; `examples/systems/hubnet` ended them
+  with EOF and now resets them.
+- A simulated server listening on `localhost`, `127.0.0.1` or `::1` was
+  reachable from other hosts. Now only its own host reaches it: a dial from
+  another is refused, a UDP socket so bound gets none of their datagrams,
+  and it cannot send to them. Listen on `:port` to serve other hosts.
+  `devicetest.NetLifecycle` checks a network for this.
 
 ## v0.3.0 (2026-12-10), the first release
 
