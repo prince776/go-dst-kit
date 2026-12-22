@@ -83,13 +83,13 @@ The test passes with every kind of point failure:
 <!-- recorded: examples/tutorial/ch5 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 3.784s (529x), 4844013 steps
+    100 seeds from 1: 33m20s simulated in 2.722s (735x), 4845170 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      374 times
-          point index.add: fail-after                         24 seeds ( 24.0%)      280 times
-          point index.add: slow                               28 seeds ( 28.0%)      614 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2113 times
+          point index.add: fail                               28 seeds ( 28.0%)      367 times
+          point index.add: fail-after                         24 seeds ( 24.0%)      282 times
+          point index.add: slow                               28 seeds ( 28.0%)      610 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2103 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -113,9 +113,9 @@ $ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
 227.888544ms mirror c0-3: attempt 2 as c0-3: index: request refused
 247.890545ms mirror c0-3: attempt 3 as c0-3-2: index: request refused
 ...
-10.000709273s mirror c0-3: attempt 245 as c0-3-244: <nil>
+10.000058261s mirror c1-3: attempt 437 as c1-3-436: <nil>
 ...
-10.166368023s mirror c0-3: attempt 1 as c0-3: <nil>
+10.166451404s mirror c0-3: attempt 1 as c0-3: <nil>
 ```
 
 The index was down. After each refusal, the mirror changed its key, and

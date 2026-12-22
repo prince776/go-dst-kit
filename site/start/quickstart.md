@@ -151,7 +151,7 @@ packets), pauses, and clock jumps.
 <!-- recorded: site/snippets/quickstart/lease/fenced -->
 ```text
 $ go test -v -run TestOneWriter
-    100 seeds from 1: 33m20s simulated in 1.046s (1912x), 860470 steps
+    100 seeds from 1: 33m20s simulated in 669ms (2990x), 861218 steps
 --- PASS: TestOneWriter (0.36s)
 ```
 
