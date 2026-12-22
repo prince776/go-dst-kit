@@ -1785,7 +1785,8 @@ func TestMigrateCgoUnchecked(t *testing.T) {
 		dir := t.TempDir()
 		files := map[string]string{
 			"go.mod":      "module example.com/cg\n\ngo 1.25.0\n\nrequire github.com/prince776/go-dst-kit v0.0.0\n\nreplace github.com/prince776/go-dst-kit => " + kit + "\n",
-			"cmd/main.go": "package main\n\n// #include <stdlib.h>\nimport \"C\"\n\nimport \"example.com/cg/lib\"\n\nfunc main() {\n\tC.free(C.malloc(1))\n\tlib.New(nil).Nap()\n}\n",
+			// No C compiles for plan9, whatever the host's compiler can do.
+			"cmd/main.go": "package main\n\n// #cgo plan9 CFLAGS: -DNO_C_HERE\n// #ifdef NO_C_HERE\n// #error no C for this platform\n// #endif\n// #include <stdlib.h>\nimport \"C\"\n\nimport \"example.com/cg/lib\"\n\nfunc main() {\n\tC.free(C.malloc(1))\n\tlib.New(nil).Nap()\n}\n",
 		}
 		for name, src := range lib {
 			files["lib/"+name] = src
