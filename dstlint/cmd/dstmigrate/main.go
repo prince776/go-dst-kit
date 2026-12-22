@@ -236,6 +236,11 @@
 //     retyped is reported.
 //   - [keeps-select-comment] A comment between select { and its first case
 //     is kept, before the dst.Select.
+//   - [done-into-retyped] Where a context's Done() meets a channel the
+//     migration retypes (a result, a field, a parameter, an element, a
+//     send) it becomes dst.Done(ctx). A variable that only holds contexts'
+//     Done stays raw; one that is a parameter or also holds the package's
+//     own channel is retyped.
 //   - [marks-simulated] A package it rewrites gets //dst:simulated
 //     (the line before the package clause of its first rewritten non-test
 //     file, a directive godoc doesn't show) unless a file of it has one,
@@ -864,6 +869,16 @@ func (m *migrator) namedChan(t types.Type) (*types.Named, bool) {
 	return n, isChan
 }
 
+// retypes reports whether the channel type t is one the migration
+// rewrites: not another kind of type, nor a named one that stays raw.
+func (m *migrator) retypes(t types.Type) bool {
+	if _, ok := t.Underlying().(*types.Chan); !ok {
+		return false
+	}
+	named, ok := m.namedChan(t)
+	return !ok || m.aliasable(named)
+}
+
 // aliasable reports whether a named channel type can become an alias of
 // dst.Chan ([named-chan-types]): it has no methods (a defined type over
 // dst.Chan would lose Chan's own, and an alias can't have its own), and,
@@ -1287,6 +1302,11 @@ func (m *migrator) decl(d ast.Node) {
 			// return nil where a result is a channel: the zero dst.Chan.
 			if len(sigs) > 0 && sigs[len(sigs)-1] != nil {
 				res := sigs[len(sigs)-1].Results()
+				for i := range n.Results {
+					if i < res.Len() && len(n.Results) == res.Len() {
+						m.intoChan(&n.Results[i], res.At(i).Type())
+					}
+				}
 				for i, r := range n.Results {
 					if i < res.Len() && isNil(r) {
 						if ch, ok := res.At(i).Type().Underlying().(*types.Chan); ok {
@@ -1313,12 +1333,30 @@ func (m *migrator) decl(d ast.Node) {
 			}
 			m.plans = append(m.plans, plan)
 			m.changes++
+		case *ast.ValueSpec:
+			if len(n.Names) == len(n.Values) {
+				for i, id := range n.Names {
+					if v := m.info.Defs[id]; v != nil && m.retypedPlace(id) {
+						m.intoChan(&n.Values[i], v.Type())
+					}
+				}
+			}
 		case *ast.SendStmt:
+			if ch, ok := m.info.TypeOf(n.Chan).Underlying().(*types.Chan); ok && m.isChan(n.Chan) {
+				m.intoChan(&n.Value, ch.Elem())
+			}
 			if !inComm(c) && m.isChan(n.Chan) {
 				m.replace(c, &ast.ExprStmt{X: call(sel(n.Chan, "Send"), n.Value)})
 				m.changes++
 			}
 		case *ast.AssignStmt:
+			if len(n.Lhs) == len(n.Rhs) {
+				for i, l := range n.Lhs {
+					if m.retypedPlace(l) {
+						m.intoChan(&n.Rhs[i], m.info.TypeOf(l))
+					}
+				}
+			}
 			// ch = nil: the zero dst.Chan.
 			if len(n.Lhs) == len(n.Rhs) {
 				for i, r := range n.Rhs {
@@ -1386,6 +1424,7 @@ func (m *migrator) decl(d ast.Node) {
 				m.changes++
 			}
 		case *ast.CallExpr:
+			m.doneArgs(n)
 			m.nilChanArgs(n)
 			m.worldParamCall(n)
 			m.callExpr(c, n)
@@ -1393,6 +1432,7 @@ func (m *migrator) decl(d ast.Node) {
 			m.noWorldForm(n)
 			m.funcValue(c, n)
 		case *ast.CompositeLit:
+			m.doneElems(n)
 			m.nilChanElems(n)
 			m.fillWorld(n)
 		case *ast.BinaryExpr:
@@ -2494,10 +2534,33 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 		}
 		return true
 	})
+	// A parameter, a result, or a variable also set from the package's own
+	// channel is retyped: a context's Done set in it becomes dst.Done.
+	retyped := map[types.Object]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		if ft, ok := n.(*ast.FuncType); ok {
+			for _, l := range []*ast.FieldList{ft.Params, ft.Results} {
+				if l == nil {
+					continue
+				}
+				for _, x := range l.List {
+					for _, id := range x.Names {
+						retyped[m.info.Defs[id]] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	for _, st := range sets {
+		if isMakeChan(st.rhs) || isChanVar(st.rhs) != nil {
+			retyped[st.lhs] = true
+		}
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, st := range sets {
-			if raw[st.lhs] {
+			if raw[st.lhs] || retyped[st.lhs] && m.ctxDone(st.rhs) != "" {
 				continue
 			}
 			from := isChanVar(st.rhs)
@@ -2608,6 +2671,17 @@ func takesChan(fn *types.Func, i int) bool {
 	}
 	_, isChan := t.Underlying().(*types.Chan)
 	return isChan
+}
+
+// isMakeChan reports whether e makes a channel.
+func isMakeChan(e ast.Expr) bool {
+	c, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(c.Args) == 0 {
+		return false
+	}
+	id, ok := c.Fun.(*ast.Ident)
+	_, lit := c.Args[0].(*ast.ChanType)
+	return ok && id.Name == "make" && lit
 }
 
 // typeutilCallee is the function or method a call calls, or nil (a

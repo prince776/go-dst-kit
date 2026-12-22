@@ -1693,3 +1693,20 @@ func migrateSmall(t *testing.T) (int, string, string) {
 	}
 	return cmd.ProcessState.ExitCode(), stderr.String(), string(got)
 }
+
+// Verifies: [done-into-retyped]
+// A context's Done() returned, assigned, put in a literal, sent, appended
+// or passed where the channel is retyped builds and runs as before.
+// Fails if any of those keeps the raw channel (cannot use ctx.Done()), or a
+// variable holding only a context's Done is retyped.
+func TestMigrateContextDone(t *testing.T) {
+	want, got, migrated, _ := beforeAndAfter(t, "done")
+	if got != want || want != "ok\n" {
+		t.Errorf("the migrated program prints %q, the original %q\n%s", got, want, migrated)
+	}
+	for _, re := range []string{`return dst\.Done\(s\.ctx\)`, `done: dst\.Done\(ctx\)`, `var stop <-chan struct\{\} = ctx\.Done\(\)`, `stop2 := ctx\.Done\(\)`} {
+		if !regexp.MustCompile(re).MatchString(migrated) {
+			t.Errorf("want %s in:\n%s", re, migrated)
+		}
+	}
+}

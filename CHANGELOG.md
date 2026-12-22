@@ -356,6 +356,9 @@
 - `dstmigrate` gave no reason for the `__w` it writes in a package-level
   variable (`var now = time.Now`), and `dstlint` told you to "use nothing
   in the World stands for it".
+- `dstmigrate` left `ctx.Done()` where the channel it goes into was
+  retyped (a `return`, a field, an argument), which didn't compile. It
+  becomes `dst.Done(ctx)` there.
 
 ## v0.3.0 (2026-12-10), the first release
 
