@@ -78,6 +78,10 @@ On top of either mode, these effects apply:
   another directory is still pending, which is what Btrfs does.
   `disk.fsync-strict` turns this off and leaves only what POSIX
   promises.
+- **A removed directory keeps its moves.** When a `Sync` makes the
+  removal of a directory durable, the disk makes durable with it the
+  moves and removals that emptied the directory. A file moved out is
+  never lost with the directory it left.
 - **Holes.** In some seeds, a crash writes a file's unsynced pages back
   out of order, as ext4 with `data=ordered` and XFS do. Each page of
   what was durable holds its old or its new content, independently. A

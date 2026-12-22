@@ -26,6 +26,8 @@
 //     (tools/oracle/crash, workload nest). With disk.fsync-strict a Sync covers
 //     only what it names, which is all POSIX promises: a file's Sync its
 //     data, a directory's its own entries.
+//   - A durable removal of a directory keeps the moves and removals that
+//     emptied it: a file moved out is never lost with the directory.
 //   - By default each file's unsynced writes survive independently of other
 //     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
 //     own data only. With Ordered, everything is one queue in issue order
@@ -181,6 +183,13 @@
 //   - [crash-explores] Every state the rules allow happens for some seed.
 //   - [sync-is-durable] Data covered by a completed Sync, and names covered
 //     by a completed directory Sync, survive every crash.
+//   - [removal-keeps-moves] A Sync that makes the removal of a directory
+//     durable makes durable with it the moves and removals that emptied
+//     the directory: a file moved out of a directory that is then
+//     removed, and perhaps made again, is at its new name after a crash,
+//     whatever Sync made the removal durable, in either mode, with
+//     disk.dirs-unordered too. (With disk.fsync-strict a Sync still
+//     doesn't cover the creation of a new directory the file moved into.)
 //   - [sync-covers-before] A Sync covers only what was issued before
 //     it started: a write to the file, or a change to the directory,
 //     made while the Sync is in flight may be lost by a crash after it
@@ -535,6 +544,9 @@ const (
 	opRename
 )
 
+// removesDir reports whether o removes a directory.
+func (o *op) removesDir() bool { return o.kind == opRemove && o.ino.dir }
+
 func (k opKind) String() string {
 	return [...]string{"write", "truncate", "create", "remove", "rename"}[k]
 }
@@ -542,7 +554,7 @@ func (k opKind) String() string {
 type op struct {
 	seq  uint64
 	kind opKind
-	ino  *inode // data ops: the file; create/rename: the entry's inode
+	ino  *inode // data ops: the file; create/rename/remove: the entry's inode
 	// data ops
 	off  int64
 	data []byte
@@ -1031,7 +1043,7 @@ func (f *Disk) Remove(name string) error {
 		return pathErr("remove", name, syscall.EIO)
 	}
 	delete(d.liveDents, base)
-	f.issue(&op{kind: opRemove, dir: d, name: base})
+	f.issue(&op{kind: opRemove, dir: d, name: base, ino: ino})
 	f.powerLoss()
 	return nil
 }
@@ -1422,14 +1434,15 @@ func (f *Disk) sync(x *inode) error {
 	}
 	unordered := x.dir && f.unordered
 	var covered map[int]bool
+	var movedTo []*inode
 	if unordered {
-		covered = f.dirSyncCovers(x, last)
+		covered, movedTo = f.dirSyncCovers(x, last)
 	}
 	// What is above x: its name (a file's) and the creation of the
 	// directories on its path that aren't durable yet ([fsync-keeps-path]).
 	var path map[int]bool
 	if !f.strictFsync && !f.opts.Ordered {
-		path = f.pathOf(x, upto)
+		path = f.pathOf(upto, append(movedTo, x)...)
 	}
 	var keep []*op
 	for i, o := range f.pending {
@@ -1456,40 +1469,60 @@ func (f *Disk) sync(x *inode) error {
 
 // dirSyncCovers is what a Sync of directory x makes durable with
 // disk.dirs-unordered, by index in f.pending: its changes up to its last one,
-// and every earlier change to a name any covered change touches (so each
-// name's durable changes stay a prefix of its changes).
-func (f *Disk) dirSyncCovers(x *inode, last int) map[int]bool {
-	covered := map[int]bool{}
+// every earlier change to a name any covered change touches (so each
+// name's durable changes stay a prefix of its changes), and, for a
+// covered removal of a directory, every earlier change in that directory:
+// the moves and removals that emptied it ([removal-keeps-moves]). movedTo
+// are the directories those moved names to.
+func (f *Disk) dirSyncCovers(x *inode, last int) (covered map[int]bool, movedTo []*inode) {
+	covered = map[int]bool{}
 	names := map[dent]bool{}
+	emptied := map[*inode]bool{}
 	for i := last; i >= 0; i-- {
 		o := f.pending[i]
 		if o.isData() {
 			continue
 		}
-		if !o.touches(x) && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+		empties := emptied[o.dir] || emptied[o.dir2]
+		if !empties && !o.touches(x) && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
 			continue
 		}
 		covered[i] = true
 		for _, d := range o.dents() {
 			names[d] = true
 		}
+		if empties && o.kind == opRename {
+			movedTo = append(movedTo, o.dir2)
+		}
+		if o.removesDir() {
+			emptied[o.ino] = true
+		}
 	}
-	return covered
+	return covered, movedTo
 }
 
-// pathOf is what a Sync of x makes durable above x, of the operations
-// issued up to upto (the Sync's start), by index in f.pending: the changes that gave x its names (a create, a link, a
-// rename) and those that made each directory on the way to them, as far
-// up as one isn't durable yet; and, so that each name's durable changes
-// stay a prefix of its changes, every earlier change to a name any of
-// these touches, with what is above those. Every file system the crash
-// oracle ran on does at least this (tools/oracle/crash, workload nest):
+// pathOf is what a Sync makes durable above want (what it syncs, and the
+// directories dirSyncCovers says names moved to), of the operations
+// issued up to upto (the Sync's start), by index in f.pending: the
+// changes that gave them their names (a create, a link, a rename) and
+// those that made each directory on the way to them, as far up as one
+// isn't durable yet; so that each name's durable changes stay a prefix of
+// its changes, every earlier change to a name any of these touches, with
+// what is above those; and, for a removal of a directory among them, every
+// earlier change in that directory: without the move that emptied it a
+// crash would take the moved file with the directory
+// ([removal-keeps-moves]). Every file system the crash oracle ran on keeps
+// at least the names and directories (tools/oracle/crash, workload nest):
 // after fsync of a file in a directory made just before, neither the
 // file's name nor the directory was ever lost.
-func (f *Disk) pathOf(x *inode, upto uint64) map[int]bool {
+func (f *Disk) pathOf(upto uint64, want ...*inode) map[int]bool {
 	covered := map[int]bool{}
-	want := map[*inode]bool{x: true} // inodes whose names must be durable
+	wanted := map[*inode]bool{} // inodes whose names must be durable
+	for _, x := range want {
+		wanted[x] = true
+	}
 	names := map[dent]bool{}
+	emptied := map[*inode]int{} // directory -> the index of its covered removal
 	for changed := true; changed; {
 		changed = false
 		for i := len(f.pending) - 1; i >= 0; i-- {
@@ -1497,14 +1530,17 @@ func (f *Disk) pathOf(x *inode, upto uint64) map[int]bool {
 			if o.isData() || covered[i] || o.seq > upto {
 				continue
 			}
-			gives := (o.kind == opCreate || o.kind == opRename) && want[o.ino]
-			if !gives && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] }) {
+			gives := (o.kind == opCreate || o.kind == opRename) && wanted[o.ino]
+			if !gives && !slices.ContainsFunc(o.dents(), func(d dent) bool { return names[d] || i < emptied[d.dir] }) {
 				continue
 			}
 			covered[i], changed = true, true
 			for _, d := range o.dents() {
 				names[d] = true
-				want[d.dir] = true
+				wanted[d.dir] = true
+			}
+			if o.removesDir() {
+				emptied[o.ino] = i
 			}
 		}
 	}

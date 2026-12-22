@@ -10479,6 +10479,10 @@ On top of either mode, these effects apply:
   another directory is still pending, which is what Btrfs does.
   `disk.fsync-strict` turns this off and leaves only what POSIX
   promises.
+- **A removed directory keeps its moves.** When a `Sync` makes the
+  removal of a directory durable, the disk makes durable with it the
+  moves and removals that emptied the directory. A file moved out is
+  never lost with the directory it left.
 - **Holes.** In some seeds, a crash writes a file's unsynced pages back
   out of order, as ext4 with `data=ordered` and XFS do. Each page of
   what was durable holds its old or its new content, independently. A
@@ -14811,6 +14815,10 @@ over workers.
   ran (a worker ends with `os.Exit`, which skips the testing package's
   cleanups). A worker process's TMPDIR is now its own directory, removed
   when the worker exits, however it exits.
+- The simulated disk could lose a durable file in a crash: moved out of a
+  directory that was then removed and made again, it was gone once a
+  `Sync` made the removal durable and not the move. A durable removal of
+  a directory now keeps the moves and removals that emptied it.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -24436,6 +24444,8 @@ real journaling filesystems allow, chosen by the seed:
     (tools/oracle/crash, workload nest). With disk.fsync-strict a Sync covers
     only what it names, which is all POSIX promises: a file's Sync its data,
     a directory's its own entries.
+  - A durable removal of a directory keeps the moves and removals that emptied
+    it: a file moved out is never lost with the directory.
   - By default each file's unsynced writes survive independently of other
     files' (as on ext4 data=writeback or XFS), and a file's Sync covers its
     own data only. With Ordered, everything is one queue in issue order and any
@@ -24572,6 +24582,12 @@ Verified:
   - [crash-explores] Every state the rules allow happens for some seed.
   - [sync-is-durable] Data covered by a completed Sync, and names covered by a
     completed directory Sync, survive every crash.
+  - [removal-keeps-moves] A Sync that makes the removal of a directory durable
+    makes durable with it the moves and removals that emptied the directory: a
+    file moved out of a directory that is then removed, and perhaps made again,
+    is at its new name after a crash, whatever Sync made the removal durable,
+    in either mode, with disk.dirs-unordered too. (With disk.fsync-strict a Sync
+    still doesn't cover the creation of a new directory the file moved into.)
   - [sync-covers-before] A Sync covers only what was issued before it started:
     a write to the file, or a change to the directory, made while the Sync is
     in flight may be lost by a crash after it returns; what came before it is

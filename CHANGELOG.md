@@ -290,6 +290,10 @@
   ran (a worker ends with `os.Exit`, which skips the testing package's
   cleanups). A worker process's TMPDIR is now its own directory, removed
   when the worker exits, however it exits.
+- The simulated disk could lose a durable file in a crash: moved out of a
+  directory that was then removed and made again, it was gone once a
+  `Sync` made the removal durable and not the move. A durable removal of
+  a directory now keeps the moves and removals that emptied it.
 
 ## v0.3.0 (2026-12-10), the first release
 
