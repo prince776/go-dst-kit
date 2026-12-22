@@ -80,11 +80,11 @@ history again, step for step:
 <!-- recorded: site/snippets/quickstart/lease/naive -->
 ```text
 $ go test -run '^TestOneWriter$' -dst.seed=2 -dst.v
-14.532367504s store: worker1 wrote under lease 11
-14.911589262s lock: lease 12 to worker2
-14.955595276s store: worker1 wrote under lease 11
-15.230908037s store: worker2 wrote under lease 12
-15.255227652s store: worker1 wrote under lease 11
+1.101608122s store: worker1 wrote under lease 1
+1.230260959s lock: lease 2 to worker2
+1.60973199s store: worker2 wrote under lease 2
+1.992581607s store: worker2 wrote under lease 2
+2.244969358s store: worker2 wrote under lease 2
 ```
 
 The lock gave lease 12 to worker2, so lease 11 had expired, but worker1
@@ -151,7 +151,7 @@ packets), pauses, and clock jumps.
 <!-- recorded: site/snippets/quickstart/lease/fenced -->
 ```text
 $ go test -v -run TestOneWriter
-    100 seeds from 1: 33m20s simulated in 362ms (5529x), 863182 steps
+    100 seeds from 1: 33m20s simulated in 669ms (2990x), 861218 steps
 --- PASS: TestOneWriter (0.36s)
 ```
 

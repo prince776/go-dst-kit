@@ -33,7 +33,8 @@ func raceDiffRuns(seeds int) string {
 	for seed := uint64(1); seed <= uint64(seeds); seed++ {
 		for _, on := range []bool{false, true} {
 			o := Options{
-				Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: time.Second,
+				Faults: mix, FaultPhase: 4 * time.Second, RecoveryPhase: 1010 * time.Millisecond, // no round starts as the run ends
+
 				Clock:   ClockOptions{Synchronized: true},
 				Network: func(env sim.Env) device.Network { return newYieldNet(env) },
 			}

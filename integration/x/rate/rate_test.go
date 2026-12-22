@@ -151,7 +151,8 @@ func both(t *testing.T, scenario func(*dst.World, time.Duration) error) {
 	if err := scenario(realworld.New(realworld.Options{}), 20*time.Millisecond); err != nil {
 		t.Fatalf("real: %v", err)
 	}
-	dsttest.Run(t, dsttest.Options{Seeds: 30, Faults: fault.Mix{}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
+	// ExactTime: the scenario is a timetable, its steps a few ms apart.
+	dsttest.Run(t, dsttest.Options{ExactTime: true, Seeds: 30, Faults: fault.Mix{}, FaultPhase: 5 * time.Second, RecoveryPhase: time.Second}, func(h *dsttest.Harness) {
 		var err error
 		h.Go(func(w *dst.World) { err = scenario(w, 50*time.Millisecond) })
 		h.Final("the scenario", func(*dst.World) error { return err })

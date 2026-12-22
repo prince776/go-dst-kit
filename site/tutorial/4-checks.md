@@ -39,7 +39,7 @@ map. With chapter 3's faults, the store passes:
 <!-- recorded: examples/tutorial/ch4 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 999ms (2002x), 2499960 steps
+    100 seeds from 1: 33m20s simulated in 1.523s (1313x), 2487940 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -52,15 +52,15 @@ seed 1 fails right away:
 ```text
 $ KV_PLANT=ReadFromReplica go test -run TestPlanted -v
 seed 1 failed: final check "the clients' history is linearizable" failed: not linearizable (partition "x"):
-    111 operations; the longest valid order found places 5 of them.
+    113 operations; the longest valid order found places 5 of them.
     No valid order can place this one before it returned:
-      client 2  [12.842077ms, 15.757982ms]  get("x") -> <none>
+      client 2  [13.463609ms, 16.907006ms]  get("x") -> <none>
     Operations (by call time; * = placed in that order):
-      * client 0   [0s, 1.433524ms]  put("x", "c0-w0")
-      * client 1   [0s, 3.232885ms]  put("x", "c1-w0")
-      * client 2   [0s, 2.842077ms]  put("x", "c2-w0")
-      * client 0   [11.433524ms, 15.611165ms]  put("x", "c0-w1")
-        client 2   [12.842077ms, 15.757982ms]  get("x") -> <none>
+      * client 0   [0s, 2.299845ms]  put("x", "c0-w0")
+      * client 1   [0s, 3.471065ms]  put("x", "c1-w0")
+      * client 2   [0s, 3.463609ms]  put("x", "c2-w0")
+      * client 0   [12.299845ms, 15.559781ms]  put("x", "c0-w1")
+        client 2   [13.463609ms, 16.907006ms]  get("x") -> <none>
     ...
 ```
 

@@ -28,7 +28,9 @@ func simulate(opts dsttest.Options, body func(w *dst.World)) {
 // Code takes a *dst.World and uses it for everything that waits. In a
 // simulation, sleeping costs nothing: the clock jumps to the next timer.
 func Example() {
-	simulate(dsttest.Options{}, func(w *dst.World) {
+	// ExactTime: the output prints exact times. Without it the goroutines'
+	// own work takes a little time in half the seeds.
+	simulate(dsttest.Options{ExactTime: true}, func(w *dst.World) {
 		start := w.Now()
 		var wg dst.WaitGroup
 		for _, d := range []time.Duration{3 * time.Second, time.Second, 2 * time.Second} {

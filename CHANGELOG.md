@@ -194,6 +194,32 @@
 
 ### Fixes
 
+- **Simulated time can pass while code runs.** The clock moved only when no
+  goroutine could run, so a lease never ran out between a check and the act
+  it guards, and a second request never arrived in the middle of the first.
+  In half the seeds it now also moves a little during the fault phase while
+  goroutines work. A test that asserts an exact time (`elapsed == 100ms`)
+  fails in some seeds: accept a later one, or set the new
+  `Options.ExactTime`.
+- **Timers due at the same moment fire in an order the seed picks**, and
+  the goroutine one wakes may be under way when the next fires. They fired
+  in the order they were set, each goroutine running until it waited, so
+  goroutines that woke together never raced.
+- A seed's history no longer depends on the garbage collector when a
+  goroutine polls an atomic on its own stack: the variable's address, which
+  moves with the stack, decided when it counted as a spin.
+- A loop that polls no longer jumps to the next timer, however far off, on
+  the fourth read of an atomic or the first lone `w.Yield()`: time creeps
+  on. One that waits for time to
+  pass with `w.Gosched()`, a lock or `w.Since` alone now ends; it ran into
+  the step limit or the watchdog.
+- `dsthttp` and `dstgrpc` clients return the context's error when a
+  request's deadline passes. The connection's own deadline, due at the same
+  moment, could show as an I/O timeout or `Unavailable`.
+- `fault.With(faults.HostPowerLoss(), faults.LinkCut())` enables faults by
+  their functions, which the compiler checks. Names still work.
+- **Every seed's history changes** with these, once: a recorded failing
+  seed no longer replays the same run. The golden is re-recorded.
 - A simulated `RWMutex` now takes turns as Go's does: an `Unlock` lets in
   every reader that waited before the next writer. A waiting writer went
   first, so a stream of writers could starve a reader, which Go never

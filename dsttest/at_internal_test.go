@@ -76,7 +76,9 @@ func atProgram(pause time.Duration) func(h *Harness) {
 	}
 }
 
-var atOpts = Options{FaultPhase: 300 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond,
+// ExactTime: the clock may otherwise move between a step's end, where the
+// in-run capture looks, and the next one's start, where the stop does.
+var atOpts = Options{ExactTime: true, FaultPhase: 300 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond,
 	Faults: fault.Enable("link.cut"), DeterminismChecks: -1}
 
 // normalize makes a between-steps capture (which doesn't know who takes

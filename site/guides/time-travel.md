@@ -664,29 +664,24 @@ says so ("every future fails from step 0: the failure doesn't depend on
 scheduling or faults; look at the setup and the code") and tries no change.
 Chapter 2's double apply is like that:
 
-<!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -->
+<!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -dst.first=6 -->
 ```text
-$ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
+$ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/6
 ...
 0  16 of 16     0     0  ####################
 ...
-7922  9 of 16      7     0  ###########
-...
 certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
-less likely after steps 7203-7922: 1.00 -> 0.56
-not stable across futures: the share of futures that fail this way fell from 16 of 16 at step 0 to 9 of 16 at step 7922, so "certain from the start" holds for a fresh future, not for one that keeps part of this run: a later draw matters too
 
-What it needs (8 runs):
-  1 of its 10 numbered faults (some only took effect once others were dropped); with the other 9 dropped it still fails the same way, and dropping one of these too doesn't:
-    fault event 6: link.cut at 8.476s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
-  replay it with only those: -dst.path='2~1,2,3,4,5,c1,c2,c3,c4'
+What it needs (6 runs):
+  1 of its 7 numbered faults (some only took effect once others were dropped); with the other 6 dropped it still fails the same way, and dropping one of these too doesn't:
+    fault event 3: link.cut at 8.594s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
+  replay it with only those: -dst.path='6~1,2,c1,c2,c3,c4'
 ```
 
 The failure needs a link cut, and every run of this setup has some, so
 every future fails. "What it needs" found that out by dropping faults: the
-seed's own five fault events and four call faults are not what it needs,
-but a link cut that only takes effect once they are dropped is. The dip ("less likely after") is a stretch of the run
-after which the failure was less likely for a while.
+seed's own two fault events and four call faults are not what it needs,
+but a link cut that only takes effect once they are dropped is.
 
 **Not stable across futures** is said when the share of futures that fail
 falls later (by 6 of 16 or more, from a step where at least half failed).
@@ -729,35 +724,36 @@ The example `examples/mistakes/workerpool` plants an ordering bug
 goroutine that waits on the group and closes the results can run before
 a worker has started, and that worker's results are lost.
 
-<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -->
+<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -dst.first=213 -->
 ```text
-$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/2
-TestPlanted 2 failed at step 659: result 0 is 0, want 200
+$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/213
+TestPlanted 213 failed at step 886: result 0 is 0, want 400
 ...
-never certain: no step had 90% of its futures fail this way, so the failing step's own draws decide it (a rare, lucky seed)
+certain after steps 858-885: 2 of 16 the same way at step 857, 16 of 16 at step 885
 ...
-What single change avoids it (steps 628-659, last steps: 34 single changes, all tried; 307 runs):
-  avoids it: at step 653 test/workerpool.Map.func1#39 runs instead of test/workerpool.Map.func3#41
-      test/workerpool.Map.func1#39 was at go workerpool.Map.func1
-      test/workerpool.Map.func3#41 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
-      futures that fail this way: 1 of 32 with the change, 22 of 32 as it was (the original pick)
-      replay: -dst.path='2/@653="test/workerpool.Map.func1#39"'
-  passes on this path only (8: futures fail about as often with the change as without it):
-    at step 653 test/workerpool.Map.func2#40 runs instead of test/workerpool.Map.func3#41 (futures that fail: 8 of 16 with the change, 10 of 16 as it was; -dst.path='2/@653="test/workerpool.Map.func2#40"')
+What single change avoids it (steps 858-885, rise: 29 single changes, all tried; 206 runs):
+  avoids it: at step 880 test/workerpool.Map.func1#53 runs instead of test/workerpool.Map.func3#55
+      test/workerpool.Map.func1#53 was at go workerpool.Map.func1
+      test/workerpool.Map.func3#55 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
+      futures that fail this way: 1 of 32 with the change, 17 of 32 as it was (the original pick)
+      replay: -dst.path='213/@880="test/workerpool.Map.func1#53"'
+  passes on this path only (4: futures fail about as often with the change as without it):
 ...
-  25 swaps fail the same way
+    at step 879 test/workerpool.Map.func2#54 runs instead of test/workload3#5 (futures that fail: 6 of 16 with the change, 4 of 16 as it was; -dst.path='213/@879="test/workerpool.Map.func2#54"')
+...
+  24 swaps fail the same way
 ```
 
-At step 653 the closer (`Map.func3`) took the step and ran from its start
+At step 880 the closer (`Map.func3`) took the step and ran from its start
 through `wg.Wait()`, which returned at once, to `results.Close()` at line
 96. The worker (`Map.func1`) hadn't started: its first statement is the
 `wg.Add(1)`. Running the worker there instead avoids the failure, and 31
-of 32 futures after that pass. That pair is the bug. The replay line runs
-that path; `dst debug` and `dst explain` take it too.
+of 32 futures after that don't fail this way. That pair is the bug. The
+replay line runs that path; `dst debug` and `dst explain` take it too.
 
 The other passes are on this path only: running the producer
-(`Map.func2`) there instead passes on this path, but half the futures
-after it still fail, about as many as without the change.
+(`Map.func2`) a step earlier passes on this path, but the futures after it
+fail about as often as without the change.
 
 The search looks:
 

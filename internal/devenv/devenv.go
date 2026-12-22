@@ -48,6 +48,7 @@ type Hooks struct {
 
 // Env is one component's sim.Env.
 type Env struct {
+	line   uint64 // its events, which keep their order (sched.NewLine)
 	s      *sched.Scheduler
 	m      *sched.Machine // the component's machine (its World's)
 	h      *Hooks
@@ -79,7 +80,7 @@ type envProp struct {
 // NewEnv returns the Env of a component named name, on w (machine m's), with streams
 // named prefix ("prefix/LABEL") and config+LABEL, on host ("" for none).
 func NewEnv(s *sched.Scheduler, m *sched.Machine, w *dst.World, name, host, prefix, config string, h *Hooks) *Env {
-	e := &Env{s: s, m: m, h: h, w: w, name: name, host: host, prefix: prefix, config: config}
+	e := &Env{s: s, line: s.NewLine(), m: m, h: h, w: w, name: name, host: host, prefix: prefix, config: config}
 	e.spared = host != "" && h != nil && h.Spared != nil && h.Spared(host)
 	return e
 }
@@ -97,9 +98,9 @@ func (e *Env) After(d time.Duration, fn func()) (stop func() bool) {
 		// Race detection: Go's timer edge from the arming goroutine, and
 		// the callback on a goroutine of its own as device code
 		// (sched.DevAfter).
-		return e.s.DevAfter(m.Inc(), m.TrueAfter(max(d, 0)), devmark.Bind(e.s, fn)).Stop
+		return e.s.DevAfter(e.line, m.Inc(), m.TrueAfter(max(d, 0)), devmark.Bind(e.s, fn)).Stop
 	}
-	return e.s.AtFor(m.Inc(), m.TrueAfter(max(d, 0)), fn).Stop // sched's [dead-runs-nothing]
+	return e.s.AtLine(e.line, m.Inc(), m.TrueAfter(max(d, 0)), fn).Stop // sched's [dead-runs-nothing]
 }
 
 // Caller is the process making the call. For a component of a host, a

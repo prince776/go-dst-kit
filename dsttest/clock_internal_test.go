@@ -25,7 +25,7 @@ func TestSinceIsMonotonic(t *testing.T) {
 	mix := alwaysOn("clock.step").Set("clock.step", fault.Every(200*time.Millisecond, 200*time.Millisecond))
 	jumped, reads := 0, 0
 	for seed := uint64(1); seed <= 20; seed++ {
-		res := runSeed(seed, Options{Faults: mix, FaultPhase: 5 * time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
+		res := runSeed(seed, Options{ExactTime: true, Faults: mix, FaultPhase: 5 * time.Second, RecoveryPhase: 100 * time.Millisecond}, func(h *Harness) {
 			for _, n := range []string{"a", "b"} {
 				var m *Host
 				m = h.Host(n, func(w *dst.World) {

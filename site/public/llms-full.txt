@@ -268,7 +268,7 @@ step of the run. It lives in an ordinary `_test.go` file:
 
 ```go
 func TestOneWriter(t *testing.T) {
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("link.slow", "link.latency-spike")}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.With(faults.LinkSlow(), faults.LinkLatencySpike())}
 	dsttest.Run(t, opts, func(h *dsttest.Harness) {
 		var store *lease.Store // in the test, so the check can read it
 
@@ -335,11 +335,11 @@ history again, step for step:
 
 ```text
 $ go test -run '^TestOneWriter$' -dst.seed=2 -dst.v
-14.532367504s store: worker1 wrote under lease 11
-14.911589262s lock: lease 12 to worker2
-14.955595276s store: worker1 wrote under lease 11
-15.230908037s store: worker2 wrote under lease 12
-15.255227652s store: worker1 wrote under lease 11
+1.101608122s store: worker1 wrote under lease 1
+1.230260959s lock: lease 2 to worker2
+1.60973199s store: worker2 wrote under lease 2
+1.992581607s store: worker2 wrote under lease 2
+2.244969358s store: worker2 wrote under lease 2
 ```
 
 The lock gave lease 12 to worker2, so lease 11 had expired, but worker1
@@ -380,7 +380,7 @@ pause, a VM migrated to another host, a laptop lid closed. Add that
 family:
 
 ```go
-	opts := dsttest.Options{Seeds: 100, Faults: fault.Enable("link.slow", "link.latency-spike", "process.pause")}
+	opts := dsttest.Options{Seeds: 100, Faults: fault.With(faults.LinkSlow(), faults.LinkLatencySpike(), faults.ProcessPause())}
 ```
 <!-- recorded: site/snippets/quickstart/lease/margin | go test -run TestOneWriter -->
 ```text
@@ -431,7 +431,7 @@ packets), pauses, and clock jumps.
 ```
 ```text
 $ go test -v -run TestOneWriter
-    100 seeds from 1: 33m20s simulated in 362ms (5529x), 863182 steps
+    100 seeds from 1: 33m20s simulated in 669ms (2990x), 861218 steps
 --- PASS: TestOneWriter (0.36s)
 ```
 
@@ -1358,7 +1358,7 @@ gives the same one.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 17ms (115538x), 5267 steps
+    100 seeds from 1: 33m20s simulated in 101ms (19788x), 5267 steps
 --- PASS: TestStore (0.02s)
 ```
 
@@ -1606,7 +1606,7 @@ func setup(bugs kv.Bugs) func(h *dsttest.Harness) {
 	}
 }
 
-var opts = dsttest.Options{Seeds: 100, Faults: fault.Enable("link.cut", "link.reset")}
+var opts = dsttest.Options{Seeds: 100, Faults: fault.With(faults.LinkCut(), faults.LinkReset())}
 
 func TestStore(t *testing.T) {
 	dsttest.Run(t, opts, setup(kv.Bugs{}))
@@ -1622,10 +1622,10 @@ others. The run reports how often each one fired:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 856ms (2336x), 2455249 steps
+    100 seeds from 1: 33m20s simulated in 1.35s (1482x), 2443016 steps
     coverage (seeds that reached it, and times summed over seeds):
           fault: link.cut                                     67 seeds ( 67.0%)      255 times
-          fault: link.reset                                   43 seeds ( 43.0%)      162 times
+          fault: link.reset                                   43 seeds ( 43.0%)      161 times
 --- PASS: TestStore (3.02s)
 ```
 
@@ -1636,7 +1636,7 @@ request id, and seed 2 fails:
 
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
-seed 2 failed: final check "every write applied once" failed: 599 writes acknowledged, the store applied 601
+seed 1 failed: final check "every write applied once" failed: 127 writes acknowledged, the store applied 128
     faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
 ```
 
@@ -1802,12 +1802,12 @@ what the clients were told survives.
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 580ms (3448x), 1588925 steps
+    100 seeds from 1: 33m20s simulated in 854ms (2342x), 1580003 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          a crash lost an unsynced write                      36 seeds ( 36.0%)       50 times
+          a crash lost an unsynced write                      35 seeds ( 35.0%)       48 times
           ...
-          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       33 times
+          disk wrote a file back out of order (holes)         20 seeds ( 20.0%)       31 times
           ...
           fault: host.power-loss                              63 seeds ( 63.0%)      227 times
           ...
@@ -1998,7 +1998,7 @@ map. With chapter 3's faults, the store passes:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 999ms (2002x), 2499960 steps
+    100 seeds from 1: 33m20s simulated in 1.523s (1313x), 2487940 steps
 --- PASS: TestStore (3.17s)
 ```
 
@@ -2010,15 +2010,15 @@ seed 1 fails right away:
 ```text
 $ KV_PLANT=ReadFromReplica go test -run TestPlanted -v
 seed 1 failed: final check "the clients' history is linearizable" failed: not linearizable (partition "x"):
-    111 operations; the longest valid order found places 5 of them.
+    113 operations; the longest valid order found places 5 of them.
     No valid order can place this one before it returned:
-      client 2  [12.842077ms, 15.757982ms]  get("x") -> <none>
+      client 2  [13.463609ms, 16.907006ms]  get("x") -> <none>
     Operations (by call time; * = placed in that order):
-      * client 0   [0s, 1.433524ms]  put("x", "c0-w0")
-      * client 1   [0s, 3.232885ms]  put("x", "c1-w0")
-      * client 2   [0s, 2.842077ms]  put("x", "c2-w0")
-      * client 0   [11.433524ms, 15.611165ms]  put("x", "c0-w1")
-        client 2   [12.842077ms, 15.757982ms]  get("x") -> <none>
+      * client 0   [0s, 2.299845ms]  put("x", "c0-w0")
+      * client 1   [0s, 3.471065ms]  put("x", "c1-w0")
+      * client 2   [0s, 3.463609ms]  put("x", "c2-w0")
+      * client 0   [12.299845ms, 15.559781ms]  put("x", "c0-w1")
+        client 2   [13.463609ms, 16.907006ms]  get("x") -> <none>
     ...
 ```
 
@@ -2213,13 +2213,13 @@ The test passes with every kind of point failure:
 
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20s simulated in 3.042s (658x), 4834474 steps
+    100 seeds from 1: 33m20s simulated in 2.722s (735x), 4845170 steps
     coverage (seeds that reached it, and times summed over seeds):
           ...
-          point index.add: fail                               29 seeds ( 29.0%)      370 times
+          point index.add: fail                               28 seeds ( 28.0%)      367 times
           point index.add: fail-after                         24 seeds ( 24.0%)      282 times
-          point index.add: slow                               28 seeds ( 28.0%)      611 times
-          point index.add: stopped                            46 seeds ( 46.0%)     2130 times
+          point index.add: slow                               28 seeds ( 28.0%)      610 times
+          point index.add: stopped                            46 seeds ( 46.0%)     2103 times
 --- PASS: TestStore (4.60s)
 ```
 
@@ -2241,9 +2241,9 @@ $ KV_PLANT=NewKeyOnRefused go test -run '^TestPlanted$' -dst.seed=2 -dst.v
 227.888544ms mirror c0-3: attempt 2 as c0-3: index: request refused
 247.890545ms mirror c0-3: attempt 3 as c0-3-2: index: request refused
 ...
-10.000058261s mirror c0-3: attempt 245 as c0-3-244: <nil>
+10.000058261s mirror c1-3: attempt 437 as c1-3-436: <nil>
 ...
-10.166368023s mirror c0-3: attempt 1 as c0-3: <nil>
+10.166451404s mirror c0-3: attempt 1 as c0-3: <nil>
 ```
 
 The index was down. After each refusal, the mirror changed its key, and
@@ -2537,7 +2537,7 @@ The default is then 100 seeds, or 10 under `go test -short`:
 
 ```text
 $ go test -short -run TestStore -v
-    10 seeds from 1: 3m20s simulated in 463ms (432x), 465043 steps
+    10 seeds from 1: 3m20s simulated in 406ms (493x), 463014 steps
 --- PASS: TestStore (0.88s)
 ```
 
@@ -2604,8 +2604,8 @@ The test reports the gauge to the runner as a progress quantity:
 
 ```text
 $ go test -run TestStore -v -dst.explore=300
-    300 seeds from 1: 1h40m0s simulated in 29.675s (202x), 20447918 steps
-          a fork struck                                       73 seeds ( 24.3%)       83 times
+    300 seeds from 1: 1h40m0.005s simulated in 26.625s (225x), 20813272 steps
+          a fork struck                                       70 seeds ( 23.3%)       77 times
     progress (highest reached): writes waiting on the index 249
 --- PASS: TestStore (13.74s)
 ```
@@ -4161,7 +4161,7 @@ those, add a [`dst.Buggify`](https://go-dst-kit.prince776.dev/guides/buggify.md)
 
 `Options.Faults` is empty by default. Find the concurrency bugs first,
 with exact checks. Then add power loss and its effects on the disk
-(`fault.Enable("host.power-loss").Enable(faults.PowerLossEffects()...)`),
+(`fault.With(faults.HostPowerLoss()).Enable(faults.PowerLossEffects()...)`),
 and then the other faults. Relax a check only where the system's
 contract allows it. `dsttest.DefaultFaults()` is a broad mix that a
 typical system should survive, and [the fault
@@ -5088,7 +5088,7 @@ The same kind of switch, inverted, holds a candidate fix. The
 	}
 ```
 ::: danger Keep the off path the code exactly as it was
-A lock, a channel operation or a clock read is a scheduling point.
+A lock or a channel operation is a scheduling point.
 Anything in the switch's *condition* runs even with the fix off, and
 changes every run. The failing seed may then pass "without" the fix,
 and the comparison tells you nothing. Test the switch first, and put
@@ -6015,29 +6015,24 @@ says so ("every future fails from step 0: the failure doesn't depend on
 scheduling or faults; look at the setup and the code") and tries no change.
 Chapter 2's double apply is like that:
 
-<!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -->
+<!-- recorded: examples/tutorial/ch2 | KV_PLANT=NewIDPerAttempt go test -run '^TestPlanted$' -dst.corpus=false -dst.first=6 -->
 ```text
-$ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/2
+$ KV_PLANT=NewIDPerAttempt dst why /var/folders/…/TestPlanted/6
 ...
 0  16 of 16     0     0  ####################
 ...
-7922  9 of 16      7     0  ###########
-...
 certain from the start: 16 of 16 futures forked at step 0 (this seed's configuration, fresh randomness) fail this way, so no single moment decides it; other seeds draw other configurations, and this says nothing about them
-less likely after steps 7203-7922: 1.00 -> 0.56
-not stable across futures: the share of futures that fail this way fell from 16 of 16 at step 0 to 9 of 16 at step 7922, so "certain from the start" holds for a fresh future, not for one that keeps part of this run: a later draw matters too
 
-What it needs (8 runs):
-  1 of its 10 numbered faults (some only took effect once others were dropped); with the other 9 dropped it still fails the same way, and dropping one of these too doesn't:
-    fault event 6: link.cut at 8.476s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
-  replay it with only those: -dst.path='2~1,2,3,4,5,c1,c2,c3,c4'
+What it needs (6 runs):
+  1 of its 7 numbered faults (some only took effect once others were dropped); with the other 6 dropped it still fails the same way, and dropping one of these too doesn't:
+    fault event 3: link.cut at 8.594s (not in the seed's run: it takes effect once the others are dropped; only the replay below has it)
+  replay it with only those: -dst.path='6~1,2,c1,c2,c3,c4'
 ```
 
 The failure needs a link cut, and every run of this setup has some, so
 every future fails. "What it needs" found that out by dropping faults: the
-seed's own five fault events and four call faults are not what it needs,
-but a link cut that only takes effect once they are dropped is. The dip ("less likely after") is a stretch of the run
-after which the failure was less likely for a while.
+seed's own two fault events and four call faults are not what it needs,
+but a link cut that only takes effect once they are dropped is.
 
 **Not stable across futures** is said when the share of futures that fail
 falls later (by 6 of 16 or more, from a step where at least half failed).
@@ -6080,35 +6075,36 @@ The example `examples/mistakes/workerpool` plants an ordering bug
 goroutine that waits on the group and closes the results can run before
 a worker has started, and that worker's results are lost.
 
-<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -->
+<!-- recorded: examples/mistakes/workerpool | WP_PLANT=AddInWorker go test -run '^TestPlanted$' -dst.corpus=false -dst.first=213 -->
 ```text
-$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/2
-TestPlanted 2 failed at step 659: result 0 is 0, want 200
+$ WP_PLANT=AddInWorker dst why /var/folders/…/TestPlanted/213
+TestPlanted 213 failed at step 886: result 0 is 0, want 400
 ...
-never certain: no step had 90% of its futures fail this way, so the failing step's own draws decide it (a rare, lucky seed)
+certain after steps 858-885: 2 of 16 the same way at step 857, 16 of 16 at step 885
 ...
-What single change avoids it (steps 628-659, last steps: 34 single changes, all tried; 307 runs):
-  avoids it: at step 653 test/workerpool.Map.func1#39 runs instead of test/workerpool.Map.func3#41
-      test/workerpool.Map.func1#39 was at go workerpool.Map.func1
-      test/workerpool.Map.func3#41 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
-      futures that fail this way: 1 of 32 with the change, 22 of 32 as it was (the original pick)
-      replay: -dst.path='2/@653="test/workerpool.Map.func1#39"'
-  passes on this path only (8: futures fail about as often with the change as without it):
-    at step 653 test/workerpool.Map.func2#40 runs instead of test/workerpool.Map.func3#41 (futures that fail: 8 of 16 with the change, 10 of 16 as it was; -dst.path='2/@653="test/workerpool.Map.func2#40"')
+What single change avoids it (steps 858-885, rise: 29 single changes, all tried; 206 runs):
+  avoids it: at step 880 test/workerpool.Map.func1#53 runs instead of test/workerpool.Map.func3#55
+      test/workerpool.Map.func1#53 was at go workerpool.Map.func1
+      test/workerpool.Map.func3#55 was at go workerpool.Map.func3 and ran to workerpool.Map.func3:96
+      futures that fail this way: 1 of 32 with the change, 17 of 32 as it was (the original pick)
+      replay: -dst.path='213/@880="test/workerpool.Map.func1#53"'
+  passes on this path only (4: futures fail about as often with the change as without it):
 ...
-  25 swaps fail the same way
+    at step 879 test/workerpool.Map.func2#54 runs instead of test/workload3#5 (futures that fail: 6 of 16 with the change, 4 of 16 as it was; -dst.path='213/@879="test/workerpool.Map.func2#54"')
+...
+  24 swaps fail the same way
 ```
 
-At step 653 the closer (`Map.func3`) took the step and ran from its start
+At step 880 the closer (`Map.func3`) took the step and ran from its start
 through `wg.Wait()`, which returned at once, to `results.Close()` at line
 96. The worker (`Map.func1`) hadn't started: its first statement is the
 `wg.Add(1)`. Running the worker there instead avoids the failure, and 31
-of 32 futures after that pass. That pair is the bug. The replay line runs
-that path; `dst debug` and `dst explain` take it too.
+of 32 futures after that don't fail this way. That pair is the bug. The
+replay line runs that path; `dst debug` and `dst explain` take it too.
 
 The other passes are on this path only: running the producer
-(`Map.func2`) there instead passes on this path, but half the futures
-after it still fail, about as many as without the change.
+(`Map.func2`) a step earlier passes on this path, but the futures after it
+fail about as often as without the change.
 
 The search looks:
 
@@ -8444,9 +8440,8 @@ a replay of the run, not a reverse execution, and these follow from it:
   cases draws its case from the same stream as the scheduler, so a case
   override would be the same kind of change; none of the windows
   measured had a select with two ready cases, so it isn't built yet.
-- **Goroutines woken by timers at one instant don't race.** Each runs
-  before the next timer fires, so there is no swap between them, nor a
-  fork that orders them differently.
+- **The order of timers due together isn't searched.** The seed picks it,
+  and a swap changes only which goroutine takes a step.
 - **Under PCT, futures keep the priorities.** Half the seeds are
   scheduled by PCT, whose priorities are drawn when each goroutine starts
   and kept by a fork. The curve then rises where the goroutines start,
@@ -9496,15 +9491,16 @@ has, with no allocation. In a simulation:
   ([atomic-is-a-scheduling-point]). Another goroutine may run before it
   takes effect, so a lost update between a `Load` and a `Store` is found.
 - **Alone, it takes no step** ([atomic-skip-when-alone]). When no other
-  goroutine is runnable, nothing could run in between, so the seed's
+  goroutine is runnable and no timer is due, nothing could run in between, so the seed's
   schedule doesn't grow.
 - **A spin-wait parks** ([atomic-spin-progresses]). A goroutine that
-  reads one atomic 4 times with nothing else happening waits until
-  another goroutine takes a step or a timer fires. Spinning on a
-  sleeping goroutine therefore lets time advance to its wake-up. If
-  nothing else can ever happen, the goroutine keeps spinning rather than
-  being called a deadlock, and after 1,000 rounds of nothing but
-  spinning the run fails as a **livelock**.
+  reads atomics 64 times with nothing else happening waits until
+  another goroutine takes a step or a timer fires, and meanwhile time
+  creeps on ([Virtual time](#virtual-time)). Spinning on a sleeping
+  goroutine therefore lets time advance to its wake-up. If nothing else
+  can ever happen, the goroutine keeps spinning rather than being called
+  a deadlock, and after 30,000 rounds of nothing but spinning the run
+  fails as a **livelock**.
 - **Off a simulated goroutine**, for example in an `Always` check, a
   timer callback, a crash hook or a finalizer, it is only the
   `sync/atomic` call. It is not a scheduling point and reports nothing
@@ -9515,7 +9511,7 @@ has, with no allocation. In a simulation:
 Loops without an atomic have two calls to choose from. Both are
 `runtime.Gosched` in the real World, but they differ in a simulation,
 because time is virtual. A goroutine that only offers a turn stays
-runnable, and the clock never advances while a goroutine can run. So a
+runnable, and the clock hardly moves while a goroutine can run. So a
 spin that waits for a sleeping goroutine needs `Yield`, which waits for
 progress, and a loop doing its own work needs `Gosched`, which doesn't.
 
@@ -9525,8 +9521,9 @@ progress, and a loop doing its own work needs `Gosched`, which doesn't.
 | makes its own progress and offers others a turn | `w.Gosched()` | a plain scheduling point that never waits for time ([gosched-stays-runnable]) |
 
 Using the wrong one shows up in the run. `Yield` in a loop that makes
-its own progress, with nothing else runnable, jumps time to the next
-timer on each turn. `Gosched` in a spin never lets time pass.
+its own progress, with nothing else runnable, takes simulated time on
+each turn, more and more of it. `Gosched` in a spin lets time pass only
+after 10,000 steps, and then slowly.
 
 ## Choosing who runs next
 
@@ -9546,17 +9543,49 @@ wait is demoted, so a polling loop can't starve what it waits for.
 
 ## Virtual time
 
-The clock moves only when **no goroutine can run**, and then it jumps
-straight to the next timer, so sleeping is free. How much faster than
-real time a test runs depends on how much it waits. A small note store
+There is one true timeline. It never goes back, and never passes a
+pending event (a timer, a message's arrival, the end of an fsync). It
+moves in four ways:
+
+- **Idle.** When no goroutine can run, it jumps straight to the next
+  event, so sleeping is free. A paused host's goroutines can't run.
+- **Working** ([work-takes-time]). In half the seeds, during the fault
+  phase, it also moves a little while goroutines can run, as if one had
+  been preempted. So a lease can run out between a check and the act it
+  guards, and a second request can arrive in the middle of the first.
+  Each seed draws a chance per step (0.1% to 30%) and how much one busy
+  stretch may take (10µs to 100ms). The report's `settings:` line shows
+  both, and `Options.ExactTime` turns it off, for a test that asserts
+  exact times. Faults strike at their drawn times all the same
+  ([faults-on-time]).
+- **Polling** ([atomic-spin-progresses], [yield-waits-for-progress]). A
+  loop that only reads atomics or calls `w.Yield()` is waiting. Time
+  creeps on, a microsecond a round and more the longer the loop goes on.
+  So a loop that waits an hour ends soon, and one that checks a flag once
+  an item takes little.
+- **Busy for long** ([busy-loop-takes-time], [clock-poll-progresses]). A
+  loop that takes other steps until a deadline, such as `w.Gosched()` or a
+  lock, would never see it pass. Once goroutines could run for 10,000 steps
+  on end, each further step takes a microsecond. In the same way, once one
+  step has read the clock 100,000 times, each further read takes 100ns.
+  A clock read is still no scheduling point.
+
+**What is due together fires in any order** ([same-instant-any-order]).
+Two timers set for the same moment fire in an order the seed picks, and
+the goroutine the first one wakes may be well under way when the second
+fires, or hardly begun. As in Go, code can't count on either. A device's
+own events (`sim.Env.After`) keep their order, which a network relies on.
+
+How much faster than real time a test runs depends on how much it waits. A small note store
 runs over 2,000 times faster on one core, and a busy
 five-node consensus test runs tens of times faster
 ([Performance](https://go-dst-kit.prince776.dev/reference/performance.md)).
 
 Each host's clock adds an offset and a rate drift to true time. Both are
 drawn per seed (by default up to 10ms and 100ppm) and kept across
-restarts. `Now`, sleeps, timers and deadlines follow the host's clock.
-Network latency, disk speed and checks use true time.
+restarts. Everything on a host follows its clock: `Now`, sleeps, timers
+and deadlines, its disk, and the latency of the fault points it calls.
+Network latency, fault times and checks use true time.
 
 ## Hosts and processes
 
@@ -12896,7 +12925,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `context.WithCancelCause`, `WithTimeoutCause`, `WithDeadlineCause` | `dst.WithCancelCause(w, ctx)`, ... | `context.Cause` works on them |
 | `context.AfterFunc` | `dst.AfterDone(ctx, f)` | f runs in its own goroutine, as with `context.AfterFunc` |
 | `runtime.Gosched` (a spin waiting for another goroutine) | `w.Yield()` | in simulation it returns once another goroutine has progressed or time has advanced; a spin no one can end is a deadlock |
-| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point; the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched; mark these with `-gosched`. Rule: a loop whose exit depends on another goroutine is a spin (Yield); one that ends by its own work, Gosched. Wrong choice: simulated time jumps to the next timer, or the run hangs if that timer ends it |
+| `runtime.Gosched` (a turn for others, in a loop that makes its own progress) | `w.Gosched()` | a plain scheduling point; the goroutine stays runnable. dstmigrate writes `w.Yield()` for every Gosched; mark these with `-gosched`. Rule: a loop whose exit depends on another goroutine is a spin (Yield); one that ends by its own work, Gosched. Wrong choice: each turn takes simulated time, more and more of it, and the run hangs if that reaches its end |
 | `runtime.GOMAXPROCS(0)`, `runtime.NumCPU()` | `w.GOMAXPROCS()`, `w.NumCPU()` | in a simulation the seed draws 1, 2, 4 or 8 (NumCPU at least that), exploring shard counts and pool sizes; the runtime's in the real World. `runtime.GOMAXPROCS(n)` stays: a simulation ignores it |
 | `os.Getenv`, `LookupEnv`, `Setenv`, `Unsetenv`, `Environ`, `Clearenv`, `ExpandEnv`, `Getpid`, `Getppid`, `Hostname`, `os.Exit` | `w.Getenv(k)`, ..., `w.Exit(code)` | os's in the real World; in a simulation each process has its own environment, pid and host name, and `Exit` ends only its process |
 | `signal.NotifyContext`, `signal.Notify` | `dst.NotifyContext(w, ctx, sigs...)` | a simulation sends only SIGTERM (`process.terminate`), only to a `NotifyContext`; dstlint reports the rest |
@@ -12922,7 +12951,7 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 <!-- end generated -->
 
 **Why `Yield` and `Gosched` both exist.** In the real World both are
-`runtime.Gosched`. In a simulation time advances only when nothing can
+`runtime.Gosched`. In a simulation time hardly moves while something can
 run: a spin waiting for a sleeping goroutine must wait for progress
 (`Yield`), while a loop doing its own work must not (`Gosched`). See
 [the scheduler](https://go-dst-kit.prince776.dev/internals/scheduler.md#atomics-and-spin-waits).
@@ -13464,7 +13493,7 @@ under `-race` on the real World to find those.
 | A loop that waits for another goroutine on... | Needs |
 |---|---|
 | a `sync/atomic` | `w.Yield()` in the loop. It returns once another goroutine has taken a step or time has advanced. A spin no one can end is a deadlock. |
-| a dst atomic | nothing. After 4 reads with nothing else happening, it waits the same way. A spin no one can end fails the run as a livelock. |
+| a dst atomic | nothing. After 64 reads with nothing else happening, it waits, and time creeps on. A spin no one can end fails the run as a livelock. |
 
 Half the seeds pick uniformly among the runnable goroutines. The other
 half use PCT (probabilistic concurrency testing). Each goroutine gets a
@@ -13486,14 +13515,18 @@ counts and pool sizes. Goroutines still run one at a time.
 
 ### Time
 
-Time is virtual. One true timeline advances only when no goroutine can
-run, and then it jumps straight to the next timer. Each host's clock is
+Time is virtual. When no goroutine can run, one true timeline jumps
+straight to the next timer. In half the seeds it also moves a little
+while goroutines work, during the fault phase, so a deadline can pass
+between two steps; `Options.ExactTime` turns that off. Timers due at the
+same moment fire in an order the seed picks
+([how time moves](https://go-dst-kit.prince776.dev/internals/scheduler.md#virtual-time)). Each host's clock is
 true time plus an offset and a rate drift, which it keeps across
 restarts. `Options.Clock` sets the bounds: by default up to 10ms and
 100ppm, with a quarter of the draws at the bounds. The host's `Now`,
-sleeps, timers, and context and connection deadlines follow the host's
-clock. Network latency, disk speed, invariants and the test's own host
-use true time.
+sleeps, timers, context and connection deadlines, and its disk follow
+the host's clock. Network latency, fault times, invariants and the test's
+own host use true time.
 
 ### Clock steps
 
@@ -14587,6 +14620,32 @@ over workers.
 
 ### Fixes
 
+- **Simulated time can pass while code runs.** The clock moved only when no
+  goroutine could run, so a lease never ran out between a check and the act
+  it guards, and a second request never arrived in the middle of the first.
+  In half the seeds it now also moves a little during the fault phase while
+  goroutines work. A test that asserts an exact time (`elapsed == 100ms`)
+  fails in some seeds: accept a later one, or set the new
+  `Options.ExactTime`.
+- **Timers due at the same moment fire in an order the seed picks**, and
+  the goroutine one wakes may be under way when the next fires. They fired
+  in the order they were set, each goroutine running until it waited, so
+  goroutines that woke together never raced.
+- A seed's history no longer depends on the garbage collector when a
+  goroutine polls an atomic on its own stack: the variable's address, which
+  moves with the stack, decided when it counted as a spin.
+- A loop that polls no longer jumps to the next timer, however far off, on
+  the fourth read of an atomic or the first lone `w.Yield()`: time creeps
+  on. One that waits for time to
+  pass with `w.Gosched()`, a lock or `w.Since` alone now ends; it ran into
+  the step limit or the watchdog.
+- `dsthttp` and `dstgrpc` clients return the context's error when a
+  request's deadline passes. The connection's own deadline, due at the same
+  moment, could show as an I/O timeout or `Unavailable`.
+- `fault.With(faults.HostPowerLoss(), faults.LinkCut())` enables faults by
+  their functions, which the compiler checks. Names still work.
+- **Every seed's history changes** with these, once: a recorded failing
+  seed no longer replays the same run. The golden is re-recorded.
 - A simulated `RWMutex` now takes turns as Go's does: an `Unlock` lets in
   every reader that waited before the next writer. A waiting writer went
   first, so a stream of writers could starve a reader, which Go never
@@ -19014,21 +19073,23 @@ func (w *World) Yield()
 
     In a simulated World only one goroutine runs at a time, so such a loop
     would otherwise never let the other one run. There Yield returns only after
-    another goroutine has taken a step or a timer has fired: the goroutine
-    waited for runs, time advances while it sleeps, and a spin that nothing can
-    ever end is reported as a deadlock.
+    another goroutine has taken a step or time has moved: the goroutine waited
+    for runs, time advances while it sleeps (a microsecond a turn at first,
+    more the longer the spin goes on), and a spin that nothing can ever end is
+    reported as a deadlock.
 
     Verified: Yield or Gosched? A loop whose exit condition depends on another
-    goroutine is a spin and takes Yield. A loop that makes its own progress and
-    only offers others a turn (evicting a batch of entries per lock hold, say)
-    takes Gosched. Yield in a self-progressing loop is wrong when nothing else
-    can run: simulated time jumps to the next timer before the loop goes on, and
-    if that timer is far off (the end of the run) it shows as a liveness hang.
+    goroutine is a spin and takes Yield. A loop that makes its own progress
+    and only offers others a turn (evicting a batch of entries per lock hold,
+    say) takes Gosched. Yield in a self-progressing loop is wrong when nothing
+    else can run: each turn takes simulated time, more and more of it, so a loop
+    of hundreds of turns can reach the next timer, and if that is far off (the
+    end of the run) it shows as a liveness hang.
 
     Verified:
       - [yield-waits-for-progress] In a simulated World, Yield returns only
         after another goroutine has taken a step or time has advanced; a spin
-        waiting for a sleeping goroutine ends at its wake-up after a handful of
+        waiting for a sleeping goroutine ends at its wake-up after some hundred
         iterations, and a spin no one can end is a deadlock.
 ```
 
@@ -19301,6 +19362,14 @@ Verified:
     at-bound clocks all occur.
   - [points-only-in-fault-phase] Fault points fail and Buggify points fire only
     during the fault phase, and never with fault.Points and service.outage off.
+  - [exact-time] In half the seeds goroutines' work takes a little
+    simulated time during the fault phase (Settings.WorkChance), which
+    the report's settings line says; in the others, in the recovery phase
+    and with Options.ExactTime it takes none, but for the loops sched's
+    [busy-loop-takes-time] ends, the runner's own goroutine's (setup, a Final
+    check) included.
+  - [faults-on-time] The faults a run's schedule injects strike at the times
+    drawn for them, whatever the program does meanwhile.
   - [points-overrides-not-dropped] Options.Points set with no fault point
     enabled (neither fault.Points nor a point's name), alone or with
     points.latency on (the points then only add latency), fails every seed,
@@ -21247,6 +21316,17 @@ type Options struct {
 	KeepGoing bool
 	// Clock bounds the hosts' clocks (see ClockOptions).
 	Clock ClockOptions
+	// ExactTime keeps simulated time exact: goroutines' work takes none.
+	// In half the seeds the clock otherwise moves a little while they
+	// work, as it does in production, so a deadline can pass between two
+	// steps, and a Sleep of 100ms may be measured as 100.02ms. Set it for
+	// a test that asserts exact times; better, let the test accept a
+	// later one. Two things take time all the same, or a loop that waits
+	// for it would never end: polling (64 reads of
+	// atomics or a w.Yield with nothing else to run, 100,000 reads of the
+	// clock in one step), and each step once goroutines could run for
+	// 10,000 steps on end.
+	ExactTime bool
 	// Points overrides fault points by name prefix, the longest matching
 	// prefix winning: {"objstore.": {}} silences the objstore points,
 	// {"objstore.put": {FailAfter: 0.1}} makes 10% of puts lose their
@@ -21706,6 +21786,13 @@ type SeedRecord struct {
 type Settings struct {
 	PCTDepth   int    // 0: uniform scheduling; else PCT with this depth
 	PCTHorizon uint64 // steps PCT's priority drops are drawn from
+
+	// WorkChance is the chance, before each step of a goroutine, that the
+	// clock moves though goroutines can run: work takes time. WorkMax
+	// bounds what one busy stretch takes. Zero in half the seeds, in the
+	// recovery phase and with Options.ExactTime.
+	WorkChance float64
+	WorkMax    time.Duration
 
 	// Start is what clocks read at the start of the run: in half the seeds
 	// a random instant in 2030, in the other half just before a midnight,
@@ -22918,6 +23005,11 @@ type Mix struct {
 
 func Enable(patterns ...string) Mix
     Enable is a Mix of the catalog's faults the patterns match (see Match).
+
+func With(f ...Fault) Mix
+    With is a Mix of the faults f: the catalog's by their functions, which the
+    compiler checks where Enable takes names (fault.With(faults.HostPowerLoss(),
+    faults.LinkCut())), and a test's own.
 
 func (m Mix) Enable(patterns ...string) Mix
     Enable adds patterns.

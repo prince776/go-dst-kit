@@ -474,9 +474,8 @@ a replay of the run, not a reverse execution, and these follow from it:
   cases draws its case from the same stream as the scheduler, so a case
   override would be the same kind of change; none of the windows
   measured had a select with two ready cases, so it isn't built yet.
-- **Goroutines woken by timers at one instant don't race.** Each runs
-  before the next timer fires, so there is no swap between them, nor a
-  fork that orders them differently.
+- **The order of timers due together isn't searched.** The seed picks it,
+  and a swap changes only which goroutine takes a step.
 - **Under PCT, futures keep the priorities.** Half the seeds are
   scheduled by PCT, whose priorities are drawn when each goroutine starts
   and kept by a fork. The curve then rises where the goroutines start,
