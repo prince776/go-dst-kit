@@ -107,9 +107,14 @@ type Registry struct {
 	Logf func(format string, args ...any)
 	// Cover, if set, counts a point's firing ("point NAME: fail", ...).
 	Cover func(name string)
-	// SlowOnly makes points add latency and never fail (Buggify points
-	// never fire): so crashes can land between a request's steps when
-	// fault points are otherwise off.
+	// Enabled, if set, says which points are on; the others are quiet.
+	Enabled func(name string) bool
+	// Named, if set, is called with each point's name when first used,
+	// while the registry is inactive too.
+	Named func(name string)
+	// SlowOnly makes the points that aren't on (without Enabled, all) add
+	// latency and never fail (Buggify points never fire): so crashes can
+	// land between a request's steps when fault points are otherwise off.
 	SlowOnly bool
 	// Slowed, if set, is called for each call SlowOnly's latency slowed:
 	// the firing of the fault that slows the points (points.latency).
@@ -124,7 +129,8 @@ type point struct {
 	rng      *rand.Rand
 	k        uint64     // the name's hash
 	stepped  bool       // a call took a Step
-	override bool       // cfg is an override's
+	override bool       // cfg is an override's, or the point isn't on: no stops are drawn
+	slowOnly bool       // it only adds latency (Registry.SlowOnly)
 	stopRng  *rand.Rand // stop decisions, made when first needed
 }
 
@@ -183,12 +189,19 @@ func (r *Registry) get(name string, buggify bool) *point {
 		k:   k,
 		cfg: draw(rand.New(rand.NewPCG(r.seed^0x9e3779b97f4a7c15, k)), buggify),
 	}
-	if c, ok := r.override(name); ok {
+	off := r.Enabled != nil && !r.Enabled(name)
+	if c, ok := r.override(name); ok && !off {
 		p.cfg, p.override = c, true
-	} else if r.SlowOnly {
+	} else if r.SlowOnly && (off || r.Enabled == nil) {
 		p.cfg = slowOnly(rand.New(rand.NewPCG(r.seed^0x5bd1e995, k)), buggify)
+		p.override, p.slowOnly = true, true
+	} else if off {
+		p.cfg, p.override = Config{}, true
 	}
 	r.pts[name] = p
+	if r.Named != nil {
+		r.Named(name)
+	}
 	if r.Logf != nil {
 		r.Logf("fault point %s: %+v", name, p.cfg)
 	}
@@ -255,7 +268,7 @@ func (r *Registry) Inject(name string) (Kind, time.Duration) {
 	if c.Slow > 0 && p.rng.Float64() < c.Slow {
 		lat = time.Duration(min(p.rng.ExpFloat64(), 10) * float64(c.Latency))
 		r.cover("point " + name + ": slow")
-		if r.SlowOnly && r.Slowed != nil {
+		if p.slowOnly && r.Slowed != nil {
 			r.Slowed()
 		}
 	}
@@ -282,7 +295,7 @@ func (r *Registry) Stepped(name string) {
 		return
 	}
 	p.stepped = true
-	if !p.override && !r.SlowOnly {
+	if !p.override {
 		p.cfg.Stop, p.cfg.StopCrash = drawStop(rand.New(rand.NewPCG(r.seed^0x2545f4914f6cdd1d, p.k)))
 		if r.Logf != nil && p.cfg.Stop > 0 {
 			r.Logf("fault point %s: stops at a step %.3g, crashing %.3g", name, p.cfg.Stop, p.cfg.StopCrash)

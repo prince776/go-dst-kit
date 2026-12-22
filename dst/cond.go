@@ -80,6 +80,11 @@ func (c *Cond) WaitAs(why string) {
 // its condition and the time, as after any Wait. A component waits for a
 // deadline this way (package sim). In the real World a timer broadcasts
 // c after d, so other waiters may wake early too, as a Cond allows.
+//
+// Verified:
+//   - [wait-for-returns] WaitAsFor returns once d has passed, however
+//     short d is and whatever L is (an RWMutex's RLocker too), with no
+//     Signal or Broadcast by anyone else.
 func (c *Cond) WaitAsFor(why string, d time.Duration) {
 	if d >= 1<<62 { // never, as far as a run goes (and no overflow)
 		c.WaitAs(why)
@@ -92,8 +97,19 @@ func (c *Cond) WaitAsFor(why string, d time.Duration) {
 		ev.Stop()
 		return
 	}
-	tm := time.AfterFunc(d, c.Broadcast)
+	// The timer may fire before this goroutine is on c's list of waiters,
+	// and that Broadcast is lost. So it goes on, less and less often,
+	// until the wait is over. (Taking c.L before the Broadcast would do
+	// for a Mutex, but a read lock keeps no one out.)
+	var over atomic.Bool
+	tm := time.AfterFunc(d, func() {
+		for wait := 20 * time.Microsecond; !over.Load(); wait *= 2 {
+			c.Broadcast()
+			time.Sleep(wait)
+		}
+	})
 	c.Wait()
+	over.Store(true)
 	tm.Stop()
 }
 

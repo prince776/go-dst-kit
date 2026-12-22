@@ -724,6 +724,9 @@ func pointsSeen(rep dsttest.Report) map[string]map[dsttest.Phase]int {
 func TestPointsOnlyInFaultPhase(t *testing.T) {
 	points := map[string]dsttest.Point{"svc.": {Fail: 0.3, FailAfter: 0.3}, "svc.knob": {Fire: 0.5}}
 	for _, on := range []bool{true, false} {
+		if !on {
+			points = nil // with no points on, they would fail the seed
+		}
 		// In-process: a phase statistic over the seeds, as toFirstFailure's
 		// sweeps are. [exec-same] covers the workers.
 		rep := dsttest.Sweep(t, dsttest.InProcessForTest(dsttest.Options{Seeds: 5, Parallel: 1, Faults: map[bool]fault.Mix{true: fault.Enable(fault.Points, "service.outage")}[on], Points: points,

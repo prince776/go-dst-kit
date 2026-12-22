@@ -91,8 +91,8 @@ wait is demoted, so a polling loop can't starve what it waits for.
 
 The clock moves only when **no goroutine can run**, and then it jumps
 straight to the next timer, so sleeping is free. How much faster than
-real time a test runs depends on how much it waits. The quickstart's
-note store runs over 2,000 times faster on one core, and a busy
+real time a test runs depends on how much it waits. A small note store
+runs over 2,000 times faster on one core, and a busy
 five-node consensus test runs tens of times faster
 ([Performance](/reference/performance)).
 

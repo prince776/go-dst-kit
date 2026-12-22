@@ -4,6 +4,7 @@ import (
 	"encoding/gob"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -582,42 +583,42 @@ func drawStart(r *rand.Rand, runLen time.Duration) time.Time {
 	return boundary.Add(-time.Duration(r.Int64N(int64(max(runLen, time.Millisecond)))))
 }
 
-// newRegistry builds a seed's fault-point registry. With fault.Points not
-// enabled, every point is quiet (service outages still fail them), unless
-// points.latency is on: then points add latency and never fail, so
-// crashes land between a request's steps. problem is why Options.Points
-// can't apply ("" if they can): set with points.latency enabled and
-// fault.Points not, the points only add latency and the overrides go
-// unused ([points-overrides-not-dropped]).
+// newRegistry builds a seed's fault-point registry. The points the Mix
+// enables (all with fault.Points, else those a pattern names, but none
+// Off names) draw their behaviour, or take Options.Points's; the others are quiet (service
+// outages still fail them), unless points.latency is on: then they add
+// latency and never fail, so crashes land between a request's steps.
+// problem is why Options.Points can't apply ("" if they can): the Mix
+// enables no point ([points-overrides-not-dropped]).
 func newRegistry(seed uint64, opts Options, run *injector.Faults, cover func(string), logf func(string, ...any)) (r *points.Registry, problem string) {
 	ov := map[string]points.Config{}
 	for prefix, p := range opts.Points {
 		ov[prefix] = points.Config(p)
 	}
-	slowOnly := false
-	var slowed func()
-	if !opts.Faults.Enables(fault.Points) {
-		// E1: points are the registry's until stage 2, which makes them
-		// faults of their own and removes this name.
-		latency := faults.PointsLatency().Name()
-		if len(opts.Points) > 0 && opts.Faults.Enables(latency) {
-			var names []string
-			for k := range opts.Points {
-				names = append(names, k)
-			}
-			slices.Sort(names)
-			problem = fmt.Sprintf("dsttest: Options.Points %q don't apply: points.latency is on and fault.Points isn't, so the points only add latency and never fail. Enable fault.Points (fault.Enable(fault.Points, ...)) for the overrides to apply, or drop them ([points-overrides-not-dropped])", names)
-		}
-		if run.Call(latency) != nil {
-			slowOnly, ov = true, nil // latency only: no overrides
-			slowed = func() { cover(run.Call(latency).Marker) }
-		} else {
-			ov = map[string]points.Config{"": {}}
-		}
-	}
 	r = points.New(seed, ov)
-	r.SlowOnly, r.Slowed = slowOnly, slowed
 	r.Cover, r.Logf = cover, logf
+	r.Enabled = func(name string) bool { return pointOn(opts.Faults, name) }
+	if opts.Faults.Enables(fault.Points) {
+		return r, ""
+	}
+	// E1: points are the registry's until stage 2, which makes them
+	// faults of their own and removes this name.
+	latency := faults.PointsLatency().Name()
+	if run.Call(latency) != nil {
+		r.SlowOnly = true
+		r.Slowed = func() { cover(run.Call(latency).Marker) }
+	}
+	some := len(pointPatterns(opts.Faults, run)) > 0
+	for prefix := range opts.Points { // a fault's family (disk.*) has the test's points of that name in it too
+		some = some || r.Enabled(prefix) || r.Enabled(prefix+"x")
+	}
+	if len(opts.Points) > 0 && !some {
+		why := "fault points aren't on"
+		if opts.Faults.Enables(latency) {
+			why = "points.latency is on and fault.Points isn't, so the points only add latency and never fail"
+		}
+		problem = fmt.Sprintf("dsttest: Options.Points %q don't apply: %s. Enable fault.Points (fault.Enable(fault.Points, ...)) for the overrides to apply, or drop them ([points-overrides-not-dropped])", slices.Sorted(maps.Keys(opts.Points)), why)
+	}
 	return r, problem
 }
 

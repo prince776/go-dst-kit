@@ -547,6 +547,7 @@ func runPathRec(path Path, opts Options, setup func(h *Harness), logf func(forma
 	if problem != "" {
 		h.Fail(errors.New(problem))
 	}
+	h.requirePatterns(opts.Faults)
 	h.points.Gate = func(caller, svc string) points.Gate {
 		if m := h.hostNamed(svc); m != nil && m.service {
 			return gate{h, caller, svc, m}
@@ -807,6 +808,9 @@ func (r *runner) sweep() Report {
 	}
 	results, divs := r.runAll(paths, opts.DeterminismChecks, false)
 	rep := aggregate(opts, results, divs)
+	if r.shard.on() || rep.Runs == 1 {
+		rep.NeverHappened = dropUnsure(rep.NeverHappened)
+	}
 	rep.Wall = time.Since(start)
 	if r.cut {
 		first := uint64(0)
@@ -1060,7 +1064,7 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Error(d)
 	}
 	for _, e := range rep.NeverHappened {
-		t.Errorf("no seed ever reached %q: the sweep never tested it", e)
+		t.Error(neverMsg(e))
 	}
 	return rep
 }

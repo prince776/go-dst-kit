@@ -2903,10 +2903,14 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		}
 		return true
 	})
+	var rw []any // the RWMutexes m's tasks waited for that readers wait for too
 	for _, t := range s.tasks {
 		if t.Machine == m && t.state != finished {
 			t.killed = true
 			s.killedN.Add(1)
+			if t.parkKey != nil && !slices.Contains(rw, t.parkKey) && s.rwClaimed(t.parkKey) {
+				rw = append(rw, t.parkKey)
+			}
 		}
 	}
 	for _, p := range passOn { // [wakeup-survives-kill]
@@ -2917,6 +2921,9 @@ func (s *Scheduler) crash(m *Machine, kill bool) {
 		if s.opts.RecordSteps {
 			s.rec().passing = nil
 		}
+	}
+	for _, key := range rw { // a dead writer's or reader's claim is gone: the others look again
+		s.WakeAll(key)
 	}
 	s.runHooks(m.onCrash)
 	if s.cur != nil && s.cur.Machine == m && s.cur.state != finished {

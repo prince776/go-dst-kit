@@ -1,0 +1,41 @@
+// Command zerovalue uses a type three ways that set none of its fields.
+package main
+
+import (
+	"fmt"
+	"sync"
+	"sync/atomic"
+)
+
+// Group runs functions and waits for them. Its zero value is ready to use.
+type Group struct {
+	wg  sync.WaitGroup
+	ran atomic.Int32
+}
+
+// NewGroup returns a Group. It takes no World, so it can set none.
+func NewGroup() *Group { return &Group{} }
+
+func (g *Group) Go(f func()) {
+	g.wg.Add(1)
+	go func() {
+		defer g.wg.Done()
+		f()
+		g.ran.Add(1)
+	}()
+}
+
+func (g *Group) Wait() {
+	g.wg.Wait()
+}
+
+func main() {
+	var zero Group
+	total := 0
+	for _, g := range []*Group{&zero, new(Group), NewGroup()} {
+		g.Go(func() {})
+		g.Wait()
+		total += int(g.ran.Load())
+	}
+	fmt.Println("ran", total)
+}

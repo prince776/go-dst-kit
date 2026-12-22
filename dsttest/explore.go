@@ -275,6 +275,9 @@ func (r *runner) explore() Report {
 		}
 	}
 	rep := aggregate(opts, results, divs)
+	if r.shard.on() || rep.Runs == 1 {
+		rep.NeverHappened = dropUnsure(rep.NeverHappened)
+	}
 	rep.Wall = time.Since(start)
 	if r.cut && rep.Runs < n && !(len(rep.Failed) > 0 && !opts.KeepGoing) {
 		rep.NotRun = n - rep.Runs

@@ -286,10 +286,18 @@
 //   - [points-only-in-fault-phase] Fault points fail and Buggify points
 //     fire only during the fault phase, and never with fault.Points and
 //     service.outage off.
-//   - [points-overrides-not-dropped] Options.Points set with points.latency
-//     on and fault.Points not enabled (the points then only add latency,
-//     the overrides unused) fails every seed, naming the overrides and
-//     saying to enable fault.Points; with fault.Points enabled they apply.
+//   - [points-overrides-not-dropped] Options.Points set with no fault
+//     point enabled (neither fault.Points nor a point's name), alone or
+//     with points.latency on (the points then only add latency), fails
+//     every seed, naming the overrides and saying to enable fault.Points;
+//     with the points enabled they apply.
+//   - [fault-names-checked] A name Options.Faults enables that is no
+//     fault's must be a fault point's: the points it matches are then on,
+//     and the others quiet, as are those Off names. A sweep in which no seed reached such a point
+//     fails, naming it (and the fault it looks like): a mistyped fault
+//     would leave the test running with no faults. As with Sometimes, a
+//     single run never fails for it; a shard, or a sweep of one seed,
+//     fails only for a name that looks like a fault's.
 //   - [outages-explore] With service.outage the runner takes whole
 //     services down: every point of the service fails together.
 //   - [faults-independent] Turning faults on or off leaves the times of

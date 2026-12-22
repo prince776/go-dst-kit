@@ -328,16 +328,71 @@ func loopRaceBug(s *sched.Scheduler, what string) {
 }
 
 // RWMutex is sync.RWMutex for code that runs in a World. As in Go, once a
-// writer waits, new readers wait too.
+// writer waits for the readers to leave, new readers wait too, and an
+// Unlock lets in the readers that waited before the next writer.
+//
+// Verified:
+//   - [rw-readers-then-writer] In a simulation, as in sync.RWMutex: every
+//     reader waiting when a writer unlocks gets the lock before any other
+//     writer (so a stream of writers can't starve a reader); a reader that
+//     comes while a writer waits for the readers to leave waits for that
+//     writer; and TryLock and TryRLock fail exactly when sync's do. A
+//     waiting goroutine that is killed loses its place, and holds up no
+//     one.
 type RWMutex struct {
-	obj            sched.ObjID // its number in a run recording its steps
-	lock           sched.LockID
-	mu             sync.RWMutex
-	waiters        atomic.Int32
-	writersWaiting atomic.Int32
-	s              atomic.Pointer[sched.Scheduler]
-	writer         atomic.Pointer[sched.Task] // a simulated writer ([dead-holder-reported]); nil for a callback
-	loopReaders    atomic.Int32               // read locks callbacks between steps hold ([in-step-wakes])
+	obj         sched.ObjID // its number in a run recording its steps
+	lock        sched.LockID
+	mu          sync.RWMutex
+	waiters     atomic.Int32
+	wstate      atomic.Int32 // what writer is (rwPending), and rwLoop
+	s           atomic.Pointer[sched.Scheduler]
+	writer      atomic.Pointer[sched.Task] // a simulated writer ([dead-holder-reported]); nil for a callback
+	loopReaders atomic.Int32               // read locks callbacks between steps hold ([in-step-wakes])
+}
+
+// A simulated RWMutex goes through sync.RWMutex's states ($GOROOT/src/
+// sync/rwmutex.go). A writer first takes the writers' half (sync's w),
+// which one writer has at a time, and then waits for the readers to
+// leave: it is pending, and new readers wait. Its Unlock lets in the
+// readers that waited (sched.RWAdmit), who hold the lock from then on,
+// before any writer can become pending.
+const (
+	rwPending = 1 << iota // writer waits for the readers to leave: it doesn't hold the lock yet
+	rwLoop                // a callback between steps holds the write lock
+)
+
+// pending reports whether a writer waits for the readers to leave. One
+// that was killed, or whose run ended, waits no more.
+func (m *RWMutex) pending(s *sched.Scheduler) bool {
+	if m.wstate.Load()&rwPending == 0 {
+		return false
+	}
+	if w := m.writer.Load(); w != nil {
+		if o := w.Sched(); o == s && !w.Killed() || o != nil && o != s && o.Live() {
+			return true
+		}
+	}
+	m.writer.Store(nil)
+	m.wstate.And(^rwPending)
+	return false
+}
+
+// holder is the simulated goroutine that holds the write lock, nil if it
+// isn't known (or only waits for the lock).
+func (m *RWMutex) holder(s *sched.Scheduler) *sched.Task {
+	if m.pending(s) {
+		return nil
+	}
+	return m.writer.Load()
+}
+
+// writeLocked reports whether the lock is held for writing.
+func (m *RWMutex) writeLocked() bool {
+	if m.mu.TryRLock() {
+		m.mu.RUnlock()
+		return false
+	}
+	return true
 }
 
 // Lock is (*sync.RWMutex).Lock.
@@ -347,23 +402,32 @@ func (m *RWMutex) Lock() {
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
-				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.writer.Load())
+				loopLock(s, "dst.RWMutex", m.mu.TryLock(), m.holder(s))
 				m.loopAcquired(s, true)
-				m.writer.Store(nil)
+				if !m.pending(s) { // a waiting writer keeps its place
+					m.writer.Store(nil)
+				}
+				m.wstate.Or(rwLoop)
 				sched.RaceOn()
 				return
 			}
 			s.YieldOn("dst.RWMutex", &m.obj)
-			m.writersWaiting.Add(1)
-			for !m.seen(m.mu.TryLock) {
+			wait := func() {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
-				checkHolder(s, "dst.RWMutex", m.writer.Load())
+				checkHolder(s, "dst.RWMutex", m.holder(s))
 				m.waiters.Add(1)
 				s.ParkOnLock(m, "lock (write)", rwHeldElsewhere)
 				m.waiters.Add(-1)
 			}
-			m.writersWaiting.Add(-1)
+			for m.pending(s) || m.writeLocked() { // another writer's half
+				wait()
+			}
 			m.writer.Store(s.Running())
+			m.wstate.Or(rwPending)
+			for s.RWOwed(m) || !m.seen(m.mu.TryLock) { // readers inside
+				wait()
+			}
+			m.wstate.And(^rwPending)
 			s.ObserveLock(&m.lock, sched.LockWrite, false) // lock-order detection: bookkeeping, no schedule change
 			sched.RaceOn()
 			return
@@ -440,12 +504,12 @@ func (m *RWMutex) Unlock() {
 			sched.RaceOn()
 			panic("sync: Unlock of unlocked RWMutex")
 		}
-		own := m.writer.Load() == nil && s.OnLoop()
+		own := s.OnLoop() && (m.writer.Load() == nil || m.wstate.Load()&rwLoop != 0)
 		if own {
 			wake = false // a callback's own lock
-		}
-		m.writer.Store(nil)
-		if !own {
+			m.wstate.And(^rwLoop)
+		} else {
+			m.writer.Store(nil)
 			// A callback releasing what a goroutine took is reported
 			// ([in-step-wakes]); a callback's own lock never was taken to
 			// the detector, and a release reported for it would clear a
@@ -456,6 +520,7 @@ func (m *RWMutex) Unlock() {
 	}
 	m.mu.Unlock()
 	if wake {
+		s.RWAdmit(m)
 		s.WakeAll(m) // m as a key only
 	}
 }
@@ -467,19 +532,25 @@ func (m *RWMutex) RLock() {
 		prev := m.s.Load()
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			if s.OnLoop() {
-				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.writer.Load())
+				loopLock(s, "dst.RWMutex", m.mu.TryRLock(), m.holder(s))
 				m.loopAcquired(s, false)
 				m.loopReaders.Add(1)
 				sched.RaceOn()
 				return
 			}
 			s.YieldOn("dst.RWMutex", &m.obj)
-			for m.writersWaiting.Load() > 0 || !m.seen(m.mu.TryRLock) {
+			waited := false
+			for !s.RWAdmitted(m) && m.pending(s) || !m.seen(m.mu.TryRLock) {
 				checkShared(s, "dst.RWMutex", true, prev, m.s.Load())
-				checkHolder(s, "dst.RWMutex", m.writer.Load())
+				checkHolder(s, "dst.RWMutex", m.holder(s))
+				waited = true
+				s.RWWait(m)
 				m.waiters.Add(1)
 				s.ParkOnLock(m, "lock (read)", rwHeldElsewhere)
 				m.waiters.Add(-1)
+			}
+			if waited {
+				s.RWTook(m)
 			}
 			s.ObserveLock(&m.lock, sched.LockRead, false) // a read lock counts as a lock: read-read cycles can deadlock once a writer queues
 			sched.RaceOn()
@@ -533,9 +604,9 @@ func (m *RWMutex) TryLock() bool {
 			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.RWMutex", &m.obj)
 			}
-			if m.writersWaiting.Load() > 0 {
+			if m.pending(s) || s.RWOwed(m) {
 				sched.RaceOn()
-				return false // a parked writer: sync's would hold the lock's writer half
+				return false // a waiting writer, or a reader the last Unlock let in
 			}
 			if !m.tryOnLoop(s, loop, m.mu.TryLock, true) {
 				sched.RaceOn()
@@ -564,9 +635,9 @@ func (m *RWMutex) TryRLock() bool {
 			if !loop { // a callback between steps takes no scheduling point
 				s.YieldOn("dst.RWMutex", &m.obj)
 			}
-			if m.writersWaiting.Load() > 0 {
+			if m.pending(s) {
 				sched.RaceOn()
-				return false // a parked writer, which sync's would see
+				return false // a waiting writer, which sync's would see
 			}
 			if !m.tryOnLoop(s, loop, m.mu.TryRLock, false) {
 				sched.RaceOn()
