@@ -1,7 +1,12 @@
 package dstgrpc
 
 import (
+	"errors"
+	"fmt"
+	"reflect"
+
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/prince776/go-dst-kit/dst"
 )
@@ -9,8 +14,9 @@ import (
 // NewServer is grpc.NewServer for w, taking grpc's own options: in
 // the real World it is grpc.NewServer(opts...) itself, untouched. In a
 // simulated World the options are checked by grpc.NewServer (so what
-// panics there panics here), and the interceptors made with the
-// options below (UnaryInterceptorOption, ChainUnaryInterceptorOption,
+// panics there panics here), an interceptor given with grpc's own option
+// panics ([plain-interceptor-refused]), and the interceptors made with
+// the options below (UnaryInterceptorOption, ChainUnaryInterceptorOption,
 // ...) run in grpc's order; other options (credentials, message sizes,
 // keepalive) don't apply to the simulated transport. dstmigrate rewrites
 // grpc.UnaryInterceptor and the rest to these, and reports options it
@@ -26,6 +32,9 @@ func NewServer(w *dst.World, opts ...grpc.ServerOption) *Server {
 	var chainU []grpc.UnaryServerInterceptor
 	var chainS []grpc.StreamServerInterceptor
 	for _, o := range opts {
+		if _, ok := o.(serverOption); !ok && serverIntercepts(o) {
+			panic("dstgrpc: NewServer: " + errPlainInterceptor + "(dstgrpc.UnaryInterceptorOption, StreamInterceptorOption, ChainUnaryInterceptorOption, ChainStreamInterceptorOption)")
+		}
 		if c, ok := o.(serverOption); ok {
 			if c.unary != nil {
 				unary = c.unary
@@ -51,6 +60,60 @@ func NewServer(w *dst.World, opts ...grpc.ServerOption) *Server {
 		s.stream = chainStream(s.stream, i)
 	}
 	return s
+}
+
+// errPlainInterceptor is why an interceptor given with grpc's own
+// option is refused in a simulation: it would not run.
+const errPlainInterceptor = "an interceptor given with grpc's own option can't be seen by a simulation and would not run: use this package's "
+
+// serverIntercepts reports whether o installs an interceptor.
+func serverIntercepts(o grpc.ServerOption) bool {
+	with, without := grpc.NewServer(o), grpc.NewServer()
+	defer with.Stop()
+	defer without.Stop()
+	field := func(s *grpc.Server) reflect.Value { return reflect.ValueOf(s).Elem().FieldByName("opts") }
+	return addsInterceptor(field(with), field(without))
+}
+
+// dialIntercepts reports whether o installs an interceptor. An option
+// that grpc.NewClient refuses here installs none: NewClient has already
+// checked them together.
+func dialIntercepts(o grpc.DialOption) bool {
+	creds := grpc.WithTransportCredentials(insecure.NewCredentials())
+	with, err := grpc.NewClient("passthrough:///probe", creds, o)
+	if err != nil {
+		return false
+	}
+	defer with.Close()
+	without, err := grpc.NewClient("passthrough:///probe", creds)
+	if err != nil {
+		return false
+	}
+	defer without.Close()
+	field := func(cc *grpc.ClientConn) reflect.Value { return reflect.ValueOf(cc).Elem().FieldByName("dopts") }
+	return addsInterceptor(field(with), field(without))
+}
+
+// addsInterceptor reports whether grpc's options with hold an
+// interceptor that without (which may hold grpc's own default) don't.
+// grpc has no way to ask, so the fields are read.
+func addsInterceptor(with, without reflect.Value) bool {
+	added := false
+	for _, name := range []string{"unaryInt", "streamInt", "chainUnaryInts", "chainStreamInts"} {
+		var f, base reflect.Value
+		if with.Kind() == reflect.Struct && without.Kind() == reflect.Struct {
+			f, base = with.FieldByName(name), without.FieldByName(name)
+		}
+		switch f.Kind() {
+		case reflect.Func:
+			added = added || f.Pointer() != base.Pointer()
+		case reflect.Slice:
+			added = added || f.Len() > base.Len()
+		default:
+			panic(fmt.Sprintf("dstgrpc: grpc %s keeps its interceptors where this adapter doesn't know to look", grpc.Version))
+		}
+	}
+	return added
 }
 
 // serverOption is a grpc.ServerOption that also carries its interceptors
@@ -92,7 +155,8 @@ func ChainStreamInterceptorOption(is ...grpc.StreamServerInterceptor) grpc.Serve
 // default added (no credentials fails as it does there). In a simulated
 // World the options are checked by grpc.NewClient, which doesn't
 // connect (so its errors are grpc's, word for word: "no transport
-// security set" among them), and the interceptors made with the options
+// security set" among them), an interceptor given with grpc's own option
+// is refused, and the interceptors made with the options
 // below run in grpc's order; other options don't apply to the simulated
 // transport.
 func NewClient(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn, error) {
@@ -125,6 +189,9 @@ func NewClient(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn
 	var chainU []grpc.UnaryClientInterceptor
 	var chainS []grpc.StreamClientInterceptor
 	for _, o := range opts {
+		if _, ok := o.(dialOption); !ok && dialIntercepts(o) {
+			return nil, errors.New("dstgrpc: NewClient: " + errPlainInterceptor + "(dstgrpc.WithUnaryInterceptorOption, WithStreamInterceptorOption, WithChainUnaryInterceptorOption, WithChainStreamInterceptorOption)")
+		}
 		if c, ok := o.(dialOption); ok {
 			if c.unary != nil {
 				unary = c.unary // a later one replaces it, as in grpc

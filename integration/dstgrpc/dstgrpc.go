@@ -39,6 +39,10 @@
 //     call, unary or streaming, ends its handler's context and fails the
 //     handler's receives and sends, whether or not either side is
 //     receiving at the time.
+//   - [plain-interceptor-refused] In a simulated World NewClient fails,
+//     and NewServer panics, on an interceptor given with grpc's own
+//     option (grpc.UnaryInterceptor, grpc.WithUnaryInterceptor, ...)
+//     rather than this package's, since it would not run.
 //   - [server-knows-the-caller] In both Worlds a handler's context has
 //     the client's peer (its address, and the server's) and incoming
 //     metadata with ":authority", "user-agent" and "content-type" as

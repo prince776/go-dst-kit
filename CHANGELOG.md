@@ -343,6 +343,10 @@
 - A simulated `dstgrpc` handler's context has the client's `peer`,
   `:authority`, `user-agent` and `content-type`, and `grpc.Peer` is filled
   in. All were missing.
+- A simulated `dstgrpc.NewClient` fails, and `NewServer` panics, on an
+  interceptor given with grpc's own option (`grpc.UnaryInterceptor` and
+  kin): it was ignored, so a test passed without it ever running. Use
+  `dstgrpc.UnaryInterceptorOption` and kin, which `dstmigrate` writes.
 
 ## v0.3.0 (2026-12-10), the first release
 
