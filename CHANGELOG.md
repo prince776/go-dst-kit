@@ -345,6 +345,9 @@
   `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
   `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
   (see the substitutions page). `dstmigrate` names them too.
+- `dstmigrate` kept a channel raw when it was handed to any function of
+  another package, so one `log.Println(c)` left it unmigrated, with a false
+  reason. Only a parameter declared a channel counts now.
 
 ## v0.3.0 (2026-12-10), the first release
 

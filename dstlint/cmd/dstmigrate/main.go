@@ -2408,8 +2408,8 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 			if !ok || fn.Pkg() == nil || fn.Pkg() == m.pkg {
 				return true
 			}
-			for _, a := range n.Args {
-				if o := isChanVar(a); o != nil && !raw[o] {
+			for i, a := range n.Args {
+				if o := isChanVar(a); o != nil && !raw[o] && takesChan(fn, i) {
 					raw[o] = true
 					m.warn(a, ast.Unparen(a).(*ast.Ident).Name+" is handed to "+fn.Pkg().Name()+"."+fn.Name()+", which takes a raw channel: it stays one, and waiting on it can't be simulated"+
 						map[bool]string{true: " (signal.Notify: use dst.NotifyContext)"}[fn.Pkg().Path() == "os/signal"])
@@ -2506,6 +2506,32 @@ func (m *migrator) foreignExpr(e ast.Expr) bool {
 		return false
 	}
 	return m.foreign(e)
+}
+
+// takesChan reports whether fn's parameter for argument i is declared a
+// channel: one of type any, or a type parameter, takes a dst.Chan as it
+// takes anything.
+func takesChan(fn *types.Func, i int) bool {
+	sig := fn.Origin().Type().(*types.Signature)
+	n := sig.Params().Len()
+	var t types.Type
+	switch {
+	case sig.Variadic() && i >= n-1:
+		s, ok := sig.Params().At(n - 1).Type().Underlying().(*types.Slice)
+		if !ok {
+			return false // append([]byte, string...)
+		}
+		t = s.Elem()
+	case i < n:
+		t = sig.Params().At(i).Type()
+	default:
+		return false
+	}
+	if _, param := types.Unalias(t).(*types.TypeParam); param {
+		return false
+	}
+	_, isChan := t.Underlying().(*types.Chan)
+	return isChan
 }
 
 // typeutilCallee is the function or method a call calls, or nil (a
