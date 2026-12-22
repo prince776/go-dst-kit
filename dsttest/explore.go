@@ -279,9 +279,9 @@ func (r *runner) explore() Report {
 		rep.NeverHappened = dropUnsure(rep.NeverHappened)
 	}
 	rep.Wall = time.Since(start)
-	if r.cut && rep.Runs < n && !(len(rep.Failed) > 0 && !opts.KeepGoing) {
+	if r.cut && rep.Runs < n && (len(r.unfinished) > 0 || !(len(rep.Failed) > 0 && !opts.KeepGoing)) {
 		rep.NotRun = n - rep.Runs
-		r.t.Errorf("%s", cutNote(rep.Runs, n, 0, r.deadline))
+		r.t.Errorf("%s%s", cutNote(rep.Runs, n, 0, r.deadline), r.unfinishedNote())
 	}
 	return rep
 }

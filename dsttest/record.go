@@ -73,6 +73,11 @@ type request struct {
 }
 
 type resultRecord struct {
+	// The coordinator's, never sent: a run ended with its worker at the
+	// deadline without having hung (runner.outOfTime), after ran.
+	unfinished bool
+	ran        time.Duration
+
 	R       Result        // its Err, Notes and unexported fields nil: they travel below
 	Run     runRecord     // R's unexported fields, but firstProgress
 	UAC     uacStats      // R's use-after-close record (its unexported field doesn't cross JSON)

@@ -828,9 +828,11 @@ func (r *runner) sweep() Report {
 				break
 			}
 		}
-		if first != 0 && !(len(rep.Failed) > 0 && !opts.KeepGoing) { // a failure stopped it: reported
+		// A failure that stopped the sweep is its report, unless seeds in
+		// flight were cut off too.
+		if first != 0 && (len(r.unfinished) > 0 || !(len(rep.Failed) > 0 && !opts.KeepGoing)) {
 			rep.NotRun = len(paths) - rep.Runs
-			r.t.Errorf("%s", cutNote(rep.Runs, len(paths), first, r.deadline))
+			r.t.Errorf("%s%s", cutNote(rep.Runs, len(paths), first, r.deadline), r.unfinishedNote())
 		}
 	}
 	return rep
@@ -1040,7 +1042,12 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			break
 		}
 		where := ""
-		if i == 0 { // the first failing seed's bundle ([bundle-replays])
+		var end *EndedError
+		if i == 0 && errors.As(r.Err, &end) && end.hung() && !run.cutoff.IsZero() && !time.Now().Before(run.cutoff) {
+			// Running it again would hang past the test's own deadline,
+			// and lose this report.
+			where = "\nbundle: none: the seed hung, and the test's time is up: no time to run it again"
+		} else if i == 0 { // the first failing seed's bundle ([bundle-replays])
 			// The environment capture (the replay line names what it read:
 			// [bundle-names-env]) runs beside the bundle's rerun: two
 			// replays of one path, in processes of their own, at once

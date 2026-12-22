@@ -62,7 +62,13 @@ type runner struct {
 	deadline time.Time
 	cutoff   time.Time
 	cut      bool
-	hits0    map[string]int64 // in this process: the plant counters at the start
+	// slowest is the longest a finished run took, unfinished the runs
+	// ended with their workers at the deadline that hadn't run long
+	// enough to be called hung, and for how long they ran
+	// ([sweep-honours-deadline]).
+	slowest    time.Duration
+	unfinished map[uint64]time.Duration
+	hits0      map[string]int64 // in this process: the plant counters at the start
 	// heapLimit is how far a run's memory in use may grow ([heap-limit]):
 	// a worker's heap budget, or in this process the budget of every
 	// seed at once; 0: no limit.
@@ -217,7 +223,13 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			env = append(env, priorEnv+"="+file)
 			r.priorFile = file
 		}
-		r.ex = execution.Workers(execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts), RaceLog: raceInWorkers(opts)}, opts.Parallel, b)
+		sp := execution.Spawn{Test: t.Name(), Env: env, Tag: optionsTag(opts), RaceLog: raceInWorkers(opts)}
+		if !r.cutoff.IsZero() {
+			// Workers live half the margin past the cutoff, so seeds in
+			// flight finish, and this process still has time to report.
+			sp.Ends = r.cutoff.Add(r.deadline.Sub(r.cutoff) / 2)
+		}
+		r.ex = execution.Workers(sp, opts.Parallel, b)
 	}
 	return r
 }
@@ -513,6 +525,8 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 		var rr resultRecord
 		if o.Crash != nil {
 			p, _ := ParsePath(paths[o.ID])
+			rr.unfinished = r.outOfTime(o.Crash, time.Now())
+			rr.ran = o.Crash.Ran
 			rr.R = Result{Seed: p.Seed, Path: p, Err: &EndedError{Seed: p.Seed, How: o.Crash.How, Output: o.Crash.Output}}
 			rr.R.Kind = failureOf(rr.R.Err).Kind
 			// The worker's record never came back: its detection flags are
@@ -521,7 +535,9 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 			rr.R.detection = detectionFlags(raceInWorkers(r.opts))
 		} else {
 			var err error
-			if rr, err = decodeResult(o.Body); err != nil {
+			rr, err = decodeResult(o.Body)
+			r.slowest = max(r.slowest, rr.R.Wall)
+			if err != nil {
 				p, _ := ParsePath(paths[o.ID])
 				rr.R = Result{Seed: p.Seed, Path: p, Err: fmt.Errorf("dsttest: decoding the result of %v: %v", p, err)}
 			}
@@ -553,6 +569,31 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 	if err != nil {
 		r.t.Fatalf("dsttest: %v\nThe workers run the test function again up to the call that made this runner (Run, Sweep, Explore, Plants): it must get there the same way in a new process (see runner).", err)
 	}
+}
+
+// outOfTime reports whether a job that ended its worker is one that ran
+// out of the test's time, not one that hung: the worker's timeout ended
+// it past the cutoff, and it hadn't run for as long as the whole margin
+// or four times the slowest run that finished.
+func (r *runner) outOfTime(c *execution.Crash, now time.Time) bool {
+	return c.TimedOut && !r.cutoff.IsZero() && !now.Before(r.cutoff) &&
+		c.Ran < max(r.deadline.Sub(r.cutoff), 4*r.slowest)
+}
+
+// unfinishedNote names the runs outOfTime set aside, "" for none.
+func (r *runner) unfinishedNote() string {
+	if len(r.unfinished) == 0 {
+		return ""
+	}
+	var list []string
+	for _, seed := range slices.Sorted(maps.Keys(r.unfinished)) {
+		if len(list) == 8 {
+			list = append(list, fmt.Sprintf("and %d more", len(r.unfinished)-8))
+			break
+		}
+		list = append(list, fmt.Sprintf("%d (after %v)", seed, r.unfinished[seed].Round(time.Millisecond)))
+	}
+	return fmt.Sprintf(". Still running when their workers were ended, so counted as not run, not as hung: seeds %s; if one of them never finishes, replay it alone (-dst.seed=N)", strings.Join(list, ", "))
 }
 
 // handle runs one request: the same in a worker and in-process.
@@ -729,6 +770,14 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 		res := rr.R
 		switch k.what {
 		case "run":
+			if rr.unfinished { // never finished: not a result, and no more seeds start
+				if r.unfinished == nil {
+					r.unfinished = map[uint64]time.Duration{}
+				}
+				r.unfinished[res.Seed] = rr.ran
+				r.cut = true
+				return nil, true
+			}
 			results[k.of] = res
 			// A heap failure is the machine's, not the seed's: a rerun
 			// would pass and be called nondeterminism ([heap-limit]).
@@ -744,11 +793,20 @@ func (r *runner) runAll(paths []Path, checks int, pairs bool) ([]Result, []*Dive
 			}
 			return more, (res.Err != nil && !r.opts.KeepGoing) || r.cut
 		case "rerun":
+			if rr.unfinished { // as one that never started
+				break
+			}
 			if d := compare(results[k.of], res); d != nil {
 				divs[k.of] = d
 				addPins(res.Path)
 			}
 		case "pin":
+			if rr.unfinished {
+				if divs[k.of].At == "" {
+					divs[k.of].At = "\n  the test's time ran out before the reruns that locate it finished"
+				}
+				break
+			}
 			pins[k.of] = append(pins[k.of], res)
 			pinDirs[k.of] = append(pinDirs[k.of], k.dir)
 			if len(pins[k.of])%batch != 0 {

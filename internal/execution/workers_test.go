@@ -28,7 +28,14 @@ func TestFakeWorker(t *testing.T) {
 	if mode == "slow" { // each job takes 30ms
 		echo = func(b []byte) []byte { time.Sleep(30 * time.Millisecond); return append([]byte("echo:"), b...) }
 	}
-	if mode == "serve" || mode == "slow" {
+	if mode == "first-only" { // the first worker serves, the others hang before their hello
+		f, err := os.OpenFile(os.Getenv(fakeEnv+"_MARK"), os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			select {}
+		}
+		f.Close()
+	}
+	if mode == "serve" || mode == "slow" || mode == "first-only" {
 		if err := Serve("tag", echo, nil); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(3)
@@ -433,5 +440,49 @@ func TestWorkerTempDirCleanedOnCrash(t *testing.T) {
 	}
 	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
 		t.Errorf("the crashed worker's TMPDIR %q is still there (its t.TempDir leaked)", tmp)
+	}
+}
+
+// Verifies: [hung-worker-is-one-job] (Spawn.Ends, and a worker started late)
+// Fails if: a worker isn't ended at Spawn.Ends; its job's crash doesn't
+// say it timed out and how long it ran; or a worker ended before its
+// hello, when another had got ready, fails Do rather than giving its job
+// back as timed out without having run.
+func TestWorkersEndAtEnds(t *testing.T) {
+	if !Supported() {
+		t.Skip("no worker processes here")
+	}
+	run := func(mode string, n, jobs int) []Outcome {
+		t.Setenv(fakeEnv, mode)
+		t.Setenv(fakeEnv+"_MARK", t.TempDir()+"/first")
+		e := Workers(Spawn{Test: "TestFakeWorker", Tag: "tag", Ends: time.Now().Add(3 * time.Second)}, n, Budget{})
+		defer e.Close()
+		var js []Job
+		for i := range jobs {
+			js = append(js, Job{ID: uint64(i + 1)})
+		}
+		var out []Outcome
+		if err := e.Do(js, func(o Outcome) ([]Job, bool) { out = append(out, o); return nil, false }); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		return out
+	}
+	start := time.Now()
+	out := run("hang", 1, 1)
+	if took := time.Since(start); len(out) != 1 || out[0].Crash == nil || !out[0].Crash.TimedOut || out[0].Crash.Ran < time.Second || took > 8*time.Second {
+		t.Fatalf("a hung job, after %v: %+v", took, out)
+	}
+	out = run("first-only", 2, 2)
+	var answered, late int
+	for _, o := range out {
+		switch {
+		case o.Crash == nil:
+			answered++
+		case o.Crash.TimedOut && o.Crash.Ran == 0:
+			late++
+		}
+	}
+	if answered != 1 || late != 1 {
+		t.Fatalf("one worker ready, one never: %d answered, %d out of time of %+v", answered, late, out)
 	}
 }

@@ -254,12 +254,16 @@ So:
   parent's Reports: at most about half of memory by default. A retired
   worker exits as its replacement starts, so both exist for a moment.
 
-**Hung workers.** A worker's `-test.timeout` is the test's remaining
-time minus a margin (a tenth, between 1 and 30 seconds). A run that
-never answers is ended by its own worker's testing package, and fails
-as `seed N hung: its worker gave no answer before the test's timeout`,
-with the worker's goroutines ([hung-seed-says-so]). With no
-`-test.timeout`, there is no limit, as for any test. A goroutine blocked
+**Hung workers.** A sweep stops starting seeds a margin (a tenth of the
+time, between 1 and 30 seconds) before the test's deadline, and ends its
+workers half that margin later, each by its own testing package's
+`-test.timeout`. A seed that never answers fails as `seed N hung: its
+worker gave no answer before the test's timeout`, with the worker's
+goroutines ([hung-seed-says-so]). A seed still running then that had run
+for less than the margin, or than four times the slowest seed that
+finished, only ran out of time: it is counted as not run and named in the
+"cut short" failure ([sweep-honours-deadline]). With no deadline, there is
+no limit, as for any test. A goroutine blocked
 outside the World for 10 seconds is caught sooner, by the
 [watchdog](/internals/scheduler#what-the-scheduler-catches).
 

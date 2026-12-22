@@ -47,10 +47,12 @@
 //     so; one that answers a job it wasn't given fails Do, saying so.
 //   - [hung-worker-is-one-job] A worker that never answers its job and
 //     never ends (blocked outside any run) doesn't keep Do waiting past
-//     this process's own -test.timeout: the worker's is shorter, so its
-//     testing package ends it first, and the job is a crashed job with
-//     "test timed out" and what the worker printed. With no
-//     -test.timeout there is no limit, as for any test.
+//     this process's own -test.timeout: the worker's (Spawn.Ends, else a
+//     margin short of this process's) is shorter, so its testing package
+//     ends it first, and the job is a crashed job (Crash.TimedOut, with
+//     how long it Ran) with "test timed out" and what the worker printed.
+//     With no -test.timeout and no Ends there is no limit, as for any
+//     test.
 //   - [refused-worker-is-silent] A worker whose hello is another
 //     version's, or for another call (Spawn.Tag), is killed: Do fails
 //     saying so, and gives out none of its answers.
@@ -139,6 +141,11 @@ type Outcome struct {
 type Crash struct {
 	How    string
 	Output string
+	// TimedOut: the worker was ended by its own timeout (Spawn.Ends, or
+	// childTimeout) with the job unanswered, after Ran on it. Whether the
+	// job hung or just ran out of time is the caller's to judge.
+	TimedOut bool
+	Ran      time.Duration
 }
 
 // Handler answers one job's body.
@@ -300,6 +307,9 @@ type Spawn struct {
 	//     Executor's Do fails, naming the race log, rather than the worker's
 	//     races going uncounted.
 	RaceLog bool
+	// Ends, if not zero, is when a worker still running is ended by its
+	// testing package (its -test.timeout); zero: childTimeout's.
+	Ends time.Time
 }
 
 // RaceLogEnv names, in a worker started with Spawn.RaceLog, its race
@@ -330,6 +340,8 @@ type workers struct {
 	events chan event
 	live   []*worker
 	nextID int
+	// ready: some worker has said hello, so the test does reach the call.
+	ready bool
 	// Usage is the last report of every worker that has reported (ended
 	// ones too): a caller sums their counters.
 	mu    sync.Mutex
@@ -349,7 +361,9 @@ type worker struct {
 	refused bool // its hello was another version's or another call's: killed, its answers dropped
 	exited  chan struct{}
 	waitErr error
-	tmpDir  string // the worker's TMPDIR, removed when it exits
+	tmpDir  string    // the worker's TMPDIR, removed when it exits
+	ends    time.Time // when its -test.timeout ends it; zero: never
+	since   time.Time // when its job was sent, or its hello if later
 }
 
 type event struct {
@@ -407,6 +421,9 @@ func (e *workers) start() (*worker, error) {
 		w.cmd.Env = append(w.cmd.Env, raceLogGORACE(base))
 	} else {
 		w.cmd = command(e.spawn, workerEnv+"=1")
+	}
+	if d := timeoutOf(w.cmd.Args); d > 0 {
+		w.ends = time.Now().Add(d)
 	}
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
 	if w.tmpDir != "" {
@@ -549,7 +566,8 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 				if err == nil && ev.m.Tag != e.spawn.Tag {
 					err = fmt.Errorf("execution: a worker for %s reached a different call: it serves %q, this process %q", e.spawn.Test, ev.m.Tag, e.spawn.Tag)
 				}
-				w.hello = true
+				w.hello, e.ready = true, e.ready || err == nil
+				w.since = time.Now()
 				if err != nil {
 					// Refused: nothing it says is an answer, and it may
 					// never say anything. It ends here; so does Do.
@@ -592,7 +610,12 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 		} else {
 			// The worker ended.
 			e.remove(w)
-			if !w.hello && failure == nil {
+			timedOut := !w.ends.IsZero() && (!time.Now().Before(w.ends) || strings.Contains(w.out.since(), "panic: test timed out after"))
+			// A worker started so late that its timeout came before its
+			// hello, when others had got ready: its job ran out of time,
+			// the call is reached.
+			late := timedOut && !w.hello && e.ready && !e.spawn.Ends.IsZero()
+			if !w.hello && !late && failure == nil {
 				if out := w.out.all(); strings.Contains(out, "panic: test timed out after") {
 					failure = fmt.Errorf("execution: a worker (%s) hung before it was ready: it reached no sweep before the test's timeout (-test.timeout; a worker is ended a little before it); its goroutines when it was ended:\n%s", e.spawn.Test, tail(out, 16000))
 				} else {
@@ -604,12 +627,16 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 				running--
 				if w.refused {
 					// Its job has no outcome: Do fails.
-				} else if w.hello {
+				} else if w.hello || late {
 					h := how(w.waitErr, w.out.since())
 					if ev.err != io.EOF {
 						h = fmt.Sprintf("the worker sent what is not a message of the protocol (%v), and was killed", ev.err)
 					}
-					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: &Crash{How: h, Output: w.out.since()}})
+					c := &Crash{How: h, Output: w.out.since(), TimedOut: timedOut}
+					if w.hello {
+						c.Ran = time.Since(w.since)
+					}
+					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: c})
 					q.add(more, stop)
 				} else {
 					q.add([]Job{*j}, false) // never started: put it back (Do fails below)
@@ -630,6 +657,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 
 func (e *workers) send(w *worker, j Job) error {
 	w.job = &j
+	w.since = time.Now()
 	w.out.mark()
 	if err := w.w.Send(wire.Msg{Type: wire.Job, ID: j.ID, Body: j.Body}); err != nil {
 		// The worker is gone: its reader reports the end, and the job
@@ -817,7 +845,11 @@ func RunPattern(name string) string {
 func command(sp Spawn, env ...string) *exec.Cmd {
 	args := inherited()
 	args = append(args, "-test.run="+RunPattern(sp.Test), "-test.count=1", "-test.paniconexit0=false")
-	if d := childTimeout(); d > 0 {
+	d := childTimeout()
+	if !sp.Ends.IsZero() {
+		d = max(time.Until(sp.Ends), time.Second)
+	}
+	if d > 0 {
 		args = append(args, "-test.timeout="+d.String())
 	}
 	cmd := exec.Command(os.Args[0], args...)
@@ -867,6 +899,17 @@ func userGORACE() string {
 		}
 	}
 	return strings.Join(keep, " ")
+}
+
+// timeoutOf is the -test.timeout args give (the last one), 0 for none.
+func timeoutOf(args []string) time.Duration {
+	var d time.Duration
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a, "-test.timeout="); ok {
+			d, _ = time.ParseDuration(v)
+		}
+	}
+	return d
 }
 
 // started is when this process began (near enough: the package's init).

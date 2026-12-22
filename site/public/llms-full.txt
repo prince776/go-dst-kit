@@ -10296,12 +10296,16 @@ So:
   parent's Reports: at most about half of memory by default. A retired
   worker exits as its replacement starts, so both exist for a moment.
 
-**Hung workers.** A worker's `-test.timeout` is the test's remaining
-time minus a margin (a tenth, between 1 and 30 seconds). A run that
-never answers is ended by its own worker's testing package, and fails
-as `seed N hung: its worker gave no answer before the test's timeout`,
-with the worker's goroutines ([hung-seed-says-so]). With no
-`-test.timeout`, there is no limit, as for any test. A goroutine blocked
+**Hung workers.** A sweep stops starting seeds a margin (a tenth of the
+time, between 1 and 30 seconds) before the test's deadline, and ends its
+workers half that margin later, each by its own testing package's
+`-test.timeout`. A seed that never answers fails as `seed N hung: its
+worker gave no answer before the test's timeout`, with the worker's
+goroutines ([hung-seed-says-so]). A seed still running then that had run
+for less than the margin, or than four times the slowest seed that
+finished, only ran out of time: it is counted as not run and named in the
+"cut short" failure ([sweep-honours-deadline]). With no deadline, there is
+no limit, as for any test. A goroutine blocked
 outside the World for 10 seconds is caught sooner, by the
 [watchdog](https://go-dst-kit.prince776.dev/internals/scheduler.md#what-the-scheduler-catches).
 
@@ -14850,6 +14854,12 @@ over workers.
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- A sweep cut by the test's deadline reported healthy seeds as hung: their
+  workers were ended at about the time the sweep stopped starting seeds.
+  Workers now run past that, and a seed still running when its worker is
+  ended counts as not run, and is named, unless it had run long enough to
+  have hung.
+
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -19360,11 +19370,15 @@ Verified:
     ([seed-flags-shape-run]).
   - [sweep-honours-deadline] A sweep that reaches the test's deadline
     (t.Deadline, from -test.timeout; or TEST_TIMEOUT seconds from the process's
-    start, as Bazel sets it) stops starting seeds a margin before it (a tenth of
-    the time, 1s to 30s), finishes those in flight, and returns the seeds it ran
-    with Report.NotRun counting the rest. It fails the test, saying it was cut
-    short: seeds not run are never a pass. A determinism rerun not started by
-    then never starts.
+    start, as Bazel sets it) stops starting seeds a margin before it (a tenth
+    of the time, 1s to 30s), lets those in flight run on (a worker is ended
+    half that margin later), and returns the seeds it ran with Report.NotRun
+    counting the rest. It fails the test, saying it was cut short: seeds not run
+    are never a pass. A seed still running when its worker is ended is one of
+    the rest, named in that failure, not a failed seed, unless it had run for
+    as long as the whole margin and four times the slowest seed that finished:
+    then it hung ([hung-seed-says-so]). A determinism rerun not started by then
+    never starts.
   - [seed-range-no-wrap] A sweep (Run, Sweep) or an exploration whose seeds from
     FirstSeed (or -dst.first) would pass 2^64-1 and wrap to 0 fails the test
     before running any, saying so and where to start instead; a range ending at
@@ -19624,7 +19638,7 @@ Verified:
     seed, "seed N ended the process", with what it printed and its replay line;
     the sweep goes on.
   - [hung-seed-says-so] A seed whose worker never answered and was ended at
-    its timeout (a little before the test's -test.timeout) is one failed seed,
+    its timeout (a little before the test's deadline) is one failed seed,
     "seed N hung: its worker gave no answer before the test's timeout", with the
     worker's goroutines.
   - [heap-limit] A seed whose memory in use grows, while it runs, by more than

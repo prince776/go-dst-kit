@@ -320,6 +320,12 @@
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- A sweep cut by the test's deadline reported healthy seeds as hung: their
+  workers were ended at about the time the sweep stopped starting seeds.
+  Workers now run past that, and a seed still running when its worker is
+  ended counts as not run, and is named, unless it had run long enough to
+  have hung.
+
 
 ## v0.3.0 (2026-12-10), the first release
 

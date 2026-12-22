@@ -92,11 +92,15 @@
 //   - [sweep-honours-deadline] A sweep that reaches the test's deadline
 //     (t.Deadline, from -test.timeout; or TEST_TIMEOUT seconds from the
 //     process's start, as Bazel sets it) stops starting seeds a margin
-//     before it (a tenth of the time, 1s to 30s), finishes those in
-//     flight, and returns the seeds it ran with Report.NotRun counting
-//     the rest. It fails the test, saying it was cut short: seeds not run
-//     are never a pass. A determinism rerun not started by then never
-//     starts.
+//     before it (a tenth of the time, 1s to 30s), lets those in flight
+//     run on (a worker is ended half that margin later), and returns the
+//     seeds it ran with Report.NotRun counting the rest. It fails the
+//     test, saying it was cut short: seeds not run are never a pass. A
+//     seed still running when its worker is ended is one of the rest,
+//     named in that failure, not a failed seed, unless it had run for as
+//     long as the whole margin and four times the slowest seed that
+//     finished: then it hung ([hung-seed-says-so]). A determinism rerun
+//     not started by then never starts.
 //   - [seed-range-no-wrap] A sweep (Run, Sweep) or an exploration whose
 //     seeds from FirstSeed (or -dst.first) would pass 2^64-1 and wrap to 0
 //     fails the test before running any, saying so and where to start
@@ -377,7 +381,7 @@
 //     signal) is one failed seed, "seed N ended the process", with what
 //     it printed and its replay line; the sweep goes on.
 //   - [hung-seed-says-so] A seed whose worker never answered and was
-//     ended at its timeout (a little before the test's -test.timeout) is
+//     ended at its timeout (a little before the test's deadline) is
 //     one failed seed, "seed N hung: its worker gave no answer before the
 //     test's timeout", with the worker's goroutines.
 //   - [heap-limit] A seed whose memory in use grows, while it runs, by
