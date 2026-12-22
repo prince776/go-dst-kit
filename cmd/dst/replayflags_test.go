@@ -64,7 +64,7 @@ func TestDSTReplayWritesNoBundle(t *testing.T) {
 func TestWithheldFlagsAreNamed(t *testing.T) {
 	dir := t.TempDir()
 	b := &bundle.Bundle{Manifest: bundle.Manifest{Format: "dst-bundle/2.1", Package: "example.com/p", Test: "TestX", Seed: 3, Path: "3",
-		Replay: "go test -run '^TestX$' -v example.com/p -dst.seed=3", Withheld: []string{"-ldflags", "-token"}, Env: []bundle.EnvVar{{Name: "a.b", Set: true}}}}
+		Replay: "go test -run '^TestX$' -v example.com/p -dst.seed=3", Withheld: []string{"-ldflags", "-token"}, Env: []bundle.EnvVar{{Name: "a.b", Set: true}, {Name: "PLANTED_ENV", Set: true}}}}
 	if err := bundle.Write(dir, b, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +81,9 @@ func TestWithheldFlagsAreNamed(t *testing.T) {
 	errw.Reset()
 	if code := run([]string{"replay", "-n", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), byHand) {
 		t.Errorf("replay -n: exit %d\n%s", code, out.String())
+	}
+	if want := `PLANTED_ENV="${PLANTED_ENV?}" go test `; !strings.Contains(out.String(), want) {
+		t.Errorf("replay -n: the line lacks %s:\n%s", want, out.String())
 	}
 	out.Reset()
 	if code := run([]string{"replay", dir}, &out, &errw); code == 0 || !strings.Contains(out.String(), again) || !strings.Contains(errw.String(), "not run: the run had -ldflags, -token") {

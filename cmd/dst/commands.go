@@ -418,7 +418,7 @@ func replayCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, m.Replay)
+	fmt.Fprintln(out, bundle.ReplayWithEnv(m.Env, m.Replay))
 	if s := bundle.SetByHand(m.Env); s != "" {
 		fmt.Fprintln(out, s)
 	}
