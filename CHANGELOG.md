@@ -335,6 +335,9 @@
   A variable the test read is now written `NAME="${NAME?}"`, not `NAME=…`:
   pasted, it takes the shell's value instead of setting the variable to
   `…`, and fails where it is not set. A Bazel line has `--test_env=NAME`.
+- Replaying a failing seed (`-dst.seed`, `-dst.path`) wrote no bundle, so
+  `dst explain` and `dst why` could not be used on it. It writes one as a
+  sweep does, and says where. `dst replay` writes none.
 
 
 ## v0.3.0 (2026-12-10), the first release

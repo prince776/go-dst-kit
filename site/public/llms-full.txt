@@ -5282,7 +5282,8 @@ its replay, are the same everywhere.
 
 ## 2. Ask the bundle
 
-A failing seed writes a **bundle**, a directory that holds the seed's
+A failing seed writes a **bundle** (a sweep's first failing seed, and
+any failing replay), a directory that holds the seed's
 events, the goroutine stacks at the failure, and the fault timeline.
 The `dst` command reads it. Install it with
 `go install github.com/prince776/go-dst-kit/cmd/dst@latest`.
@@ -13096,7 +13097,7 @@ registered flags disagree.
 |---|---|---|
 | `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
-| `-dst.seed=N` | | run only this seed |
+| `-dst.seed=N` | | run only this seed; if it fails, write its bundle as a sweep does |
 | `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
 | `-dst.run=K` | 0 (every call) | in a test that calls `Run`, `Sweep`, `Explore` or `Plants` more than once, play only the K-th call (counted from 1); the others return at once with a log line. A failing seed's replay line carries it when the failing call isn't the test's first |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
@@ -14877,6 +14878,9 @@ over workers.
   A variable the test read is now written `NAME="${NAME?}"`, not `NAME=…`:
   pasted, it takes the shell's value instead of setting the variable to
   `…`, and fails where it is not set. A Bazel line has `--test_env=NAME`.
+- Replaying a failing seed (`-dst.seed`, `-dst.path`) wrote no bundle, so
+  `dst explain` and `dst why` could not be used on it. It writes one as a
+  sweep does, and says where. `dst replay` writes none.
 
 
 ## v0.3.0 (2026-12-10), the first release
@@ -19829,6 +19833,11 @@ Verified:
     the file and what to do (update go-dst-kit, or delete the file),
     never an obscure parse error. The entries every earlier release saved
     (internal/compat/testdata/vX.Y.Z/corpus) load.
+  - [replay-writes-bundle] A failing replay (-dst.seed, -dst.path) writes the
+    seed's bundle where a sweep would, rerun in a worker process as a sweep's
+    is, and says where in its failure. A passing one writes none, nor does
+    -dst.bundle=off, -dst.breakat or -dst.at. dst replay, which reads a bundle,
+    turns it off.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
     is a command that replays it: -race when the test binary is a -race build
     (Bazel's race setting under Bazel, when the run had race detection or the

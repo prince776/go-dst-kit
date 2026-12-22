@@ -40,3 +40,17 @@ func TestReplayFlagsReachTheTools(t *testing.T) {
 		t.Errorf("the build flags: %q has no word %q", cmd, want)
 	}
 }
+
+// Verifies: [replay-writes-bundle] (dst replay)
+// Fails if: dst replay runs a line that would write a bundle over the one
+// it replays, or puts its flag among the test's own, after -args.
+func TestDSTReplayWritesNoBundle(t *testing.T) {
+	got := noBundle([]string{"go", "test", "p", "-dst.seed=3", "-args", "-bug=1"})
+	if want := []string{"go", "test", "p", "-dst.seed=3", "-dst.bundle=off", "-args", "-bug=1"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	got = noBundle([]string{"go", "test", "p", "-dst.seed=3"})
+	if want := []string{"go", "test", "p", "-dst.seed=3", "-dst.bundle=off"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
+	}
+}

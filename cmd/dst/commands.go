@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -421,6 +422,7 @@ func replayCmd(args []string, out io.Writer) error {
 	if *dry {
 		return nil
 	}
+	argv = noBundle(argv)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = *dir
 	var buf bytes.Buffer
@@ -437,6 +439,19 @@ func replayCmd(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "replayed: fingerprint %s, as the bundle's\n", got[1])
 	return nil
+}
+
+// noBundle is a replay command that writes no bundle: replaying a failing
+// seed writes one, which would replace the one being replayed.
+func noBundle(argv []string) []string {
+	if argv[0] == "bazel" {
+		return append(slices.Clone(argv), "--test_arg=-dst.bundle=off")
+	}
+	i := slices.Index(argv, "-args")
+	if i < 0 {
+		i = len(argv)
+	}
+	return slices.Insert(slices.Clone(argv), i, "-dst.bundle=off")
 }
 
 // mismatches are how this build differs from the bundle's (Go, platform,

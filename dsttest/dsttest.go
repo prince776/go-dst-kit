@@ -577,6 +577,11 @@
 //     or delete the file), never an obscure parse error. The entries
 //     every earlier release saved (internal/compat/testdata/vX.Y.Z/corpus)
 //     load.
+//   - [replay-writes-bundle] A failing replay (-dst.seed, -dst.path) writes
+//     the seed's bundle where a sweep would, rerun in a worker process as a
+//     sweep's is, and says where in its failure. A passing one writes none,
+//     nor does -dst.bundle=off, -dst.breakat or -dst.at. dst replay, which
+//     reads a bundle, turns it off.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
 //     entry's, is a command that replays it: -race when the test binary is
 //     a -race build (Bazel's race setting under Bazel, when the run had

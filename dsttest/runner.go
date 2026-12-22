@@ -62,6 +62,10 @@ type runner struct {
 	deadline time.Time
 	cutoff   time.Time
 	cut      bool
+	// soft: run's executor failure goes to execErr, not to the test (a
+	// bundle's rerun must not take the seed's report with it).
+	soft    bool
+	execErr error
 	// slowest is the longest a finished run took, unfinished the runs
 	// ended with their workers at the deadline that hadn't run long
 	// enough to be called hung, and for how long they ran
@@ -83,6 +87,11 @@ type runner struct {
 
 // The worker's target: the test (by name) and which of its Runners.
 const workerEnv = "DSTTEST_WORKER"
+
+// replayBundleEnv tells a worker that it serves the bundle rerun of the
+// replay (-dst.seed, -dst.path) of the test's call with this number, which
+// it must reach without replaying it first.
+const replayBundleEnv = "DSTTEST_REPLAYBUNDLE"
 
 var (
 	runnersMu sync.Mutex
@@ -211,6 +220,9 @@ func newRunner(t testing.TB, opts Options, setup func(h *Harness)) *runner {
 			b = *opts.budget
 		}
 		env := []string{workerEnv + "=" + strconv.Itoa(n) + ":" + t.Name()}
+		if opts.replayOf != 0 {
+			env = append(env, replayBundleEnv+"="+strconv.Itoa(opts.replayOf))
+		}
 		raceNote(t, opts, "")
 		if raceInWorkers(opts) {
 			env = append(env, sched.RaceEnv+"=1") // the workers' runs have race detection
@@ -566,7 +578,9 @@ func (r *runner) run(reqs []request, out func(i int, rr resultRecord, worker int
 		}
 		return mj, stop
 	})
-	if err != nil {
+	if err != nil && r.soft {
+		r.execErr = err
+	} else if err != nil {
 		r.t.Fatalf("dsttest: %v\nThe workers run the test function again up to the call that made this runner (Run, Sweep, Explore, Plants): it must get there the same way in a new process (see runner).", err)
 	}
 }
@@ -844,6 +858,8 @@ func (r *runner) bundle(res Result) (string, error) {
 	if re := (*RaceError)(nil); errors.As(res.Err, &re) && re.err == nil {
 		q.Race = re.Report // race detection alone failed it ([race-bundle-failure])
 	}
+	r.soft, r.execErr = true, nil
+	defer func() { r.soft = false }()
 	r.run([]request{q}, func(_ int, rr resultRecord, _ int) ([]followUp, bool) {
 		why = rr.Bundle
 		var end *EndedError
@@ -853,6 +869,8 @@ func (r *runner) bundle(res Result) (string, error) {
 		return nil, false
 	})
 	switch {
+	case r.execErr != nil:
+		return "", r.execErr
 	case crashed != nil:
 		return "", fmt.Errorf("the rerun of %v ended the process: no bundle", res.Path)
 	case why != "":

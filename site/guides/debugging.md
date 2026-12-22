@@ -41,7 +41,8 @@ its replay, are the same everywhere.
 
 ## 2. Ask the bundle
 
-A failing seed writes a **bundle**, a directory that holds the seed's
+A failing seed writes a **bundle** (a sweep's first failing seed, and
+any failing replay), a directory that holds the seed's
 events, the goroutine stacks at the failure, and the fault timeline.
 The `dst` command reads it. Install it with
 `go install github.com/prince776/go-dst-kit/cmd/dst@latest`.
