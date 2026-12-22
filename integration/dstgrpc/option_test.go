@@ -34,17 +34,17 @@ func TestPlainInterceptorRefused(t *testing.T) {
 		}
 	)
 	res := simworld.Run(simworld.Options{Seed: 1}, func(w *dst.World) {
-		server := func(o grpc.ServerOption) (refused string) {
+		server := func(opts ...grpc.ServerOption) (refused string) {
 			defer func() {
 				if r := recover(); r != nil {
 					refused = fmt.Sprint(r)
 				}
 			}()
-			dstgrpc.NewServer(w, o).Stop()
+			dstgrpc.NewServer(w, opts...).Stop()
 			return ""
 		}
-		client := func(o grpc.DialOption) string {
-			cc, err := dstgrpc.NewClient(w, "srv:1", grpc.WithTransportCredentials(insecure.NewCredentials()), o)
+		client := func(opts ...grpc.DialOption) string {
+			cc, err := dstgrpc.NewClient(w, "srv:1", append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))...)
 			if err != nil {
 				return err.Error()
 			}
@@ -60,6 +60,14 @@ func TestPlainInterceptorRefused(t *testing.T) {
 			if got := client(o); !strings.Contains(got, "would not run") {
 				t.Errorf("dial option %d: %q", i, got)
 			}
+		}
+		// A plain interceptor among this package's options, which
+		// install grpc's too.
+		if got := server(dstgrpc.ChainUnaryInterceptorOption(us), grpc.ChainUnaryInterceptor(us)); !strings.Contains(got, "would not run") {
+			t.Errorf("server options mixed: %q", got)
+		}
+		if got := client(dstgrpc.WithChainUnaryInterceptorOption(uc), grpc.WithChainUnaryInterceptor(uc)); !strings.Contains(got, "would not run") {
+			t.Errorf("dial options mixed: %q", got)
 		}
 		for i, o := range []grpc.ServerOption{dstgrpc.UnaryInterceptorOption(us), dstgrpc.ChainStreamInterceptorOption(ss), grpc.MaxRecvMsgSize(1)} {
 			if got := server(o); got != "" {

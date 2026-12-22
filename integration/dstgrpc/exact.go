@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"sync"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -25,16 +27,17 @@ func NewServer(w *dst.World, opts ...grpc.ServerOption) *Server {
 	if !dst.Simulated(w) {
 		return &Server{w: w, real: grpc.NewServer(opts...), services: map[string]*service{}}
 	}
-	grpc.NewServer(opts...).Stop() // grpc's own checks, its panics
+	probe := grpc.NewServer(opts...) // grpc's own checks, its panics
+	probe.Stop()
+	if serverIntercepts(probe, opts) {
+		panic("dstgrpc: NewServer: " + errPlainInterceptor + "(dstgrpc.UnaryInterceptorOption, StreamInterceptorOption, ChainUnaryInterceptorOption, ChainStreamInterceptorOption)")
+	}
 	s := &Server{w: w, services: map[string]*service{}}
 	var unary grpc.UnaryServerInterceptor
 	var stream grpc.StreamServerInterceptor
 	var chainU []grpc.UnaryServerInterceptor
 	var chainS []grpc.StreamServerInterceptor
 	for _, o := range opts {
-		if _, ok := o.(serverOption); !ok && serverIntercepts(o) {
-			panic("dstgrpc: NewServer: " + errPlainInterceptor + "(dstgrpc.UnaryInterceptorOption, StreamInterceptorOption, ChainUnaryInterceptorOption, ChainStreamInterceptorOption)")
-		}
 		if c, ok := o.(serverOption); ok {
 			if c.unary != nil {
 				unary = c.unary
@@ -66,33 +69,57 @@ func NewServer(w *dst.World, opts ...grpc.ServerOption) *Server {
 // option is refused in a simulation: it would not run.
 const errPlainInterceptor = "an interceptor given with grpc's own option can't be seen by a simulation and would not run: use this package's "
 
-// serverIntercepts reports whether o installs an interceptor.
-func serverIntercepts(o grpc.ServerOption) bool {
-	with, without := grpc.NewServer(o), grpc.NewServer()
-	defer with.Stop()
-	defer without.Stop()
-	field := func(s *grpc.Server) reflect.Value { return reflect.ValueOf(s).Elem().FieldByName("opts") }
-	return addsInterceptor(field(with), field(without))
+// serverIntercepts reports whether opts give an interceptor with grpc's
+// own options; all is the server built from the whole of opts. One
+// server answers for all of them, built again only to leave out this
+// package's.
+func serverIntercepts(all *grpc.Server, opts []grpc.ServerOption) bool {
+	plain := slices.DeleteFunc(slices.Clone(opts), func(o grpc.ServerOption) bool {
+		_, ok := o.(serverOption)
+		return ok
+	})
+	if len(plain) < len(opts) {
+		all = grpc.NewServer(plain...)
+		all.Stop()
+	}
+	return addsInterceptor(reflect.ValueOf(all).Elem().FieldByName("opts"), defaultServerOptions())
 }
 
-// dialIntercepts reports whether o installs an interceptor. An option
-// that grpc.NewClient refuses here installs none: NewClient has already
-// checked them together.
-func dialIntercepts(o grpc.DialOption) bool {
-	creds := grpc.WithTransportCredentials(insecure.NewCredentials())
-	with, err := grpc.NewClient("passthrough:///probe", creds, o)
-	if err != nil {
-		return false
+// dialIntercepts is serverIntercepts for NewClient. A plain set that
+// grpc.NewClient refuses without this package's options can't be told,
+// and counts as intercepting.
+func dialIntercepts(all *grpc.ClientConn, target string, opts []grpc.DialOption) bool {
+	plain := slices.DeleteFunc(slices.Clone(opts), func(o grpc.DialOption) bool {
+		_, ok := o.(dialOption)
+		return ok
+	})
+	if len(plain) < len(opts) {
+		var err error
+		if all, err = grpc.NewClient(target, plain...); err != nil {
+			return true
+		}
+		all.Close()
 	}
-	defer with.Close()
-	without, err := grpc.NewClient("passthrough:///probe", creds)
-	if err != nil {
-		return false
-	}
-	defer without.Close()
-	field := func(cc *grpc.ClientConn) reflect.Value { return reflect.ValueOf(cc).Elem().FieldByName("dopts") }
-	return addsInterceptor(field(with), field(without))
+	return addsInterceptor(reflect.ValueOf(all).Elem().FieldByName("dopts"), defaultDialOptions())
 }
+
+// What grpc holds with no options given (a client has an interceptor of
+// its own), asked once.
+var (
+	defaultServerOptions = sync.OnceValue(func() reflect.Value {
+		s := grpc.NewServer()
+		s.Stop()
+		return reflect.ValueOf(s).Elem().FieldByName("opts")
+	})
+	defaultDialOptions = sync.OnceValue(func() reflect.Value {
+		cc, err := grpc.NewClient("passthrough:///probe", grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			panic("dstgrpc: " + err.Error())
+		}
+		cc.Close()
+		return reflect.ValueOf(cc).Elem().FieldByName("dopts")
+	})
+)
 
 // addsInterceptor reports whether grpc's options with hold an
 // interceptor that without (which may hold grpc's own default) don't.
@@ -179,6 +206,9 @@ func NewClient(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn
 	if err != nil {
 		return nil, err
 	}
+	if dialIntercepts(check, target, opts) {
+		return nil, errors.New("dstgrpc: NewClient: " + errPlainInterceptor + "(dstgrpc.WithUnaryInterceptorOption, WithStreamInterceptorOption, WithChainUnaryInterceptorOption, WithChainStreamInterceptorOption)")
+	}
 	authority, agent, err := identity(check)
 	if err != nil {
 		return nil, err
@@ -189,9 +219,6 @@ func NewClient(w *dst.World, target string, opts ...grpc.DialOption) (ClientConn
 	var chainU []grpc.UnaryClientInterceptor
 	var chainS []grpc.StreamClientInterceptor
 	for _, o := range opts {
-		if _, ok := o.(dialOption); !ok && dialIntercepts(o) {
-			return nil, errors.New("dstgrpc: NewClient: " + errPlainInterceptor + "(dstgrpc.WithUnaryInterceptorOption, WithStreamInterceptorOption, WithChainUnaryInterceptorOption, WithChainStreamInterceptorOption)")
-		}
 		if c, ok := o.(dialOption); ok {
 			if c.unary != nil {
 				unary = c.unary // a later one replaces it, as in grpc
