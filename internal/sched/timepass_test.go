@@ -13,8 +13,8 @@ import (
 )
 
 // Verifies: [same-instant-any-order]
-// Fails if: over 200 seeds, two AfterFuncs due together, or a Sleep and a
-// timer, fire in one order only; four goroutines woken together never
+// Fails if: over 200 seeds, three timers due together don't fire in each of
+// the six orders; four goroutines woken together never
 // lose an update (each runs until it waits before the next wakes), or
 // always do (none ever does); three events of one line fire in another
 // order than they were armed in, whatever else is due; or, the negative
@@ -25,9 +25,11 @@ func TestSameInstantAnyOrder(t *testing.T) {
 		s := simworld.New(simworld.Options{Seed: seed})
 		r := s.Run(func(w *dst.World) {
 			got := ""
-			w.AfterFunc(time.Millisecond, func() { got += "a" })
-			w.AfterFunc(time.Millisecond, func() { got += "b" })
-			w.Go(func() { w.Sleep(time.Millisecond); got += "s" })
+			// The callbacks themselves: goroutines they started would run in
+			// any order whatever theirs.
+			for _, n := range []string{"a", "b", "c"} {
+				s.S.AtFor(sched.Inc{}, s.S.Now()+time.Millisecond, func() { got += n })
+			}
 			w.Sleep(2 * time.Millisecond)
 			orders[got]++
 
