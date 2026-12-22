@@ -521,6 +521,7 @@ func main() {
 	seen := map[string]bool{}
 	out := output{written: map[string][]byte{}, original: map[string][]byte{}, placeholders: map[string][]byte{}}
 	ignored := ignoredFiles(pkgs)
+	threading.declare(pkgs)
 	for _, pkg := range pkgs {
 		if *tests && skipForTests(pkg, pkgs) {
 			continue

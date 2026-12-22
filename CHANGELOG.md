@@ -326,6 +326,9 @@
   (tests included, for the platforms those files build on) and names every
   place that doesn't compile. It exits 1 then, and 3 when only the `__w`
   places are left to wire.
+- `dstmigrate -world-param` passed the World to calls it had not changed
+  the signature of: to a function that declares `w` already, and to
+  `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
 
 ## v0.3.0 (2026-12-10), the first release
 
