@@ -13420,7 +13420,9 @@ Other flags and rewrites:
   type and `make`, and are reported. A select case receiving from one
   receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
   real World; a simulated World can't, as reported. A select sending on
-  one is reported and left. A statement `<-ctx.Done()` becomes
+  one is reported and left, and the other channels in that select stay raw
+  with it; so does a select sending on a named channel type with methods.
+  A statement `<-ctx.Done()` becomes
   `dst.Done(ctx).Recv()`.
 - A receive used as a value in any other assignment or expression
   (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once
@@ -14885,6 +14887,13 @@ over workers.
   (tests included, for the platforms those files build on) and names every
   place that doesn't compile. It exits 1 then, and 3 when only the `__w`
   places are left to wire.
+- `dstmigrate -world-param` passed the World to calls it had not changed
+  the signature of: to a function that declares `w` already, and to
+  `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
+- `dstmigrate` retyped a channel that shares a `select` with a send on a
+  channel it had to leave raw (a named channel type with methods), which
+  did not compile, and gave a wrong reason. Those channels now stay raw
+  too, and the report says why.
 
 ## v0.3.0 (2026-12-10), the first release
 

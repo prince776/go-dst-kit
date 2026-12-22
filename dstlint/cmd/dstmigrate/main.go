@@ -532,6 +532,7 @@ func main() {
 		m.worlds = orWorlds(worlds, m.missing, pkg.Syntax)
 		marked := hasMarker(pkg.Syntax)
 		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
+		m.sharedRaw(pkg.Syntax)
 		for i, f := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[i]
 			if strings.HasSuffix(name, ".go") == false || seen[name] {
@@ -819,6 +820,13 @@ type migrator struct {
 	// field they lack (Client=$.w, Client without w): the field is added,
 	// and their keyed literals get it (missingWorldFields).
 	missing map[string]string
+	// pkgRaw are the package's channels that stay raw because of the
+	// selects they are in (sharedRaw).
+	pkgRaw  map[types.Object]bool
+	curFile *ast.File // the file being rewritten
+	// typeImports are the imports generated types need that the file
+	// lacks: path to the name it is imported under.
+	typeImports map[string]string
 }
 
 // isChan reports whether e is a channel this migration converts: one of
@@ -858,6 +866,9 @@ func (m *migrator) isChan(e ast.Expr) bool {
 	t := m.info.TypeOf(e)
 	if t == nil {
 		return false
+	}
+	if o := m.chanObj(e); o != nil && m.pkgRaw[o] {
+		return false // reported where it was found (sharedRaw)
 	}
 	if _, ok := t.Underlying().(*types.Chan); !ok {
 		return false
@@ -1262,7 +1273,9 @@ func (m *migrator) decl(d ast.Node) {
 			}
 			plan, ok := m.planSelect(n)
 			if !ok {
-				m.warn(n, "a select sending on a channel from another package can't become dst.Select: rewrite it by hand")
+				send, why := m.rawSend(n)
+				m.warn(n, "this select stays a select statement: it sends on "+m.exprString(send)+", "+why+"; rewrite it by hand")
+				m.plans = append(m.plans, selectPlan{pos: n.Pos(), raw: true})
 				break
 			}
 			if l, ok := c.Parent().(*ast.LabeledStmt); ok && gotoTo(d, l.Label.Name) {
@@ -1686,6 +1699,9 @@ func (m *migrator) callExpr(c *astutil.Cursor, n *ast.CallExpr) {
 	}
 	switch obj.Imported().Path() {
 	case "time":
+		if m.keep[n] {
+			break // a raw select's (keepRawSelectTimers)
+		}
 		switch s.Sel.Name {
 		case "Now", "Since", "Until", "Sleep", "After", "AfterFunc", "NewTimer", "NewTicker", "Tick":
 			n.Fun = sel(m.w(), s.Sel.Name)
@@ -2283,6 +2299,7 @@ func (m *migrator) mutatedIn(f *ast.File) map[types.Object]bool {
 // types (from the original type information).
 type selectPlan struct {
 	pos   token.Pos
+	raw   bool // the select stays a select statement
 	world string
 	elems []string // per case: the channel's element type ("" for default)
 	// wrap marks the cases receiving from a channel that stays raw (another
@@ -2299,6 +2316,7 @@ type selectPlan struct {
 // them, which stay as they are.
 func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bool) {
 	raw := map[types.Object]bool{}
+	maps.Copy(raw, m.pkgRaw)
 	isChanVar := func(e ast.Expr) types.Object {
 		id, ok := ast.Unparen(e).(*ast.Ident)
 		if !ok {
@@ -2379,14 +2397,32 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 			}
 		}
 	}
+	keepTypes := func(e ast.Expr) {
+		ast.Inspect(e, func(n ast.Node) bool {
+			if ct, ok := n.(*ast.ChanType); ok {
+				keep[ct] = true
+			}
+			return true
+		})
+	}
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			if len(n.Lhs) == len(n.Rhs) {
 				for i, l := range n.Lhs {
-					if o := isChanVar(l); o != nil && raw[o] {
+					if o := m.chanObj(l); o != nil && raw[o] {
 						keepMake(n.Rhs[i])
 					}
+				}
+			}
+		case *ast.KeyValueExpr:
+			if id, ok := n.Key.(*ast.Ident); ok && m.info.Uses[id] != nil && raw[m.info.Uses[id]] {
+				keepMake(n.Value)
+			}
+		case *ast.Field:
+			for _, id := range n.Names {
+				if o := m.info.Defs[id]; o != nil && raw[o] {
+					keepTypes(n.Type)
 				}
 			}
 		case *ast.ValueSpec:
@@ -2498,7 +2534,7 @@ func (m *migrator) planSelect(s *ast.SelectStmt) (p selectPlan, ok bool) {
 			elem = m.chanElem(comm.Rhs[0].(*ast.UnaryExpr).X)
 			wrap = !m.isChan(comm.Rhs[0].(*ast.UnaryExpr).X)
 		case *ast.SendStmt:
-			if !m.isChan(comm.Chan) {
+			if m.whyRawSend(comm.Chan) != "" {
 				return p, false
 			}
 			// Named only when the value has another type (the send converts
@@ -2538,8 +2574,18 @@ func spliceSelects(name string, src []byte, plans []selectPlan) ([]byte, error) 
 			}
 			return true
 		})
-		if len(sels) != i+1 { // the ones after i are spliced already
-			return nil, fmt.Errorf("%d selects left in the rewritten file, want %d (of %d planned)", len(sels), i+1, len(plans))
+		if plans[i].raw {
+			continue
+		}
+		// The planned ones after i are spliced already; raw ones stay.
+		left := i + 1
+		for _, p := range plans[i+1:] {
+			if p.raw {
+				left++
+			}
+		}
+		if len(sels) != left {
+			return nil, fmt.Errorf("%d selects left in the rewritten file, want %d (of %d planned)", len(sels), left, len(plans))
 		}
 		off := func(p token.Pos) int { return fset.Position(p).Offset }
 		text := func(n ast.Node) string { return string(src[off(n.Pos()):off(n.End())]) }

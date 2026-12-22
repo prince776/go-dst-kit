@@ -197,7 +197,9 @@ Other flags and rewrites:
   type and `make`, and are reported. A select case receiving from one
   receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
   real World; a simulated World can't, as reported. A select sending on
-  one is reported and left. A statement `<-ctx.Done()` becomes
+  one is reported and left, and the other channels in that select stay raw
+  with it; so does a select sending on a named channel type with methods.
+  A statement `<-ctx.Done()` becomes
   `dst.Done(ctx).Recv()`.
 - A receive used as a value in any other assignment or expression
   (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once

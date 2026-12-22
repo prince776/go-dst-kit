@@ -329,6 +329,10 @@
 - `dstmigrate -world-param` passed the World to calls it had not changed
   the signature of: to a function that declares `w` already, and to
   `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
+- `dstmigrate` retyped a channel that shares a `select` with a send on a
+  channel it had to leave raw (a named channel type with methods), which
+  did not compile, and gave a wrong reason. Those channels now stay raw
+  too, and the report says why.
 
 ## v0.3.0 (2026-12-10), the first release
 
