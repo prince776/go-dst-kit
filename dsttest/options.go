@@ -237,8 +237,9 @@ type Options struct {
 	// work, as it does in production, so a deadline can pass between two
 	// steps, and a Sleep of 100ms may be measured as 100.02ms. Set it for
 	// a test that asserts exact times; better, let the test accept a
-	// later one. A loop that only polls takes time all the same: it would
-	// never end.
+	// later one. Two things take time all the same, or a loop that waits
+	// for it would never end: polling an atomic or the clock, and each
+	// step after 10,000 at one instant.
 	ExactTime bool
 	// Points overrides fault points by name prefix, the longest matching
 	// prefix winning: {"objstore.": {}} silences the objstore points,

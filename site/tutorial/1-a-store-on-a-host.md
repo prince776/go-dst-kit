@@ -54,7 +54,7 @@ gives the same one.
 <!-- recorded: examples/tutorial/ch1 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20.001s simulated in 76ms (26334x), 5268 steps
+    100 seeds from 1: 33m20s simulated in 101ms (19788x), 5267 steps
 --- PASS: TestStore (0.02s)
 ```
 

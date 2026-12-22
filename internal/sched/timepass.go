@@ -155,9 +155,7 @@ func (s *Scheduler) work(next *event) {
 	var d time.Duration
 	if p.move || s.drawWork() {
 		p.move = false
-		// Log-uniform over four decades: most moves are far smaller than
-		// what is left, so one doesn't use it up.
-		d = time.Duration(float64(s.workLeft()) * math.Pow(10, -4*p.rng.Float64()))
+		d = s.drawMove(s.workLeft())
 	}
 	still := s.steps-p.stillFrom >= stillSteps
 	if d <= 0 && still {
@@ -177,6 +175,17 @@ func (s *Scheduler) work(next *event) {
 //go:norace
 func (s *Scheduler) drawWork() bool {
 	return s.opts.WorkChance > 0 && s.workLeft() > 0 && s.pass.rng.Float64() < s.opts.WorkChance
+}
+
+// drawMove draws a move of at most left, about log-uniformly over four
+// decades: most are far smaller than what is left, so one doesn't use it
+// up. In integers, as every time drawn in the loop: math.Pow's last bit
+// differs between platforms, and a seed must not.
+//
+//go:norace
+func (s *Scheduler) drawMove(left time.Duration) time.Duration {
+	top := left >> s.pass.rng.IntN(13)
+	return top - time.Duration(s.pass.rng.Int64N(int64(top/2)+1))
 }
 
 // workLeft is how much further the goroutines' work may move the clock
@@ -277,7 +286,9 @@ func (s *Scheduler) creep(next *event) bool {
 	if rounds < 0 {
 		return false
 	}
-	d := time.Duration(float64(stepTime) * math.Pow(2, float64(min(rounds, 40*creepDouble))/creepDouble))
+	rounds = min(rounds, 40*creepDouble)
+	d := stepTime << (rounds / creepDouble)
+	d += d * time.Duration(rounds%creepDouble) / creepDouble // evenly between two doublings
 	if next != nil && next.at <= SatAdd(s.now, d) {
 		return false
 	}

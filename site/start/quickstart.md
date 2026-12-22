@@ -69,7 +69,7 @@ step of the run. It lives in an ordinary `_test.go` file:
 $ go test -run TestOneWriter
 --- FAIL: TestOneWriter (0.12s)
     8 seeds from 1: 2m35.255s simulated in 87ms (1785x), 88875 steps
-    seed 2 failed: invariant "one writer at a time" broken: worker2 wrote under lease 6 after worker1 wrote under lease 7
+    seed 2 failed: invariant "one writer at a time" broken: worker1 wrote under lease 11 after worker2 wrote under lease 12
         faults: link.latency-spike (100% of targets); 1 off
         replay: go test -run '^TestOneWriter$' -v github.com/prince776/go-dst-kit/site/snippets/quickstart/lease/naive -dst.seed=2 -dst.v
 ```
@@ -151,7 +151,7 @@ packets), pauses, and clock jumps.
 <!-- recorded: site/snippets/quickstart/lease/fenced -->
 ```text
 $ go test -v -run TestOneWriter
-    100 seeds from 1: 33m20.001s simulated in 1.023s (1954x), 861594 steps
+    100 seeds from 1: 33m20s simulated in 1.046s (1912x), 860470 steps
 --- PASS: TestOneWriter (0.36s)
 ```
 

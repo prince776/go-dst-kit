@@ -54,7 +54,7 @@ others. The run reports how often each one fired:
 <!-- recorded: examples/tutorial/ch2 -->
 ```text
 $ go test -run TestStore -v
-    100 seeds from 1: 33m20.001s simulated in 2.754s (726x), 2445295 steps
+    100 seeds from 1: 33m20s simulated in 2.264s (883x), 2445813 steps
     coverage (seeds that reached it, and times summed over seeds):
           fault: link.cut                                     67 seeds ( 67.0%)      255 times
           fault: link.reset                                   43 seeds ( 43.0%)      161 times
@@ -69,7 +69,7 @@ request id, and seed 2 fails:
 <!-- recorded: examples/tutorial/ch2 -->
 ```text
 $ KV_PLANT=NewIDPerAttempt go test -run TestPlanted -v
-seed 2 failed: final check "every write applied once" failed: 589 writes acknowledged, the store applied 593
+seed 1 failed: final check "every write applied once" failed: 134 writes acknowledged, the store applied 135
     faults: link.cut (every ~1.36s, for ~1.1s, a split of the hosts); link.reset (rate 0.0921%)
 ```
 
