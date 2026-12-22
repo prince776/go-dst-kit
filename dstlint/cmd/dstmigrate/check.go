@@ -231,6 +231,15 @@ func checkPatterns(pkgs []*packages.Package, args []string) []string {
 // cgo didn't run on: it says nothing about the Go code.
 const noCgo = "could not import C (no metadata for C)"
 
+// withoutCgo is the errors of a package cgo didn't run on without those
+// that only say so: noCgo and, on some hosts, the C compiler's output
+// (the go command's, which it heads with "# " and the package).
+func withoutCgo(errs []packages.Error) []packages.Error {
+	return slices.DeleteFunc(slices.Clone(errs), func(e packages.Error) bool {
+		return strings.Contains(e.Msg, noCgo) || e.Kind == packages.ListError && strings.HasPrefix(e.Msg, "# ")
+	})
+}
+
 // typeErrors type-checks patterns and their tests for one platform, the
 // overlay's files in place of the disk's, and returns each package's
 // errors, and the cgo packages it could not check.
@@ -251,9 +260,9 @@ func typeErrors(on platform, overlay map[string][]byte, patterns []string) (errs
 	}
 	out := map[string][]packages.Error{}
 	for _, p := range pkgs {
-		if n := len(p.Errors); n > 0 {
-			p.Errors = slices.DeleteFunc(p.Errors, func(e packages.Error) bool { return strings.Contains(e.Msg, noCgo) })
-			if len(p.Errors) < n && !slices.Contains(unchecked, p.PkgPath) {
+		if slices.ContainsFunc(p.Errors, func(e packages.Error) bool { return strings.Contains(e.Msg, noCgo) }) {
+			p.Errors = withoutCgo(p.Errors)
+			if !slices.Contains(unchecked, p.PkgPath) {
 				unchecked = append(unchecked, p.PkgPath)
 			}
 		}
