@@ -642,8 +642,84 @@ func allPOCCases() []pocCase {
 	out = append(out, deviceCases...)
 	out = append(out, leakCases(builtinDisk, "builtin")...)
 	out = append(out, leakCases(userDisk, "user")...)
-	return append(out, userVariants()...)
+	out = append(out, userVariants()...)
+	if os.Getenv("DST_POC_EXTRAS") != "" {
+		out = append(out, awExtras()...) // race POC AW's extra cases (measured on D too)
+	}
+	return out
 }
+
+// awExtras (race POC AW): races where both sides reach the buffer only
+// inside a device call (DESIGN.md's known gap of A: "copy() into the same
+// p from two Reads"), with a safe twin, on the built-in disk and on a
+// user-written one. Real Go reports it (syscall.Read's WriteRange on each
+// goroutine); under AW the device's own copies are device code on both
+// sides, so only the caller's recorded range can show it.
+func awExtras() []pocCase {
+	racy := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		g := pocFileNamed(w, "poc2.txt", "world")
+		buf := make([]byte, 5)
+		wait2(w, func() { f.ReadAt(buf, 0) }, func() { g.ReadAt(buf, 0) })
+		f.Close()
+		g.Close()
+	}
+	safe := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		g := pocFileNamed(w, "poc2.txt", "world")
+		buf := make([]byte, 5)
+		done := dst.MakeChan[int](w, 0)
+		wait2(w, func() { f.ReadAt(buf, 0); done.Send(1) }, func() { done.Recv(); g.ReadAt(buf, 0) })
+		f.Close()
+		g.Close()
+	}
+	// A dropped report and TSan's own deduplication: two device writes
+	// into the device's storage race (device code on both sides: dropped),
+	// then the program reads that storage, leaked through MmapRead, with
+	// no edge from the second write: a device-vs-program race on an
+	// address the detector has already reported once.
+	leakAfterPair := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		data, _, _ := dst.MmapRead(f)
+		var wg dst.WaitGroup
+		wg.Go(w, func() { f.WriteAt([]byte("jello"), 0) })
+		wg.Go(w, func() { f.WriteAt([]byte("yello"), 0) })
+		wg.Go(w, func() { w.Sleep(time.Millisecond); use(data[0]) })
+		wg.Wait()
+		f.Close()
+	}
+	// Its control: one device write, then the program's read, as above.
+	leakAfterOne := func(w *dst.World) {
+		f := pocFile(w, "hello")
+		data, _, _ := dst.MmapRead(f)
+		var wg dst.WaitGroup
+		wg.Go(w, func() { f.WriteAt([]byte("jello"), 0) })
+		wg.Go(w, func() { w.Sleep(time.Millisecond); use(data[0]) })
+		wg.Wait()
+		f.Close()
+	}
+	return []pocCase{
+		{name: "awx/leak-after-one-write-on-builtin", kind: "2b", racy: true, mo: leakDiskOn(builtinDisk, true), planted: deviceVsProgram, prog: leakAfterOne},
+		{name: "awx/leak-after-device-pair-on-builtin", kind: "2b", racy: true, mo: leakDiskOn(builtinDisk, true), planted: deviceVsProgram, prog: leakAfterPair},
+		{name: "awx/leak-after-device-pair-on-user", kind: "2b", racy: true, mo: leakDiskOn(userDisk, true), planted: deviceVsProgram, prog: leakAfterPair},
+		{name: "awx/two-reads-one-buf", kind: "2a", racy: true, real: true, prog: racy},
+		{name: "awx/two-reads-one-buf-safe", kind: "2a", real: true, prog: safe},
+		{name: "awx/two-reads-one-buf+user", kind: "2a", racy: true, real: true, prog: racy, mo: onDisk(userDisk)},
+		{name: "awx/two-reads-one-buf-safe+user", kind: "2a", real: true, prog: safe, mo: onDisk(userDisk)},
+	}
+}
+
+func pocFileNamed(w *dst.World, name, content string) dst.File {
+	f, err := w.FS().OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		panic(err)
+	}
+	if _, err := f.Write([]byte(content)); err != nil {
+		panic(err)
+	}
+	return f
+}
+
 
 // userVariants (Design D's POC): every case whose devices are the
 // built-in disk or network, again on user-written ones (userdev's blobfs
