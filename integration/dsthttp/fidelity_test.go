@@ -276,3 +276,35 @@ func TestServeReturnsAsShutdownBegins(t *testing.T) {
 		}
 	})
 }
+
+// Verifies: [client-transport-kept]
+// Fails if: a client's RoundTripper answering with no Body, no response
+// at all, or a length and no Body, is taken differently from net/http
+// (an empty body, or net/http's error), with or without a Timeout, or
+// panics; in either World.
+func TestRoundTripperWithoutBody(t *testing.T) {
+	inBothWorlds(t, func(name string, srv, cli *dst.World, addr string) {
+		for _, c := range []struct {
+			resp *http.Response
+			want string
+		}{
+			{&http.Response{StatusCode: 204}, `"" <nil>`},
+			{nil, `"" Get "http://x/": http: RoundTripper implementation (dsthttp_test.roundTripperFunc) returned a nil *Response with a nil error`},
+			{&http.Response{StatusCode: 200, ContentLength: 5}, `"" Get "http://x/": http: RoundTripper implementation (dsthttp_test.roundTripperFunc) returned a *Response with content length 5 but a nil Body`},
+		} {
+			for _, timeout := range []time.Duration{0, time.Second} {
+				rt := roundTripperFunc(func(*http.Request) (*http.Response, error) {
+					if c.resp == nil {
+						return nil, nil
+					}
+					r := *c.resp
+					return &r, nil
+				})
+				body, err := read(dsthttp.Client(cli, &http.Client{Timeout: timeout, Transport: rt}), "http://x/")
+				if got := fmt.Sprintf("%q %v", body, err); got != c.want {
+					t.Errorf("%s, Timeout %v: %s, want %s", name, timeout, got, c.want)
+				}
+			}
+		}
+	})
+}

@@ -837,7 +837,22 @@ func (o ownRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GetConn: func(addr string) {
 		panic(fmt.Sprintf("dsthttp: a client's RoundTripper (%T) sends %s through an *http.Transport, outside the simulation: build it over dsthttp.Transport(w, base)", o.rt, addr))
 	}})
-	return o.rt.RoundTrip(req.WithContext(ctx))
+	resp, err := o.rt.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		return resp, err
+	}
+	// What http.Client makes of a RoundTripper's answer, done here so
+	// that a client's Timeout, which wraps the body, sees it too.
+	switch {
+	case resp == nil:
+		return nil, fmt.Errorf("http: RoundTripper implementation (%T) returned a nil *Response with a nil error", o.rt)
+	case resp.Body != nil:
+	case resp.ContentLength > 0 && req.Method != http.MethodHead:
+		return nil, fmt.Errorf("http: RoundTripper implementation (%T) returned a *Response with content length %d but a nil Body", o.rt, resp.ContentLength)
+	default:
+		resp.Body = io.NopCloser(strings.NewReader(""))
+	}
+	return resp, nil
 }
 
 // timeoutTransport bounds the whole request (redirects, to the last

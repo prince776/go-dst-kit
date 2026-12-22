@@ -350,6 +350,9 @@
 - Race detection no longer reports data races inside `dstgrpc`, which failed
   any simulated run with two calls at once. A `dstgrpc` seed may replay
   differently.
+- A simulated `dsthttp` client with a `Timeout` panicked on a
+  `RoundTripper` of its own answering with no `Body`, or with nothing;
+  both are now what `net/http` makes of them.
 
 ## v0.3.0 (2026-12-10), the first release
 
