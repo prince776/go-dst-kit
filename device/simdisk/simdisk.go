@@ -188,7 +188,8 @@
 //     the directory: a file moved out of a directory that is then
 //     removed, and perhaps made again, is at its new name after a crash,
 //     whatever Sync made the removal durable, in either mode, with
-//     disk.dirs-unordered too. (With disk.fsync-strict a Sync still
+//     disk.dirs-unordered too. Nor does a crash without a Sync keep the
+//     removal and lose the move. (With disk.fsync-strict a Sync still
 //     doesn't cover the creation of a new directory the file moved into.)
 //   - [sync-covers-before] A Sync covers only what was issued before
 //     it started: a write to the file, or a change to the directory,
@@ -299,12 +300,14 @@
 //     what a full disk still takes (else a terabyte less what it holds);
 //     MmapRead gives the contents when called, later writes not showing.
 //   - [o-sync] A write through a handle opened with O_SYNC or O_DSYNC
-//     is durable when it returns, and no other write of the file's with
+//     is durable when it returns, and not the file's other writes with
 //     it: the bytes it wrote survive every crash, with what reading them
 //     needs (the file's size, its earlier truncates, and its names as
-//     [fsync-keeps-path] says of a Sync). Earlier unsynced writes,
-//     through any handle, may still be lost; where they overlap it, what
-//     survives is its bytes. With Ordered it commits the queue, as any
+//     [fsync-keeps-path] says of a Sync), and so does the rest of the
+//     pages it wrote to, but for disk.fsync-strict: the page cache writes
+//     whole pages. Earlier unsynced writes to other pages, through any
+//     handle, may still be lost; where they overlap it, what survives is
+//     its bytes. With Ordered it commits the queue, as any
 //     Sync does. O_SYNC is O_DSYNC here: the metadata it adds (times) is
 //     durable at once. A power loss can land inside the write, before it
 //     is durable, and then may keep or drop it; if its sync fails the
@@ -1429,10 +1432,17 @@ func (i info) Sys() any           { return nil }
 // promises only the writes made before the call.
 //
 // With only, it is the sync inside a synchronous write ([o-sync]): of
-// x's data it covers that write alone, with the earlier truncates of x,
-// whose size reading it back depends on (Linux: generic_write_sync calls
-// vfs_fsync_range on the bytes written).
+// x's data it covers that write alone, with the rest of its pages, and
+// the earlier truncates of x, whose size reading it back depends on
+// (Linux: generic_write_sync calls vfs_fsync_range on the bytes written,
+// and the page cache writes whole pages).
 func (f *Disk) sync(x *inode, only *op) error {
+	pages := only
+	if only != nil && !f.strictFsync {
+		ps := int64(f.pageSize())
+		from, to := only.off/ps*ps, (only.off+int64(len(only.data))+ps-1)/ps*ps
+		pages = &op{kind: opWrite, ino: x, off: from, data: slices.Clone(x.live[from:min(to, int64(len(x.live)))])}
+	}
 	f.powerLoss()
 	upto := f.seq // what the Sync covers: the operations issued so far
 	if f.opts.SyncLatency > 0 {
@@ -1491,6 +1501,9 @@ func (f *Disk) sync(x *inode, only *op) error {
 			durable = o.isData() && o.ino == x && (only == nil || o == only || o.kind == opTruncate) || path[i]
 		}
 		if durable && before(o) {
+			if o == only {
+				o = pages
+			}
 			if only != nil && o.isData() && o.ino == x {
 				keep = supersede(keep, o)
 			}
@@ -1881,10 +1894,15 @@ func (f *Disk) Crash() {
 			// prefix above is still drawn, so every other draw is what it
 			// would be): per name a prefix, a rename on both names or
 			// neither ([dirs-unordered]).
+			// But a directory's removal isn't kept without what emptied it,
+			// nor a change in a directory whose creation is lost: a file
+			// moved there would be at neither name ([removal-keeps-moves]).
 			dropped := map[dent]bool{}
+			gone := map[*inode]bool{} // directories whose creation is dropped
 			droppedAny := false
 			for _, o := range meta {
-				if !slices.ContainsFunc(o.dents(), func(d dent) bool { return dropped[d] }) && f.dirs.IntN(2) == 0 {
+				drop := o.removesDir() && len(o.ino.durableDents) > 0 || slices.ContainsFunc(o.dents(), func(d dent) bool { return dropped[d] || gone[d.dir] })
+				if !drop && f.dirs.IntN(2) == 0 {
 					survive(o)
 					if droppedAny {
 						reordered = true
@@ -1893,6 +1911,9 @@ func (f *Disk) Crash() {
 				}
 				for _, d := range o.dents() {
 					dropped[d] = true
+				}
+				if o.kind == opCreate && o.ino.dir {
+					gone[o.ino] = true
 				}
 				droppedAny = true
 				lost++

@@ -296,8 +296,8 @@ one of the outcomes that POSIX and real journaling file systems allow.
 
 - **File data** is durable only after the file's `Sync`. On a file
   opened with `O_SYNC` or `O_DSYNC`, a write is durable when it returns,
-  with the size needed to read it back; the file's earlier unsynced
-  writes are not (except with `Ordered`, where any sync commits
+  with the rest of the pages it wrote to and the size needed to read it
+  back; the file's earlier unsynced writes to other pages are not (except with `Ordered`, where any sync commits
   everything before it). Power can fail inside that write. If its sync
   fails, the write returns EIO, yet its bytes are in the file and the
   offset is past them, as on Linux. Those bytes are then never made

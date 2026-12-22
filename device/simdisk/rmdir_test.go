@@ -66,8 +66,9 @@ func movedOut(t *testing.T, seed uint64, opts testOpts, dest, sync string) (atDe
 // Verifies: [removal-keeps-moves]
 // Fails if: after a Sync that makes the removal of an emptied directory
 // durable, a power loss leaves the file moved out of it anywhere but at
-// its new name; or, the negative case, without that Sync the move is
-// never lost (the test couldn't tell).
+// its new name; if without that Sync one leaves it at neither name; or,
+// the negative case, without that Sync the move is never lost (the test
+// couldn't tell).
 func TestRemovalKeepsMoves(t *testing.T) {
 	for _, c := range []struct {
 		opts       testOpts
@@ -93,7 +94,11 @@ func TestRemovalKeepsMoves(t *testing.T) {
 			if at, old := movedOut(t, seed, c.opts, c.dest, c.sync); at != "v" || old != "-" {
 				t.Fatalf("%s, seed %d: %s holds %q, the old name %q", what, seed, c.dest, at, old)
 			}
-			if at, _ := movedOut(t, seed, c.opts, c.dest, ""); at != "v" {
+			at, old := movedOut(t, seed, c.opts, c.dest, "")
+			if at != "v" && old != "v" {
+				t.Fatalf("%s, seed %d: no sync, and the file is at neither name", what, seed)
+			}
+			if at != "v" {
 				lost++
 			}
 		}

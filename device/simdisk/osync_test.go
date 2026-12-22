@@ -100,8 +100,9 @@ func synced(t *testing.T, seed uint64, opts testOpts, flag int, base string, bef
 
 // Verifies: [o-sync]
 // Fails if: a synchronous write makes an earlier unsynced write of another
-// handle durable (that one is never lost, over 200 seeds; or, the
-// negative case, never kept), or is itself lost; where the two overlap,
+// handle to another page durable (that one is never lost, over 200 seeds;
+// or, the negative case, never kept), loses one to a page it wrote to (or,
+// with disk.fsync-strict, never does), or is itself lost; where the two overlap,
 // or the earlier one was truncated away, a crash brings the old bytes
 // back over the synchronous write or past the truncate; or, with
 // Ordered, it commits less than the queue.
@@ -128,31 +129,38 @@ func TestOSyncCoversItsWrite(t *testing.T) {
 			name          string
 			base          string
 			before, after func(dst.File)
-			want          []string // every state seen, and no other
+			strict, want  []string // every state seen, and no other: with disk.fsync-strict, and without (nil: the same)
 		}{
 			{"elsewhere", zeros, at("ab", 0), at("CD", 4),
-				[]string{"\x00\x00\x00\x00CD\x00\x00", "ab\x00\x00CD\x00\x00"}},
+				[]string{"\x00\x00\x00\x00CD\x00\x00", "ab\x00\x00CD\x00\x00"}, nil},
 			{"overlapping", zeros, at("abcdef", 0), at("CD", 2),
-				[]string{"\x00\x00CD\x00\x00\x00\x00", "abCDef\x00\x00"}},
+				[]string{"\x00\x00CD\x00\x00\x00\x00", "abCDef\x00\x00"},
+				[]string{"abCD\x00\x00\x00\x00", "abCDef\x00\x00"}},
 			{"appending past one", "", at("ab", 0), at("CD", 2),
-				[]string{"\x00\x00CD", "abCD"}},
+				[]string{"\x00\x00CD", "abCD"}, []string{"abCD"}},
 			{"after a truncate", "oldold", cut(0, at("ab", 0)), at("CD", 4),
-				[]string{"\x00\x00\x00\x00CD", "ab\x00\x00CD"}},
+				[]string{"\x00\x00\x00\x00CD", "ab\x00\x00CD"}, nil},
 			{"cutting an earlier write", "", then(at("abcdef", 0), cut(2, func(dst.File) {})), at("CD", 4),
-				[]string{"\x00\x00\x00\x00CD", "ab\x00\x00CD"}},
+				[]string{"\x00\x00\x00\x00CD", "ab\x00\x00CD"}, nil},
 			{"cutting one away", "", then(at("ab", 4), cut(0, func(dst.File) {})), at("C", 0),
-				[]string{"C"}},
+				[]string{"C"}, nil},
 		} {
-			seen := map[string]bool{}
-			for seed := range uint64(200) {
-				got := synced(t, seed, testOpts{}, flag, c.base, c.before, c.after)
-				if !slices.Contains(c.want, got) {
-					t.Fatalf("flag %#x, %s, seed %d: the file holds %q, want one of %q", flag, c.name, seed, got, c.want)
+			for _, strict := range []bool{true, false} {
+				want := c.want
+				if strict || want == nil {
+					want = c.strict
 				}
-				seen[got] = true
-			}
-			if len(seen) != len(c.want) {
-				t.Fatalf("flag %#x, %s: saw only %q of %q", flag, c.name, slices.Collect(maps.Keys(seen)), c.want)
+				seen := map[string]bool{}
+				for seed := range uint64(200) {
+					got := synced(t, seed, testOpts{PageSize: 4, StrictFsync: strict}, flag, c.base, c.before, c.after)
+					if !slices.Contains(want, got) {
+						t.Fatalf("flag %#x, strict %v, %s, seed %d: the file holds %q, want one of %q", flag, strict, c.name, seed, got, want)
+					}
+					seen[got] = true
+				}
+				if len(seen) != len(want) {
+					t.Fatalf("flag %#x, strict %v, %s: saw only %q of %q", flag, strict, c.name, slices.Collect(maps.Keys(seen)), want)
+				}
 			}
 		}
 		for seed := range uint64(50) {
