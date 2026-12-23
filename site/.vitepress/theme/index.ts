@@ -20,6 +20,12 @@ function revealActiveLink() {
   })
 }
 
+// Count a page opened by a link: the site is one page to the browser, so
+// GoatCounter's script counts only the first (.vitepress/config.mts).
+function countPage(path: string) {
+  (window as any).goatcounter?.count?.({ path })
+}
+
 // The default theme, with the home page's hero showing a simulated
 // cluster in one seed, and a sidebar that follows the current page.
 export default {
@@ -31,5 +37,6 @@ export default {
     const route = useRoute()
     onMounted(revealActiveLink)
     watch(() => route.path, revealActiveLink)
+    watch(() => route.path, countPage)
   },
 }
