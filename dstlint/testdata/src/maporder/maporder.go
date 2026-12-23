@@ -177,3 +177,52 @@ func elsewhere(all map[string]reactor) error {
 	}
 	return nil
 }
+
+// Only what the map holds is called in its order: a logger or a counter
+// beside it isn't.
+type logger interface{ Infof(string, ...any) }
+
+// Only this package can implement it, and nothing it does is the World's.
+type adder interface{ add(int) }
+
+type sum struct{ n int }
+
+func (s *sum) add(v int) { s.n += v }
+
+func beside(l logger, m map[string]int, adders map[string]adder, rs map[string]reactor) {
+	for k := range m {
+		l.Infof("%s", k)
+	}
+	for _, a := range adders {
+		a.add(1)
+	}
+	for k := range rs { // want `range over a map calls reactor.AddPeer, whose`
+		rs[k].AddPeer("p")
+	}
+}
+
+func canonical(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
+}
+
+func (n *node) helpers(in []string) {
+	var ids []string
+	for id := range n.peers {
+		ids = append(ids, id)
+	}
+	ids = canonical(ids)
+	for _, id := range ids {
+		n.send(id)
+	}
+	buf := slices.Clone(in)
+	for _, id := range buf { // the order of in
+		n.send(id)
+	}
+	buf = buf[:0]
+	for id := range n.peers {
+		buf = append(buf, id)
+	}
+	_ = len(buf)
+}

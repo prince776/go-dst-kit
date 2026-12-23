@@ -29,6 +29,8 @@ type worldThreading struct {
 	// raw are the run's variables, fields and parameters that stay raw
 	// channels, by rawKey.
 	raw map[string]bool
+	// unwritten are the files of the run's packages it doesn't rewrite (cgo's).
+	unwritten map[string]bool
 	// pkgs are the run's packages; declined the listed functions of them
 	// that keep their parameters (declaring w already), by path and name,
 	// whose calls keep their arguments.

@@ -211,17 +211,65 @@ func (m *migrator) shareRaw(files []*ast.File) {
 	}
 }
 
+// shareAllRaw fills threading.raw. What stays raw in one package can keep
+// a channel raw in another, so it goes round until nothing is added; the
+// last round reports.
+func shareAllRaw(wt *worldThreading, pkgs []*packages.Package, migrators map[*packages.Package]*migrator) {
+	round := func(quiet bool) {
+		for _, pkg := range pkgs {
+			if m := migrators[pkg]; m != nil {
+				m.quiet = quiet
+				m.sharedRaw(pkg.Syntax)
+				m.shareRaw(pkg.Syntax)
+				m.quiet = false
+			}
+		}
+	}
+	for n := -1; n != len(wt.raw); {
+		n = len(wt.raw)
+		round(true)
+	}
+	round(false)
+}
+
+// skipFiles records the files of pkg that aren't rewritten: cgo's, which
+// the go command hands over translated, in files not named .go whose
+// positions are the original's.
+func (wt *worldThreading) skipFiles(pkg *packages.Package) {
+	if wt.unwritten == nil {
+		wt.unwritten = map[string]bool{}
+	}
+	for i, f := range pkg.Syntax {
+		if strings.HasSuffix(pkg.CompiledGoFiles[i], ".go") {
+			continue
+		}
+		for _, d := range f.Decls {
+			wt.unwritten[pkg.Fset.Position(d.Pos()).Filename] = true
+		}
+	}
+}
+
 // rawElsewhere reports whether o, of another package of the run, stays a
-// raw channel there. A function's result never does.
+// raw channel there. A function's result does only where its file isn't
+// rewritten.
 func (m *migrator) rawElsewhere(o types.Object) bool {
-	return m.threading.raw[rawKey(m.fset, o)]
+	return m.threading.raw[rawKey(m.fset, o)] || m.threading.unwritten[m.fset.Position(o.Pos()).Filename]
 }
 
 // retypedParam reports whether fn, of another package of the run, takes a
 // dst.Chan as argument i once migrated.
 func (m *migrator) retypedParam(fn *types.Func, i int) bool {
-	ps := fn.Origin().Signature().Params()
-	return m.ours(fn.Pkg()) && ps.Len() > 0 && !m.rawElsewhere(ps.At(min(i, ps.Len()-1)))
+	sig := fn.Origin().Signature()
+	ps := sig.Params()
+	if !m.ours(fn.Pkg()) || ps.Len() == 0 {
+		return false
+	}
+	p := ps.At(min(i, ps.Len()-1))
+	t := p.Type()
+	if s, ok := t.Underlying().(*types.Slice); ok && sig.Variadic() && i >= ps.Len()-1 {
+		t = s.Elem()
+	}
+	return m.outsideChan(t) == nil && !m.rawElsewhere(p)
 }
 
 // usesMigrated reports whether pkgs fail to compile for using a dst.Chan

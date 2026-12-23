@@ -230,8 +230,8 @@
 //     *dst.World; or a call to a function or method of the package that
 //     makes one, transitively; or one to an interface's method that a
 //     type of the package implements so, or one for its effect, returning
-//     nothing or only an error, to a method of an interface the package
-//     declares) is reported, so is such a range
+//     nothing or only an error, on what the map holds, to a method of an
+//     interface the package declares and others can implement) is reported, so is such a range
 //     over maps.Keys, Values or All (called there, collected by
 //     slices.Collect or AppendSeq, or through a variable the file never
 //     hands to a sort; slices.Sorted and SortedFunc are quiet) and over a
@@ -416,10 +416,10 @@ func run(pass *analysis.Pass) (any, error) {
 		setters = worldSetters(pass)
 	}
 	var globals map[*ast.Ident]token.Pos
-	var worldFns map[types.Object]bool
+	var fns *worldFns
 	if simulated {
 		globals = mutableGlobals(pass)
-		worldFns = worldFuncs(pass)
+		fns = worldFuncs(pass)
 	}
 	writeFns := writers(pass)
 	for _, f := range pass.Files {
@@ -472,7 +472,7 @@ func run(pass *analysis.Pass) (any, error) {
 			pooledWorldValues(pass, f, report(rulePooled))
 			nowSub(pass, f, report(ruleNowSub))
 			rootContext(pass, f, report)
-			runtimeRules(pass, f, worldFns, report)
+			runtimeRules(pass, f, fns, report)
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			if id, isIdent := n.(*ast.Ident); isIdent {

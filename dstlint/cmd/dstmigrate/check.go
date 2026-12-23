@@ -295,6 +295,7 @@ func typeErrors(on platform, overlay map[string][]byte, patterns []string) (errs
 type output struct {
 	written, original map[string][]byte // by file; written also under -n
 	placeholders      map[string][]byte // files declaring __w, for the check only
+	run               map[string]bool   // every file of the run's packages
 }
 
 // compileCheck type-checks what the run wrote and reports every error
@@ -375,8 +376,7 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, 
 	}
 	outside := func(l string) bool {
 		file, _, _ := strings.Cut(l, ".go:")
-		_, ours := out.written[file+".go"]
-		return !ours && strings.Contains(l, "dst.Chan[")
+		return !out.run[file+".go"] && strings.Contains(l, "dst.Chan[")
 	}
 	if slices.ContainsFunc(order, outside) {
 		fmt.Fprintln(os.Stderr, "A package this run didn't migrate uses a channel it retyped: name both in one run (dstmigrate ./a ./b, or ./...).")

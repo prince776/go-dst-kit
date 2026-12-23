@@ -270,7 +270,9 @@
 //   - [migrates-together] Packages migrated in one run agree: one that uses
 //     a channel another declares (a call's result, a field, a parameter it
 //     hands one to) uses it as a dst.Chan if the run retypes it, and as a
-//     raw channel if it stays one. A package left out of the run that uses
+//     raw channel if it stays one, whatever the order of the packages. What
+//     a file that uses cgo declares stays raw, as such a file isn't
+//     rewritten. A package left out of the run that uses
 //     such a channel no longer compiles, before or after: the run says to
 //     name both in one.
 //   - [cgo-unchecked] A cgo package that cgo could not run on (a package
@@ -563,25 +565,30 @@ func main() {
 		os.Exit(1)
 	}
 	seen := map[string]bool{}
-	out := output{written: map[string][]byte{}, original: map[string][]byte{}, placeholders: map[string][]byte{}}
+	out := output{written: map[string][]byte{}, original: map[string][]byte{}, placeholders: map[string][]byte{}, run: map[string]bool{}}
+	for _, pkg := range pkgs {
+		for _, f := range slices.Concat(pkg.GoFiles, pkg.CompiledGoFiles) {
+			out.run[f] = true
+		}
+	}
 	ignored := ignoredFiles(pkgs)
 	threading.declare(pkgs)
-	// Every package's raw channels first, a package's imports before it: one
-	// that uses another's channel must know whether this run retypes it.
+	// Every package's raw channels first: one that uses another's channel
+	// must know whether this run retypes it.
 	migrators := map[*packages.Package]*migrator{}
-	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
-		if !slices.Contains(pkgs, pkg) || *tests && skipForTests(pkg, pkgs) {
-			return
+	for _, pkg := range pkgs {
+		if *tests && skipForTests(pkg, pkgs) {
+			continue
 		}
 		tw, twPath := worldImport(*testWorld)
 		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading, worldCtx: *worldCtxFlag}
 		m.missing = missingWorldFields(pkg.Types, worlds)
 		m.worlds = orWorlds(worlds, m.missing, pkg.Syntax)
 		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
-		m.sharedRaw(pkg.Syntax)
-		m.shareRaw(pkg.Syntax)
+		threading.skipFiles(pkg)
 		migrators[pkg] = m
-	})
+	}
+	shareAllRaw(&threading, pkgs, migrators)
 	for _, pkg := range pkgs {
 		m := migrators[pkg]
 		if m == nil {
@@ -878,6 +885,7 @@ type migrator struct {
 	// pkgRaw are the package's channels that stay raw because of the
 	// selects they are in (sharedRaw).
 	pkgRaw  map[types.Object]bool
+	quiet   bool      // warn says nothing: a round of shareAllRaw
 	curFile *ast.File // the file being rewritten
 	// typeImports are the imports generated types need that the file
 	// lacks: path to the name it is imported under.
@@ -922,7 +930,7 @@ func (m *migrator) outsideChan(t types.Type) *types.Named {
 	if _, isChan := n.Underlying().(*types.Chan); !isChan {
 		return nil
 	}
-	if m.ours(n.Obj().Pkg()) && n.Origin().NumMethods() == 0 {
+	if m.ours(n.Obj().Pkg()) && m.aliasable(n) {
 		return nil // its own package makes it an alias of dst.Chan
 	}
 	return n
@@ -987,7 +995,8 @@ func (m *migrator) foreign(e ast.Expr) bool {
 	var obj types.Object
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
-		if m.raw[m.info.Uses[x]] {
+		obj = m.info.Uses[x]
+		if m.raw[obj] {
 			return true // set from another package's channel, or handed to one
 		}
 	case *ast.CallExpr:
@@ -1017,6 +1026,9 @@ func (m *migrator) foreign(e ast.Expr) bool {
 }
 
 func (m *migrator) warn(n ast.Node, msg string) {
+	if m.quiet {
+		return
+	}
 	p := m.fset.Position(n.Pos())
 	key := p.String() + msg
 	if m.warned == nil {
