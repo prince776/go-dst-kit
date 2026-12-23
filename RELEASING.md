@@ -158,6 +158,9 @@ before the next step, since each later step fetches the earlier ones.
 
 ## Later releases
 
+Pushing the root's tag (`v*`) also builds the site from it and deploys it
+(`.github/workflows/pages.yml`).
+
 Same order: the root first, then each module that requires a newer root
 (bump its require, tag), then the rest. A module that didn't change
 isn't re-tagged.

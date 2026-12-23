@@ -1,6 +1,59 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 (2026-12-23)
+
+No name was removed or changed: code that builds against v0.3.0 builds
+against v0.4.0, in all four modules. What a test finds, and what some
+programs may do in a simulation, did change: read "When you upgrade".
+
+The short of it:
+
+- **Time passes while code runs**, so a lease can run out between a check
+  and the act it guards. `dst.Work` marks the slow parts.
+- **More bugs found**: data races (`-dst.race`, under `go test -race`), lock-order inversions,
+  leaks and use after close, each off by default; and, always, lost
+  wake-ups and `TryLock`'s other answer.
+- **Time-travel debugging**: `dst explain`, `dst debug`, `dst why` and a
+  timeline you can step through, on any failing seed.
+- **Closer to the real thing**: locks, channels and timers are now checked
+  against real Go over 1,000+ generated programs, and `dsthttp`,
+  `dstgrpc`, the disk and the network had many differences fixed.
+- **`dstmigrate` checks what it writes**, and `dstlint` finds many more
+  ways out of the simulation.
+
+The detectors and time-travel debugging are experimental: they may change
+in any release.
+
+### When you upgrade
+
+- **Every seed plays a different run than in v0.3.0.** Corpus entries and
+  bundles still load; an entry may no longer reach the bug it was saved
+  for. Seeds and rates written in your notes need measuring again.
+- **A test that asserts an exact simulated time** (`elapsed == 100ms`)
+  fails in some seeds. Accept a later time, or set `Options.ExactTime`.
+- **These used to pass while testing nothing, and now fail**, saying what
+  to do instead:
+  - a `Select` case on a native channel (`dst.RecvOnly`);
+  - a name in `Options.Faults` that is no fault's;
+  - `Options.Points` with no fault point enabled;
+  - an interceptor given to `dstgrpc` with grpc's own option;
+  - a client `RoundTripper` that sends through an `*http.Transport`;
+  - a gRPC content subtype other than proto.
+- **A simulated server on `localhost` is reached from its own host only.**
+  Listen on `:port` to serve the others.
+- **A write through an `O_SYNC` handle makes only itself durable**, not the
+  file's other unsynced writes ([o-sync]): this law promises less than it
+  did, because Linux does.
+- **`dstmigrate` exits 1** when what it wrote doesn't compile, and 3 when
+  only `__w` places are left to wire. Both were 0.
+- **`dstlint` reports more**, so code that was clean may not be.
+- **`dst replay` doesn't run a bundle** of a test given flags of its own or
+  `-ldflags`: their values aren't kept, as they can be secrets. It prints
+  the command to run.
+- **In production**, three things differ: the network helpers
+  (`dst.CloseWrite`, `SetNoDelay` and kin) reach through a wrapper's
+  `Unwrap`; `dst.DialTimeout` with 0 means no timeout on a network of your
+  own; and a very short `Cond.WaitAsFor` no longer hangs.
 
 ### Features
 
@@ -127,7 +180,6 @@
   through it, so race detection judges it as the program's code. In the
   real World, and without race detection, it calls `fn` and does nothing
   else.
-
 - Leak tracking for fakes and user-written devices: `dst.Opened(w, kind,
   name, v)` registers a resource a fake hands out, and the `dst.Tracker`
   it returns takes `Use` and `Close`; the resource gets what a file gets
@@ -350,7 +402,6 @@
 - A variable the test read whose name a shell cannot assign was left out of
   the replay line without a word. The report, `dst explain`, `dst replay` and
   `dst debug` now name it.
-
 - `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
   replaced, so authentication and retry middleware never ran. One that sends
   through an `*http.Transport` now fails the run: build it over
@@ -449,6 +500,51 @@
   sent under the lock, or after changing the condition under it, never
   does. A verbose run (`-dst.v`) says when one was missed. Seeds and paths
   of programs that do either may play differently.
+
+### Laws
+
+797 laws, from 543: 254 added, none retired.
+
+Two promise less than they did:
+
+- **`o-sync`**: a write through an `O_SYNC` handle makes durable what it
+  wrote, no longer the file's other writes.
+- **`heap-limit`**: a seed whose memory grows past the limit, by less than
+  half of it, can go unfailed if its worker process held garbage before
+  the run.
+
+Reworded, to promise more, name a new case or give new numbers:
+atomic-skip-when-alone, atomic-spin-progresses, capabilities,
+crash-is-silent, dst-flags-forwarded-or-refused, flags-escapes,
+flags-map-order, hung-seed-says-so, hung-worker-is-one-job, path-roundtrip,
+points-overrides-not-dropped, replay-command, server-options-modelled,
+steps-locate-difference, sweep-honours-deadline, worker-races-reported,
+yield-waits-for-progress.
+
+Added, by package:
+
+- **`cmd/dst`** (24): callback-wake-worded-once, debug-binary-keeps-names, debug-delve-version, debug-no-colours-off-terminal, debug-print-warns-on-env, debug-session-real-delve, debug-session-step-is-true, debug-starts-delve, env-checked-before-replay, env-set-by-test-not-asked, explain-condenses-truthfully, explain-end-reports-look-at-their-sites, explain-events-say-their-kind-once, explain-failure-says-where-it-is, explain-groups-and-shortens, explain-moment-detects-drift, explain-moment-is-the-step, explain-says-just-after, replay-fails-as-bundle, timeline-serves-explain, trace-says-datagrams-are-not-events, trace-takes-moments, why-detects-drift, why-explains-the-seed
+- **`device/devicetest`** (2): fs-race-between-calls, net-race-between-calls
+- **`device/simdisk`** (2): preallocate-reserves, removal-keeps-moves
+- **`device/simnet`** (1): loopback-is-local
+- **`dst`** (31): callback-off-free, callback-program-code, dial-timeout-is-net, links-no-schedule-change, links-zero-cost, native-select-fails, opened-at-exit, opened-crash-drops, opened-delivery, opened-device-world, opened-leak-reported, opened-no-run-change, opened-off-free, opened-owner, opened-parity, opened-race, opened-site, opened-tiny, opened-uac, race-fake-is-device, race-pool-edge, race-wrapper-io, race-wrapper-path, rw-readers-then-writer, sync-matches-go, timers-match-go, try-may-find-it-held, unlocked-signal-may-miss, wait-for-returns, work-keeps-busy, work-real
+- **`dstlint/cmd/dstmigrate`** (13): added-field-nil-safe, cgo-unchecked, checks-output, done-into-retyped, ignored-files-reported, keeps-select-comment, names-dont-collide, outside-chan-types, raw-with-its-select, reports-no-world-form, takes-chan-params, warns-exported-channels, world-field-methods
+- **`dsttest`** (87): at-detects-drift, at-is-the-step, breakat-state-per-run, breakat-takes-moments, bundle-names-env, call-fault-drop, call-faults-numbered, debug-detects-drift, debug-labels-in-simulation, debug-step-is-true, debug-stops-in-your-code, debug-where-is-the-step, empty-sweep-noted, env-capture-bounded, env-per-test, env-set-by-test, exact-time, fault-names-checked, faults-on-time, findings-join-in-order, late-callers-survive, leak-no-schedule-change, leaks-at-exit-reports, leaks-crash-quiet, leaks-deterministic, leaks-joins-seed-failure, leaks-report-caps, leaks-unreachable-while-open, lockdep-callback-releases, lockdep-cycle-canonical, lockdep-excuse-every-site, lockdep-excuse-malformed, lockdep-excuse-passes, lockdep-excuse-stale, lockdep-fake-like-program, lockdep-holder-ends, lockdep-joins-seed-failure, lockdep-kills-drop-state, lockdep-no-lock-retention, lockdep-no-schedule-change, lockdep-per-process-graphs, lockdep-reads-are-locks, lockdep-recursive-read, lockdep-repeat-capture-free, lockdep-report-caps, lockdep-reports-inversions, lockdep-searches-new-edges, lockdep-service-host-separate, lockdep-shared-reads, lockdep-stable-text, lockdep-tryleaves-no-edge, lockdep-unlock-by-other, one-replay-one-run, path-clone-keeps-all, path-text-replays, race-bundle-failure, race-gorace-pinned, race-history-zero, race-log-offset, race-mark-bookkeeping, race-retire-kept, race-switch, race-testing-field, race-two-pass, race-verdict, replay-writes-bundle, timeline-names-call-fault, uac-reports-not-fails, uac-shutdown-quiet, watch-changes, watch-first-look-is-baseline, watch-is-deterministic, watch-names-are-checked, watch-never-fails-the-run, watch-not-in-sweeps, why-calllog-when-needed, why-certain-from-the-start, why-change-names-the-pair, why-changes-avoid, why-needs, why-needs-own-faults, why-needs-points, why-never-certain, why-same-way, why-wall-budget, why-window-holds-the-plant, why-window-names-what-matters
+- **`integration/dstgrpc`** (3): client-cancel-ends-handler, plain-interceptor-refused, server-knows-the-caller
+- **`integration/dsthttp`** (4): client-transport-kept, close-cuts, serve-returns-on-shutdown, write-timeout-ends-response
+- **`internal/bundle`** (4): bundle-withholds-values, call-reply-named, reset-named-once, woke-names-read-back
+- **`internal/devtypes`** (1): device-types-wrapped
+- **`internal/execution`** (3): dispatch-is-constant, race-log-required, worker-tempdir-cleaned
+- **`internal/injector`** (1): race-kit-callbacks
+- **`internal/links`** (8): links-bounded, links-datagrams, links-eof-reset, links-name-the-write, links-never-guess, links-opaque-wake, links-own-io, links-port-reuse
+- **`internal/modelprobe`** (5): race-behaviour-same, race-device-paths-same, race-stacks-same, race-steps-same, race-wrapper-paths-same
+- **`internal/moment`** (5): moment-last-step, moment-names-its-step, moment-never-guesses, moment-quoted-goroutine, waker-crosses-hosts
+- **`internal/points`** (1): work-varies-by-seed
+- **`internal/racecorpus/corpus`** (1): race-corpus
+- **`internal/racereport`** (11): race-adapter-frames, race-device-package, race-filter-beside, race-filter-device-pair, race-filter-generic, race-filter-keeps, race-filter-kit, race-filter-lost-stack, race-filter-two-runs, race-report-parses, race-std-by-module
+- **`internal/resourcetrack`** (9): leak-at-exit, leak-cap, leak-crash-drops, leak-judged-at-end, leak-registered, leak-report-plain, leak-unreachable-while-open, leak-user-device, uac-recorded
+- **`internal/sched`** (30): at-stops-between-steps, busy-loop-takes-time, clock-poll-progresses, polls-ignore-addresses, race-afterdone-edge, race-chan-close-send, race-depth-bounded, race-dev-depth, race-device-timer, race-gomaxprocs-pinned, race-iosync-eof, race-loop-locks, race-loop-no-task-clock, race-off-main-path, race-program-edges, race-shim-method-set, race-timer-chan-edge, race-timer-token-per-arm, race-wg-add-wait, race-zero-size-slots, runnable-recorded, same-instant-any-order, swap-changes-one-pick, swap-is-checked, waits-name-their-object, wake-names-its-object, wakers-name-the-edge, watcher-reads-concurrent-state, woke-how-recorded, work-takes-time
+- **`internal/why`** (8): why-changes-order, why-changes-range, why-dips, why-finds-the-jump, why-grid, why-luck-check, why-not-stable, why-verdicts
 
 ## v0.3.0 (2026-12-10), the first release
 

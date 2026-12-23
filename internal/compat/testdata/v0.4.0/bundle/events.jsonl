@@ -1,0 +1,77 @@
+{"step":0,"sim_ns":0,"kind":"sched","msg":"spawn test/main#0"}
+{"step":1,"sim_ns":0,"host":"test","goroutine":"main","kind":"sched","msg":"host a clock: offset -5.035619ms, rate 1.000098"}
+{"step":1,"sim_ns":0,"host":"test","goroutine":"main","kind":"sched","msg":"spawn a/a.main#1"}
+{"step":3,"sim_ns":9999021,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #1","attrs":{"count":"1","name":"ticked"}}
+{"step":3,"sim_ns":9999021,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 0 -\u003e 1","attrs":{"name":"n","new":"1","old":"0"}}
+{"step":4,"sim_ns":19998041,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #2","attrs":{"count":"2","name":"ticked"}}
+{"step":4,"sim_ns":19998041,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 1 -\u003e 2","attrs":{"name":"n","new":"2","old":"1"}}
+{"step":5,"sim_ns":29997061,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #3","attrs":{"count":"3","name":"ticked"}}
+{"step":5,"sim_ns":29997061,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 2 -\u003e 3","attrs":{"name":"n","new":"3","old":"2"}}
+{"step":6,"sim_ns":39996081,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #4","attrs":{"count":"4","name":"ticked"}}
+{"step":6,"sim_ns":39996081,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 3 -\u003e 4","attrs":{"name":"n","new":"4","old":"3"}}
+{"step":7,"sim_ns":49995102,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #5","attrs":{"count":"5","name":"ticked"}}
+{"step":7,"sim_ns":49995102,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 4 -\u003e 5","attrs":{"name":"n","new":"5","old":"4"}}
+{"step":8,"sim_ns":59994122,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #6","attrs":{"count":"6","name":"ticked"}}
+{"step":8,"sim_ns":59994122,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 5 -\u003e 6","attrs":{"name":"n","new":"6","old":"5"}}
+{"step":9,"sim_ns":69993142,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #7","attrs":{"count":"7","name":"ticked"}}
+{"step":9,"sim_ns":69993142,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 6 -\u003e 7","attrs":{"name":"n","new":"7","old":"6"}}
+{"step":10,"sim_ns":79992162,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #8","attrs":{"count":"8","name":"ticked"}}
+{"step":10,"sim_ns":79992162,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 7 -\u003e 8","attrs":{"name":"n","new":"8","old":"7"}}
+{"step":11,"sim_ns":90405694,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #9","attrs":{"count":"9","name":"ticked"}}
+{"step":11,"sim_ns":90405694,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 8 -\u003e 9","attrs":{"name":"n","new":"9","old":"8"}}
+{"step":12,"sim_ns":100404714,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #10","attrs":{"count":"10","name":"ticked"}}
+{"step":12,"sim_ns":100404714,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 9 -\u003e 10","attrs":{"name":"n","new":"10","old":"9"}}
+{"step":13,"sim_ns":110403734,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #11","attrs":{"count":"11","name":"ticked"}}
+{"step":13,"sim_ns":110403734,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 10 -\u003e 11","attrs":{"name":"n","new":"11","old":"10"}}
+{"step":14,"sim_ns":120402755,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #12","attrs":{"count":"12","name":"ticked"}}
+{"step":14,"sim_ns":120402755,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 11 -\u003e 12","attrs":{"name":"n","new":"12","old":"11"}}
+{"step":15,"sim_ns":130401775,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #13","attrs":{"count":"13","name":"ticked"}}
+{"step":15,"sim_ns":130401775,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 12 -\u003e 13","attrs":{"name":"n","new":"13","old":"12"}}
+{"step":16,"sim_ns":140400795,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #14","attrs":{"count":"14","name":"ticked"}}
+{"step":16,"sim_ns":140400795,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 13 -\u003e 14","attrs":{"name":"n","new":"14","old":"13"}}
+{"step":17,"sim_ns":150609222,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #15","attrs":{"count":"15","name":"ticked"}}
+{"step":17,"sim_ns":150609222,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 14 -\u003e 15","attrs":{"name":"n","new":"15","old":"14"}}
+{"step":18,"sim_ns":160608242,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #16","attrs":{"count":"16","name":"ticked"}}
+{"step":18,"sim_ns":160608242,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 15 -\u003e 16","attrs":{"name":"n","new":"16","old":"15"}}
+{"step":19,"sim_ns":170607262,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #17","attrs":{"count":"17","name":"ticked"}}
+{"step":19,"sim_ns":170607262,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 16 -\u003e 17","attrs":{"name":"n","new":"17","old":"16"}}
+{"step":20,"sim_ns":180606282,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #18","attrs":{"count":"18","name":"ticked"}}
+{"step":20,"sim_ns":180606282,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 17 -\u003e 18","attrs":{"name":"n","new":"18","old":"17"}}
+{"step":21,"sim_ns":190605303,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #19","attrs":{"count":"19","name":"ticked"}}
+{"step":21,"sim_ns":190605303,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 18 -\u003e 19","attrs":{"name":"n","new":"19","old":"18"}}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"fault","msg":"inject: fault event 1 at 196.62552ms: host.pause"}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"fault","msg":"inject: pause a"}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"sched","msg":"pause a"}
+{"step":22,"sim_ns":196625520,"host":"test","goroutine":"main","kind":"mark","msg":"mark: fault: host.pause #1","attrs":{"count":"1","name":"fault: host.pause"}}
+{"step":23,"sim_ns":291576630,"host":"test","goroutine":"main","kind":"fault","msg":"inject: host.pause ends"}
+{"step":23,"sim_ns":291576630,"host":"test","goroutine":"main","kind":"fault","msg":"inject: resume a"}
+{"step":23,"sim_ns":291576630,"host":"test","goroutine":"main","kind":"sched","msg":"resume a"}
+{"step":24,"sim_ns":291576630,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #20","attrs":{"count":"20","name":"ticked"}}
+{"step":24,"sim_ns":291576630,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 19 -\u003e 20","attrs":{"name":"n","new":"20","old":"19"}}
+{"step":25,"sim_ns":301575650,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #21","attrs":{"count":"21","name":"ticked"}}
+{"step":25,"sim_ns":301575650,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 20 -\u003e 21","attrs":{"name":"n","new":"21","old":"20"}}
+{"step":26,"sim_ns":325978461,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #22","attrs":{"count":"22","name":"ticked"}}
+{"step":26,"sim_ns":325978461,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 21 -\u003e 22","attrs":{"name":"n","new":"22","old":"21"}}
+{"step":27,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"fault","msg":"inject: fault event 2 at 327.126334ms: host.pause"}
+{"step":27,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"fault","msg":"inject: pause a"}
+{"step":27,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"sched","msg":"pause a"}
+{"step":27,"sim_ns":327126334,"host":"test","goroutine":"main","kind":"mark","msg":"mark: fault: host.pause #2","attrs":{"count":"2","name":"fault: host.pause"}}
+{"step":28,"sim_ns":425821237,"host":"test","goroutine":"main","kind":"fault","msg":"inject: host.pause ends"}
+{"step":28,"sim_ns":425821237,"host":"test","goroutine":"main","kind":"fault","msg":"inject: resume a"}
+{"step":28,"sim_ns":425821237,"host":"test","goroutine":"main","kind":"sched","msg":"resume a"}
+{"step":29,"sim_ns":425821237,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #23","attrs":{"count":"23","name":"ticked"}}
+{"step":29,"sim_ns":425821237,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 22 -\u003e 23","attrs":{"name":"n","new":"23","old":"22"}}
+{"step":30,"sim_ns":435820257,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #24","attrs":{"count":"24","name":"ticked"}}
+{"step":30,"sim_ns":435820257,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 23 -\u003e 24","attrs":{"name":"n","new":"24","old":"23"}}
+{"step":31,"sim_ns":445819278,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #25","attrs":{"count":"25","name":"ticked"}}
+{"step":31,"sim_ns":445819278,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 24 -\u003e 25","attrs":{"name":"n","new":"25","old":"24"}}
+{"step":32,"sim_ns":455818298,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #26","attrs":{"count":"26","name":"ticked"}}
+{"step":32,"sim_ns":455818298,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 25 -\u003e 26","attrs":{"name":"n","new":"26","old":"25"}}
+{"step":33,"sim_ns":465817318,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #27","attrs":{"count":"27","name":"ticked"}}
+{"step":33,"sim_ns":465817318,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 26 -\u003e 27","attrs":{"name":"n","new":"27","old":"26"}}
+{"step":34,"sim_ns":475816338,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #28","attrs":{"count":"28","name":"ticked"}}
+{"step":34,"sim_ns":475816338,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 27 -\u003e 28","attrs":{"name":"n","new":"28","old":"27"}}
+{"step":35,"sim_ns":485815359,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #29","attrs":{"count":"29","name":"ticked"}}
+{"step":35,"sim_ns":485815359,"host":"a","goroutine":"a.main","kind":"watch","msg":"watch: n: 28 -\u003e 29","attrs":{"name":"n","new":"29","old":"28"}}
+{"step":36,"sim_ns":495814379,"host":"a","process":"a","goroutine":"a.main","kind":"mark","msg":"mark: ticked #30","attrs":{"count":"30","name":"ticked"}}
+{"step":36,"sim_ns":495814379,"host":"a","goroutine":"a.main","kind":"check","msg":"failed: invariant \"count under 30\" broken: count is 30","attrs":{"check":"count under 30","kind":"always"}}
