@@ -138,7 +138,7 @@
 //   - [labeled-select] A labeled select's label moves to the switch that
 //     runs its case bodies, so a break to it leaves the same statement.
 //   - [foreign-select] A select case receiving from a channel that stays
-//     raw (another package's) receives from dst.RecvOnly(ch): it builds,
+//     raw (of a package the run doesn't migrate) receives from dst.RecvOnly(ch): it builds,
 //     and the real World waits on it as before (a simulated World can't,
 //     as reported). A select sending on one is reported and left.
 //   - [foreign-by-type] Whether a variable's channel is the package's own
@@ -267,6 +267,12 @@
 //     out files build on. An error in a package that compiled for that
 //     platform before is named with its position and platforms, and the
 //     run exits 1; with only undeclared __w left, it exits 3.
+//   - [migrates-together] Packages migrated in one run agree: one that uses
+//     a channel another declares (a call's result, a field, a parameter it
+//     hands one to) uses it as a dst.Chan if the run retypes it, and as a
+//     raw channel if it stays one. A package left out of the run that uses
+//     such a channel no longer compiles, before or after: the run says to
+//     name both in one.
 //   - [cgo-unchecked] A cgo package that cgo could not run on (a package
 //     it imports doesn't compile, or there is no C compiler for the
 //     platform) is named as not checked, not as an error; it doesn't
@@ -550,23 +556,38 @@ func main() {
 		fatal(err)
 	}
 	if packages.PrintErrors(pkgs) > 0 {
+		if usesMigrated(pkgs) {
+			fmt.Fprintln(os.Stderr, "dstmigrate: a package these import was migrated before them, and its channels are dst.Chan now: "+
+				"migrate a package together with those that use its channels, in one run (restore it from version control, then dstmigrate ./a ./b, or ./...)")
+		}
 		os.Exit(1)
 	}
 	seen := map[string]bool{}
 	out := output{written: map[string][]byte{}, original: map[string][]byte{}, placeholders: map[string][]byte{}}
 	ignored := ignoredFiles(pkgs)
 	threading.declare(pkgs)
-	for _, pkg := range pkgs {
-		if *tests && skipForTests(pkg, pkgs) {
-			continue
+	// Every package's raw channels first, a package's imports before it: one
+	// that uses another's channel must know whether this run retypes it.
+	migrators := map[*packages.Package]*migrator{}
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
+		if !slices.Contains(pkgs, pkg) || *tests && skipForTests(pkg, pkgs) {
+			return
 		}
 		tw, twPath := worldImport(*testWorld)
 		m := &migrator{testWorld: tw, testWorldPath: twPath, pkg: pkg.Types, fset: pkg.Fset, info: pkg.TypesInfo, worlds: worlds, maps: callMaps, gosched: gosched, threading: &threading, worldCtx: *worldCtxFlag}
 		m.missing = missingWorldFields(pkg.Types, worlds)
 		m.worlds = orWorlds(worlds, m.missing, pkg.Syntax)
-		marked := hasMarker(pkg.Syntax)
 		m.atomics = planAtomics(pkg.Syntax, pkg.TypesInfo, pkg.Types, pkg.Fset)
 		m.sharedRaw(pkg.Syntax)
+		m.shareRaw(pkg.Syntax)
+		migrators[pkg] = m
+	})
+	for _, pkg := range pkgs {
+		m := migrators[pkg]
+		if m == nil {
+			continue
+		}
+		marked := hasMarker(pkg.Syntax)
 		for i, f := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[i]
 			if strings.HasSuffix(name, ".go") == false || seen[name] {
@@ -669,7 +690,7 @@ func main() {
 		compiles = compileCheck(out, checkPatterns(pkgs, flag.Args()), ignored, *dryRun, *tests)
 	}
 	if unwired.places > 0 {
-		fmt.Fprintf(os.Stderr, "dstmigrate: %s, in %d files (listed above): the code won't compile until each is given one (-world, -world-param or -world-field, or by hand)\n",
+		fmt.Fprintf(os.Stderr, "dstmigrate: %s, in %d files (listed above): the code won't compile until each is given one (-world, -world-param or -world-field, or by hand; by hand, a file may need its import of "+dstPath+" back: goimports adds it)\n",
 			needWorld(unwired.places), unwired.files)
 	}
 	for _, name := range slices.Sorted(maps.Keys(gosched)) {
@@ -959,8 +980,9 @@ func (m *migrator) isChan(e ast.Expr) bool {
 	return true
 }
 
-// foreign reports whether e is a channel from another package: a call to
-// a function or method declared there, or a field of a type declared there.
+// foreign reports whether e is a channel from another package that stays
+// raw: a call to a function or method declared there, or a field of a type
+// declared there, unless this run retypes it with its package.
 func (m *migrator) foreign(e ast.Expr) bool {
 	var obj types.Object
 	switch x := ast.Unparen(e).(type) {
@@ -988,7 +1010,10 @@ func (m *migrator) foreign(e ast.Expr) bool {
 	if fn, ok := obj.(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "time" && (fn.Name() == "After" || fn.Name() == "Tick") {
 		return false // the migration makes it the World's
 	}
-	return obj != nil && obj.Pkg() != nil && obj.Pkg() != m.pkg
+	if obj == nil || obj.Pkg() == nil || obj.Pkg() == m.pkg {
+		return false
+	}
+	return !m.ours(obj.Pkg()) || m.rawElsewhere(obj)
 }
 
 func (m *migrator) warn(n ast.Node, msg string) {
@@ -2563,7 +2588,7 @@ func (m *migrator) rawChans(f *ast.File) (map[types.Object]bool, map[ast.Node]bo
 				return true
 			}
 			for i, a := range n.Args {
-				if o := isChanVar(a); o != nil && !raw[o] && takesChan(fn, i) {
+				if o := isChanVar(a); o != nil && !raw[o] && takesChan(fn, i) && !m.retypedParam(fn, i) {
 					raw[o] = true
 					m.warn(a, ast.Unparen(a).(*ast.Ident).Name+" is handed to "+fn.Pkg().Name()+"."+fn.Name()+", which takes a raw channel: it stays one, and waiting on it can't be simulated"+
 						map[bool]string{true: " (signal.Notify: use dst.NotifyContext)"}[fn.Pkg().Path() == "os/signal"])

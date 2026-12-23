@@ -228,10 +228,14 @@
 //     body makes a World operation (a function or method of dst other
 //     than those that only read, like Now, Rand and Logf; a call given a
 //     *dst.World; or a call to a function or method of the package that
-//     makes one, transitively) is reported, so is such a range over
-//     maps.Keys, Values or All (called there, collected by slices.Collect
-//     or AppendSeq, or through a variable the file never hands to a sort;
-//     slices.Sorted and SortedFunc are quiet), as are sync.Map.Range and
+//     makes one, transitively; or one to an interface's method that a
+//     type of the package implements so, or one for its effect, returning
+//     nothing or only an error, to a method of an interface the package
+//     declares) is reported, so is such a range
+//     over maps.Keys, Values or All (called there, collected by
+//     slices.Collect or AppendSeq, or through a variable the file never
+//     hands to a sort; slices.Sorted and SortedFunc are quiet) and over a
+//     slice filled in a range over a map and never sorted, as are sync.Map.Range and
 //     reflect.Value's MapRange and MapKeys. A map range whose body only
 //     computes, logs or reads the clock is not.
 //   - [flags-setup-state] In a _test.go file of any package, a setup

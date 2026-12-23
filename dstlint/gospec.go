@@ -80,9 +80,15 @@ func runtimeRules(pass *analysis.Pass, f *ast.File, worldFuncs map[types.Object]
 					if _, isMap := t.Underlying().(*types.Map); isMap {
 						what = "a map"
 					}
-					if what != "" && makesWorldOp(pass, n.Body, worldFuncs) {
+					if what == "" {
+						return true
+					}
+					if makesWorldOp(pass, n.Body, worldFuncs) {
 						report(ruleMapOrder)(n.Pos(), "range over %s makes World operations in map order, which Go randomizes, so a seed's runs differ: "+
 							"range over sorted keys (slices.Sorted(maps.Keys(m)))", what)
+					} else if call := effectCall(pass, n.Body); call != "" {
+						report(ruleMapOrder)(n.Pos(), "range over %s calls %s, whose implementations may make World operations, in map order, which Go randomizes, so a seed's runs differ: "+
+							"range over sorted keys (slices.Sorted(maps.Keys(m)))", what, call)
 					}
 				}
 			case *ast.BinaryExpr:
@@ -240,13 +246,81 @@ func makesWorldOp(pass *analysis.Pass, n ast.Node, worldFuncs map[types.Object]b
 		if c, ok := n.(*ast.CallExpr); ok && !found {
 			if worldOp(pass, c) {
 				found = true
-			} else if fn := callee(pass, c); fn != nil && worldFuncs[fn.Origin()] {
+			} else if fn := callee(pass, c); fn != nil && (worldFuncs[fn.Origin()] || viaInterface(pass, fn, worldFuncs)) {
 				found = true
 			}
 		}
 		return !found
 	})
 	return found
+}
+
+// effectCall names a call in n made for its effect (it returns nothing, or
+// only an error) on an interface the package declares, or "": what
+// implements it, in whatever package, is likely simulated code too.
+func effectCall(pass *analysis.Pass, n ast.Node) string {
+	found := ""
+	ast.Inspect(n, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || found != "" {
+			return found == ""
+		}
+		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		named, ok := types.Unalias(pass.TypesInfo.TypeOf(sel.X)).(*types.Named)
+		if !ok || named.Obj().Pkg() != pass.Pkg || !types.IsInterface(named) {
+			return true
+		}
+		fn := callee(pass, c)
+		if fn == nil {
+			return true
+		}
+		switch res := fn.Signature().Results(); {
+		case res.Len() == 0, res.Len() == 1 && types.Identical(res.At(0).Type(), types.Universe.Lookup("error").Type()):
+			found = named.Obj().Name() + "." + fn.Name()
+		}
+		return found == ""
+	})
+	return found
+}
+
+// viaInterface reports whether fn is an interface's method that a type of
+// the package implements with one that makes a World operation.
+func viaInterface(pass *analysis.Pass, fn *types.Func, worldFuncs map[types.Object]bool) bool {
+	recv := fn.Signature().Recv()
+	if recv == nil {
+		return false
+	}
+	iface, ok := recv.Type().Underlying().(*types.Interface)
+	if !ok {
+		return false
+	}
+	for o := range worldFuncs {
+		m, ok := o.(*types.Func)
+		if !ok || m.Name() != fn.Name() || m.Signature().Recv() == nil {
+			continue
+		}
+		t := m.Signature().Recv().Type()
+		if p, ok := t.(*types.Pointer); ok {
+			t = p.Elem()
+		}
+		if types.Implements(types.NewPointer(t), iface) {
+			return true
+		}
+		// A type of the package that embeds t has the method too.
+		for _, name := range pass.Pkg.Scope().Names() {
+			tn, ok := pass.Pkg.Scope().Lookup(name).(*types.TypeName)
+			if !ok || types.IsInterface(tn.Type()) || !types.Implements(types.NewPointer(tn.Type()), iface) {
+				continue
+			}
+			if got, _, _ := types.LookupFieldOrMethod(tn.Type(), true, pass.Pkg, fn.Name()); got == o {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // worldFuncs are the package's functions and methods that make a World
@@ -276,8 +350,8 @@ func worldFuncs(pass *analysis.Pass) map[types.Object]bool {
 
 // mapOrdered names the maps function (maps.Keys, Values or All) whose
 // order e's elements come in, or "": the call itself, slices.Collect or
-// AppendSeq of it, or a variable f sets from one and never hands to a
-// sort.
+// AppendSeq of it, or a variable f sets from one, or appends to in a range
+// over one or over a map, and never hands to a sort.
 func mapOrdered(pass *analysis.Pass, f *ast.File, e ast.Expr, seen map[types.Object]bool) string {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
@@ -319,12 +393,46 @@ func mapOrdered(pass *analysis.Pass, f *ast.File, e ast.Expr, seen map[types.Obj
 						set(n.Names[i], n.Values[i])
 					}
 				}
+			case *ast.RangeStmt:
+				if what == "" && appendsTo(pass, n.Body, v) {
+					if t := pass.TypesInfo.TypeOf(n.X); t != nil {
+						if _, isMap := t.Underlying().(*types.Map); isMap {
+							what = v.Name() + " (filled by a range over a map)"
+						} else {
+							what = mapOrdered(pass, f, n.X, seen)
+						}
+					}
+				}
 			}
 			return what == ""
 		})
 		return what
 	}
 	return ""
+}
+
+// appendsTo reports whether body appends something other than constants to
+// v.
+func appendsTo(pass *analysis.Pass, body *ast.BlockStmt, v *types.Var) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || found || len(c.Args) < 2 {
+			return !found
+		}
+		fn, ok := ast.Unparen(c.Fun).(*ast.Ident)
+		if !ok || pass.TypesInfo.Uses[fn] != types.Universe.Lookup("append") {
+			return true
+		}
+		if to, ok := ast.Unparen(c.Args[0]).(*ast.Ident); !ok || pass.TypesInfo.Uses[to] != v {
+			return true
+		}
+		for _, a := range c.Args[1:] {
+			found = found || pass.TypesInfo.Types[a].Value == nil
+		}
+		return !found
+	})
+	return found
 }
 
 // sortedSomewhere reports whether f hands v to a sort: a function of

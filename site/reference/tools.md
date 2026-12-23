@@ -257,8 +257,10 @@ reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
 World operations made in map iteration order (`maps.Keys`, `Values` and
-`All` too, unless sorted), and the runner's
-determinism check catches the rest.
+`All` too, and a slice filled from a map, unless sorted). A call through
+an interface counts when a type of the package implements it with one, or
+when the package declares the interface and the call returns nothing or
+only an error. The runner's determinism check catches the rest.
 
 ## dstbench
 

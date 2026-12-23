@@ -175,7 +175,10 @@ Causes, most common first:
 1. **Map iteration order.** Sort the keys.
 2. **A real clock or real randomness,** such as a `time.Now` or
    `math/rand` call that was missed, often because it was passed as a
-   function value.
+   function value, or because a library you call makes it: a constructor
+   that stamps its result with `time.Now()` differs only when the two runs
+   fall in different seconds, so the seed fails now and then. Set the field
+   from `w.Now()`.
 3. **A goroutine the World didn't start.** In it, `dst.Current()`
    returns the real World.
 4. **State shared between seeds,** such as a `sync.Pool`.

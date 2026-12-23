@@ -5,7 +5,11 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
+	"slices"
+	"strconv"
 	"strings"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // A select that sends on a channel the migration leaves raw can't become
@@ -183,5 +187,47 @@ func (m *migrator) keepRawSelectTimers(f *ast.File) {
 			}
 		}
 		return true
+	})
+}
+
+// rawKey names a variable, field or parameter across packages: by its
+// place, as a package loaded with its tests has objects of its own.
+func rawKey(fset *token.FileSet, o types.Object) string {
+	p := fset.Position(o.Pos())
+	return p.Filename + ":" + strconv.Itoa(p.Line) + ":" + o.Name()
+}
+
+// shareRaw records what stays raw in this package, for the packages of the
+// run that import it.
+func (m *migrator) shareRaw(files []*ast.File) {
+	if m.threading.raw == nil {
+		m.threading.raw = map[string]bool{}
+	}
+	for _, f := range files {
+		raw, _ := m.rawChans(f)
+		for o := range raw {
+			m.threading.raw[rawKey(m.fset, o)] = true
+		}
+	}
+}
+
+// rawElsewhere reports whether o, of another package of the run, stays a
+// raw channel there. A function's result never does.
+func (m *migrator) rawElsewhere(o types.Object) bool {
+	return m.threading.raw[rawKey(m.fset, o)]
+}
+
+// retypedParam reports whether fn, of another package of the run, takes a
+// dst.Chan as argument i once migrated.
+func (m *migrator) retypedParam(fn *types.Func, i int) bool {
+	ps := fn.Origin().Signature().Params()
+	return m.ours(fn.Pkg()) && ps.Len() > 0 && !m.rawElsewhere(ps.At(min(i, ps.Len()-1)))
+}
+
+// usesMigrated reports whether pkgs fail to compile for using a dst.Chan
+// as a channel: what they import was migrated without them.
+func usesMigrated(pkgs []*packages.Package) bool {
+	return slices.ContainsFunc(pkgs, func(p *packages.Package) bool {
+		return slices.ContainsFunc(p.Errors, func(e packages.Error) bool { return strings.Contains(e.Msg, "dst.Chan[") })
 	})
 }

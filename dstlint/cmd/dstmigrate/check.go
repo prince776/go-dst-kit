@@ -373,6 +373,14 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, 
 	for _, line := range order {
 		fmt.Fprintf(os.Stderr, "  %s [%s]\n", line, strings.Join(found[line], ", "))
 	}
+	outside := func(l string) bool {
+		file, _, _ := strings.Cut(l, ".go:")
+		_, ours := out.written[file+".go"]
+		return !ours && strings.Contains(l, "dst.Chan[")
+	}
+	if slices.ContainsFunc(order, outside) {
+		fmt.Fprintln(os.Stderr, "A package this run didn't migrate uses a channel it retyped: name both in one run (dstmigrate ./a ./b, or ./...).")
+	}
 	if !tests && slices.ContainsFunc(order, func(l string) bool { return strings.Contains(l, "_test.go:") }) {
 		fmt.Fprintln(os.Stderr, "Test files were not rewritten: -tests rewrites them too.")
 	}
