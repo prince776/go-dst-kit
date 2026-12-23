@@ -25,6 +25,12 @@ type Cond struct {
 	init    sync.Mutex                      // guards setting it (a Cond made as a literal)
 	waiters atomic.Int32                    // simulated goroutines parked in Wait
 	s       atomic.Pointer[sched.Scheduler] // the last waiters' (checkShared)
+
+	// The last wait's: whose, L's mark once it was released, and the time
+	// (missable).
+	waitBy   atomic.Pointer[sched.Task]
+	waitMark atomic.Uint64
+	waitAt   atomic.Int64
 }
 
 // NewCond returns a Cond with locker l. Its real-World half is set up
@@ -60,6 +66,9 @@ func (c *Cond) WaitAs(why string) {
 		// the lock from the other simulation's goroutines.
 		sched.RaceOff()
 		checkShared(s, "dst.Cond", false, prev)
+		c.waitBy.Store(t)
+		c.waitMark.Store(lockMark(c.L))
+		c.waitAt.Store(int64(s.Now()))
 		c.waiters.Add(1)
 		s.ParkOn(c, why)
 		c.waiters.Add(-1)
@@ -113,7 +122,10 @@ func (c *Cond) WaitAsFor(why string, d time.Duration) {
 	tm.Stop()
 }
 
-// Signal wakes one goroutine waiting on c, if there is any.
+// Signal wakes one goroutine waiting on c, if there is any. Called without
+// c.L, it can come just before a goroutine that has checked its condition
+// begins to wait, and be lost, in a simulation too
+// ([unlocked-signal-may-miss]).
 func (c *Cond) Signal() {
 	if sched.Active() && c.simWake(false) { // inlined: the real World's cost is the flag
 		return
@@ -145,6 +157,17 @@ func (c *Cond) simWake(all bool) bool {
 		sched.RaceOn()
 		return false
 	} // else the waiters' scheduler, running a callback between steps
+	if n, last := s.Waiting(c); c.missable(s, last) {
+		s.Logf("a Signal or Broadcast without the lock comes before %s waits: it is missed", last)
+		for ; n > 1; n-- {
+			s.WakeOne(c)
+			if !all {
+				break
+			}
+		}
+		sched.RaceOn()
+		return true
+	}
 	if all {
 		s.WakeAll(c)
 	} else {
@@ -152,6 +175,34 @@ func (c *Cond) simWake(all bool) bool {
 	}
 	sched.RaceOn()
 	return true
+}
+
+// missable reports whether a Signal or Broadcast by the running goroutine
+// misses last, the last goroutine in c's queue. In Go that one may still be
+// between its check of the condition and its Wait, holding c.L, until
+// someone else takes c.L: so while no one has (nor asked who waits), and at
+// the instant it began to wait, a quarter of the signals miss it.
+func (c *Cond) missable(s *sched.Scheduler, last *sched.Task) bool {
+	mark := lockMark(c.L)
+	return mark != 0 && mark == c.waitMark.Load() && last != nil && last == c.waitBy.Load() &&
+		int64(s.Now()) == c.waitAt.Load() && !s.LookedSince(mark) &&
+		s.InTask() && !s.Hooking() && s.OneIn(4)
+}
+
+// lockMark is when l was last taken or released, 0 if l isn't a lock that
+// says so.
+func lockMark(l sync.Locker) uint64 {
+	switch l := l.(type) {
+	case *Mutex:
+		if l != nil {
+			return l.last.Value()
+		}
+	case *RWMutex:
+		if l != nil {
+			return l.last.Value()
+		}
+	}
+	return 0
 }
 
 // realCond is the real World's sync.Cond, set up on first use for a Cond

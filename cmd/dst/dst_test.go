@@ -979,7 +979,7 @@ func TestBundleNamesEnv(t *testing.T) {
 	if !reflect.DeepEqual(b.Manifest.Env, want) {
 		t.Errorf("the bundle's environment = %+v, want %+v", b.Manifest.Env, want)
 	}
-	if got := bundle.EnvPrefix(b.Manifest.Env); got != "FIXTURE_PLANT=… " {
+	if got := bundle.EnvPrefix(b.Manifest.Env); got != "FIXTURE_PLANT=\"${FIXTURE_PLANT?}\" " {
 		t.Errorf("the replay prefix = %q, want the set variable alone, with … for its value", got)
 	}
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -991,7 +991,7 @@ func TestBundleNamesEnv(t *testing.T) {
 		return nil
 	})
 	var out, errw bytes.Buffer
-	if code := run([]string{"explain", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), "replay: FIXTURE_PLANT=… go test ") {
+	if code := run([]string{"explain", dir}, &out, &errw); code != 0 || !strings.Contains(out.String(), "replay: FIXTURE_PLANT=\"${FIXTURE_PLANT?}\" go test ") {
 		t.Errorf("explain's replay line: exit %d\n%s%s", code, out.String(), errw.String())
 	}
 }

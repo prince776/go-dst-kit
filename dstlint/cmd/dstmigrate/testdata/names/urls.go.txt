@@ -1,0 +1,10 @@
+package main
+
+import "net/url"
+
+// urls is in a file of its own: p.go doesn't import net/url.
+func urls() chan *url.URL {
+	c := make(chan *url.URL, 1)
+	c <- &url.URL{Host: "example.com"}
+	return c
+}

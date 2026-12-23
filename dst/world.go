@@ -43,6 +43,14 @@
 // Verified:
 //   - [same-code-both-worlds] The contract suite passes unchanged against
 //     the real World and the simulated one.
+//   - [unlocked-signal-may-miss] In a simulation, a Cond's Signal or
+//     Broadcast by a goroutine that doesn't hold its L (a *Mutex or
+//     *RWMutex) can miss a goroutine that began to wait at that instant,
+//     if nobody has taken L since: in Go that goroutine may have checked
+//     its condition and not be waiting yet. A Signal under L, or after
+//     changing the condition under L (in a callback too), never misses,
+//     nor does one by a crash hook or after asking what the goroutines
+//     wait on (Host.Waiting).
 //   - [cond-wakes-within-step] In a simulation, a Cond's Signal and
 //     Broadcast wake its waiters from a goroutine, from a callback the
 //     scheduler runs between steps (a timer, a crash hook), and from a

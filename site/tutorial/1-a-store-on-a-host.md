@@ -77,7 +77,7 @@ $ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times
     faults: none
     ...
-    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
+    replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
 ```
 
 All three clients read version 0, then slept while the others ran. With

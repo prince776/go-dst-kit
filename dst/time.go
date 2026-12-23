@@ -10,6 +10,12 @@ import (
 // Timer is time.Timer for a World.
 //
 // Verified:
+//   - [timers-match-go] A small program of Sleeps, AfterFuncs with their
+//     Stops, selects on two timers and a Mutex has in a simulation, over
+//     the seeds, the outcomes Go's rules allow it and no other; with exact
+//     time, those in which time passes only while all goroutines wait, and
+//     then goroutines that hold and ask for locks at different times get
+//     them in the order Go gives them (internal/outcomes).
 //   - [timer-chans-receive-only] A Timer's and a Ticker's C, and Done's
 //     channel, are receive-only in both Worlds, as time.Timer.C and
 //     ctx.Done() are: Send, TrySend, OnSend and Close panic on them.

@@ -47,10 +47,12 @@
 //     so; one that answers a job it wasn't given fails Do, saying so.
 //   - [hung-worker-is-one-job] A worker that never answers its job and
 //     never ends (blocked outside any run) doesn't keep Do waiting past
-//     this process's own -test.timeout: the worker's is shorter, so its
-//     testing package ends it first, and the job is a crashed job with
-//     "test timed out" and what the worker printed. With no
-//     -test.timeout there is no limit, as for any test.
+//     this process's own -test.timeout: the worker's (Spawn.Ends, else a
+//     margin short of this process's) is shorter, so its testing package
+//     ends it first, and the job is a crashed job (Crash.TimedOut, with
+//     how long it Ran) with "test timed out" and what the worker printed.
+//     With no -test.timeout and no Ends there is no limit, as for any
+//     test.
 //   - [refused-worker-is-silent] A worker whose hello is another
 //     version's, or for another call (Spawn.Tag), is killed: Do fails
 //     saying so, and gives out none of its answers.
@@ -67,6 +69,9 @@
 //     the replacement of the first worker to come free. Under either, a
 //     job whose NotAfter has passed before it started never starts and has
 //     no outcome.
+//   - [dispatch-is-constant] Handing out a job costs the same however
+//     many are waiting: a sweep's time grows with its seeds, not their
+//     square. Jobs still start in order, follow-ups first.
 //   - [worker-heap-default] With no heap budget given, a worker's is a
 //     quarter of the machine's physical memory shared by the n workers,
 //     at least 128 MiB and at most 1 GiB (DefaultHeap); 1 GiB where
@@ -139,6 +144,11 @@ type Outcome struct {
 type Crash struct {
 	How    string
 	Output string
+	// TimedOut: the worker was ended by its own timeout (Spawn.Ends, or
+	// childTimeout) with the job unanswered, after Ran on it. Whether the
+	// job hung or just ran out of time is the caller's to judge.
+	TimedOut bool
+	Ran      time.Duration
 }
 
 // Handler answers one job's body.
@@ -162,6 +172,7 @@ type Executor interface {
 type inProcess struct {
 	n      int
 	handle Handler
+	looked int // the last Do's queue.looked
 }
 
 // InProcess runs up to n jobs at once in goroutines of this process.
@@ -170,7 +181,7 @@ func InProcess(n int, handle Handler) Executor { return &inProcess{n: max(n, 1),
 func (e *inProcess) Close() error { return nil }
 
 func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
-	q := &queue{pending: jobs}
+	q := newQueue(jobs)
 	type done struct{ o Outcome }
 	results := make(chan done)
 	var mu sync.Mutex
@@ -198,6 +209,7 @@ func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 	for {
 		mu.Lock()
 		if q.expire(time.Now()).empty() && running == 0 {
+			e.looked = q.looked
 			finished = true
 			cond.Broadcast()
 			mu.Unlock()
@@ -215,35 +227,99 @@ func (e *inProcess) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 }
 
 // queue is the jobs to start: follow-ups first, in order, then the rest.
+// A dispatch costs the same however many jobs wait: the queue counts what
+// it would otherwise search for ([dispatch-is-constant]).
 type queue struct {
-	urgent, pending []Job
+	urgent, pending jobList
+	// due is no later than the earliest NotAfter of a waiting job (zero:
+	// none has one): before it, nothing can have expired.
+	due time.Time
+	// looked counts the jobs examined or moved, for [dispatch-is-constant].
+	looked int
 }
 
-func (q *queue) empty() bool { return len(q.urgent) == 0 && len(q.pending) == 0 }
+// jobList is waiting jobs in order, and how many of them are Fresh.
+type jobList struct {
+	jobs  []Job
+	fresh int
+}
+
+// newQueue is a queue of a copy of jobs.
+func newQueue(jobs []Job) *queue {
+	q := &queue{}
+	q.push(&q.pending, jobs)
+	return q
+}
+
+func (q *queue) push(l *jobList, jobs []Job) {
+	for _, j := range jobs {
+		if j.Fresh {
+			l.fresh++
+		}
+		q.note(j.NotAfter)
+	}
+	l.jobs = append(l.jobs, jobs...)
+}
+
+func (q *queue) note(notAfter time.Time) {
+	if !notAfter.IsZero() && (q.due.IsZero() || notAfter.Before(q.due)) {
+		q.due = notAfter
+	}
+}
+
+func (q *queue) empty() bool { return len(q.urgent.jobs) == 0 && len(q.pending.jobs) == 0 }
+
+// hasFresh reports whether a Fresh job waits.
+func (q *queue) hasFresh() bool { return q.urgent.fresh+q.pending.fresh > 0 }
 
 // expire drops the jobs whose NotAfter has passed, and returns q.
 func (q *queue) expire(now time.Time) *queue {
-	for _, l := range []*[]Job{&q.urgent, &q.pending} {
-		*l = slices.DeleteFunc(*l, func(j Job) bool { return !j.NotAfter.IsZero() && !now.Before(j.NotAfter) })
+	if q.due.IsZero() || now.Before(q.due) {
+		return q
+	}
+	q.due = time.Time{}
+	for _, l := range []*jobList{&q.urgent, &q.pending} {
+		q.looked += len(l.jobs)
+		l.jobs = slices.DeleteFunc(l.jobs, func(j Job) bool {
+			gone := !j.NotAfter.IsZero() && !now.Before(j.NotAfter)
+			if !gone {
+				q.note(j.NotAfter)
+			} else if j.Fresh {
+				l.fresh--
+			}
+			return gone
+		})
 	}
 	return q
 }
 
 func (q *queue) add(more []Job, stop bool) {
-	q.urgent = append(q.urgent, more...)
+	q.push(&q.urgent, more)
 	if stop {
-		q.pending = nil
+		q.pending = jobList{}
 	}
 }
+
+// clear drops every waiting job.
+func (q *queue) clear() { q.urgent, q.pending = jobList{}, jobList{} }
 
 // next takes the first job ok accepts, follow-ups first; ok(job) false
 // for every one leaves them all (a zero Job, with q unchanged: the caller
 // checked).
 func (q *queue) next(ok func(Job) bool) Job {
-	for _, l := range []*[]Job{&q.urgent, &q.pending} {
-		for i, j := range *l {
+	for _, l := range []*jobList{&q.urgent, &q.pending} {
+		for i, j := range l.jobs {
+			q.looked++
 			if ok(j) {
-				*l = append((*l)[:i:i], (*l)[i+1:]...)
+				// The jobs ahead of it move up one, and the front goes: no
+				// cost in the jobs behind.
+				q.looked += i
+				copy(l.jobs[1:i+1], l.jobs[:i])
+				l.jobs[0] = Job{} // let the body go
+				l.jobs = l.jobs[1:]
+				if j.Fresh {
+					l.fresh--
+				}
 				return j
 			}
 		}
@@ -252,8 +328,9 @@ func (q *queue) next(ok func(Job) bool) Job {
 }
 
 func (q *queue) find(ok func(Job) bool) bool {
-	for _, l := range [][]Job{q.urgent, q.pending} {
-		for _, j := range l {
+	for _, l := range []*jobList{&q.urgent, &q.pending} {
+		for _, j := range l.jobs {
+			q.looked++
 			if ok(j) {
 				return true
 			}
@@ -300,6 +377,9 @@ type Spawn struct {
 	//     Executor's Do fails, naming the race log, rather than the worker's
 	//     races going uncounted.
 	RaceLog bool
+	// Ends, if not zero, is when a worker still running is ended by its
+	// testing package (its -test.timeout); zero: childTimeout's.
+	Ends time.Time
 }
 
 // RaceLogEnv names, in a worker started with Spawn.RaceLog, its race
@@ -329,7 +409,10 @@ type workers struct {
 	budget Budget
 	events chan event
 	live   []*worker
+	looked int // the last Do's queue.looked
 	nextID int
+	// ready: some worker has said hello, so the test does reach the call.
+	ready bool
 	// Usage is the last report of every worker that has reported (ended
 	// ones too): a caller sums their counters.
 	mu    sync.Mutex
@@ -349,7 +432,9 @@ type worker struct {
 	refused bool // its hello was another version's or another call's: killed, its answers dropped
 	exited  chan struct{}
 	waitErr error
-	tmpDir  string // the worker's TMPDIR, removed when it exits
+	tmpDir  string    // the worker's TMPDIR, removed when it exits
+	ends    time.Time // when its -test.timeout ends it; zero: never
+	since   time.Time // when its job was sent, or its hello if later
 }
 
 type event struct {
@@ -408,6 +493,9 @@ func (e *workers) start() (*worker, error) {
 	} else {
 		w.cmd = command(e.spawn, workerEnv+"=1")
 	}
+	if d := timeoutOf(w.cmd.Args); d > 0 {
+		w.ends = time.Now().Add(d)
+	}
 	w.cmd.Env = append(w.cmd.Env, workerProcs()...)
 	if w.tmpDir != "" {
 		w.cmd.Env = append(w.cmd.Env, "TMPDIR="+w.tmpDir)
@@ -453,7 +541,8 @@ func (e *workers) start() (*worker, error) {
 }
 
 func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
-	q := &queue{pending: jobs}
+	q := newQueue(jobs)
+	defer func() { e.looked = q.looked }()
 	running := 0
 	var failure error
 	dispatch := func() error {
@@ -475,7 +564,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			// has run no job, so spawn one under n, or retire an idle worker
 			// so its replacement — fresh — takes it; with every worker busy,
 			// it waits for the first to come free.
-			if q.find(func(j Job) bool { return j.Fresh }) {
+			if q.hasFresh() {
 				if active < e.n {
 					w, err := e.start()
 					if err != nil {
@@ -549,7 +638,8 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 				if err == nil && ev.m.Tag != e.spawn.Tag {
 					err = fmt.Errorf("execution: a worker for %s reached a different call: it serves %q, this process %q", e.spawn.Test, ev.m.Tag, e.spawn.Tag)
 				}
-				w.hello = true
+				w.hello, e.ready = true, e.ready || err == nil
+				w.since = time.Now()
 				if err != nil {
 					// Refused: nothing it says is an answer, and it may
 					// never say anything. It ends here; so does Do.
@@ -592,7 +682,12 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 		} else {
 			// The worker ended.
 			e.remove(w)
-			if !w.hello && failure == nil {
+			timedOut := !w.ends.IsZero() && (!time.Now().Before(w.ends) || strings.Contains(w.out.since(), "panic: test timed out after"))
+			// A worker started so late that its timeout came before its
+			// hello, when others had got ready: its job ran out of time,
+			// the call is reached.
+			late := timedOut && !w.hello && e.ready && !e.spawn.Ends.IsZero()
+			if !w.hello && !late && failure == nil {
 				if out := w.out.all(); strings.Contains(out, "panic: test timed out after") {
 					failure = fmt.Errorf("execution: a worker (%s) hung before it was ready: it reached no sweep before the test's timeout (-test.timeout; a worker is ended a little before it); its goroutines when it was ended:\n%s", e.spawn.Test, tail(out, 16000))
 				} else {
@@ -604,12 +699,16 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 				running--
 				if w.refused {
 					// Its job has no outcome: Do fails.
-				} else if w.hello {
+				} else if w.hello || late {
 					h := how(w.waitErr, w.out.since())
 					if ev.err != io.EOF {
 						h = fmt.Sprintf("the worker sent what is not a message of the protocol (%v), and was killed", ev.err)
 					}
-					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: &Crash{How: h, Output: w.out.since()}})
+					c := &Crash{How: h, Output: w.out.since(), TimedOut: timedOut}
+					if w.hello {
+						c.Ran = time.Since(w.since)
+					}
+					more, stop := out(Outcome{ID: j.ID, Worker: w.id, Crash: c})
 					q.add(more, stop)
 				} else {
 					q.add([]Job{*j}, false) // never started: put it back (Do fails below)
@@ -617,8 +716,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 			}
 		}
 		if failure != nil {
-			q.add(nil, true)
-			q.urgent = nil
+			q.clear()
 			continue
 		}
 		if err := dispatch(); err != nil {
@@ -630,6 +728,7 @@ func (e *workers) Do(jobs []Job, out func(Outcome) ([]Job, bool)) error {
 
 func (e *workers) send(w *worker, j Job) error {
 	w.job = &j
+	w.since = time.Now()
 	w.out.mark()
 	if err := w.w.Send(wire.Msg{Type: wire.Job, ID: j.ID, Body: j.Body}); err != nil {
 		// The worker is gone: its reader reports the end, and the job
@@ -817,7 +916,11 @@ func RunPattern(name string) string {
 func command(sp Spawn, env ...string) *exec.Cmd {
 	args := inherited()
 	args = append(args, "-test.run="+RunPattern(sp.Test), "-test.count=1", "-test.paniconexit0=false")
-	if d := childTimeout(); d > 0 {
+	d := childTimeout()
+	if !sp.Ends.IsZero() {
+		d = max(time.Until(sp.Ends), time.Second)
+	}
+	if d > 0 {
 		args = append(args, "-test.timeout="+d.String())
 	}
 	cmd := exec.Command(os.Args[0], args...)
@@ -867,6 +970,17 @@ func userGORACE() string {
 		}
 	}
 	return strings.Join(keep, " ")
+}
+
+// timeoutOf is the -test.timeout args give (the last one), 0 for none.
+func timeoutOf(args []string) time.Duration {
+	var d time.Duration
+	for _, a := range args {
+		if v, ok := strings.CutPrefix(a, "-test.timeout="); ok {
+			d, _ = time.ParseDuration(v)
+		}
+	}
+	return d
 }
 
 // started is when this process began (near enough: the package's init).

@@ -828,9 +828,11 @@ func (r *runner) sweep() Report {
 				break
 			}
 		}
-		if first != 0 && !(len(rep.Failed) > 0 && !opts.KeepGoing) { // a failure stopped it: reported
+		// A failure that stopped the sweep is its report, unless seeds in
+		// flight were cut off too.
+		if first != 0 && (len(r.unfinished) > 0 || !(len(rep.Failed) > 0 && !opts.KeepGoing)) {
 			rep.NotRun = len(paths) - rep.Runs
-			r.t.Errorf("%s", cutNote(rep.Runs, len(paths), first, r.deadline))
+			r.t.Errorf("%s%s", cutNote(rep.Runs, len(paths), first, r.deadline), r.unfinishedNote())
 		}
 	}
 	return rep
@@ -874,6 +876,18 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			debugMu.Lock()
 			defer debugMu.Unlock()
 		}
+		// A failing replay writes its bundle as a sweep does, unless it is
+		// one of the tools' own runs (a debugger, a state capture, the
+		// environment capture) or bundles are off ([replay-writes-bundle]).
+		var rn *runner
+		if opts.breakAt == 0 && *flagAt == 0 && opts.envBudget == 0 && bundleDir(t.Name(), k, path) != "" {
+			opts.replayOf = k
+			if execution.IsWorker() && os.Getenv(replayBundleEnv) == strconv.Itoa(k) {
+				o := opts
+				o.Parallel = 1
+				newRunner(t, o, setup) // the worker of the bundle's rerun: serves, and exits
+			}
+		}
 		t0 := time.Now()
 		if *flagAt != 0 {
 			chk, err := parseAtHash(*flagAtHash)
@@ -891,9 +905,9 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			// back with its result.
 			o := opts
 			o.Parallel = 1
-			rn := newRunner(t, o, setup) // in the worker: serves, and exits
+			rn = newRunner(t, o, setup) // in the worker: serves, and exits
+			defer rn.Close()
 			r = rn.Run([]Path{path}, variant{})[0]
-			rn.Close()
 			if logf != nil {
 				fmt.Fprint(os.Stdout, r.vlog)
 			}
@@ -935,15 +949,6 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			}
 			return Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
 		}
-		if *flagJSON != "" {
-			one := Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
-			if r.Err != nil {
-				one.Failed = []Result{r}
-			}
-			if err := writeJSON(*flagJSON, t.Name(), k-1, one, nil); err != nil {
-				t.Errorf("dsttest: -dst.json: %v", err)
-			}
-		}
 		if len(r.Path.Forks) > 0 && r.forked < len(r.Path.Forks) {
 			t.Logf("path %v: only %d of its %d forks were reached (the code changed since it was found?)", r.Path, r.forked, len(r.Path.Forks))
 		}
@@ -960,8 +965,31 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 				t.Logf("%s", line)
 			}
 		}
+		where, bundles := "", map[string]string{}
+		if r.Err != nil && opts.replayOf != 0 && !execution.IsWorker() {
+			if rn == nil {
+				o := opts
+				o.Parallel = 1
+				rn = newRunner(t, o, setup)
+				defer rn.Close()
+			}
+			env, note, dir := rn.failureBundle(t.Name(), k, r)
+			where = env.note + note
+			if dir != "" {
+				bundles[r.Path.String()] = dir
+			}
+		}
+		if *flagJSON != "" {
+			one := Report{FirstSeed: r.Seed, Runs: 1, Results: []Result{r}}
+			if r.Err != nil {
+				one.Failed = []Result{r}
+			}
+			if err := writeJSON(*flagJSON, t.Name(), k-1, one, bundles); err != nil {
+				t.Errorf("dsttest: -dst.json: %v", err)
+			}
+		}
 		if r.Err != nil {
-			t.Fatalf("seed %d: %v", r.Seed, r.Err)
+			t.Fatalf("seed %d: %v%s", r.Seed, r.Err, where)
 		}
 		return Report{FirstSeed: r.Seed, Runs: 1, Coverage: r.Coverage, NilWorlds: r.NilWorlds, SimTime: r.SimTime, Steps: r.Steps, Results: []Result{r}}
 	}
@@ -1040,28 +1068,24 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 			break
 		}
 		where := ""
-		if i == 0 { // the first failing seed's bundle ([bundle-replays])
-			// The environment capture (the replay line names what it read:
-			// [bundle-names-env]) runs beside the bundle's rerun: two
-			// replays of one path, in processes of their own, at once
-			// ([env-capture-bounded]).
-			envc := make(chan testEnv, 1)
-			go func() { envc <- recordEnv(t.Name(), k, r) }()
-			dir, err := run.bundle(r)
-			env = <-envc
-			where = env.note
-			switch {
-			case err != nil:
-				where += "\nbundle: none: " + err.Error()
-			case dir != "":
-				if err := addEnvToBundle(dir, env); err != nil {
-					where += "\nenvironment: not in the bundle: " + err.Error()
-				}
-				where += "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir) + bundleWarnings(dir)
+		var end *EndedError
+		if i == 0 && errors.As(r.Err, &end) && end.hung() && !run.cutoff.IsZero() && !time.Now().Before(run.cutoff) {
+			// Running it again would hang past the test's own deadline,
+			// and lose this report.
+			where = "\nbundle: none: the seed was still running when the test's time was up: no time to run it again"
+		} else if i == 0 { // the first failing seed's bundle ([bundle-replays])
+			var note, dir string
+			env, note, dir = run.failureBundle(t.Name(), k, r)
+			where = env.note + note
+			if dir != "" {
 				bundles[r.Path.String()] = dir
 			}
 		}
-		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.EnvPrefix(env.vars)+replayCommand(t.Name(), k, r.Path, r.detection), where, tlogReport(r.TLog))
+		byHand := bundle.SetByHand(env.vars)
+		if byHand != "" {
+			byHand = "\n" + byHand
+		}
+		t.Errorf("seed %d failed: %v\nfaults: %s\nsettings: %v%s%s\ntrace: %016x\nreplay: %s%s%s%s", r.Seed, r.Err, faultsReport(r), r.Settings, deviceList(r.Devices), featureList(r.Features), r.Fingerprint, bundle.ReplayWithEnv(env.vars, replayCommand(t.Name(), k, r.Path, r.detection)), byHand, where, tlogReport(r.TLog))
 	}
 	if *flagJSON != "" {
 		if err := writeJSON(*flagJSON, t.Name(), call, rep, bundles); err != nil {
@@ -1075,6 +1099,30 @@ func Run(t testing.TB, opts Options, setup func(h *Harness)) (rep Report) {
 		t.Error(neverMsg(e))
 	}
 	return rep
+}
+
+// failureBundle writes the bundle of the failing res, of test's call-th
+// Run: the environment its replay read, what the report says about the
+// bundle, and its directory ("" if there is none).
+func (r *runner) failureBundle(test string, call int, res Result) (env testEnv, note, dir string) {
+	// The environment capture (the replay line names what it read:
+	// [bundle-names-env]) runs beside the bundle's rerun: two replays of
+	// one path, in processes of their own, at once
+	// ([env-capture-bounded]).
+	envc := make(chan testEnv, 1)
+	go func() { envc <- recordEnv(test, call, res) }()
+	dir, err := r.bundle(res)
+	env = <-envc
+	switch {
+	case err != nil:
+		return env, "\nbundle: none: " + err.Error(), ""
+	case dir == "":
+		return env, "", ""
+	}
+	if err := addEnvToBundle(dir, env); err != nil {
+		note = "\nenvironment: not in the bundle: " + err.Error()
+	}
+	return env, note + "\nbundle: " + dir + " (dst explain " + dir + ")" + bundleNote(dir) + bundleWarnings(dir), dir
 }
 
 // tlogReport is a failing seed's T log for its report: the last lines
@@ -1132,8 +1180,8 @@ func (o Options) stallAfter(d time.Duration) time.Duration {
 	return d
 }
 
-// detectionFlags are the detection flags a run had by flag, for its replay
-// line; race says race detection was on (a build flag: -race first).
+// detectionFlags are the -dst flags a run had that decide its outcome
+// (the detectors', -dst.strict, -dst.freshpools), for its replay line; race says race detection was on (a build flag: -race first).
 func detectionFlags(race bool) []string {
 	var d []string
 	if race {
@@ -1150,6 +1198,12 @@ func detectionFlags(race bool) []string {
 	}
 	if *flagUseAfterClose {
 		d = append(d, "-dst.useafterclose")
+	}
+	if *flagStrict {
+		d = append(d, "-dst.strict")
+	}
+	if *flagFreshPools {
+		d = append(d, "-dst.freshpools")
 	}
 	if *flagLockdep {
 		d = append(d, "-dst.lockdep")

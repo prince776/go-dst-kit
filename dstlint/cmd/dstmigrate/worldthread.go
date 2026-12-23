@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/ast/astutil"
+	"golang.org/x/tools/go/packages"
 )
 
 // Threading the World through code that has none (-world-param,
@@ -25,6 +26,10 @@ type worldThreading struct {
 	// params are the functions (Func, Type.Method) that take the World as
 	// a new first parameter, w; a value is set once one is met.
 	params map[string]bool
+	// pkgs are the run's packages; declined the listed functions of them
+	// that keep their parameters (declaring w already), by path and name,
+	// whose calls keep their arguments.
+	pkgs, declined map[string]bool
 	// fields maps a config type to its World field (-world-field
 	// 'Config.World'): a function given that type takes its World from
 	// the field, or the real World when it's nil. A value is set once the
@@ -34,7 +39,7 @@ type worldThreading struct {
 }
 
 func parseWorldThreading(params, fields string) worldThreading {
-	wt := worldThreading{params: map[string]bool{}, fields: map[string]string{}, met: map[string]bool{}}
+	wt := worldThreading{params: map[string]bool{}, pkgs: map[string]bool{}, declined: map[string]bool{}, fields: map[string]string{}, met: map[string]bool{}}
 	for _, p := range strings.Split(params, ",") {
 		if p = strings.TrimSpace(p); p != "" {
 			wt.params[p] = false
@@ -46,6 +51,41 @@ func parseWorldThreading(params, fields string) worldThreading {
 		}
 	}
 	return wt
+}
+
+// fieldTemplate is the World expression in the methods of a -world-field
+// type: the field, read as the library pattern does ([world-field-methods]).
+func (m *migrator) fieldTemplate(name string) (string, bool) {
+	fld, ok := m.threading.fields[name]
+	if !ok {
+		return "", false
+	}
+	if tn, ok := m.pkg.Scope().Lookup(name).(*types.TypeName); !ok {
+		return "", false
+	} else if _, ok := tn.Type().Underlying().(*types.Struct); !ok {
+		return "", false
+	}
+	return "dst.Or($." + fld + ")", true
+}
+
+// declare notes, before any file is rewritten, which functions of pkgs
+// -world-param will leave as they are.
+func (wt *worldThreading) declare(pkgs []*packages.Package) {
+	for _, pkg := range pkgs {
+		wt.pkgs[pkg.PkgPath] = true
+		m := &migrator{info: pkg.TypesInfo}
+		for _, f := range pkg.Syntax {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok {
+					continue
+				}
+				if fn, ok := pkg.TypesInfo.Defs[fd.Name].(*types.Func); ok && m.declaresW(fd) {
+					wt.declined[pkg.PkgPath+"."+funcKey(fn)] = true
+				}
+			}
+		}
+	}
 }
 
 // funcKey names a function as -world-param does: Func, or Type.Method.
@@ -84,7 +124,7 @@ func (m *migrator) worldParam(fd *ast.FuncDecl) bool {
 	}
 	m.threading.params[m.funcName] = true
 	if m.declaresW(fd) {
-		m.warn(fd, m.funcName+" already declares w: -world-param can't add the World as w; add it by hand")
+		m.warn(fd, m.funcName+" already declares w: -world-param can't add the World as w; add it by hand, to its calls too (they are unchanged)")
 		return false
 	}
 	name := "w"
@@ -117,10 +157,13 @@ func (m *migrator) worldParamCall(n *ast.CallExpr) {
 		return
 	}
 	fn, ok := m.info.Uses[id].(*types.Func)
-	if !ok {
+	if !ok || fn.Pkg() == nil {
 		return
 	}
-	if _, listed := m.threading.params[funcKey(fn)]; !listed {
+	// A listed function of a package of this run that takes the
+	// parameter: not os.Open for a -world-param Open.
+	key := funcKey(fn)
+	if _, listed := m.threading.params[key]; !listed || !m.threading.pkgs[fn.Pkg().Path()] || m.threading.declined[fn.Pkg().Path()+"."+key] {
 		return
 	}
 	w := m.w()
@@ -529,36 +572,6 @@ func orWorlds(worlds, missing map[string]string, files []*ast.File) map[string]s
 		})
 	}
 	return out
-}
-
-// declaresDst reports whether fd declares a name dst (its receiver, a
-// parameter, a local), hiding the package there.
-func declaresDst(fd *ast.FuncDecl) bool {
-	found := false
-	ast.Inspect(fd, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.Field:
-			for _, id := range n.Names {
-				found = found || id.Name == "dst"
-			}
-		case *ast.ValueSpec:
-			for _, id := range n.Names {
-				found = found || id.Name == "dst"
-			}
-		case *ast.AssignStmt:
-			for _, e := range n.Lhs {
-				id, ok := e.(*ast.Ident)
-				found = found || ok && n.Tok == token.DEFINE && id.Name == "dst"
-			}
-		case *ast.RangeStmt:
-			for _, e := range []ast.Expr{n.Key, n.Value} {
-				id, ok := e.(*ast.Ident)
-				found = found || ok && n.Tok == token.DEFINE && id.Name == "dst"
-			}
-		}
-		return !found
-	})
-	return found
 }
 
 // addedFieldDoc is what the comment of a field the migration added says

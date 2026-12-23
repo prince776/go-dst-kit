@@ -115,6 +115,23 @@ differences](/reference/fault-spec#where-linux-and-macos-differ)).
   neither exercised by the model nor listed with the reason it isn't, so
   a new method fails it until someone decides how to check it.
 
+**Goroutines.** Locks, channels and timers have no single right answer,
+so here the *set* of outcomes is compared. `internal/outcomes` and
+`internal/sched`'s `TestChanMatchesGo` generate small programs of two to
+four goroutines, and a model of Go's rules lists every outcome each
+program can have. Then:
+
+- **The simulation reaches every one that some order of the goroutines'
+  steps gives, and none that Go doesn't allow**
+  ([sync-matches-go], [timers-match-go], [chan-matches-go]). An outcome
+  that no seed finds is a class of bugs the kit would miss. One that Go
+  can't produce is a false alarm.
+- **Real Go stays within the model.** For locks, `WaitGroup`, `Cond`,
+  `Once`, atomics and timers, `TestModelMatchesRealGo` runs the programs
+  on real Go with random delays, so the model itself is checked. (Which
+  of several waiters a `Signal` wakes isn't: a helper goroutine keeps
+  broadcasting, so that every program ends.)
+
 **The network.** `TestNetIsTheModel` ([net-behaves-like-os]) runs random
 scripts of 60 socket operations, each with the result a network must
 give. The operations are `Write`, `Read`, `CloseWrite`, `CloseRead` and

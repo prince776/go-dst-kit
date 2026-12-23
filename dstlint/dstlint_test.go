@@ -290,3 +290,23 @@ func TestRootContext(t *testing.T) {
 func TestCallOpCtx(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "callopctx")
 }
+
+// Verifies: [flags-map-order]
+// Fails if: a range over maps.Keys, Values or All (directly, collected,
+// or through a variable) making World operations goes unreported, or one
+// over a sorted copy is reported.
+func TestMapsOrder(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "maporder")
+}
+
+// Verifies: [flags-escapes]
+// Fails if: a standard-library entry point that reaches the network, the
+// disk, processes, the host or the clock (crypto/tls, syscall, os's
+// process calls and Stdin, net/smtp, textproto, rpc, syslog, database/sql,
+// ServeFile and http.Dir, zip and template file readers, debug/*, plugin,
+// os/user, cookiejar, a ReverseProxy with no Transport) goes unreported,
+// or a proxy given a Transport is reported, or "use nothing ..." is
+// written.
+func TestRealIO(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "realio")
+}

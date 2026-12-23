@@ -1,0 +1,7 @@
+// Package ext is a library the migration doesn't rewrite.
+package ext
+
+// Done is ginkgo's kind of channel: send-only, named.
+type Done chan<- any
+
+type Both chan int

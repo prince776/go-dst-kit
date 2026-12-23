@@ -55,6 +55,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,6 +91,19 @@ type Manifest struct {
 	// failed. Never a value: a value can be a secret, and bundles are
 	// shared. A replay needs them as they were.
 	Env []EnvVar `json:"env,omitempty"`
+	// Withheld are the flags the run had that Replay leaves out, by name:
+	// the test's own, and -ldflags. Their values can be secrets too, so
+	// none is in any file of a bundle; whoever replays it gives them again
+	// ([bundle-withholds-values]).
+	//
+	// Verified:
+	//   - [bundle-withholds-values] No file of a bundle holds the value of
+	//     a flag of the test's own, or of the build's -ldflags; the
+	//     manifest names them, dst explain says to give them again, dst
+	//     replay refuses to run without them, and the commands that run the
+	//     test binary warn. The replay line printed to the terminal keeps
+	//     the values; -dst and go test's other flags keep theirs in both.
+	Withheld []string `json:"withheld,omitempty"`
 
 	Failure Failure `json:"failure"`
 
@@ -116,16 +130,76 @@ type EnvVar struct {
 }
 
 // EnvPrefix is the replay command's start for the variables that were set:
-// "NAME=… " each, the … standing for the value it had (never recorded). A
-// variable the test sets itself is left out.
+// NAME="${NAME?}" each. Their values are never recorded, so the line takes
+// each from the shell it is pasted into, and the shell refuses to run it
+// where one isn't set rather than replay another run. A variable the test
+// sets itself is left out, as is a name no shell can assign (SetByHand
+// names those).
 func EnvPrefix(env []EnvVar) string {
 	var b strings.Builder
-	for _, e := range env {
-		if e.Set && !e.SetByTest {
-			b.WriteString(e.Name + "=… ")
-		}
+	for _, e := range passed(env) {
+		b.WriteString(e + `="${` + e + `?}" `)
 	}
 	return b.String()
+}
+
+// ReplayWithEnv is the replay command with the variables it needs: before
+// a go test line EnvPrefix, in a bazel test line a --test_env=NAME each.
+func ReplayWithEnv(env []EnvVar, replay string) string {
+	rest, ok := strings.CutPrefix(replay, "bazel test ")
+	if !ok {
+		return EnvPrefix(env) + replay
+	}
+	cmd := "bazel test "
+	for _, e := range passed(env) {
+		cmd += "--test_env=" + e + " "
+	}
+	return cmd + rest
+}
+
+// passed are the names a replay takes from its shell.
+func passed(env []EnvVar) []string {
+	var out []string
+	for _, e := range env {
+		if e.Set && !e.SetByTest && shellName.MatchString(e.Name) {
+			out = append(out, e.Name)
+		}
+	}
+	return out
+}
+
+// SetByHand names the variables a replay needs that its line can't carry,
+// as no shell can assign them, "" for none.
+func SetByHand(env []EnvVar) string {
+	var names []string
+	for _, e := range env {
+		if e.Set && !e.SetByTest && !shellName.MatchString(e.Name) {
+			names = append(names, strconv.Quote(e.Name))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "the run also read " + strings.Join(names, ", ") + ", which no shell can assign, so the replay line lacks it: set it as it was, with env(1)"
+}
+
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// GiveAgain says to add the flags a replay line leaves out
+// (Manifest.Withheld), "" for none.
+func GiveAgain(withheld []string) string {
+	if len(withheld) == 0 {
+		return ""
+	}
+	var add []string
+	for _, n := range withheld {
+		where := "after -args"
+		if n == "-ldflags" {
+			where = "before -run"
+		}
+		add = append(add, n+"=... "+where)
+	}
+	return "give again what the bundle records by name only: add " + strings.Join(add, ", ") + " (under Bazel, as --test_arg)"
 }
 
 // Failure is what failed.

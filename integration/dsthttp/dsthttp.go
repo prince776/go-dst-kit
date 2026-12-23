@@ -21,8 +21,13 @@
 // http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
 // MaxHeaderBytes, and Shutdown (which drains the calls being served)
 // and Close (which cuts them), as net/http does. A simulated client
-// keeps its CheckRedirect and Jar, and its Timeout bounds the whole
-// request on the World's clock.
+// keeps its CheckRedirect, Jar and a RoundTripper of its own, and its
+// Timeout bounds the whole request on the World's clock. An
+// *http.Transport is replaced by one that dials the World's network; a
+// RoundTripper of the caller's own (retries, authentication, tracing)
+// runs as it is, so build it over Transport(w, base), not over an
+// *http.Transport: that would reach the operating system's network,
+// and fails the run.
 //
 // What the simulation doesn't model (a production setting of any of
 // these is kept: the real World uses it, the simulated one ignores it):
@@ -32,6 +37,15 @@
 // server's IdleTimeout, ConnContext, ConnState, BaseContext, ErrorLog
 // and the rest of http.Server, and everything on http.Transport but
 // the dial.
+//
+// Two differences to watch for. Shutdown in a simulation waits for a
+// kept-alive connection that is idle, where net/http closes it; the
+// simulated client keeps none, so only a connection the program dials
+// itself does this. And a client's own RoundTripper is caught using an
+// *http.Transport only on the request it was given (or one with its
+// context): one that builds a request with a fresh context and sends it
+// through http.DefaultTransport reaches the operating system's network
+// unnoticed.
 //
 // Verified:
 //   - [handlers-run-unchanged] The same handlers and client calls work
@@ -59,7 +73,29 @@
 //     MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is
 //     refused with 431, a nil Handler is http.DefaultServeMux, Shutdown
 //     lets a call in flight finish while Close cuts it, and a client's
-//     Timeout ends a request that outlives it.
+//     Timeout ends a request that outlives it,
+//     redirects and all.
+//   - [client-transport-kept] In a simulated World a client's
+//     RoundTripper of its own sees every request and its answer is the
+//     client's, as in the real World; a request it hands to an
+//     *http.Transport (http.DefaultTransport among them) panics before
+//     that transport opens a connection.
+//   - [write-timeout-ends-response] In both Worlds a response not sent
+//     by the server's WriteTimeout, flushed or not, isn't: its client
+//     gets io.EOF (or the stream cut), and the handler's write that
+//     would reach the connection fails and ends the request's context.
+//     A simulated server holds a response until Flush or the handler's
+//     return, so a client gets nothing of a large one that net/http
+//     would have sent in part.
+//   - [close-cuts] In both Worlds Close cuts the calls being served at
+//     once, their handlers still running: a client waiting for an answer
+//     gets io.EOF, one reading a stream an error, and what the handler
+//     flushes fails. Its context ends at once if it has read its request
+//     body or has none; otherwise when a read of the body fails (a
+//     handler that neither reads nor writes isn't told, in either).
+//   - [serve-returns-on-shutdown] In both Worlds Serve returns
+//     http.ErrServerClosed as Shutdown begins, not when the calls being
+//     served end; Shutdown returns when they have.
 //   - [handler-panic-fails-run] A panic in a handler fails the
 //     simulated run (unlike net/http, which logs it), except
 //     http.ErrAbortHandler.
@@ -90,6 +126,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"os"
 	"runtime"
@@ -106,8 +143,10 @@ import (
 // Serve is srv.Serve(ln) for w. In the real World it is exactly
 // srv.Serve(ln). In a simulated World it accepts connections on ln and
 // serves each with srv's handler, modelling the package's list (above)
-// of srv's settings, until ln fails or the server is shut down: after
-// Shutdown it returns http.ErrServerClosed, as srv.Serve does.
+// of srv's settings, until ln fails or the server is shut down: at
+// Shutdown or Close it returns http.ErrServerClosed at once, as
+// srv.Serve does, whatever calls are still being served; wait for
+// Shutdown to return, not Serve.
 //
 // Serve blocks: start it with w.Go, not a go statement, so the
 // simulation runs it.
@@ -123,17 +162,18 @@ func Serve(w *dst.World, srv *http.Server, ln net.Listener) error {
 		c, err := ln.Accept()
 		if err != nil {
 			if s.down() {
-				for s.conns() > 0 {
-					w.Sleep(time.Millisecond) // drain, as Shutdown does
-				}
 				return http.ErrServerClosed
 			}
 			return err
 		}
+		// Known to Close and Shutdown from here, before the goroutine
+		// that serves it first runs.
 		s.add(1)
+		cc := &countingConn{Conn: c}
+		s.addConn(cc)
 		w.GoNamed("http "+c.RemoteAddr().String(), func() {
 			defer s.add(-1)
-			serveConn(w, &countingConn{Conn: c}, s)
+			serveConn(w, cc, s)
 		})
 	}
 }
@@ -214,7 +254,9 @@ func Close(w *dst.World, srv *http.Server) error {
 	s := simServer(w, srv)
 	s.stopAccepting()
 	for _, c := range s.active() {
-		c.SetDeadline(longAgo)
+		// The connection goes at once, whatever its handler is doing:
+		// the client sees it end and the request's context ends.
+		c.Close()
 	}
 	return nil
 }
@@ -345,7 +387,6 @@ func (c *countingConn) Read(p []byte) (int, error) {
 
 func serveConn(w *dst.World, c *countingConn, s *server) {
 	defer c.Close()
-	s.addConn(c)
 	defer s.dropConn(c)
 	h := s.srv.Handler
 	if h == nil {
@@ -386,12 +427,17 @@ func serveConn(w *dst.World, c *countingConn, s *server) {
 				timedOut = new(bool)
 				c.SetReadDeadline(readDeadline)
 			}
-			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start, done: func() { clearReadDeadline(c) }, timedOut: timedOut}
+			req.Body = &bodyEOF{ReadCloser: req.Body, eof: watch.start, done: func() { clearReadDeadline(c) }, fail: cancel, timedOut: timedOut}
 		}
 		req = req.WithContext(ctx)
-		rw := &responseWriter{header: http.Header{}, req: req, c: c}
+		rw := &responseWriter{header: http.Header{}, req: req, c: c, w: w, cancel: cancel}
+		// WriteTimeout bounds every write of this response, from the
+		// request's headers on; a handler that returns after it sends
+		// nothing, as net/http's doesn't.
+		c.SetWriteDeadline(time.Time{})
 		if s.srv.WriteTimeout > 0 {
 			rw.writeDeadline = w.Now().Add(s.srv.WriteTimeout)
+			c.SetWriteDeadline(rw.writeDeadline)
 		}
 		aborted := serveOne(h, rw, req)
 		watch.stop()
@@ -496,12 +542,14 @@ func (wt *watcher) stop() {
 	wt.c.SetReadDeadline(time.Time{})
 }
 
-// bodyEOF calls eof once the body has been read to its end, and notes a
-// read that hit the server's ReadTimeout (a timeout, before the end).
+// bodyEOF calls eof once the body has been read to its end, and fail on
+// a read that failed before it (net/http ends the request's context
+// then), noting one that hit the server's ReadTimeout.
 type bodyEOF struct {
 	io.ReadCloser
 	eof      func()
 	done     func()
+	fail     context.CancelFunc
 	timedOut *bool
 	once     bool
 }
@@ -515,8 +563,11 @@ func (b *bodyEOF) Read(p []byte) (int, error) {
 		}
 		b.eof()
 	}
-	if err != nil && err != io.EOF && b.timedOut != nil && isTimeout(err) {
-		*b.timedOut = true
+	if err != nil && err != io.EOF {
+		b.fail()
+		if b.timedOut != nil && isTimeout(err) {
+			*b.timedOut = true
+		}
 	}
 	return n, err
 }
@@ -550,6 +601,8 @@ type responseWriter struct {
 	status int
 	body   bytes.Buffer
 
+	w             *dst.World
+	cancel        context.CancelFunc // ends the request's context
 	writeDeadline time.Time
 	streaming     bool           // Flush sent the status and headers
 	cw            io.WriteCloser // the chunked body, when streaming without a Content-Length
@@ -569,11 +622,30 @@ func (r *responseWriter) Write(p []byte) (int, error) {
 	if r.streaming {
 		return r.writeBody(p)
 	}
+	if r.err == nil && r.body.Len()+len(p) > writeBuffer && !r.writeDeadline.IsZero() && r.w.Until(r.writeDeadline) <= 0 {
+		// net/http would be writing to the connection by now.
+		r.fail(&net.OpError{Op: "write", Net: "tcp", Source: r.c.LocalAddr(), Addr: r.c.RemoteAddr(), Err: os.ErrDeadlineExceeded})
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
 	return r.body.Write(p)
 }
 
-// writeBody writes p to the client, streaming, under the server's
-// WriteTimeout.
+// writeBuffer is how much of a response net/http holds before it writes
+// to the connection.
+const writeBuffer = 4096
+
+// fail notes that a write to the client failed, which ends the
+// request's context, as in net/http.
+func (r *responseWriter) fail(err error) {
+	if err != nil && r.err == nil {
+		r.err = err
+		r.cancel()
+	}
+}
+
+// writeBody writes p to the client, streaming.
 func (r *responseWriter) writeBody(p []byte) (int, error) {
 	if r.err != nil {
 		return 0, r.err
@@ -581,24 +653,27 @@ func (r *responseWriter) writeBody(p []byte) (int, error) {
 	if r.req.Method == http.MethodHead || !bodyAllowed(r.status) {
 		return len(p), nil
 	}
-	if !r.writeDeadline.IsZero() {
-		r.c.SetWriteDeadline(r.writeDeadline)
-		defer r.c.SetWriteDeadline(time.Time{})
-	}
 	var n int
+	var err error
 	if r.cw != nil {
-		n, r.err = r.cw.Write(p)
+		n, err = r.cw.Write(p)
 	} else {
-		n, r.err = r.c.Write(p)
+		n, err = r.c.Write(p)
 	}
+	r.fail(err)
 	return n, r.err
 }
 
 func (r *responseWriter) streamOK(_ int, err error) bool {
-	if err != nil && r.err == nil {
-		r.err = err
-	}
+	r.fail(err)
 	return err == nil
+}
+
+// FlushError is Flush, returning what failed: http.ResponseController
+// reports it.
+func (r *responseWriter) FlushError() error {
+	r.Flush()
+	return r.err
 }
 
 // Flush sends the status, the headers and what the handler has written
@@ -717,9 +792,12 @@ type transportKey struct {
 // Transport(w, it) makes it, keeping its settings; a RoundTripper of
 // the caller's own is kept as it is, since only it knows how it dials
 // (nil c: DefaultClient(w)). In a simulated World it is a copy of c
-// whose Transport is w's (Transport(w, nil)), keeping c's
-// CheckRedirect and Jar; c's Timeout bounds the whole request on the
-// World's clock.
+// (nil: http.DefaultClient) keeping CheckRedirect and Jar. Its
+// Transport (nil: http.DefaultTransport), if an *http.Transport, is
+// replaced by Transport(w, it); a RoundTripper of the caller's own is
+// kept, and must send through Transport(w, base)
+// ([client-transport-kept]). c's Timeout bounds the whole request on
+// the World's clock.
 func Client(w *dst.World, c *http.Client) *http.Client {
 	if !dst.Simulated(w) {
 		if worldhook.OSNet(w) {
@@ -746,39 +824,84 @@ func Client(w *dst.World, c *http.Client) *http.Client {
 		c = http.DefaultClient
 	}
 	out := *c
+	rt := out.Transport
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	switch rt.(type) {
+	case *http.Transport, transport:
+		out.Transport = transport{w}
+	default:
+		out.Transport = ownRoundTripper{rt}
+	}
 	if out.Timeout > 0 {
 		// Bound each request on the World's clock: http.Client's own
 		// Timeout is a real timer a simulated World can't watch.
-		out.Transport = &timeoutTransport{d: out.Timeout, rt: Transport(w, nil)}
+		out.Transport = &timeoutTransport{w: w, d: out.Timeout, rt: out.Transport}
 		out.Timeout = 0
-	} else {
-		out.Transport = Transport(w, nil)
 	}
 	return &out
 }
 
-// timeoutTransport bounds the whole request (to the body's end) on the
-// World's clock, as http.Client.Timeout does.
+// ownRoundTripper is a simulated client's RoundTripper of the caller's
+// own, watched for requests that would leave the simulation.
+type ownRoundTripper struct{ rt http.RoundTripper }
+
+func (o ownRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// An *http.Transport asks for a connection (GetConn) before it
+	// opens one; the simulated transport never does.
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GetConn: func(addr string) {
+		panic(fmt.Sprintf("dsthttp: a client's RoundTripper (%T) sends %s through an *http.Transport, outside the simulation: build it over dsthttp.Transport(w, base)", o.rt, addr))
+	}})
+	resp, err := o.rt.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		return resp, err
+	}
+	// What http.Client makes of a RoundTripper's answer, done here so
+	// that a client's Timeout, which wraps the body, sees it too.
+	switch {
+	case resp == nil:
+		return nil, fmt.Errorf("http: RoundTripper implementation (%T) returned a nil *Response with a nil error", o.rt)
+	case resp.Body != nil:
+	case resp.ContentLength > 0 && req.Method != http.MethodHead:
+		return nil, fmt.Errorf("http: RoundTripper implementation (%T) returned a *Response with content length %d but a nil Body", o.rt, resp.ContentLength)
+	default:
+		resp.Body = io.NopCloser(strings.NewReader(""))
+	}
+	return resp, nil
+}
+
+// timeoutTransport bounds the whole request (redirects, to the last
+// body's end) on the World's clock, as http.Client.Timeout does.
 type timeoutTransport struct {
+	w  *dst.World
 	d  time.Duration
 	rt http.RoundTripper
 }
 
 func (t *timeoutTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	w := t.rt.(transport).w
-	ctx, cancel := dst.WithTimeout(w, req.Context(), t.d)
+	// http.Client calls this once per redirect, naming the response
+	// that redirected: its body carries the request's one deadline.
+	deadline := t.w.Now().Add(t.d)
+	if prev := req.Response; prev != nil {
+		if b, ok := prev.Body.(*timeoutBody); ok {
+			deadline = b.deadline
+		}
+	}
+	ctx, cancel := dst.WithDeadline(t.w, req.Context(), deadline)
 	resp, err := t.rt.RoundTrip(req.Clone(ctx))
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	resp.Body = &timeoutBody{ReadCloser: resp.Body, cancel: cancel}
+	resp.Body = &timeoutBody{ReadCloser: resp.Body, cancel: cancel, deadline: deadline}
 	return resp, nil
 }
 
 type timeoutBody struct {
 	io.ReadCloser
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	deadline time.Time
 }
 
 func (b *timeoutBody) Close() error {
@@ -861,7 +984,13 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err := out.Write(c); err != nil {
 		return fail(err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(c), req)
+	br := bufio.NewReader(c)
+	if _, err := br.Peek(1); err != nil {
+		// A connection closed with no answer: io.EOF, as the
+		// net/http transport reports it, not io.ErrUnexpectedEOF.
+		return fail(err)
+	}
+	resp, err := http.ReadResponse(br, req)
 	if err != nil {
 		return fail(err)
 	}

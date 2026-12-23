@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -682,7 +683,8 @@ var processBegan = time.Now()
 // Verifies: [hung-seed-says-so]
 // Fails if: with 3s of -test.timeout left, a seed whose run blocks for
 // good outside the World (a raw receive, sooner than the scheduler's
-// watchdog would fail it) isn't one failed seed saying "seed N hung: its
+// watchdog would fail it) isn't one failed seed saying "seed N hung, or
+// needs more time than it had: its
 // worker gave no answer before the test's timeout" with the worker's
 // goroutines (the blocked one among them); or it is reported as having
 // ended the process; or the seed beside it fails.
@@ -692,6 +694,11 @@ func TestHungSeedSaysSo(t *testing.T) {
 	prev := f.Value.String()
 	defer f.Value.Set(prev)
 	f.Value.Set((time.Since(processBegan) + 3*time.Second).String())
+	// The runner's deadline, to match: 3s from now.
+	prevStart := procStart
+	defer func() { procStart = prevStart }()
+	procStart = time.Now()
+	t.Setenv(envTestTimeout, "3")
 	ft := &fakeTB{TB: t}
 	rep := Run(ft, Options{Seeds: 2, Parallel: 2, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 50 * time.Millisecond, RecoveryPhase: 50 * time.Millisecond}, func(h *Harness) {
 		h.Host("a", func(w *dst.World) {
@@ -706,11 +713,12 @@ func TestHungSeedSaysSo(t *testing.T) {
 	}
 	var end *EndedError
 	msg := rep.Failed[0].Err.Error()
-	if !errors.As(rep.Failed[0].Err, &end) || !strings.Contains(msg, "seed 1 hung: its worker gave no answer before the test's timeout") ||
+	if !errors.As(rep.Failed[0].Err, &end) || !strings.Contains(msg, "seed 1 hung, or needs more time than it had: its worker gave no answer before the test's timeout") ||
+		!regexp.MustCompile(`It had been running for [0-9.]+m?s\.`).MatchString(msg) ||
 		!strings.Contains(msg, "hangsForGood") || strings.Contains(msg, "ended the process") {
 		t.Fatalf("seed 1: %T: %.600s", rep.Failed[0].Err, msg)
 	}
-	if reported := strings.Join(ft.errs, "\n"); !strings.Contains(reported, "seed 1 failed: seed 1 hung") {
+	if reported := strings.Join(ft.errs, "\n"); !strings.Contains(reported, "seed 1 failed: seed 1 hung, or needs more time") {
 		t.Fatalf("the hang isn't reported:\n%.600s", reported)
 	}
 }
@@ -757,5 +765,106 @@ func TestSeedRangeNoWrap(t *testing.T) {
 	}
 	if want := []uint64{math.MaxUint64 - 2, math.MaxUint64 - 1, math.MaxUint64}; !slices.Equal(seeds, want) || len(rep.Failed) > 0 {
 		t.Errorf("3 seeds ending at 2^64-1: ran %v (failed %v), want %v", seeds, rep.Failed, want)
+	}
+}
+
+// Verifies: [sweep-honours-deadline], [hung-seed-says-so] (at the deadline)
+// Fails if: in a sweep cut by its deadline, a healthy seed still running
+// when its worker is ended is reported as a failed (hung) seed, or isn't
+// counted and named as not run; or a seed that hangs for good in the same
+// sweep isn't the one failed seed, saying it hung.
+func TestCutSeedsAreNotHung(t *testing.T) {
+	needWorkers(t)
+	const began = "DSTTEST_TEST_CUT_BEGAN" // the workers run this function again
+	if !execution.IsWorker() {
+		t.Setenv(began, strconv.FormatInt(time.Now().UnixNano(), 10))
+		prevStart := procStart
+		t.Cleanup(func() { procStart = prevStart })
+		procStart = time.Now()
+		t.Setenv(envTestTimeout, "6") // cutoff at 5s, workers ended at 5.5s
+	}
+	ns, _ := strconv.ParseInt(os.Getenv(began), 10, 64)
+	t0 := time.Unix(0, ns)
+	ft := &fakeTB{TB: t}
+	rep := Run(ft, Options{Seeds: 1000, Parallel: 3, KeepGoing: true, DeterminismChecks: -1, FaultPhase: 10 * time.Millisecond, RecoveryPhase: 10 * time.Millisecond}, func(h *Harness) {
+		h.Host("a", func(w *dst.World) {
+			if h.Seed() == 1 {
+				hangsForGood()
+			}
+			// A seed that starts just before the cutoff runs past the
+			// workers' end.
+			d := 100 * time.Millisecond
+			if time.Since(t0) > 4700*time.Millisecond {
+				d = 900 * time.Millisecond
+			}
+			for s := time.Now(); time.Since(s) < d; {
+			}
+		})
+	})
+	reported := strings.Join(ft.errs, "\n")
+	if len(rep.Failed) != 1 || rep.Failed[0].Seed != 1 || !strings.Contains(rep.Failed[0].Err.Error(), "seed 1 hung") {
+		t.Fatalf("failed seeds: want seed 1 hung alone:\n%.2000s", reported)
+	}
+	if rep.NotRun != 1000-rep.Runs || rep.NotRun == 0 {
+		t.Fatalf("Runs %d, NotRun %d of 1000", rep.Runs, rep.NotRun)
+	}
+	if !strings.Contains(reported, "cut short") || !strings.Contains(reported, "counted as not run, not as hung: seeds ") {
+		t.Fatalf("the report doesn't say which seeds were cut off:\n%.2000s", reported)
+	}
+	// Rerunning the hung seed for a bundle would outlast the test.
+	if !strings.Contains(reported, "bundle: none: the seed was still running when the test's time was up") {
+		t.Fatalf("the hung seed was run again for its bundle:\n%.2000s", reported[max(0, len(reported)-2000):])
+	}
+}
+
+// Verifies: [sweep-honours-deadline] (which ended seeds hung)
+// Fails if: a run ended by its worker's timeout after the cutoff that had
+// run briefly is called hung, or one that had run for the whole margin and
+// four times the slowest, or ended before the cutoff, or by its own exit,
+// is set aside as not run.
+func TestOutOfTime(t *testing.T) {
+	now := time.Now()
+	r := &runner{cutoff: now.Add(-time.Second), deadline: now.Add(time.Second), slowest: time.Second}
+	for _, c := range []struct {
+		timedOut bool
+		ran      time.Duration
+		at       time.Time
+		want     bool
+	}{
+		{true, 0, now, true},
+		{true, 3900 * time.Millisecond, now, true}, // under 4x the slowest
+		{true, 4 * time.Second, now, false},
+		{false, 0, now, false},
+		{true, 0, now.Add(-2 * time.Second), false},
+	} {
+		if got := r.outOfTime(&execution.Crash{TimedOut: c.timedOut, Ran: c.ran}, c.at); got != c.want {
+			t.Errorf("timed out %v after %v at %v: out of time %v, want %v", c.timedOut, c.ran, c.at.Sub(now), got, c.want)
+		}
+	}
+	r.slowest = 0
+	if r.outOfTime(&execution.Crash{TimedOut: true, Ran: 2 * time.Second}, now) {
+		t.Error("a run as long as the whole margin, with nothing slower, is not set aside")
+	}
+}
+
+// Verifies: [hung-seed-says-so] (what it says)
+// Fails if: a seed ended at its worker's timeout is said to have hung for
+// sure, or how long it had run is left out or lost in a record; or that
+// time changes the failure's Signature.
+func TestHungMessageSaysHowLong(t *testing.T) {
+	end := func(ran time.Duration) error {
+		return &EndedError{Seed: 88, Output: "panic: test timed out after 11s", ran: ran}
+	}
+	// As a later run's workers get it: the kit's error, rebuilt.
+	var back *EndedError
+	if !errors.As(encodeErr(end(5200*time.Millisecond)).decode(), &back) {
+		t.Fatal("the record lost the EndedError")
+	}
+	msg := back.Error()
+	if !strings.Contains(msg, "seed 88 hung, or needs more time than it had") || !strings.Contains(msg, "It had been running for 5.2s.") {
+		t.Errorf("the message: %s", msg)
+	}
+	if a, b := Signature(end(900*time.Millisecond)), Signature(end(2*time.Minute)); a != b {
+		t.Errorf("the signature varies with the time: %q and %q", a, b)
 	}
 }

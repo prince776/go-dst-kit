@@ -1380,7 +1380,7 @@ $ KV_PLANT=UnlockedPut go test -run TestPlanted -v
 seed 1 failed: final check "every write got a version of its own" failed: version 1 was returned 3 times
     faults: none
     ...
-    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
+    replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch1 -dst.seed=1 -dst.v
 ```
 
 All three clients read version 0, then slept while the others ran. With
@@ -2300,7 +2300,7 @@ $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
           workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
           workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 
@@ -2827,7 +2827,12 @@ shape is known.
 
 ## Step 2: let dstmigrate do the substitutions
 
+Commit first: dstmigrate rewrites files in place. Add the kit to your
+module, then run it:
+
 ```sh
+go get github.com/prince776/go-dst-kit
+
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest \
   -world 'Server=$.w' ./pkg
 ```
@@ -2858,6 +2863,18 @@ rather than leave a silent escape. Its summary lists each of these by
 line and column. Every substitution it can make is in
 [Substitutions](https://go-dst-kit.prince776.dev/reference/substitutions.md). Code it can't rewrite is
 kept and reported, with the reason.
+
+It then type-checks what it wrote, tests included, and names every place
+that doesn't compile. It exits 3 if only `__w` places are left and 1 if
+anything else is. Files that build constraints leave out on your machine
+(`_linux.go`, `//go:build windows`) are **not** migrated: it names them,
+and checks that the result still compiles for their platforms.
+
+It also reports what it changes that callers see: an exported channel
+(`<-chan int` becomes `dst.Chan[int]`, so a `Done()` method no longer
+satisfies `context.Context`). A retyped `sync/atomic` value prints
+differently with `%v`. A package-level variable such as
+`var now = time.Now` has no World to use: move it into a type that does.
 
 Useful flags:
 
@@ -5257,7 +5274,7 @@ seed 2 failed: final check "every write applied once" failed: 599 writes acknowl
     settings: sched uniform, start 2030-05-17T13:54:42.396160576Z, GOMAXPROCS 8, NumCPU 8, net latency 50µs+1.905ms, disk{ordered false, fsync 566µs}
     devices: network: window 2460KiB
     trace: 6f8f21f814d3dcee
-    replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
+    replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch2 -dst.seed=2 -dst.v
     bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch2/TestPlanted/2 (dst explain …)
 ```
 
@@ -5282,8 +5299,12 @@ its replay, are the same everywhere.
 
 ## 2. Ask the bundle
 
-A failing seed writes a **bundle**, a directory that holds the seed's
-events, the goroutine stacks at the failure, and the fault timeline.
+A failing seed writes a **bundle** (a sweep's first failing seed, and
+any failing replay), a directory that holds the seed's
+events, the goroutine stacks at the failure, and the fault timeline. It
+records environment variables, your test's own flags and `-ldflags` by
+name only, since their values can be secrets ([what a bundle
+holds](https://go-dst-kit.prince776.dev/internals/determinism.md#bundles)).
 The `dst` command reads it. Install it with
 `go install github.com/prince776/go-dst-kit/cmd/dst@latest`.
 
@@ -5312,6 +5333,13 @@ dst explain DIR 'fault 4'    # the cluster just after fault 4
 dst debug DIR 'fault 4'      # a Delve session there; goto moves to another moment
 dst timeline DIR -serve      # the timeline page with a step slider and explain at each step
 ```
+
+The `replay:` line carries what decides the run: `-race`, build tags,
+`-short`, the `-dst` flags such as `-dst.strict` and `-dst.lockdep`, and,
+after `-args`, your test's own flags. It can't carry the values of the
+environment variables the test read, which are never recorded:
+`NAME="${NAME?}"` takes each from your shell, and fails where it isn't
+set.
 
 If you want every event instead, replay with the log. The replay command in the report logs every scheduling decision, crash,
 partition, restart and lost write, in simulated time. To add your own
@@ -5579,7 +5607,7 @@ run:
 - **The environment differs.** The bundle records the names of the
   variables the run read, never their values (a value can be a secret). If
   one that was set is unset now, or the reverse, the command says which,
-  and how to run it: `KV_PLANT=… dst explain DIR MOMENT`. A variable that
+  and how to run it: `KV_PLANT="${KV_PLANT?}" dst explain DIR MOMENT`. A variable that
   is set to *another value* than when the seed failed can't be told from
   its name, so the checks below are what catch it. A variable the test
   sets itself (`os.Setenv` or `t.Setenv`, before the `Run` or inside it)
@@ -5827,15 +5855,15 @@ moment, change it and restart the session. Your breakpoints stay.
   frames and the last events.
 
 For GoLand and other IDEs, use `dst debug DIR MOMENT -print`. It prints the
-`dlv test` command for the moment's step, starting with the `NAME=…` of each
-variable the test read (put their values where the dots are). If a variable
+`dlv test` command for the moment's step, starting with the
+`NAME="${NAME?}"` of each variable the test read (export them as they were). If a variable
 the test read is set now and wasn't when the seed failed, or the reverse,
 it warns on stderr, as the commands that start the run refuse. Start a run
 configuration with the same program arguments:
 
 ```text
 $ KV_PLANT=NoWriteDeadline dst debug /var/folders/…/TestPlanted/6 fail -print
-KV_PLANT=… dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
+KV_PLANT="${KV_PLANT?}" dlv test github.com/prince776/go-dst-kit/examples/tutorial/ch6 --build-flags='-gcflags=all=-N' -- -test.run '^TestPlanted$' -dst.seed=6 -dst.breakat=23122
 ```
 
 To start Delve yourself, `dst debug DIR MOMENT -script` prints the path of
@@ -5997,7 +6025,7 @@ in steps 18199-18220:
 ...
      18215   7.088372562s  test       inject/ioloss        fault  inject: restart kv
 ...
-look there: KV_PLANT=… dst explain … 18220; KV_PLANT=… dst debug … 18199
+look there: KV_PLANT="${KV_PLANT?}" dst explain … 18220; KV_PLANT="${KV_PLANT?}" dst debug … 18199
 
 What it needs (11 runs):
   1 of its 8 numbered faults (some only took effect once others were dropped); with the other 7 dropped it still fails the same way, and dropping one of these too doesn't:
@@ -9562,6 +9590,19 @@ is a function of the seed.
 Every World operation is a **scheduling point**. That includes `Lock`,
 `RLock` and dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so
 both races between critical sections and lock-free races are explored.
+Operations that only let others go on (`Unlock`, `RUnlock`, `Done`,
+`Signal`, `Broadcast`) are not, nor are the `Do` of a finished `Once` and a
+`Wait` whose count is already zero: the code around them runs as one
+piece. In two cases another goroutine could tell, and there the operation
+itself has two outcomes, which the seed chooses between
+([try-may-find-it-held], [unlocked-signal-may-miss]):
+
+- `TryLock` and `TryRLock` can fail on a free lock that was held at some
+  moment since the goroutine came to the call.
+- `Signal` and `Broadcast` without the lock can miss a goroutine that has
+  just begun to wait: in Go it may still be between its check of the
+  condition and its `Wait`.
+
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need [race
 detection](https://go-dst-kit.prince776.dev/guides/race.md) or ordinary tests under `-race`
@@ -9958,6 +9999,17 @@ seed's path once with a recorder, and writes a directory
 | `steps.tsv.gz` | every step: the goroutine, the code it ran between handoffs, the lock or channel it handed off at, the goroutines it woke, and the fingerprint's and the random streams' hashes so far |
 | `links.tsv.gz` | what woke each goroutine whose network or disk call returned after it waited: the other side's write, close, send or dial, or its own disk call's end, with the certainty ([wakers across hosts](https://go-dst-kit.prince776.dev/internals/time-travel.md#wakers-across-hosts)) |
 
+A bundle is made to be shared, so it records no value that can be a
+secret: the environment variables the test read by name only
+([bundle-names-env]), and likewise your test's own flags and `-ldflags`,
+which its stored replay line leaves out and `manifest.json` names under
+`withheld` ([bundle-withholds-values]). The line the sweep prints to your
+terminal keeps the values. On such a bundle `dst explain` names the flags
+to give again, `dst replay` prints the line to add them to and does not
+run, and `dst explain DIR MOMENT`, `dst debug` and `dst why` warn that they
+run without them. What your test logs or puts in a failure message is in
+the bundle as written.
+
 A passing sweep records nothing, and a failing one pays for one rerun
 ([bundle-zero-cost]). The rerun must reproduce the sweep's fingerprint.
 If it doesn't, no bundle is written and the test says why
@@ -10296,12 +10348,18 @@ So:
   parent's Reports: at most about half of memory by default. A retired
   worker exits as its replacement starts, so both exist for a moment.
 
-**Hung workers.** A worker's `-test.timeout` is the test's remaining
-time minus a margin (a tenth, between 1 and 30 seconds). A run that
-never answers is ended by its own worker's testing package, and fails
-as `seed N hung: its worker gave no answer before the test's timeout`,
-with the worker's goroutines ([hung-seed-says-so]). With no
-`-test.timeout`, there is no limit, as for any test. A goroutine blocked
+**Hung workers.** A sweep stops starting seeds a margin (a tenth of the
+time, between 1 and 30 seconds) before the test's deadline, and ends its
+workers half that margin later, each by its own testing package's
+`-test.timeout`. A seed that never answers fails as `seed N hung, or needs
+more time than it had: its worker gave no answer before the test's
+timeout`, with how long it had run and the worker's goroutines
+([hung-seed-says-so]): a healthy seed far slower than the others looks the
+same. A seed still running then that had run
+for less than the margin, or than four times the slowest seed that
+finished, only ran out of time: it is counted as not run and named in the
+"cut short" failure ([sweep-honours-deadline]). With no deadline, there is
+no limit, as for any test. A goroutine blocked
 outside the World for 10 seconds is caught sooner, by the
 [watchdog](https://go-dst-kit.prince776.dev/internals/scheduler.md#what-the-scheduler-catches).
 
@@ -10881,6 +10939,23 @@ differences](https://go-dst-kit.prince776.dev/reference/fault-spec.md#where-linu
   function of package `dst` that takes one. It fails if any of them is
   neither exercised by the model nor listed with the reason it isn't, so
   a new method fails it until someone decides how to check it.
+
+**Goroutines.** Locks, channels and timers have no single right answer,
+so here the *set* of outcomes is compared. `internal/outcomes` and
+`internal/sched`'s `TestChanMatchesGo` generate small programs of two to
+four goroutines, and a model of Go's rules lists every outcome each
+program can have. Then:
+
+- **The simulation reaches every one that some order of the goroutines'
+  steps gives, and none that Go doesn't allow**
+  ([sync-matches-go], [timers-match-go], [chan-matches-go]). An outcome
+  that no seed finds is a class of bugs the kit would miss. One that Go
+  can't produce is a false alarm.
+- **Real Go stays within the model.** For locks, `WaitGroup`, `Cond`,
+  `Once`, atomics and timers, `TestModelMatchesRealGo` runs the programs
+  on real Go with random delays, so the model itself is checked. (Which
+  of several waiters a `Signal` wakes isn't: a helper goroutine keeps
+  broadcasting, so that every program ends.)
 
 **The network.** `TestNetIsTheModel` ([net-behaves-like-os]) runs random
 scripts of 60 socket operations, each with the result a network must
@@ -12406,8 +12481,9 @@ kit read them on every run.
 
 `dst explain` and `dst debug` compare the names with their environment
 before they build or replay, and stop at a difference. The seed's
-`replay:` line starts with `NAME=…` for each that was set, the `…`
-standing for the value it had. So do the commands the tools hand out for
+`replay:` line starts with `NAME="${NAME?}"` for each that was set: the
+value was never recorded, so it comes from your shell, and the line refuses
+to run where there is none (a Bazel line has `--test_env=NAME`). So do the commands the tools hand out for
 the seed elsewhere: `dst debug -print`'s `dlv test` line and `dst why`'s
 "look there" lines. `dst debug -vscode`'s configuration has the names in
 its `env`, each with a placeholder for the value, never the value. A value
@@ -12421,7 +12497,7 @@ compares: a variable that now differs from it was set by the test before
 its `Run`. The capture's replay compares again at the end of its `Run`,
 for variables set inside the run (a setup's `os.Setenv`). Such a name is
 marked `set_by_test` in the manifest (name only), left out of the
-replay line's `NAME=…`, and skipped by the environment check, since the
+replay line's `NAME="${NAME?}"`, and skipped by the environment check, since the
 test sets it again in every replay. A variable the test sets back to its
 first value, or unsets before the `Run` ends, isn't seen, and counts as
 the user's, as before.
@@ -13045,6 +13121,16 @@ every rewrite the table claims appears in `dstmigrate`'s tests
 | `http.Serve`, `ListenAndServe`, `srv.Serve`, `srv.Shutdown`, `http.Get` (`Post`, ...), `http.DefaultClient` | `dsthttp.Serve(w, srv, ln)`, `dsthttp.ListenAndServe(w, srv)`, `dsthttp.Shutdown(w, srv, ctx)`, `dsthttp.DefaultClient(w).Get`, `dsthttp.DefaultClient(w)` | handlers and the `*http.Server` are unchanged; the real World is the net/http call with the objects given; `DefaultClient` is `http.DefaultClient` in the real World |
 | `grpc.NewServer`, `grpc.NewClient` | `dstgrpc.NewServer(w, opts...)`, `dstgrpc.NewClient(w, target, opts...)` | grpc's own in the real World (no default credentials); dstmigrate writes interceptor options as `dstgrpc.UnaryInterceptorOption` and kin; generated stubs are unchanged |
 | `atomic.AddInt64(&x, d)`, `LoadInt64`, ... and `atomic.Int64`, `Bool`, `Pointer[T]`, `Value` | `x.Add(d)` on a `dst.Int64` field, ..., `dst.Int64`, `dst.Bool`, `dst.Pointer[T]`, `dst.Value` | a scheduling point at each operation, so a lost update across a Load and a Store is found; dstmigrate retypes a variable only when every use is an atomic call and it is declared without a value or with a constant zero (`n := int32(0)` becomes `var n dst.Int32`); otherwise the variable and its calls stay, and dstlint reports them |
+| `tls.Dial`, `DialWithDialer`, `tls.Dialer`, `tls.Listen` | `tls.Client` and `tls.NewListener` over `w.Net()`'s conns and listeners | by hand; dstlint reports these |
+| `smtp.Dial`, `SendMail`, `textproto.Dial`, `net/rpc` (and `jsonrpc`), `log/syslog` | the package's constructor over a `w.Net()` conn where it starts no goroutine (`smtp.NewClient`, `textproto.NewConn`); else a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) | dstlint reports these |
+| `net.Interfaces`, `InterfaceAddrs`, `InterfaceByName`, `InterfaceByIndex` | none | the real host's network cards |
+| `tls.LoadX509KeyPair`, `http.ServeFile`, `http.Dir`, `zip.OpenReader`, `template.ParseFiles`, `ParseGlob`, `debug/*`'s `Open`, `plugin.Open` | the form that takes a reader or an `fs.FS`, over `w.FS()` (`dst.Open`, `dst.DirFS`) | they read the real disk while the program writes the World's; dstlint reports them |
+| `httputil.ReverseProxy` and `NewSingleHostReverseProxy` without a `Transport` | `Transport: dsthttp.Transport(w)` | a nil Transport is the real network |
+| `os.StartProcess`, `FindProcess`, `exec.LookPath`, `os/user`, `net/http/cgi`, `fcgi.Serve` | none | processes and the host's databases are the test process's; dstlint reports them |
+| `os.Stdin`, `fmt.Scan`, `Scanf`, `Scanln` | an `io.Reader` the program is given | the test process's input |
+| `sql.Open`, `OpenDB` | a [fake](https://go-dst-kit.prince776.dev/guides/fakes.md) behind your own interface | database/sql runs goroutines of its own and its driver does real I/O |
+| `cookiejar.New` | none | the jar reads the real clock to expire cookies (rule `real-clock`) |
+| `syscall`'s file, socket, process and time calls (`Open`, `Write`, `Socket`, `Kill`, `Syscall`, ...) | `w.FS()`, `w.Net()`, `w.Now()`, or none | a raw system call goes to the real kernel; dstlint reports them |
 <!-- end generated -->
 
 **Why `Yield` and `Gosched` both exist.** In the real World both are
@@ -13084,7 +13170,7 @@ registered flags disagree.
 |---|---|---|
 | `-dst.seeds=N` | `Options.Seeds` (100; 10 with `-short`) | how many seeds to sweep |
 | `-dst.first=N` or `random` | `Options.FirstSeed` (1) | the sweep's first seed; `random` picks a fresh one and prints it |
-| `-dst.seed=N` | | run only this seed |
+| `-dst.seed=N` | | run only this seed; if it fails, write its bundle as a sweep does |
 | `-dst.path=P` | | run only this path: a seed with forks, drops (`~3,c2`) or swaps (`@4821="db/apply#12"`), as a failure or `dst why` prints it; in a shell, in single quotes |
 | `-dst.run=K` | 0 (every call) | in a test that calls `Run`, `Sweep`, `Explore` or `Plants` more than once, play only the K-th call (counted from 1); the others return at once with a log line. A failing seed's replay line carries it when the failing call isn't the test's first |
 | `-dst.explore=N` | 0 | N guided runs instead of a sweep (`Options.Explore.Runs`) |
@@ -13282,7 +13368,7 @@ binary they build once and keep in the bundle's `.dst-at` directory
 names the one to use. The bundle names the environment variables the test
 read (never their values), and both commands stop when one that was set is
 unset now, or the reverse: set it as it was, as the seed's `replay:` line
-shows (`KV_PLANT=… go test ...`).
+shows (`KV_PLANT="${KV_PLANT?}" go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran
@@ -13309,6 +13395,27 @@ nothing.
 ```sh
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
+
+Having written, it type-checks what it wrote: every package of the
+module, tests included, for this platform and for those built by the files
+that build constraints left out of the run. Each of those files is named as
+not migrated: check it by hand. An error in a package that compiled for
+that platform before the run is listed with its position, and the files
+stay rewritten (`__w` leaves them unfinished anyway, and version control
+has the originals):
+
+| Exit status | The result |
+|---|---|
+| 0 | compiles |
+| 3 | compiles except for the listed `__w` places |
+| 1 | does not compile elsewhere (or the run failed) |
+
+The module must require go-dst-kit first (`go get
+github.com/prince776/go-dst-kit`), or the check can't get past the import.
+With `-n` the same check runs and nothing is written. A cgo package
+that cgo can't run on (a package it imports doesn't compile, or there is no
+C compiler for that platform) is named as not checked; the exit status
+doesn't count it.
 
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
@@ -13342,7 +13449,8 @@ Other flags and rewrites:
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
-  owner to hold a World. In a method that sets up its receiver (an
+  owner to hold a World. A function that declares `w` already is reported
+  and left as it is, its calls too. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
   (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
@@ -13391,7 +13499,9 @@ Other flags and rewrites:
   type and `make`, and are reported. A select case receiving from one
   receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
   real World; a simulated World can't, as reported. A select sending on
-  one is reported and left. A statement `<-ctx.Done()` becomes
+  one is reported and left, and the other channels in that select stay raw
+  with it; so does a select sending on a named channel type with methods.
+  A statement `<-ctx.Done()` becomes
   `dst.Done(ctx).Recv()`.
 - A receive used as a value in any other assignment or expression
   (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once
@@ -13403,6 +13513,8 @@ Other flags and rewrites:
   hand: set those by hand.
 - A dot import of a package it rewrites (`. "time"`) is reported: its
   names are rewritten only when qualified, so import it by name first.
+- A local variable or parameter named `dst` would hide package `dst`: it
+  is renamed (`dest`), and reported.
 - `-n` prints the rewritten files instead of writing them.
 
 Any change to dstmigrate's output, including one from a newer version,
@@ -13442,7 +13554,8 @@ An unknown name is an error that lists the rules, and so does
 reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
-World operations made in map iteration order, and the runner's
+World operations made in map iteration order (`maps.Keys`, `Values` and
+`All` too, unless sorted), and the runner's
 determinism check catches the rest.
 
 ## dstbench
@@ -14335,7 +14448,7 @@ library.
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
 | Host names and addresses | abstracted | a host is reached by its name (or an IP literal it is named by); no DNS |
 | `dsthttp` | API-equivalent, for handlers and clients | `net/http`'s handlers, clients and types over the World's network; the server loop and transport are the kit's (one connection per request, a response buffered until the handler returns or flushes) |
-| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
+| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors (given with dstgrpc's options; grpc's own are refused) work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
 | Your own devices | yours | a named device or a custom disk is exactly as faithful as its fake |
 
 ## Platforms
@@ -14850,6 +14963,135 @@ over workers.
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- A sweep cut by the test's deadline reported healthy seeds as hung: their
+  workers were ended at about the time the sweep stopped starting seeds.
+  Workers now run past that, and a seed still running when its worker is
+  ended counts as not run, and is named, unless it had run long enough to
+  have hung.
+- A large sweep slowed down per seed: handing out a seed copied and searched
+  all those still waiting. 40,000 cheap seeds took 40 s on 4 workers, and
+  now take 5 s. Seeds run and are reported in the same order.
+- A failing seed's replay line could pass when pasted: it left out
+  `-dst.strict`, `-dst.freshpools`, `-short`, the test's own flags, `-race`
+  when race detection was off, `-ldflags`, `-asan` and `-msan`. It carries
+  them now, the test's flags after `-args`, and `dst debug` passes them on.
+  A variable the test read is now written `NAME="${NAME?}"`, not `NAME=…`:
+  pasted, it takes the shell's value instead of setting the variable to
+  `…`, and fails where it is not set. A Bazel line has `--test_env=NAME`.
+- Replaying a failing seed (`-dst.seed`, `-dst.path`) wrote no bundle, so
+  `dst explain` and `dst why` could not be used on it. It writes one as a
+  sweep does, and says where. `dst replay` writes none.
+- A bundle holds no value of your test's own flags or of `-ldflags`, which
+  can be secrets and which the new replay lines put in it: it records their
+  names. `dst explain` says to give them again, `dst replay` does not run
+  without them, and the commands that run the test binary warn. The line
+  printed to the terminal keeps the values.
+- A seed ended at the deadline after running longer than the others was
+  said to have hung. A healthy seed that only needs longer looks the same,
+  so the failure now says it hung or needs more time than it had, and how
+  long it ran.
+- A variable the test read whose name a shell cannot assign was left out of
+  the replay line without a word. The report, `dst explain`, `dst replay` and
+  `dst debug` now name it.
+
+- `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
+  replaced, so authentication and retry middleware never ran. One that sends
+  through an `*http.Transport` now fails the run: build it over
+  `dsthttp.Transport(w, base)`.
+- A simulated server's `WriteTimeout` ends a response the handler didn't
+  `Flush`: it was sent however late. A write that hits it ends the request's
+  context. A connection closed with no answer is `io.EOF` to the client, as
+  in net/http.
+- In a simulation `dsthttp.Close` cuts the connections being served at once.
+  It only expired their deadlines: the client heard when the handler returned,
+  and a stream under a `WriteTimeout` ran on to its end. A handler's
+  `http.ResponseController` `Flush` now reports a failed write.
+- In a simulation a client's `Timeout` covers the whole request. It started
+  again at each redirect.
+- A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
+  `Serve` does; it waited for the handlers, so a program that exits on
+  `Serve`'s return without waiting for `Shutdown` passed.
+- In a simulation, cancelling a streaming `dstgrpc` call ends the server
+  handler's context. It never did, so a subscription ran on after its client
+  left. The client's `CloseSend` now returns nil, as gRPC's does.
+- A simulated `dstgrpc` handler's context has the client's `peer`,
+  `:authority`, `user-agent` and `content-type`, and `grpc.Peer` is filled
+  in. All were missing.
+- A simulated `dstgrpc.NewClient` fails, and `NewServer` panics, on an
+  interceptor given with grpc's own option (`grpc.UnaryInterceptor` and
+  kin): it was ignored, so a test passed without it ever running. Use
+  `dstgrpc.UnaryInterceptorOption` and kin, which `dstmigrate` writes.
+- Race detection no longer reports data races inside `dstgrpc`, which failed
+  any simulated run with two calls at once. A `dstgrpc` seed may replay
+  differently.
+- A simulated `dsthttp` client with a `Timeout` panicked on a
+  `RoundTripper` of its own answering with no `Body`, or with nothing;
+  both are now what `net/http` makes of them.
+- A simulated `dstgrpc` handler blocked in `SendMsg` when its client
+  cancels gets `Canceled`, as from gRPC; it got the network's error.
+- A simulated handler's request context ends when a read of its request body
+  fails, as in `net/http`: the server was closed, the client went away or
+  `ReadTimeout` passed.
+- A simulated `dstgrpc` server's `Stop` missed a call that was just
+  arriving: its handler began after the `Stop` and was never told to end.
+- A simulated `dstgrpc` call sends `grpc.CallAuthority` and
+  `grpc.CallContentSubtype("proto")`, which it ignored. Another content
+  subtype now fails the call: a simulation marshals only proto.
+- `dstmigrate` could leave code that didn't compile and exit 0, on this
+  platform or, through files their build constraints left out without a
+  word, on another. It now names each such file, type-checks what it wrote
+  (tests included, for the platforms those files build on) and names every
+  place that doesn't compile. It exits 1 then, and 3 when only the `__w`
+  places are left to wire.
+- `dstmigrate -world-param` passed the World to calls it had not changed
+  the signature of: to a function that declares `w` already, and to
+  `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
+- `dstmigrate` retyped a channel that shares a `select` with a send on a
+  channel it had to leave raw (a named channel type with methods), which
+  did not compile, and gave a wrong reason. Those channels now stay raw
+  too, and the report says why.
+- `dstmigrate` wrote code that didn't compile where a file imports a
+  package under another name (a `select` receiving `*pb.Msg`, or both
+  `html/template` and `text/template`), and where a variable or parameter
+  is named `dst`, as `io.Copy`'s are. It now names types as the file
+  does, and renames such a variable (and says so).
+- `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
+  or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
+- `dstlint` said nothing about many ways to reach the real network, disk,
+  processes and clock: `tls.Dial`, `syscall.Open`, `os.StartProcess`,
+  `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
+  `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
+  (see the substitutions page). `dstmigrate` names them too.
+- `dstmigrate` kept a channel raw when it was handed to any function of
+  another package, so one `log.Println(c)` left it unmigrated, with a false
+  reason. Only a parameter declared a channel counts now.
+- `dstmigrate -world-field` wrote `__w` in every method of the config type
+  it added the field to. Methods now read it as `dst.Or(c.World)`.
+- `dstmigrate` changed the type of exported channels without a word. It now
+  names each, since callers, and interfaces that ask for the channel, see it.
+- `dstmigrate` deleted a comment between `select {` and its first case.
+- `dstmigrate` gave no reason for the `__w` it writes in a package-level
+  variable (`var now = time.Now`), and `dstlint` told you to "use nothing
+  in the World stands for it".
+- `dstmigrate` left `ctx.Done()` where the channel it goes into was
+  retyped (a `return`, a field, an argument), which didn't compile. It
+  becomes `dst.Done(ctx)` there.
+- `dstmigrate` rewrote operations on a channel type another module
+  declares (ginkgo's `Done`) into methods that type doesn't have. They now
+  stay raw, and are reported.
+- `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
+  the migration (or as broken before it). It now says the package was not
+  checked.
+- A `TryLock` or `TryRLock` never failed against a goroutine whose locked
+  section did nothing another could see, so the code for a taken lock went
+  untested. It may now fail if the lock was held at any moment since the
+  goroutine came to the call, as in Go.
+- The classic lost wake-up was never found: a `Cond.Signal` or `Broadcast`
+  sent without the lock, just before a goroutine that has checked its
+  condition begins to wait. Such a signal can now miss it, as in Go. One
+  sent under the lock, or after changing the condition under it, never
+  does. A verbose run (`-dst.v`) says when one was missed. Seeds and paths
+  of programs that do either may play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 
@@ -17262,6 +17504,13 @@ finds them before running.
 Verified:
   - [same-code-both-worlds] The contract suite passes unchanged against the real
     World and the simulated one.
+  - [unlocked-signal-may-miss] In a simulation, a Cond's Signal or Broadcast
+    by a goroutine that doesn't hold its L (a *Mutex or *RWMutex) can miss a
+    goroutine that began to wait at that instant, if nobody has taken L since:
+    in Go that goroutine may have checked its condition and not be waiting yet.
+    A Signal under L, or after changing the condition under L (in a callback
+    too), never misses, nor does one by a crash hook or after asking what the
+    goroutines wait on (Host.Waiting).
   - [cond-wakes-within-step] In a simulation, a Cond's Signal and Broadcast
     wake its waiters from a goroutine, from a callback the scheduler runs
     between steps (a timer, a crash hook), and from a goroutine's deferred end;
@@ -18185,7 +18434,10 @@ func (c *Cond) Broadcast()
     Broadcast wakes all goroutines waiting on c.
 
 func (c *Cond) Signal()
-    Signal wakes one goroutine waiting on c, if there is any.
+    Signal wakes one goroutine waiting on c, if there is any. Called
+    without c.L, it can come just before a goroutine that has checked
+    its condition begins to wait, and be lost, in a simulation too
+    ([unlocked-signal-may-miss]).
 
 func (c *Cond) Wait()
     Wait atomically unlocks c.L and suspends the caller until Signal or
@@ -18427,6 +18679,16 @@ type Mutex struct {
       - [lock-is-a-scheduling-point] Another goroutine may run before Lock or
         TryLock (of a Mutex or an RWMutex) acquires. So a lost update across two
         locked sections is found.
+      - [try-may-find-it-held] In a simulation, TryLock or TryRLock may fail
+        when the lock is free, if a goroutine held it (for TryRLock, to write)
+        at any moment since the caller came to the call: in Go it may have
+        looked then. So a Try finds the lock held by a section that does nothing
+        else others could see, too.
+      - [sync-matches-go] A small program of Mutexes, RWMutexes, a WaitGroup,
+        a Cond, a Once and atomics has in a simulation, over the seeds, only
+        outcomes that Go's rules allow it, and every one that some order of its
+        goroutines' steps gives: a step is an operation with the plain code and
+        the releases after it (internal/outcomes).
       - [no-touch-after-release] Outside a simulation, an Unlock or RUnlock (of
         a Mutex or RWMutex) and a WaitGroup's Done don't touch their primitive
         once they have released it, as sync's don't: whoever goes next (the next
@@ -18722,6 +18984,12 @@ type Timer struct {
     Timer is time.Timer for a World.
 
     Verified:
+      - [timers-match-go] A small program of Sleeps, AfterFuncs with their
+        Stops, selects on two timers and a Mutex has in a simulation, over the
+        seeds, the outcomes Go's rules allow it and no other; with exact time,
+        those in which time passes only while all goroutines wait, and then
+        goroutines that hold and ask for locks at different times get them in
+        the order Go gives them (internal/outcomes).
       - [timer-chans-receive-only] A Timer's and a Ticker's C, and Done's
         channel, are receive-only in both Worlds, as time.Timer.C and ctx.Done()
         are: Send, TrySend, OnSend and Close panic on them.
@@ -18982,6 +19250,10 @@ type WaitGroup struct {
     an Add or Done from a goroutine the simulation didn't start, while simulated
     goroutines wait on the group, fails the run as misuse (a check made only
     while a simulation runs).
+
+    In a simulation a Wait that finds the count at zero returns at once and is
+    no scheduling point. (As one, it made a Wait that comes before the Add it
+    should have waited for, a common bug, a quarter rarer.)
 
     Verified:
       - [wait-follows-done] Outside a simulation, Wait returns only after every
@@ -19360,11 +19632,15 @@ Verified:
     ([seed-flags-shape-run]).
   - [sweep-honours-deadline] A sweep that reaches the test's deadline
     (t.Deadline, from -test.timeout; or TEST_TIMEOUT seconds from the process's
-    start, as Bazel sets it) stops starting seeds a margin before it (a tenth of
-    the time, 1s to 30s), finishes those in flight, and returns the seeds it ran
-    with Report.NotRun counting the rest. It fails the test, saying it was cut
-    short: seeds not run are never a pass. A determinism rerun not started by
-    then never starts.
+    start, as Bazel sets it) stops starting seeds a margin before it (a tenth
+    of the time, 1s to 30s), lets those in flight run on (a worker is ended
+    half that margin later), and returns the seeds it ran with Report.NotRun
+    counting the rest. It fails the test, saying it was cut short: seeds not run
+    are never a pass. A seed still running when its worker is ended is one of
+    the rest, named in that failure, not a failed seed, unless it had run for
+    as long as the whole margin and four times the slowest seed that finished:
+    then it hung ([hung-seed-says-so]). A determinism rerun not started by then
+    never starts.
   - [seed-range-no-wrap] A sweep (Run, Sweep) or an exploration whose seeds from
     FirstSeed (or -dst.first) would pass 2^64-1 and wrap to 0 fails the test
     before running any, saying so and where to start instead; a range ending at
@@ -19623,10 +19899,12 @@ Verified:
     os.Exit(0) too, log.Fatal, a fatal runtime error, a signal) is one failed
     seed, "seed N ended the process", with what it printed and its replay line;
     the sweep goes on.
-  - [hung-seed-says-so] A seed whose worker never answered and was ended at
-    its timeout (a little before the test's -test.timeout) is one failed seed,
-    "seed N hung: its worker gave no answer before the test's timeout", with the
-    worker's goroutines.
+  - [hung-seed-says-so] A seed whose worker never answered and was ended at its
+    timeout (a little before the test's deadline) is one failed seed, "seed N
+    hung, or needs more time than it had: its worker gave no answer before the
+    test's timeout", with how long it had run (a slow seed can't be told from
+    a hung one) and the worker's goroutines. Its first line, the Signature,
+    doesn't vary with that time.
   - [heap-limit] A seed whose memory in use grows, while it runs, by more than
     its worker's heap budget (-dst.budget heap:, which is also what replaces
     the worker; 0 for no limit) fails as a LimitError whose message starts
@@ -19690,7 +19968,10 @@ Verified:
     the seed's replay read (os.Getenv and os.LookupEnv, from Go's test log) and
     whether each was set, never a value; Go's and the kit's own (GOMAXPROCS,
     GODEBUG, GORACE and the like, DST_*, the test runner's TEST_*) are left out,
-    and the seed's replay line starts with NAME=… for each one that was set.
+    and the seed's replay line starts with NAME="${NAME?}" for each one that was
+    set (under Bazel, has --test_env=NAME): run as printed it takes the shell's
+    value, and fails where there is none. A name no shell can assign is named
+    beside the line instead.
   - [env-per-test] A Run's replay lines name only the variables its own failing
     seed's capture found: a later test whose capture fails, or a parallel one,
     never shows another test's.
@@ -19795,19 +20076,26 @@ Verified:
     the file and what to do (update go-dst-kit, or delete the file),
     never an obscure parse error. The entries every earlier release saved
     (internal/compat/testdata/vX.Y.Z/corpus) load.
+  - [replay-writes-bundle] A failing replay (-dst.seed, -dst.path) writes the
+    seed's bundle where a sweep would, rerun in a worker process as a sweep's
+    is, and says where in its failure. A passing one writes none, nor does
+    -dst.bundle=off, -dst.breakat or -dst.at. dst replay, which reads a bundle,
+    turns it off.
   - [replay-command] A failing seed's replay line, and a failing corpus entry's,
-    is a command that replays it: -race when the run had race detection
-    (Options.Race or -dst.race in a -race build; Bazel's race setting under
-    Bazel), the test binary's build tags, -run for the test, a subtest's
-    every level anchored and quoted (-run '^TestSub$/^limit-35$'; Bazel's
-    --test_filter the same), -v, the package, the seed or path, -dst.v, and the
-    detection flags the run had by flag (-dst.lockdep when detection was on by
-    it, -dst.lockdepmax=N when the cap was set by it, -dst.race): a replay is a
-    fresh process, and without them a lockorder seed's replay passes; Options'
-    own Lockdep and LockdepMaxOrders the test sets itself. The run's record
-    carries those flags (the run's record), and every replay line -- go test,
-    Bazel, the corpus, the JSON output, the bundle -- appends what it recorded,
-    so a new detection flag plugs into the same list.
+    is a command that replays it: -race when the test binary is a -race build
+    (Bazel's race setting under Bazel, when the run had race detection or the
+    build is one), its build tags, -asan, -msan and -ldflags, -run for the test,
+    a subtest's every level anchored and quoted (-run '^TestSub$/^limit-35$';
+    Bazel's --test_filter the same), -v, the package, the seed or path,
+    -dst.v, the -dst flags the run had that decide its outcome (-dst.strict,
+    -dst.freshpools, -dst.lockdep, -dst.lockdepmax=N, -dst.race and the other
+    detectors'), -short, and, after -args, every flag of the test's own the
+    command line gave: a replay is a fresh process, and without them it can
+    pass; what Options say the test sets itself. The run's record carries
+    the -dst flags, and every replay line -- go test, Bazel, the corpus,
+    the JSON output, the bundle -- appends them, so a new one plugs into the
+    same list. The bundle's line leaves out the values that can be secrets
+    ([bundle-withholds-values]).
   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls are
     numbered in the order it makes them, from 1. A bundle of call k >= 2 is in a
     directory of its own (TEST#k) and its manifest's "run" is k; the replay line
@@ -20522,6 +20810,8 @@ type EndedError struct {
 	Seed   uint64
 	How    string
 	Output string
+
+	// Has unexported fields.
 }
 
 func (e *EndedError) Error() string
@@ -23998,8 +24288,12 @@ and the transport dials through the World's network, one connection per request.
 A simulated server models, on the World's clock: the Handler (nil is
 http.DefaultServeMux), ReadTimeout, ReadHeaderTimeout, WriteTimeout,
 MaxHeaderBytes, and Shutdown (which drains the calls being served) and Close
-(which cuts them), as net/http does. A simulated client keeps its CheckRedirect
-and Jar, and its Timeout bounds the whole request on the World's clock.
+(which cuts them), as net/http does. A simulated client keeps its CheckRedirect,
+Jar and a RoundTripper of its own, and its Timeout bounds the whole request on
+the World's clock. An *http.Transport is replaced by one that dials the World's
+network; a RoundTripper of the caller's own (retries, authentication, tracing)
+runs as it is, so build it over Transport(w, base), not over an *http.Transport:
+that would reach the operating system's network, and fails the run.
 
 What the simulation doesn't model (a production setting of any of these is kept:
 the real World uses it, the simulated one ignores it): TLS (ServeTLS and Serve
@@ -24007,6 +24301,14 @@ simulate plaintext, so TLSConfig does nothing; no https URLs), keep-alive reuse
 (one connection per request), HTTP/2, CONNECT, protocol upgrades and websockets,
 the server's IdleTimeout, ConnContext, ConnState, BaseContext, ErrorLog and the
 rest of http.Server, and everything on http.Transport but the dial.
+
+Two differences to watch for. Shutdown in a simulation waits for a kept-alive
+connection that is idle, where net/http closes it; the simulated client keeps
+none, so only a connection the program dials itself does this. And a client's
+own RoundTripper is caught using an *http.Transport only on the request it was
+given (or one with its context): one that builds a request with a fresh context
+and sends it through http.DefaultTransport reaches the operating system's
+network unnoticed.
 
 Verified:
   - [handlers-run-unchanged] The same handlers and client calls work in both
@@ -24031,7 +24333,26 @@ Verified:
     beyond MaxHeaderBytes (plus net/http's 4096 bytes of read slop) is refused
     with 431, a nil Handler is http.DefaultServeMux, Shutdown lets a call in
     flight finish while Close cuts it, and a client's Timeout ends a request
-    that outlives it.
+    that outlives it, redirects and all.
+  - [client-transport-kept] In a simulated World a client's RoundTripper of its
+    own sees every request and its answer is the client's, as in the real World;
+    a request it hands to an *http.Transport (http.DefaultTransport among them)
+    panics before that transport opens a connection.
+  - [write-timeout-ends-response] In both Worlds a response not sent by the
+    server's WriteTimeout, flushed or not, isn't: its client gets io.EOF (or the
+    stream cut), and the handler's write that would reach the connection fails
+    and ends the request's context. A simulated server holds a response until
+    Flush or the handler's return, so a client gets nothing of a large one that
+    net/http would have sent in part.
+  - [close-cuts] In both Worlds Close cuts the calls being served at once,
+    their handlers still running: a client waiting for an answer gets io.EOF,
+    one reading a stream an error, and what the handler flushes fails.
+    Its context ends at once if it has read its request body or has none;
+    otherwise when a read of the body fails (a handler that neither reads nor
+    writes isn't told, in either).
+  - [serve-returns-on-shutdown] In both Worlds Serve returns
+    http.ErrServerClosed as Shutdown begins, not when the calls being served
+    end; Shutdown returns when they have.
   - [handler-panic-fails-run] A panic in a handler fails the simulated run
     (unlike net/http, which logs it), except http.ErrAbortHandler.
   - [handler-ctx-ends-with-client] In both Worlds a handler's request context
@@ -24060,9 +24381,11 @@ func Client(w *dst.World, c *http.Client) *http.Client
     *http.Transport (nil: http.DefaultTransport) as Transport(w, it) makes it,
     keeping its settings; a RoundTripper of the caller's own is kept as it is,
     since only it knows how it dials (nil c: DefaultClient(w)). In a simulated
-    World it is a copy of c whose Transport is w's (Transport(w, nil)),
-    keeping c's CheckRedirect and Jar; c's Timeout bounds the whole request on
-    the World's clock.
+    World it is a copy of c (nil: http.DefaultClient) keeping CheckRedirect and
+    Jar. Its Transport (nil: http.DefaultTransport), if an *http.Transport,
+    is replaced by Transport(w, it); a RoundTripper of the caller's own is kept,
+    and must send through Transport(w, base) ([client-transport-kept]).
+    c's Timeout bounds the whole request on the World's clock.
 
 func Close(w *dst.World, srv *http.Server) error
     Close is srv.Close() for w: it stops the server accepting and cuts the
@@ -24090,8 +24413,9 @@ func Serve(w *dst.World, srv *http.Server, ln net.Listener) error
     Serve is srv.Serve(ln) for w. In the real World it is exactly srv.Serve(ln).
     In a simulated World it accepts connections on ln and serves each with
     srv's handler, modelling the package's list (above) of srv's settings,
-    until ln fails or the server is shut down: after Shutdown it returns
-    http.ErrServerClosed, as srv.Serve does.
+    until ln fails or the server is shut down: at Shutdown or Close it returns
+    http.ErrServerClosed at once, as srv.Serve does, whatever calls are still
+    being served; wait for Shutdown to return, not Serve.
 
     Serve blocks: start it with w.Go, not a go statement, so the simulation runs
     it.

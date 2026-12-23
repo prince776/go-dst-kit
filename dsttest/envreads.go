@@ -213,9 +213,6 @@ type testEnv struct {
 // recordEnv captures the failing seed's environment reads, for the
 // report's replay line and the bundle.
 func recordEnv(test string, call int, r Result) testEnv {
-	if *flagSeed != 0 || *flagPath != "" {
-		return testEnv{}
-	}
 	env, stopped, err := captureEnvFn(test, call, r.Path, r.detection, envBudget(r))
 	if err != nil {
 		return testEnv{note: "\nenvironment: not recorded: " + err.Error()}

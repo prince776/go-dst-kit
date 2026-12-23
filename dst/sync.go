@@ -28,6 +28,17 @@ import (
 //   - [lock-is-a-scheduling-point] Another goroutine may run before Lock
 //     or TryLock (of a Mutex or an RWMutex) acquires. So a lost update
 //     across two locked sections is found.
+//   - [try-may-find-it-held] In a simulation, TryLock or TryRLock may
+//     fail when the lock is free, if a goroutine held it (for TryRLock,
+//     to write) at any moment since the caller came to the call: in Go it
+//     may have looked then. So a Try finds the lock held by a section that
+//     does nothing else others could see, too.
+//   - [sync-matches-go] A small program of Mutexes, RWMutexes, a
+//     WaitGroup, a Cond, a Once and atomics has in a simulation, over
+//     the seeds, only outcomes that Go's rules allow it, and every one
+//     that some order of its goroutines' steps gives: a step is an
+//     operation with the plain code and the releases after it
+//     (internal/outcomes).
 //   - [no-touch-after-release] Outside a simulation, an Unlock or RUnlock
 //     (of a Mutex or RWMutex) and a WaitGroup's Done don't touch their
 //     primitive once they have released it, as sync's don't: whoever goes
@@ -63,6 +74,7 @@ import (
 type Mutex struct {
 	obj     sched.ObjID // its number in a run recording its steps
 	lock    sched.LockID
+	last    sched.Mark // when a simulated goroutine last took or released it
 	mu      sync.Mutex
 	waiters atomic.Int32 // simulated goroutines parked on this mutex
 	s       atomic.Pointer[sched.Scheduler]
@@ -106,6 +118,7 @@ func (m *Mutex) Lock() {
 				m.waiters.Add(-1)
 			}
 			m.holder.Store(s.Running())
+			m.last.Set(s)
 			s.ObserveLock(&m.lock, sched.LockPlain, false) // lock-order detection: bookkeeping, no schedule change
 			sched.RaceOn()
 			return
@@ -227,7 +240,13 @@ func (m *Mutex) TryLock() bool {
 		if s := simSchedSlow(&m.s, "dst.Mutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
+				came := s.Steps()
 				s.YieldOn("dst.Mutex", &m.obj)
+				if m.last.After(s, came) && s.OneIn(2) { // [try-may-find-it-held]
+					s.Logf("a Try finds the lock held, as it was since %s came to it", s.Running())
+					sched.RaceOn()
+					return false
+				}
 			}
 			if loop {
 				if !m.mu.TryLock() { // hidden: the loop's acquire is loopAcquired's
@@ -241,6 +260,7 @@ func (m *Mutex) TryLock() bool {
 			}
 			m.holder.Store(s.Running())
 			if !loop {
+				m.last.Set(s)
 				s.ObserveLock(&m.lock, sched.LockPlain, true) // no edge into it: it could not have blocked
 			}
 			sched.RaceOn()
@@ -271,6 +291,7 @@ func (m *Mutex) Unlock() {
 			}
 			quiet = m.holder.Load() == nil && s.OnLoop()
 			m.holder.Store(nil)
+			m.last.Set(s)
 			if !quiet {
 				// A callback releasing what a goroutine took is reported
 				// ([in-step-wakes]); a callback's own lock never was taken
@@ -342,6 +363,8 @@ func loopRaceBug(s *sched.Scheduler, what string) {
 type RWMutex struct {
 	obj         sched.ObjID // its number in a run recording its steps
 	lock        sched.LockID
+	last        sched.Mark // when a simulated goroutine last took or released it
+	lastWrite   sched.Mark // and to write
 	mu          sync.RWMutex
 	waiters     atomic.Int32
 	wstate      atomic.Int32 // what writer is (rwPending), and rwLoop
@@ -428,6 +451,8 @@ func (m *RWMutex) Lock() {
 				wait()
 			}
 			m.wstate.And(^rwPending)
+			m.last.Set(s)
+			m.lastWrite.Set(s)
 			s.ObserveLock(&m.lock, sched.LockWrite, false) // lock-order detection: bookkeeping, no schedule change
 			sched.RaceOn()
 			return
@@ -507,9 +532,13 @@ func (m *RWMutex) Unlock() {
 		own := s.OnLoop() && (m.writer.Load() == nil || m.wstate.Load()&rwLoop != 0)
 		if own {
 			wake = false // a callback's own lock
+			m.last.Set(s)
+			m.lastWrite.Set(s)
 			m.wstate.And(^rwLoop)
 		} else {
 			m.writer.Store(nil)
+			m.last.Set(s)
+			m.lastWrite.Set(s)
 			// A callback releasing what a goroutine took is reported
 			// ([in-step-wakes]); a callback's own lock never was taken to
 			// the detector, and a release reported for it would clear a
@@ -552,6 +581,7 @@ func (m *RWMutex) RLock() {
 			if waited {
 				s.RWTook(m)
 			}
+			m.last.Set(s)
 			s.ObserveLock(&m.lock, sched.LockRead, false) // a read lock counts as a lock: read-read cycles can deadlock once a writer queues
 			sched.RaceOn()
 			return
@@ -575,9 +605,11 @@ func (m *RWMutex) RUnlock() {
 		if m.loopReaders.Load() > 0 && s.OnLoop() {
 			m.loopReaders.Add(-1)
 			wake = false // a callback's own read lock
+			m.last.Set(s)
 			own = true
 		}
 		if !own {
+			m.last.Set(s)
 			// A callback releasing what a goroutine took is reported
 			// ([in-step-wakes]); a callback's own read lock never was taken to
 			// the detector, and a release reported for it would clear a
@@ -602,7 +634,13 @@ func (m *RWMutex) TryLock() bool {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
+				came := s.Steps()
 				s.YieldOn("dst.RWMutex", &m.obj)
+				if m.last.After(s, came) && s.OneIn(2) { // [try-may-find-it-held]
+					s.Logf("a Try finds the lock held, as it was since %s came to it", s.Running())
+					sched.RaceOn()
+					return false
+				}
 			}
 			if m.pending(s) || s.RWOwed(m) {
 				sched.RaceOn()
@@ -614,6 +652,8 @@ func (m *RWMutex) TryLock() bool {
 			}
 			m.writer.Store(s.Running())
 			if !loop {
+				m.last.Set(s)
+				m.lastWrite.Set(s)
 				s.ObserveLock(&m.lock, sched.LockWrite, true) // no edge into it: it could not have blocked
 			}
 			sched.RaceOn()
@@ -633,7 +673,13 @@ func (m *RWMutex) TryRLock() bool {
 		if s := simSchedSlow(&m.s, "dst.RWMutex"); s != nil {
 			loop := s.OnLoop()
 			if !loop { // a callback between steps takes no scheduling point
+				came := s.Steps()
 				s.YieldOn("dst.RWMutex", &m.obj)
+				if m.lastWrite.After(s, came) && s.OneIn(2) { // [try-may-find-it-held]
+					s.Logf("a Try finds the lock held, as it was since %s came to it", s.Running())
+					sched.RaceOn()
+					return false
+				}
 			}
 			if m.pending(s) {
 				sched.RaceOn()
@@ -646,6 +692,7 @@ func (m *RWMutex) TryRLock() bool {
 			if loop {
 				m.loopReaders.Add(1)
 			} else {
+				m.last.Set(s)
 				s.ObserveLock(&m.lock, sched.LockRead, true) // no edge into it: it could not have blocked
 			}
 			sched.RaceOn()
@@ -686,6 +733,10 @@ func (m *RWMutex) beforeRelease() (s *sched.Scheduler, wake bool) {
 // at once is reported: an Add or Done from a goroutine the simulation
 // didn't start, while simulated goroutines wait on the group, fails the
 // run as misuse (a check made only while a simulation runs).
+//
+// In a simulation a Wait that finds the count at zero returns at once and
+// is no scheduling point. (As one, it made a Wait that comes before the
+// Add it should have waited for, a common bug, a quarter rarer.)
 //
 // Verified:
 //   - [wait-follows-done] Outside a simulation, Wait returns only after

@@ -26,7 +26,7 @@ $ KV_PLANT=NoWriteDeadline go test -run TestPlanted -v
           workload1: finished ~1.33s after the recovery phase ended (was: read from kv:7000)
           workload3: finished ~1.29s after the recovery phase ended (was: read from kv:7000)
         ...
-        replay: KV_PLANT=… go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
+        replay: KV_PLANT="${KV_PLANT?}" go test -run '^TestPlanted$' -v github.com/prince776/go-dst-kit/examples/tutorial/ch6 -dst.seed=6 -dst.v
         bundle: /var/folders/…/dst-bundles/github.com_prince776_go-dst-kit_examples_tutorial_ch6/TestPlanted/6 (dst explain …)
 ```
 

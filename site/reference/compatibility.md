@@ -162,7 +162,7 @@ library.
 | `simnet`: latency, loss, partitions | abstracted | per-link latency drawn per seed; loss, resets, cuts and gray failure from faults. Not modelled: bandwidth limits |
 | Host names and addresses | abstracted | a host is reached by its name (or an IP literal it is named by); no DNS |
 | `dsthttp` | API-equivalent, for handlers and clients | `net/http`'s handlers, clients and types over the World's network; the server loop and transport are the kit's (one connection per request, a response buffered until the handler returns or flushes) |
-| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
+| `dstgrpc` | behavioural, for the documented cases | a compact framing with one connection per call: unary and streaming calls, metadata, status codes, deadlines and interceptors (given with dstgrpc's options; grpc's own are refused) work as in grpc; status details aren't carried, transport options (credentials, message sizes, keepalive) don't apply, and a target must be `host:port` or use the `dns` or `passthrough` scheme |
 | Your own devices | yours | a named device or a custom disk is exactly as faithful as its fake |
 
 ## Platforms

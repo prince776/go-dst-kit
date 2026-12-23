@@ -92,11 +92,15 @@
 //   - [sweep-honours-deadline] A sweep that reaches the test's deadline
 //     (t.Deadline, from -test.timeout; or TEST_TIMEOUT seconds from the
 //     process's start, as Bazel sets it) stops starting seeds a margin
-//     before it (a tenth of the time, 1s to 30s), finishes those in
-//     flight, and returns the seeds it ran with Report.NotRun counting
-//     the rest. It fails the test, saying it was cut short: seeds not run
-//     are never a pass. A determinism rerun not started by then never
-//     starts.
+//     before it (a tenth of the time, 1s to 30s), lets those in flight
+//     run on (a worker is ended half that margin later), and returns the
+//     seeds it ran with Report.NotRun counting the rest. It fails the
+//     test, saying it was cut short: seeds not run are never a pass. A
+//     seed still running when its worker is ended is one of the rest,
+//     named in that failure, not a failed seed, unless it had run for as
+//     long as the whole margin and four times the slowest seed that
+//     finished: then it hung ([hung-seed-says-so]). A determinism rerun
+//     not started by then never starts.
 //   - [seed-range-no-wrap] A sweep (Run, Sweep) or an exploration whose
 //     seeds from FirstSeed (or -dst.first) would pass 2^64-1 and wrap to 0
 //     fails the test before running any, saying so and where to start
@@ -377,9 +381,12 @@
 //     signal) is one failed seed, "seed N ended the process", with what
 //     it printed and its replay line; the sweep goes on.
 //   - [hung-seed-says-so] A seed whose worker never answered and was
-//     ended at its timeout (a little before the test's -test.timeout) is
-//     one failed seed, "seed N hung: its worker gave no answer before the
-//     test's timeout", with the worker's goroutines.
+//     ended at its timeout (a little before the test's deadline) is
+//     one failed seed, "seed N hung, or needs more time than it had: its
+//     worker gave no answer before the test's timeout", with how long it
+//     had run (a slow seed can't be told from a hung one) and the worker's
+//     goroutines. Its first line, the Signature, doesn't vary with that
+//     time.
 //   - [heap-limit] A seed whose memory in use grows, while it runs, by
 //     more than its worker's heap budget (-dst.budget heap:, which is
 //     also what replaces the worker; 0 for no limit) fails as a
@@ -454,7 +461,10 @@
 //     Go's test log) and whether each was set, never a value; Go's and
 //     the kit's own (GOMAXPROCS, GODEBUG, GORACE and the like, DST_*, the
 //     test runner's TEST_*) are left out, and the seed's replay line
-//     starts with NAME=… for each one that was set.
+//     starts with NAME="${NAME?}" for each one that was set (under Bazel,
+//     has --test_env=NAME): run as printed it takes the shell's value, and
+//     fails where there is none.
+//     A name no shell can assign is named beside the line instead.
 //   - [env-per-test] A Run's replay lines name only the variables its own
 //     failing seed's capture found: a later test whose capture fails, or
 //     a parallel one, never shows another test's.
@@ -571,20 +581,27 @@
 //     or delete the file), never an obscure parse error. The entries
 //     every earlier release saved (internal/compat/testdata/vX.Y.Z/corpus)
 //     load.
+//   - [replay-writes-bundle] A failing replay (-dst.seed, -dst.path) writes
+//     the seed's bundle where a sweep would, rerun in a worker process as a
+//     sweep's is, and says where in its failure. A passing one writes none,
+//     nor does -dst.bundle=off, -dst.breakat or -dst.at. dst replay, which
+//     reads a bundle, turns it off.
 //   - [replay-command] A failing seed's replay line, and a failing corpus
-//     entry's, is a command that replays it: -race when the run had race
-//     detection (Options.Race or -dst.race in a -race build; Bazel's race
-//     setting under Bazel), the test binary's build tags,
+//     entry's, is a command that replays it: -race when the test binary is
+//     a -race build (Bazel's race setting under Bazel, when the run had
+//     race detection or the build is one), its build tags, -asan, -msan and
+//     -ldflags,
 //     -run for the test, a subtest's every level anchored and quoted
 //     (-run '^TestSub$/^limit-35$'; Bazel's --test_filter the same), -v, the package, the seed or path,
-//     -dst.v, and the detection flags the run had by flag (-dst.lockdep
-//     when detection was on by it, -dst.lockdepmax=N when the cap was
-//     set by it, -dst.race): a replay is a fresh process, and without them a
-//     lockorder seed's replay passes; Options' own Lockdep and
-//     LockdepMaxOrders the test sets itself. The run's record carries
-//     those flags (the run's record), and every replay line -- go test,
-//     Bazel, the corpus, the JSON output, the bundle -- appends what it
-//     recorded, so a new detection flag plugs into the same list.
+//     -dst.v, the -dst flags the run had that decide its outcome
+//     (-dst.strict, -dst.freshpools, -dst.lockdep, -dst.lockdepmax=N,
+//     -dst.race and the other detectors'), -short, and, after -args, every
+//     flag of the test's own the command line gave: a replay is a fresh
+//     process, and without them it can pass; what Options say the test sets
+//     itself. The run's record carries the -dst flags, and every replay
+//     line -- go test, Bazel, the corpus, the JSON output, the bundle --
+//     appends them, so a new one plugs into the same list. The bundle's line
+//     leaves out the values that can be secrets ([bundle-withholds-values]).
 //   - [one-replay-one-run] A test's Run, Sweep, Explore and Plants calls
 //     are numbered in the order it makes them, from 1. A bundle of call
 //     k >= 2 is in a directory of its own (TEST#k) and its manifest's

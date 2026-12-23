@@ -79,7 +79,9 @@
 //     reached through a dot import (the dot import itself is reported).
 //     An http.Client literal without a Transport or with a Timeout, and
 //     any http.Transport literal, are reported (the real network and real
-//     timers); a declaration of type *http.Client is not.
+//     timers); a declaration of type *http.Client is not. So are an
+//     httputil.ReverseProxy without a Transport, and
+//     NewSingleHostReverseProxy unless the file then sets one.
 //   - [server-advice] (*http.Server).Serve, ListenAndServe, ServeTLS and
 //     ListenAndServeTLS are reported in an opted-in package, with advice
 //     that keeps the server's timeouts and Shutdown in production
@@ -226,7 +228,10 @@
 //     body makes a World operation (a function or method of dst other
 //     than those that only read, like Now, Rand and Logf; a call given a
 //     *dst.World; or a call to a function or method of the package that
-//     makes one, transitively) is reported, as are sync.Map.Range and
+//     makes one, transitively) is reported, so is such a range over
+//     maps.Keys, Values or All (called there, collected by slices.Collect
+//     or AppendSeq, or through a variable the file never hands to a sort;
+//     slices.Sorted and SortedFunc are quiet), as are sync.Map.Range and
 //     reflect.Value's MapRange and MapKeys. A map range whose body only
 //     computes, logs or reads the clock is not.
 //   - [flags-setup-state] In a _test.go file of any package, a setup
@@ -517,6 +522,7 @@ func run(pass *analysis.Pass) (any, error) {
 				httpLiteral(pass, n, escape)
 			case *ast.CallExpr:
 				callOpCtx(pass, n, report)
+				singleHostProxy(pass, f, n, escape)
 				if id, isIdent := n.Fun.(*ast.Ident); isIdent && len(n.Args) > 0 {
 					if _, builtin := pass.TypesInfo.Uses[id].(*types.Builtin); builtin {
 						t := pass.TypesInfo.TypeOf(n.Args[0])
@@ -528,6 +534,8 @@ func run(pass *analysis.Pass) (any, error) {
 							}
 						case id.Name == "new" && isNamed(t, "net/http", "Client"):
 							escape(n.Pos(), "an http.Client with no Transport uses the real network (http.DefaultTransport); use dsthttp.Client(w)")
+						case id.Name == "new" && isNamed(t, "net/http/httputil", "ReverseProxy"):
+							escape(n.Pos(), "%s", noProxyTransport)
 						case id.Name == "new" && isNamed(t, "net/http", "Transport"):
 							escape(n.Pos(), "http.Transport dials the real network with its own goroutines and timers; use dsthttp.Transport(w)")
 						}
@@ -550,6 +558,40 @@ func run(pass *analysis.Pass) (any, error) {
 		})
 	}
 	return nil, nil
+}
+
+const noProxyTransport = "httputil.ReverseProxy with no Transport uses the real network (http.DefaultTransport); set Transport: dsthttp.Transport(w)"
+
+// singleHostProxy reports httputil.NewSingleHostReverseProxy, whose proxy
+// has no Transport, unless f then sets one on the variable it is put in.
+func singleHostProxy(pass *analysis.Pass, f *ast.File, call *ast.CallExpr, escape reporter) {
+	fn, ok := typeutil.Callee(pass.TypesInfo, call).(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != "net/http/httputil" || fn.Name() != "NewSingleHostReverseProxy" {
+		return
+	}
+	var v types.Object
+	given := false
+	ast.Inspect(f, func(n ast.Node) bool {
+		a, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, l := range a.Lhs {
+			if id, ok := l.(*ast.Ident); ok && i < len(a.Rhs) && ast.Unparen(a.Rhs[i]) == ast.Expr(call) {
+				v = pass.TypesInfo.ObjectOf(id)
+			}
+			if s, ok := l.(*ast.SelectorExpr); ok && s.Sel.Name == "Transport" && v != nil {
+				if id, ok := ast.Unparen(s.X).(*ast.Ident); ok && pass.TypesInfo.ObjectOf(id) == v {
+					given = true
+				}
+			}
+		}
+		return true
+	})
+	if !given {
+		e, _ := subst.Lookup("net/http/httputil", "", "NewSingleHostReverseProxy")
+		escape(call.Pos(), "httputil.NewSingleHostReverseProxy makes a proxy with no Transport, which uses the real network; use %s", e.Use)
+	}
 }
 
 // discardedResult reports a call, its result thrown away, of a function
@@ -664,6 +706,17 @@ func isNamed(t types.Type, path, name string) bool {
 func httpLiteral(pass *analysis.Pass, lit *ast.CompositeLit, escape reporter) {
 	t := pass.TypesInfo.TypeOf(lit)
 	switch {
+	case isNamed(t, "net/http/httputil", "ReverseProxy"):
+		if !slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
+			kv, ok := e.(*ast.KeyValueExpr)
+			if !ok {
+				return true // unkeyed: every field given
+			}
+			k, _ := kv.Key.(*ast.Ident)
+			return k != nil && k.Name == "Transport"
+		}) {
+			escape(lit.Pos(), "%s", noProxyTransport)
+		}
 	case isNamed(t, "net/http", "Transport"):
 		escape(lit.Pos(), "http.Transport dials the real network with its own goroutines and timers; use dsthttp.Transport(w)")
 	case isNamed(t, "net/http", "Client"):
@@ -735,7 +788,11 @@ func listedUse(pass *analysis.Pass, id *ast.Ident, report func(rule string) repo
 	if why == "" {
 		why = "escapes the World"
 	}
-	report(e.Rule)(id.Pos(), "%s %s; use %s", qualified(lastElem(path), recv, name), why, e.Use)
+	use := "use " + e.Use
+	if strings.HasPrefix(e.Use, "nothing ") {
+		use = e.Use
+	}
+	report(e.Rule)(id.Pos(), "%s %s; %s", qualified(lastElem(path), recv, name), why, use)
 }
 
 // optedIn reports whether the package's files are simulated code (see

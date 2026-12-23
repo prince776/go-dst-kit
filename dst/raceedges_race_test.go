@@ -409,7 +409,7 @@ func TestRaceProgramEdges(t *testing.T) {
 		results[c.name] = ty
 		for _, seed := range raceSeeds() {
 			logBase := filepath.Join(dir, fmt.Sprintf("%s-%d", strings.ReplaceAll(c.name, "/", "_"), seed))
-			cmd := exec.Command(os.Args[0], "-test.run=^TestRaceProgramEdges$", "-test.count=1")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRaceProgramEdges$", "-test.count=1", "-test.timeout=5m")
 			cmd.Env = append(os.Environ(), raceCaseEnv+"="+c.name+"@"+fmt.Sprint(seed), sched.RaceEnv+"=1",
 				"GORACE=log_path="+logBase+" halt_on_error=0 history_size=7")
 			out, _ := cmd.CombinedOutput() // it fails when the detector reports: expected

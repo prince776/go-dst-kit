@@ -23,6 +23,19 @@ is a function of the seed.
 Every World operation is a **scheduling point**. That includes `Lock`,
 `RLock` and dst's typed atomics (`dst.Int64`, `dst.Pointer[T]`, ...), so
 both races between critical sections and lock-free races are explored.
+Operations that only let others go on (`Unlock`, `RUnlock`, `Done`,
+`Signal`, `Broadcast`) are not, nor are the `Do` of a finished `Once` and a
+`Wait` whose count is already zero: the code around them runs as one
+piece. In two cases another goroutine could tell, and there the operation
+itself has two outcomes, which the seed chooses between
+([try-may-find-it-held], [unlocked-signal-may-miss]):
+
+- `TryLock` and `TryRLock` can fail on a free lock that was held at some
+  moment since the goroutine came to the call.
+- `Signal` and `Broadcast` without the lock can miss a goroutine that has
+  just begun to wait: in Go it may still be between its check of the
+  condition and its `Wait`.
+
 Plain memory accesses and `sync/atomic` are not scheduling points. A
 loop that spins on them needs `w.Yield()`, and data races need [race
 detection](/guides/race) or ordinary tests under `-race`

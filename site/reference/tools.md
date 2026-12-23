@@ -70,7 +70,7 @@ binary they build once and keep in the bundle's `.dst-at` directory
 names the one to use. The bundle names the environment variables the test
 read (never their values), and both commands stop when one that was set is
 unset now, or the reverse: set it as it was, as the seed's `replay:` line
-shows (`KV_PLANT=… go test ...`).
+shows (`KV_PLANT="${KV_PLANT?}" go test ...`).
 
 `dst diff` compares the runs' steps first. A bundle (from
 `dst-bundle/2.1` on) holds every step, with the goroutine, the code it ran
@@ -97,6 +97,27 @@ nothing.
 ```sh
 go run github.com/prince776/go-dst-kit/dstlint/cmd/dstmigrate@latest -world 'Server=$.w' ./pkg
 ```
+
+Having written, it type-checks what it wrote: every package of the
+module, tests included, for this platform and for those built by the files
+that build constraints left out of the run. Each of those files is named as
+not migrated: check it by hand. An error in a package that compiled for
+that platform before the run is listed with its position, and the files
+stay rewritten (`__w` leaves them unfinished anyway, and version control
+has the originals):
+
+| Exit status | The result |
+|---|---|
+| 0 | compiles |
+| 3 | compiles except for the listed `__w` places |
+| 1 | does not compile elsewhere (or the run failed) |
+
+The module must require go-dst-kit first (`go get
+github.com/prince776/go-dst-kit`), or the check can't get past the import.
+With `-n` the same check runs and nothing is written. A cgo package
+that cgo can't run on (a package it imports doesn't compile, or there is no
+C compiler for that platform) is named as not checked; the exit status
+doesn't count it.
 
 `-world` gives each receiver type's World expression (`$` is the
 receiver). Elsewhere it writes `__w`, which won't compile until you pass
@@ -130,7 +151,8 @@ Other flags and rewrites:
   functions (`Func` or `Type.Method`) a new first parameter `w`, passing
   the World at hand at each call: the caller's, its receiver's
   (`-world`) or the tests' (`-test-world`). Use it for helpers with no
-  owner to hold a World. In a method that sets up its receiver (an
+  owner to hold a World. A function that declares `w` already is reported
+  and left as it is, its calls too. In a method that sets up its receiver (an
   `init(opts)`) the receiver's World may be unset: pass the options'
   (an `m.init(opts)` that calls `newStopper()`). Names match in
   every migrated package, so do common ones (`Open`, `New`) by hand.
@@ -179,7 +201,9 @@ Other flags and rewrites:
   type and `make`, and are reported. A select case receiving from one
   receives from `dst.RecvOnly(ch)`, which builds and waits on it in the
   real World; a simulated World can't, as reported. A select sending on
-  one is reported and left. A statement `<-ctx.Done()` becomes
+  one is reported and left, and the other channels in that select stay raw
+  with it; so does a select sending on a named channel type with methods.
+  A statement `<-ctx.Done()` becomes
   `dst.Done(ctx).Recv()`.
 - A receive used as a value in any other assignment or expression
   (`x += <-ch`, `1 + <-ch`) becomes `dstRecv(ch)`, a helper written once
@@ -191,6 +215,8 @@ Other flags and rewrites:
   hand: set those by hand.
 - A dot import of a package it rewrites (`. "time"`) is reported: its
   names are rewritten only when qualified, so import it by name first.
+- A local variable or parameter named `dst` would hide package `dst`: it
+  is renamed (`dest`), and reported.
 - `-n` prints the rewritten files instead of writing them.
 
 Any change to dstmigrate's output, including one from a newer version,
@@ -230,7 +256,8 @@ An unknown name is an error that lists the rules, and so does
 reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
-World operations made in map iteration order, and the runner's
+World operations made in map iteration order (`maps.Keys`, `Values` and
+`All` too, unless sorted), and the runner's
 determinism check catches the rest.
 
 ## dstbench

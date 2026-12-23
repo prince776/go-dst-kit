@@ -314,6 +314,9 @@ type Options struct {
 	// heapLimit is how far a run's memory in use may grow while it runs
 	// ([heap-limit]); 0: no check. The runner sets it on the copy it runs.
 	heapLimit uint64
+	// replayOf is the number of the Run call whose replay is writing its
+	// bundle (0: none).
+	replayOf int
 	// racePass makes the run a seed's race pass (race detection, in a
 	// worker: raceverdict.go): no callbacks between steps (Always, State,
 	// Progress, the heap check).

@@ -145,7 +145,7 @@ func TestRaceLoopLocks(t *testing.T) {
 			for _, seed := range raceSeeds() {
 				label := fmt.Sprintf("%s %s seed %d", c.name, dev, seed)
 				logBase := filepath.Join(dir, strings.NewReplacer("/", "_", " ", "_").Replace(label))
-				cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopLocks$", "-test.count=1")
+				cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopLocks$", "-test.count=1", "-test.timeout=5m")
 				cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s@%s@%d", loopLockEnv, c.name, dev, seed),
 					sched.RaceEnv+"=1", "GORACE=log_path="+logBase+" halt_on_error=0 history_size=7")
 				out, _ := cmd.CombinedOutput()
@@ -278,7 +278,7 @@ func TestRaceLoopLockIsKitBug(t *testing.T) {
 	}
 	for op := range loopBugOps {
 		for _, where := range []string{"loop", "afterstep"} {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopLockIsKitBug$", "-test.count=1")
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRaceLoopLockIsKitBug$", "-test.count=1", "-test.timeout=5m")
 			cmd.Env = append(os.Environ(), loopBugEnv+"="+op+"@"+where, sched.RaceEnv+"=1",
 				"GORACE=halt_on_error=0 log_path="+filepath.Join(t.TempDir(), "race"))
 			out, _ := cmd.CombinedOutput()

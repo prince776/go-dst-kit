@@ -320,6 +320,135 @@
 - A write inside a range reserved with `dst.Preallocate` could fail with
   `ENOSPC` on a full disk, against its promise. The simulated disk now
   holds the reserved space, and `dst.FreeSpace` counts it.
+- A sweep cut by the test's deadline reported healthy seeds as hung: their
+  workers were ended at about the time the sweep stopped starting seeds.
+  Workers now run past that, and a seed still running when its worker is
+  ended counts as not run, and is named, unless it had run long enough to
+  have hung.
+- A large sweep slowed down per seed: handing out a seed copied and searched
+  all those still waiting. 40,000 cheap seeds took 40 s on 4 workers, and
+  now take 5 s. Seeds run and are reported in the same order.
+- A failing seed's replay line could pass when pasted: it left out
+  `-dst.strict`, `-dst.freshpools`, `-short`, the test's own flags, `-race`
+  when race detection was off, `-ldflags`, `-asan` and `-msan`. It carries
+  them now, the test's flags after `-args`, and `dst debug` passes them on.
+  A variable the test read is now written `NAME="${NAME?}"`, not `NAME=…`:
+  pasted, it takes the shell's value instead of setting the variable to
+  `…`, and fails where it is not set. A Bazel line has `--test_env=NAME`.
+- Replaying a failing seed (`-dst.seed`, `-dst.path`) wrote no bundle, so
+  `dst explain` and `dst why` could not be used on it. It writes one as a
+  sweep does, and says where. `dst replay` writes none.
+- A bundle holds no value of your test's own flags or of `-ldflags`, which
+  can be secrets and which the new replay lines put in it: it records their
+  names. `dst explain` says to give them again, `dst replay` does not run
+  without them, and the commands that run the test binary warn. The line
+  printed to the terminal keeps the values.
+- A seed ended at the deadline after running longer than the others was
+  said to have hung. A healthy seed that only needs longer looks the same,
+  so the failure now says it hung or needs more time than it had, and how
+  long it ran.
+- A variable the test read whose name a shell cannot assign was left out of
+  the replay line without a word. The report, `dst explain`, `dst replay` and
+  `dst debug` now name it.
+
+- `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
+  replaced, so authentication and retry middleware never ran. One that sends
+  through an `*http.Transport` now fails the run: build it over
+  `dsthttp.Transport(w, base)`.
+- A simulated server's `WriteTimeout` ends a response the handler didn't
+  `Flush`: it was sent however late. A write that hits it ends the request's
+  context. A connection closed with no answer is `io.EOF` to the client, as
+  in net/http.
+- In a simulation `dsthttp.Close` cuts the connections being served at once.
+  It only expired their deadlines: the client heard when the handler returned,
+  and a stream under a `WriteTimeout` ran on to its end. A handler's
+  `http.ResponseController` `Flush` now reports a failed write.
+- In a simulation a client's `Timeout` covers the whole request. It started
+  again at each redirect.
+- A simulated `dsthttp.Serve` returns as `Shutdown` or `Close` begins, as
+  `Serve` does; it waited for the handlers, so a program that exits on
+  `Serve`'s return without waiting for `Shutdown` passed.
+- In a simulation, cancelling a streaming `dstgrpc` call ends the server
+  handler's context. It never did, so a subscription ran on after its client
+  left. The client's `CloseSend` now returns nil, as gRPC's does.
+- A simulated `dstgrpc` handler's context has the client's `peer`,
+  `:authority`, `user-agent` and `content-type`, and `grpc.Peer` is filled
+  in. All were missing.
+- A simulated `dstgrpc.NewClient` fails, and `NewServer` panics, on an
+  interceptor given with grpc's own option (`grpc.UnaryInterceptor` and
+  kin): it was ignored, so a test passed without it ever running. Use
+  `dstgrpc.UnaryInterceptorOption` and kin, which `dstmigrate` writes.
+- Race detection no longer reports data races inside `dstgrpc`, which failed
+  any simulated run with two calls at once. A `dstgrpc` seed may replay
+  differently.
+- A simulated `dsthttp` client with a `Timeout` panicked on a
+  `RoundTripper` of its own answering with no `Body`, or with nothing;
+  both are now what `net/http` makes of them.
+- A simulated `dstgrpc` handler blocked in `SendMsg` when its client
+  cancels gets `Canceled`, as from gRPC; it got the network's error.
+- A simulated handler's request context ends when a read of its request body
+  fails, as in `net/http`: the server was closed, the client went away or
+  `ReadTimeout` passed.
+- A simulated `dstgrpc` server's `Stop` missed a call that was just
+  arriving: its handler began after the `Stop` and was never told to end.
+- A simulated `dstgrpc` call sends `grpc.CallAuthority` and
+  `grpc.CallContentSubtype("proto")`, which it ignored. Another content
+  subtype now fails the call: a simulation marshals only proto.
+- `dstmigrate` could leave code that didn't compile and exit 0, on this
+  platform or, through files their build constraints left out without a
+  word, on another. It now names each such file, type-checks what it wrote
+  (tests included, for the platforms those files build on) and names every
+  place that doesn't compile. It exits 1 then, and 3 when only the `__w`
+  places are left to wire.
+- `dstmigrate -world-param` passed the World to calls it had not changed
+  the signature of: to a function that declares `w` already, and to
+  `os.Open` and the `dst.Open` it becomes for `-world-param Open`.
+- `dstmigrate` retyped a channel that shares a `select` with a send on a
+  channel it had to leave raw (a named channel type with methods), which
+  did not compile, and gave a wrong reason. Those channels now stay raw
+  too, and the report says why.
+- `dstmigrate` wrote code that didn't compile where a file imports a
+  package under another name (a `select` receiving `*pb.Msg`, or both
+  `html/template` and `text/template`), and where a variable or parameter
+  is named `dst`, as `io.Copy`'s are. It now names types as the file
+  does, and renames such a variable (and says so).
+- `dstlint`'s `map-order` missed a range over `maps.Keys`, `maps.Values`
+  or `maps.All`, also through `slices.Collect`. A sorted one stays quiet.
+- `dstlint` said nothing about many ways to reach the real network, disk,
+  processes and clock: `tls.Dial`, `syscall.Open`, `os.StartProcess`,
+  `sql.Open`, `smtp` and `rpc` dialing, `http.ServeFile`,
+  `template.ParseFiles`, a `ReverseProxy` with no `Transport` and more
+  (see the substitutions page). `dstmigrate` names them too.
+- `dstmigrate` kept a channel raw when it was handed to any function of
+  another package, so one `log.Println(c)` left it unmigrated, with a false
+  reason. Only a parameter declared a channel counts now.
+- `dstmigrate -world-field` wrote `__w` in every method of the config type
+  it added the field to. Methods now read it as `dst.Or(c.World)`.
+- `dstmigrate` changed the type of exported channels without a word. It now
+  names each, since callers, and interfaces that ask for the channel, see it.
+- `dstmigrate` deleted a comment between `select {` and its first case.
+- `dstmigrate` gave no reason for the `__w` it writes in a package-level
+  variable (`var now = time.Now`), and `dstlint` told you to "use nothing
+  in the World stands for it".
+- `dstmigrate` left `ctx.Done()` where the channel it goes into was
+  retyped (a `return`, a field, an argument), which didn't compile. It
+  becomes `dst.Done(ctx)` there.
+- `dstmigrate` rewrote operations on a channel type another module
+  declares (ginkgo's `Done`) into methods that type doesn't have. They now
+  stay raw, and are reported.
+- `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
+  the migration (or as broken before it). It now says the package was not
+  checked.
+- A `TryLock` or `TryRLock` never failed against a goroutine whose locked
+  section did nothing another could see, so the code for a taken lock went
+  untested. It may now fail if the lock was held at any moment since the
+  goroutine came to the call, as in Go.
+- The classic lost wake-up was never found: a `Cond.Signal` or `Broadcast`
+  sent without the lock, just before a goroutine that has checked its
+  condition begins to wait. Such a signal can now miss it, as in Go. One
+  sent under the lock, or after changing the condition under it, never
+  does. A verbose run (`-dst.v`) says when one was missed. Seeds and paths
+  of programs that do either may play differently.
 
 ## v0.3.0 (2026-12-10), the first release
 

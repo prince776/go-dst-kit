@@ -288,7 +288,7 @@ func TestRaceWrapperIO(t *testing.T) {
 			for _, seed := range raceSeeds() {
 				label := fmt.Sprintf("%s %s tracked=%v seed %d", c.name, r.dev, r.tracked, seed)
 				logBase := filepath.Join(dir, strings.NewReplacer("/", "_", " ", "_", "=", "_").Replace(label))
-				cmd := exec.Command(os.Args[0], "-test.run=^TestRaceWrapperIO$", "-test.count=1")
+				cmd := exec.Command(os.Args[0], "-test.run=^TestRaceWrapperIO$", "-test.count=1", "-test.timeout=5m")
 				cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%s@%s@%v@%d", wrapCaseEnv, c.name, r.dev, r.tracked, seed),
 					sched.RaceEnv+"=1", "GORACE=log_path="+logBase+" halt_on_error=0 history_size=7")
 				out, _ := cmd.CombinedOutput()

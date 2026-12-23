@@ -377,10 +377,11 @@ func buildBundle(test string, call int, r Result, rec *recorder) *bundle.Bundle 
 	m := bundle.Manifest{
 		Kit: "(devel)", Go: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
 		Test: test, Run: call, Path: r.Path.String(), Seed: r.Seed, Fingerprint: fmt.Sprintf("%016x", r.Fingerprint),
-		Replay: replayCommand(test, call, r.Path, r.detection), Steps: r.Steps, SimTime: int64(r.SimTime),
+		Steps: r.Steps, SimTime: int64(r.SimTime),
 		Settings: fmt.Sprint(r.Settings), Features: r.Features, Devices: r.Devices, Coverage: r.Coverage,
 		Hosts: rec.hosts,
 	}
+	m.Replay, m.Withheld = bundleReplayCommand(test, call, r.Path, r.detection)
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		m.Package = strings.TrimSuffix(bi.Path, ".test")
 		for _, s := range bi.Settings {

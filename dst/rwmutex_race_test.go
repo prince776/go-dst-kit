@@ -81,7 +81,7 @@ func TestRaceRWMutexContended(t *testing.T) {
 	}
 	for _, mode := range []string{"safe", "racy"} {
 		base := filepath.Join(t.TempDir(), mode)
-		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceRWMutexContended$", "-test.count=1")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRaceRWMutexContended$", "-test.count=1", "-test.timeout=5m")
 		cmd.Env = append(os.Environ(), rwRaceEnv+"="+mode, sched.RaceEnv+"=1", "GORACE=log_path="+base+" halt_on_error=0 history_size=7")
 		out, _ := cmd.CombinedOutput()
 		if strings.Contains(string(out), "RWRACE-ERR") {

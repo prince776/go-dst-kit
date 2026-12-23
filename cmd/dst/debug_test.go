@@ -194,11 +194,17 @@ func TestDebugStartsDelve(t *testing.T) {
 		t.Errorf("an old Delve: exit %d: %s", code, msg)
 	}
 	t.Setenv("DST_DLV", "")
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("no go on the PATH")
+	// Only Delve goes from the PATH: under -race, go needs the C compiler.
+	var path []string
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if !fileExists(filepath.Join(d, "dlv")) {
+			path = append(path, d)
+		}
 	}
-	t.Setenv("PATH", filepath.Dir(goBin))
+	t.Setenv("PATH", strings.Join(path, string(filepath.ListSeparator)))
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go on the PATH but beside a dlv")
+	}
 	t.Setenv("GOPATH", t.TempDir())
 	t.Setenv("GOBIN", "")
 	if _, msg, code := debug(dir); code == 0 || !strings.Contains(msg, "go install github.com/go-delve/delve/cmd/dlv@latest") {
@@ -475,7 +481,7 @@ func TestDebugPrintWarnsWhenEnvDiffers(t *testing.T) {
 		}
 		return out.String()
 	}
-	if got := print(); warned.Len() != 0 || !strings.HasPrefix(got, "FIXTURE_PLANT=… dlv test ") {
+	if got := print(); warned.Len() != 0 || !strings.HasPrefix(got, "FIXTURE_PLANT=\"${FIXTURE_PLANT?}\" dlv test ") {
 		t.Errorf("with the environment as it was: warned %q, printed %q", warned.String(), got)
 	}
 	os.Unsetenv("FIXTURE_PLANT")
@@ -483,7 +489,7 @@ func TestDebugPrintWarnsWhenEnvDiffers(t *testing.T) {
 	if w := warned.String(); !strings.Contains(w, "warning: the run read FIXTURE_PLANT, which was set when the seed failed and is unset now") {
 		t.Errorf("without the variable: warned %q", w)
 	}
-	if !strings.HasPrefix(got, "FIXTURE_PLANT=… dlv test ") || strings.Count(got, "\n") != 1 {
+	if !strings.HasPrefix(got, "FIXTURE_PLANT=\"${FIXTURE_PLANT?}\" dlv test ") || strings.Count(got, "\n") != 1 {
 		t.Errorf("the line is not printed as it was: %q", got)
 	}
 }

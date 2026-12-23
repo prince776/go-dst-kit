@@ -1,0 +1,38 @@
+package p
+
+import (
+	"container/list"
+	"log"
+	"os"
+	"os/signal"
+	"time"
+)
+
+var now = time.Now
+
+type Logger struct {
+	Done chan struct{}
+	in   chan int
+}
+
+func (l *Logger) Nap() {
+	time.Sleep(time.Millisecond)
+}
+
+func Events() <-chan int {
+	c := make(chan int, 1)
+	log.Println("channel", c)
+	list.New().PushBack(c)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	return c
+}
+
+func (l *Logger) wait() {
+	select {
+	// why: the fast path
+	case v := <-l.in:
+		log.Println(v)
+	case <-l.Done:
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -417,10 +418,21 @@ func replayCmd(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(out, m.Replay)
+	fmt.Fprintln(out, bundle.ReplayWithEnv(m.Env, m.Replay))
+	if s := bundle.SetByHand(m.Env); s != "" {
+		fmt.Fprintln(out, s)
+	}
+	again := bundle.GiveAgain(m.Withheld)
+	if again != "" {
+		fmt.Fprintln(out, again)
+	}
 	if *dry {
 		return nil
 	}
+	if again != "" {
+		return fmt.Errorf("not run: the run had %s, whose values the bundle doesn't hold: add them to the line above and run it", strings.Join(m.Withheld, ", "))
+	}
+	argv = noBundle(argv)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = *dir
 	var buf bytes.Buffer
@@ -437,6 +449,19 @@ func replayCmd(args []string, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "replayed: fingerprint %s, as the bundle's\n", got[1])
 	return nil
+}
+
+// noBundle is a replay command that writes no bundle: replaying a failing
+// seed writes one, which would replace the one being replayed.
+func noBundle(argv []string) []string {
+	if argv[0] == "bazel" {
+		return append(slices.Clone(argv), "--test_arg=-dst.bundle=off")
+	}
+	i := slices.Index(argv, "-args")
+	if i < 0 {
+		i = len(argv)
+	}
+	return slices.Insert(slices.Clone(argv), i, "-dst.bundle=off")
 }
 
 // mismatches are how this build differs from the bundle's (Go, platform,
@@ -512,7 +537,29 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 			run = words[i+1]
 		}
 	}
-	// The variables the run read, as the replay line has them ("NAME=… "):
+	// The flags the replay needs beside its path: the kit's, -short and the
+	// test's own, and the build's.
+	var rest, build string
+	if a, err := parseReplay(m); err == nil {
+		for i := 0; i < len(a.test); i++ {
+			switch w := a.test[i]; {
+			case w == "-test.run":
+				i++
+			case strings.HasPrefix(w, "-dst.seed="), strings.HasPrefix(w, "-dst.path="), strings.HasPrefix(w, "-dst.run="):
+			default:
+				rest += " " + quoteIf(w)
+			}
+		}
+		for _, w := range a.build {
+			if w != "-tags" && !strings.HasPrefix(w, "-tags=") && w != m.Tags {
+				if strings.Contains(w, " ") {
+					w = "'" + w + "'" // as Delve splits --build-flags
+				}
+				build += " " + w
+			}
+		}
+	}
+	// The variables the run read, as the replay line has them:
 	// without them a test that plants a bug or picks a configuration from
 	// the environment plays another run, or skips.
 	cmd := bundle.EnvPrefix(m.Env) + "dlv test " + m.Package
@@ -523,8 +570,11 @@ func debugCommand(m bundle.Manifest, at uint64) string {
 	if m.Tags != "" {
 		flags = "-tags=" + m.Tags + " " + flags
 	}
-	cmd += " --build-flags='" + flags + "'"
-	return fmt.Sprintf("%s -- -test.run %s %s%s -dst.breakat=%d", cmd, quoteIf(run), quoteIf(path), call, at)
+	if build != "" {
+		flags = strings.TrimSpace(build) + " " + flags
+	}
+	cmd += " --build-flags='" + strings.ReplaceAll(flags, "'", `'\''`) + "'"
+	return fmt.Sprintf("%s -- -test.run %s %s%s -dst.breakat=%d%s", cmd, quoteIf(run), quoteIf(path), call, at, rest)
 }
 
 func quoteIf(s string) string {
