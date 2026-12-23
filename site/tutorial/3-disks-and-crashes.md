@@ -51,7 +51,7 @@ The test is chapter 2's test with two more kinds of fault:
 - `faults.PowerLossEffects()` decides what a power loss does to data
   that was not yet synced. It can lose it, tear an overwrite at a page
   boundary, or write a file's pages back out of order. It never touches
-  synced data. The [quickstart](/start/quickstart#what-a-power-loss-does-to-the-disk)
+  synced data. The [fault model](/reference/fault-model#what-a-power-loss-keeps)
   describes these effects.
 
 Power loss never hits the test's own host, so the workload's record of

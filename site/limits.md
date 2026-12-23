@@ -429,7 +429,7 @@ a replay of the run, not a reverse execution, and these follow from it:
   terminal session has all the commands.
 - **What stays "a callback of the devices on `kv`".** A goroutine woken by a network
   delivery or a disk call is named by the other side's call when the
-  bundle's I/O links have it ([wakers across hosts](/guides/time-travel#who-woke-it-wakers-across-hosts)).
+  bundle's I/O links have it ([wakers across hosts](/reference/time-travel#waker-lines)).
   The World layer can't name: a device reached with `dst.Device` (no
   World wrapper between your code and it), a `Write` woken by a window
   that a user-written device opens in a callback, a context deadline or
@@ -450,8 +450,8 @@ a replay of the run, not a reverse execution, and these follow from it:
 - **A watch change inside step 1 is not logged.** The first look at a
   watch is its baseline. A watch registered late has its baseline at its
   first look.
-- **A debug binary is built without optimisations** (`-gcflags=all=-N
-  -l`), so that variables show. The run's steps are the same, but the
+- **A debug binary is built without optimisations** (`-gcflags=all=-N`;
+  inlining stays on), so that variables show. The run's steps are the same, but the
   first build recompiles the standard library, which takes seconds.
 - **An edited program is caught, not followed.** The drift check refuses
   a replay whose decisions differ from the bundle's, and names the first
@@ -463,7 +463,7 @@ a replay of the run, not a reverse execution, and these follow from it:
   about ±0.12 near one half, so a slow rise wobbles. *Fix:* `-k 32`, at
   twice the runs.
 - **`dst why` costs runs as long as the seed's.** Chapter 6's seed takes
-  504 runs in about 8 s on 8 cores; a seed of 10 million steps takes
+  509 runs in about 8 s on 8 cores; a seed of 10 million steps takes
   minutes. *Fix:* `-k 8 -grid 8`, `-trials 16`, or `-when-only`.
 - **A single change is tried, never two.** A failure that needs two
   changes at once (two orders, or a fault and an order) reads "needs more

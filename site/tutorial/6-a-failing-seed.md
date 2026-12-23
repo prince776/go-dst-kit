@@ -219,7 +219,7 @@ single changes, one at a time, with everything else kept: leaving that
 power loss out avoids the failure (the seed passes, and 29 of 32 futures
 forked after the change pass). It tried 64 of the 645 single changes in
 its range, and none of the 61 swaps among them, another goroutine taking
-a step instead, avoids it. [Why did it fail?](/guides/time-travel#why-did-it-fail)
+a step instead, avoids it. [Why did it fail?](/guides/why)
 shows the whole output.
 
 A failure can also be the test's own fault, for example a check that
