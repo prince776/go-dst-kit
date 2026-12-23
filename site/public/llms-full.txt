@@ -808,8 +808,8 @@ and exact semantics. Your own faults plug into the same machinery
 You write the checks yourself, with `Always`, `Final`, `Failf` and
 `Sometimes`, and the `check` package's history checkers
 ([Checks that mean something](https://go-dst-kit.prince776.dev/guides/checks.md)). The detectors below
-need no code from you. Each one fails a seed on its own and reports the
-evidence.
+need no code from you. Each one reports the evidence, and fails the seed
+on its own, but for use after close, which is only reported.
 
 | Detector | What it reports |
 |---|---|
@@ -819,8 +819,14 @@ evidence.
 | Escapes | waiting outside the World (a real `time.Sleep`, a raw channel or lock, real I/O), as it happens; `-dst.strict` fails the seed |
 | Misuse | a World operation from a goroutine the World didn't start, a lock held by a dead process, a double unlock |
 | Panics | a panic on any simulated goroutine, with its stack; `OnPanic` can make chosen panics kill the process instead |
-| Data races | under `-race`, a race between a simulated and a raw goroutine fails the seed with the detector's report; races between simulated goroutines are invisible ([Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races)) |
+| [Data races](https://go-dst-kit.prince776.dev/guides/race.md) (`-dst.race`, experimental) | under `go test -race`, two simulated goroutines that access the same memory with nothing ordering them. Without the flag, only a race with a raw goroutine is seen |
+| [Lock order](https://go-dst-kit.prince776.dev/guides/lockdep.md) (`-dst.lockdep`, experimental) | two locks taken in opposite orders: a deadlock another schedule could reach |
+| [Leaks](https://go-dst-kit.prince776.dev/guides/leaks.md) (`-dst.leaks`, experimental) | a file, connection or listener dropped while still open |
+| [Use after close](https://go-dst-kit.prince776.dev/guides/leaks.md#use-after-close) (`-dst.useafterclose`, experimental) | a call on a handle another goroutine has closed, and a double `Close` |
 | Ended processes | a seed that calls `os.Exit` or hits a fatal runtime error is reported as one failed seed, with its output |
+
+The four marked experimental are off until you turn them on
+([Detectors](https://go-dst-kit.prince776.dev/guides/detectors.md)).
 
 An *escape* is code that bypasses the World, such as a real
 `time.Sleep`. [Escapes](https://go-dst-kit.prince776.dev/guides/escapes.md) also covers `dstlint`, which
@@ -837,7 +843,9 @@ checks still catch their bugs.
 |---|---|
 | Replay | `-dst.seed=N -dst.v` reruns one seed with a log of every step, identically on any machine of the same CPU architecture |
 | Bundles and `dst explain` | a failing seed's events, stacks and timeline in one directory; `dst explain` says what failed and where to look first; `dst trace`, `dst diff` and `dst replay` read it too |
+| [Time travel](https://go-dst-kit.prince776.dev/guides/time-travel.md) (experimental) | `dst explain DIR MOMENT` prints the cluster at any moment of a failing run, `dst debug` stops there in Delve, `dst timeline -serve` steps through it in a browser, and `dst why` says when the failure became certain and which faults it needs |
 | `-dst.breakat` | stops a replay at step N under a debugger |
+| [`dst.Work`](https://go-dst-kit.prince776.dev/guides/work.md) | marks work that takes time in production, such as a merge, so that other things happen during it |
 | Planted bugs | `dsttest.Plants` proves each check fails when its bug is in |
 | Guided exploration | `-dst.explore=N` forks runs at rare states, finding bugs a plain sweep needs thousands of seeds for; used from day one, with no setup, and better with your own markers, states and progress quantities |
 | `Host.Goroutines` | a host's live goroutines, to check that `Close` stopped what it started |
@@ -1089,9 +1097,9 @@ clients' history.
 **The race detector?** `-race` finds unsynchronized memory accesses in
 the schedules that happened to run. go-dst-kit explores schedules,
 crashes and faults to find logic bugs. Under the simulation, `-race`
-can't see races between simulated goroutines, so keep running your
-ordinary tests under `-race` too. See
-[Limits](https://go-dst-kit.prince776.dev/limits.md#atomics-and-data-races). The kit's own
+alone can't see races between simulated goroutines; with `-dst.race` it
+can ([Race detection](https://go-dst-kit.prince776.dev/guides/race.md), experimental). Keep running your
+ordinary tests under `-race` too. The kit's other
 [detectors](https://go-dst-kit.prince776.dev/guides/detectors.md) find leaked handles and lock-order
 cycles.
 
@@ -1221,7 +1229,7 @@ passes `go vet`, but it is not tested. [Compatibility](https://go-dst-kit.prince
 
 ## Is the API stable?
 
-Not yet. Before v1.0.0, a minor release (such as v0.4.0) may break the
+Not yet. Before v1.0.0, a minor release (such as v0.5.0) may break the
 API, and a patch release doesn't. The CHANGELOG lists every break with
 its replacement. v1 comes after three outside adoptions and one minor
 release cycle with no break. [Compatibility](https://go-dst-kit.prince776.dev/reference/compatibility.md)
@@ -9276,10 +9284,14 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
   `Close`, `Client`, `DefaultClient`, `Transport`: `net/http` over the
   World's network, taking the program's own `*http.Server`,
   `*http.Client` and `*http.Transport` (the net/http calls in the real
-  World).
+  World). A `RoundTripper` of your own, such as one that adds a header or
+  retries, is kept. Build it over `dsthttp.Transport(w, base)`: in a
+  simulation, one that sends through an `*http.Transport` fails the run.
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
   `NewServer` and `NewClient` (taking grpc's own options: grpc's own
-  calls in the real World), and interceptor options.
+  calls in the real World), and interceptor options. Give interceptors
+  with `dstgrpc.UnaryInterceptorOption` and its kin: grpc's own options
+  for them are refused in a simulation.
 
 ---
 
@@ -12754,9 +12766,7 @@ range of steps, every goroutine that could take each step and where it
 would resume ([runnable-recorded]). `dst why` asks for its range only;
 outside it, and in every other run, nothing is listed. Programs that wait
 on time and the network have few choices: in chapter 6, 750 of 879 steps
-before the failure had one goroutine able to run. Goroutines that timers
-wake at the same instant never race: each runs before the next timer
-fires. Code that yields and uses channels is dense: the workerpool
+before the failure had one goroutine able to run. Code that yields and uses channels is dense: the workerpool
 example has three or four choices a step.
 
 **Not a select's case.** A `select` with several ready cases draws its
@@ -13063,10 +13073,14 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
   `Close`, `Client`, `DefaultClient`, `Transport`: `net/http` over the
   World's network, taking the program's own `*http.Server`,
   `*http.Client` and `*http.Transport` (the net/http calls in the real
-  World).
+  World). A `RoundTripper` of your own, such as one that adds a header or
+  retries, is kept. Build it over `dsthttp.Transport(w, base)`: in a
+  simulation, one that sends through an `*http.Transport` fails the run.
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
   `NewServer` and `NewClient` (taking grpc's own options: grpc's own
-  calls in the real World), and interceptor options.
+  calls in the real World), and interceptor options. Give interceptors
+  with `dstgrpc.UnaryInterceptorOption` and its kin: grpc's own options
+  for them are refused in a simulation.
 
 ---
 
@@ -13706,9 +13720,10 @@ lock-free races between dst atomics, are explored. An atomic operation
 that finds no other goroutine runnable takes no step.
 
 Plain memory and `sync/atomic` accesses between World operations aren't
-interleaved. `-race` can't see races between simulated goroutines
-either, because each hand-off orders the steps. Run your ordinary tests
-under `-race` on the real World to find those.
+interleaved. `-race` alone can't see races between simulated goroutines
+either, because each hand-off orders the steps. Add `-dst.race` to find
+those ([Race detection](https://go-dst-kit.prince776.dev/guides/race.md), experimental), and run your
+ordinary tests under `-race` on the real World too.
 
 | A loop that waits for another goroutine on... | Needs |
 |---|---|
@@ -14036,7 +14051,9 @@ checksum their data.
 ### TCP
 
 Connections are TCP-like streams (`net.Conn`) between hosts addressed by
-name.
+name. A server listening on `localhost`, `127.0.0.1` or `::1` is reached
+from its own host only, and a dial from another is refused: listen on
+`:port` to serve the others. UDP follows the same rule.
 
 - Bytes arrive in order and exactly once. Their latency is a floor plus
   an exponential tail, both drawn per seed. `link.latency-spike` makes
@@ -14432,7 +14449,7 @@ library.
 
 | Facility (simulated World) | Tier | What that means |
 |---|---|---|
-| Goroutines (`w.Go`) | behavioural | real goroutines, run one at a time; a switch only at World operations (dst's typed atomics' operations among them), so plain memory and `sync/atomic` accesses are never interleaved. `-race` can't find a race between simulated goroutines: the hand-off orders every step before the next, so it sees none (nor does a map ever report concurrent writes). Run the code's ordinary tests, in the real World, under `-race` for those; under a simulation it still finds races between parallel seeds and with raw goroutines. `t.Fatal` or `runtime.Goexit` in a simulated goroutine ends only that goroutine, with no seed to replay: fail the run with `h.Fail` |
+| Goroutines (`w.Go`) | behavioural | real goroutines, run one at a time; a switch only at World operations (dst's typed atomics' operations among them), so plain memory and `sync/atomic` accesses are never interleaved. `-race` alone can't find a race between simulated goroutines: the hand-off orders every step before the next, so it sees none (nor does a map ever report concurrent writes). [`-dst.race`](https://go-dst-kit.prince776.dev/guides/race.md) finds them, and so can the code's ordinary tests, in the real World, under `-race`; under a simulation plain `-race` still finds races between parallel seeds and with raw goroutines. `t.Fatal` or `runtime.Goexit` in a simulated goroutine ends only that goroutine, with no seed to replay: fail the run with `h.Fail` |
 | Channels, `Select` | behavioural | checked against a brute-force enumeration of Go's channel and select semantics, both ways |
 | `Mutex`, `RWMutex`, `WaitGroup`, `Once`, `Cond` | behavioural | Go's semantics; every `Lock` and `TryLock` is a scheduling point |
 | `Pool` | behavioural | per process; `Get` returns a kept item three times in four and otherwise calls `New`, as `sync.Pool` may after a collection |

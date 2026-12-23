@@ -232,7 +232,11 @@ build when named in `$DSTBUG` or `$DSTFIX`, and otherwise the constant
   `Close`, `Client`, `DefaultClient`, `Transport`: `net/http` over the
   World's network, taking the program's own `*http.Server`,
   `*http.Client` and `*http.Transport` (the net/http calls in the real
-  World).
+  World). A `RoundTripper` of your own, such as one that adds a header or
+  retries, is kept. Build it over `dsthttp.Transport(w, base)`: in a
+  simulation, one that sends through an `*http.Transport` fails the run.
 - `dstgrpc` (module `github.com/prince776/go-dst-kit/integration/dstgrpc`):
   `NewServer` and `NewClient` (taking grpc's own options: grpc's own
-  calls in the real World), and interceptor options.
+  calls in the real World), and interceptor options. Give interceptors
+  with `dstgrpc.UnaryInterceptorOption` and its kin: grpc's own options
+  for them are refused in a simulation.

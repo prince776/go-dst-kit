@@ -77,12 +77,15 @@ and fix the two bugs the simulation finds, in ten minutes.
   lost unsynced data, I/O errors), the network (cuts, resets, slow
   links), clocks and the services you fake. Each seed draws its own mix.
 - **Detectors** that fail a seed on their own: deadlocks, stuck work,
-  panics, nondeterminism, and code escaping the World.
+  panics, nondeterminism, and code escaping the World. Turn on more for
+  data races, lock order and leaks (experimental).
 - **Guided exploration** (`-dst.explore=N`): forks runs at rare states,
   finding bugs a plain sweep needs thousands of seeds for. Use it from
   day one; it needs no setup.
 - **Debugging**: replay any seed with a log of every step. `dst explain`
-  says where to look, and `-dst.breakat` stops a debugger at a step.
+  says where to look. [Time travel](site/guides/time-travel.md)
+  (experimental) stops a failing run at any moment, in Delve too, and
+  `dst why` says which faults the failure needs.
 - **Checks you can trust**: a planted bug proves each check catches what
   it's for (`dsttest.Plants`).
 - **Migration tools**: `dstmigrate` rewrites a package onto the World and

@@ -72,9 +72,9 @@ clients' history.
 **The race detector?** `-race` finds unsynchronized memory accesses in
 the schedules that happened to run. go-dst-kit explores schedules,
 crashes and faults to find logic bugs. Under the simulation, `-race`
-can't see races between simulated goroutines, so keep running your
-ordinary tests under `-race` too. See
-[Limits](/limits#atomics-and-data-races). The kit's own
+alone can't see races between simulated goroutines; with `-dst.race` it
+can ([Race detection](/guides/race), experimental). Keep running your
+ordinary tests under `-race` too. The kit's other
 [detectors](/guides/detectors) find leaked handles and lock-order
 cycles.
 
@@ -204,7 +204,7 @@ passes `go vet`, but it is not tested. [Compatibility](/reference/compatibility)
 
 ## Is the API stable?
 
-Not yet. Before v1.0.0, a minor release (such as v0.4.0) may break the
+Not yet. Before v1.0.0, a minor release (such as v0.5.0) may break the
 API, and a patch release doesn't. The CHANGELOG lists every break with
 its replacement. v1 comes after three outside adoptions and one minor
 release cycle with no break. [Compatibility](/reference/compatibility)

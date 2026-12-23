@@ -69,8 +69,8 @@ and exact semantics. Your own faults plug into the same machinery
 You write the checks yourself, with `Always`, `Final`, `Failf` and
 `Sometimes`, and the `check` package's history checkers
 ([Checks that mean something](/guides/checks)). The detectors below
-need no code from you. Each one fails a seed on its own and reports the
-evidence.
+need no code from you. Each one reports the evidence, and fails the seed
+on its own, but for use after close, which is only reported.
 
 | Detector | What it reports |
 |---|---|
@@ -80,8 +80,14 @@ evidence.
 | Escapes | waiting outside the World (a real `time.Sleep`, a raw channel or lock, real I/O), as it happens; `-dst.strict` fails the seed |
 | Misuse | a World operation from a goroutine the World didn't start, a lock held by a dead process, a double unlock |
 | Panics | a panic on any simulated goroutine, with its stack; `OnPanic` can make chosen panics kill the process instead |
-| Data races | under `-race`, a race between a simulated and a raw goroutine fails the seed with the detector's report; races between simulated goroutines are invisible ([Limits](/limits#atomics-and-data-races)) |
+| [Data races](/guides/race) (`-dst.race`, experimental) | under `go test -race`, two simulated goroutines that access the same memory with nothing ordering them. Without the flag, only a race with a raw goroutine is seen |
+| [Lock order](/guides/lockdep) (`-dst.lockdep`, experimental) | two locks taken in opposite orders: a deadlock another schedule could reach |
+| [Leaks](/guides/leaks) (`-dst.leaks`, experimental) | a file, connection or listener dropped while still open |
+| [Use after close](/guides/leaks#use-after-close) (`-dst.useafterclose`, experimental) | a call on a handle another goroutine has closed, and a double `Close` |
 | Ended processes | a seed that calls `os.Exit` or hits a fatal runtime error is reported as one failed seed, with its output |
+
+The four marked experimental are off until you turn them on
+([Detectors](/guides/detectors)).
 
 An *escape* is code that bypasses the World, such as a real
 `time.Sleep`. [Escapes](/guides/escapes) also covers `dstlint`, which
@@ -98,7 +104,9 @@ checks still catch their bugs.
 |---|---|
 | Replay | `-dst.seed=N -dst.v` reruns one seed with a log of every step, identically on any machine of the same CPU architecture |
 | Bundles and `dst explain` | a failing seed's events, stacks and timeline in one directory; `dst explain` says what failed and where to look first; `dst trace`, `dst diff` and `dst replay` read it too |
+| [Time travel](/guides/time-travel) (experimental) | `dst explain DIR MOMENT` prints the cluster at any moment of a failing run, `dst debug` stops there in Delve, `dst timeline -serve` steps through it in a browser, and `dst why` says when the failure became certain and which faults it needs |
 | `-dst.breakat` | stops a replay at step N under a debugger |
+| [`dst.Work`](/guides/work) | marks work that takes time in production, such as a merge, so that other things happen during it |
 | Planted bugs | `dsttest.Plants` proves each check fails when its bug is in |
 | Guided exploration | `-dst.explore=N` forks runs at rare states, finding bugs a plain sweep needs thousands of seeds for; used from day one, with no setup, and better with your own markers, states and progress quantities |
 | `Host.Goroutines` | a host's live goroutines, to check that `Close` stopped what it started |
