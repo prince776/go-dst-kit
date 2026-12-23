@@ -58,6 +58,7 @@ const guide = [
     items: [
       { text: 'When a seed fails', link: '/guides/debugging' },
       { text: 'Time-travel debugging', link: '/guides/time-travel' },
+      { text: 'Why did it fail?', link: '/guides/why' },
       { text: 'Finding rare bugs', link: '/guides/guided-exploration' },
       {
         text: 'Detectors',
@@ -104,6 +105,9 @@ export default defineConfig({
     ['link', { rel: 'icon', href: '/favicon.ico', sizes: 'any' }],
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
     ['link', { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' }],
+    // Page views, without cookies (goatcounter.com). It counts nothing on
+    // localhost. The theme counts the pages opened by a link.
+    ['script', { async: '', src: 'https://gc.zgo.at/count.js', 'data-goatcounter': 'https://go-dst-kit.goatcounter.com/count' }],
   ],
   lastUpdated: false,
   themeConfig: {
@@ -164,6 +168,7 @@ export default defineConfig({
             { text: 'Substitutions', link: '/reference/substitutions' },
             { text: 'Flags and options', link: '/reference/flags' },
             { text: 'CLI tools', link: '/reference/tools' },
+            { text: 'Time travel in detail', link: '/reference/time-travel' },
           ],
         },
         {

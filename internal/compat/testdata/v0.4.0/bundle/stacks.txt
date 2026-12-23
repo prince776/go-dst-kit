@@ -1,0 +1,71 @@
+failed at step 36, 495.814379ms
+
+== the failing goroutine (Go stack) ==
+goroutine 15 [running]:
+runtime/debug.Stack()
+	/usr/local/go/src/runtime/debug/stack.go:26 +0x64
+github.com/prince776/go-dst-kit/dsttest.(*recorder).failing(0x1400009e580, 0x1400018c008, {0x14000024320?, 0x102dbbef8?})
+	/src/go-dst-kit/dsttest/bundle.go:124 +0x84
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func6()
+	/src/go-dst-kit/dsttest/run.go:473 +0x12c
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep.func1()
+	/src/go-dst-kit/internal/sched/sched.go:3440 +0x2c
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).callback(0x14000074db8?, {0x10333a7a1?, 0x25b8?}, {0x0?, 0x14000162170?}, 0x102dbd130?)
+	/src/go-dst-kit/internal/sched/sched.go:2125 +0x88
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).afterStep(0x14000175408)
+	/src/go-dst-kit/internal/sched/sched.go:3439 +0x98
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).loop(0x14000175408, 0x1400017c4f0)
+	/src/go-dst-kit/internal/sched/sched.go:3258 +0xfac
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run.func1()
+	/src/go-dst-kit/internal/sched/sched.go:3092 +0xc0
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Run in goroutine 8
+	/src/go-dst-kit/internal/sched/sched.go:3075 +0xf4
+
+== goroutines by host and process, with what each waits on ==
+
+test (the test's own host: the workload):
+  main: sleep until 1s
+
+a (running):
+  a.main: sleep until 505.813399ms
+
+== every goroutine (Go stacks) ==
+goroutine 14 [runnable]: task test/main#0
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).handOff(0x14000175408, 0x140000f79e0)
+	/src/go-dst-kit/internal/sched/sched.go:1938 +0x84
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park(0x14000175408, {0x10332e5f9, 0xb})
+	/src/go-dst-kit/internal/sched/sched.go:2291 +0x2cc
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Sleep(0x14000175408, 0x223945cb)
+	/src/go-dst-kit/internal/sched/sched.go:2880 +0x274
+github.com/prince776/go-dst-kit/dst.(*World).Sleep(0x140000b2cf0, 0x223945cb)
+	/src/go-dst-kit/dst/world.go:493 +0x94
+github.com/prince776/go-dst-kit/internal/injector.(*Loop).Run(0x140000fdb30, 0x140000b5f10)
+	/src/go-dst-kit/internal/injector/injector.go:405 +0x6f0
+github.com/prince776/go-dst-kit/dsttest.runPathRec.func11(0x140000b2cf0)
+	/src/go-dst-kit/dsttest/run.go:583 +0xdc
+github.com/prince776/go-dst-kit/internal/simworld.(*Sim).RunOn.func1()
+	/src/go-dst-kit/internal/simworld/simworld.go:353 +0x28
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main(0x140000f79e0, 0x1400000d620, {0x1035ea950?, 0x140001900f0?})
+	/src/go-dst-kit/internal/sched/sched.go:1708 +0xdc
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine 8
+	/src/go-dst-kit/internal/sched/sched.go:1627 +0x3c0
+
+goroutine 18 [chan receive]: task a/a.main#1
+github.com/prince776/go-dst-kit/internal/sched.(*Task).awaitBaton(0x14000196000)
+	/src/go-dst-kit/internal/sched/sched.go:1061 +0x28
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Park(0x14000175408, {0x10332e5f9, 0xb})
+	/src/go-dst-kit/internal/sched/sched.go:2292 +0x2d4
+github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).Sleep(0x14000175408, 0x9892ac)
+	/src/go-dst-kit/internal/sched/sched.go:2880 +0x274
+github.com/prince776/go-dst-kit/dst.(*World).Sleep(0x140000b2fc0, 0x989680)
+	/src/go-dst-kit/dst/world.go:493 +0x94
+github.com/prince776/go-dst-kit/cmd/dst.counter.func1(0x140000b2fc0)
+	/src/go-dst-kit/cmd/dst/dst_test.go:62 +0x34
+github.com/prince776/go-dst-kit/internal/simworld.(*Process).Boot.func1()
+	/src/go-dst-kit/internal/simworld/process.go:80 +0x28
+github.com/prince776/go-dst-kit/internal/sched.(*Task).main(0x14000196000, 0x1400017c730, {0x1035ea950?, 0x140001900f0?})
+	/src/go-dst-kit/internal/sched/sched.go:1708 +0xdc
+created by github.com/prince776/go-dst-kit/internal/sched.(*Scheduler).spawn in goroutine 14
+	/src/go-dst-kit/internal/sched/sched.go:1627 +0x3c0
+
+(7 goroutines not the run's left out: the runner's, the test's, other seeds' halted ones)

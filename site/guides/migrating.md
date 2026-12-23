@@ -205,6 +205,11 @@ satisfies `context.Context`). A retyped `sync/atomic` value prints
 differently with `%v`. A package-level variable such as
 `var now = time.Now` has no World to use: move it into a type that does.
 
+Migrate a package in the same run as the packages that use its channels
+(`dstmigrate ./a ./b`, or `./...`). A channel it returns becomes a
+`dst.Chan`, so code left out of the run stops compiling, and can't be
+migrated afterwards.
+
 Useful flags:
 
 - `-tests` also migrates `_test.go` files, and `-test-world` names

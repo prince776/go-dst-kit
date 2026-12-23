@@ -2,8 +2,11 @@ package dstlint_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/tools/go/analysis/analysistest"
 
@@ -309,4 +312,31 @@ func TestMapsOrder(t *testing.T) {
 // written.
 func TestRealIO(t *testing.T) {
 	analysistest.Run(t, analysistest.TestData(), dstlint.Analyzer, "realio")
+}
+
+// Verifies: [flags-map-order]
+// Fails if: finding what implements an interface takes time that grows with
+// the square of the package's types or worse: 1,500 types with a call
+// through an interface each took minutes, and take under a second.
+func TestMapOrderBigPackage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.CopyFS(filepath.Join(dir, "src", "github.com"), os.DirFS(filepath.Join(analysistest.TestData(), "src", "github.com"))); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("//dst:simulated\npackage big\n\nimport \"github.com/prince776/go-dst-kit/dst\"\n\ntype I interface{ Close(); Extra() }\n")
+	for i := range 1500 {
+		fmt.Fprintf(&b, "type T%[1]d struct{ w *dst.World; i I }\nfunc (t *T%[1]d) Close() { t.w.Sleep(1) }\nfunc (t *T%[1]d) Use() { t.i.Close() }\n", i)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "src", "big"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "src", "big", "big.go"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	analysistest.Run(t, dir, dstlint.Analyzer, "big")
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("a package of 1,500 types took %v", d)
+	}
 }

@@ -4,9 +4,11 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // The rules for what the Go runtime gives a real process that one test
@@ -54,7 +56,7 @@ var fatalLoggers = map[string]bool{
 // that a simulation's one test process shares or can't reproduce
 // ([flags-exit], [flags-iter-pull], [flags-cgo], [flags-gc-timing],
 // [flags-process-state], [flags-map-order], [flags-hidden-order]).
-func runtimeRules(pass *analysis.Pass, f *ast.File, worldFuncs map[types.Object]bool, report func(string) reporter) {
+func runtimeRules(pass *analysis.Pass, f *ast.File, worldFuncs *worldFns, report func(string) reporter) {
 	if at := cgoFile(pass, f); at.IsValid() {
 		report(ruleCgo)(at, "cgo in a simulated package: C code isn't simulated (its globals are one per test process, shared by every "+
 			"simulated process and seed and kept across restarts; its threads and clock are real; a kill frees none of its memory); "+
@@ -80,9 +82,15 @@ func runtimeRules(pass *analysis.Pass, f *ast.File, worldFuncs map[types.Object]
 					if _, isMap := t.Underlying().(*types.Map); isMap {
 						what = "a map"
 					}
-					if what != "" && makesWorldOp(pass, n.Body, worldFuncs) {
+					if what == "" {
+						return true
+					}
+					if makesWorldOp(pass, n.Body, worldFuncs) {
 						report(ruleMapOrder)(n.Pos(), "range over %s makes World operations in map order, which Go randomizes, so a seed's runs differ: "+
 							"range over sorted keys (slices.Sorted(maps.Keys(m)))", what)
+					} else if call := effectCall(pass, n); call != "" {
+						report(ruleMapOrder)(n.Pos(), "range over %s calls %s, whose implementations may make World operations, in map order, which Go randomizes, so a seed's runs differ: "+
+							"range over sorted keys (slices.Sorted(maps.Keys(m)))", what, call)
 					}
 				}
 			case *ast.BinaryExpr:
@@ -234,13 +242,13 @@ func callee(pass *analysis.Pass, call *ast.CallExpr) *types.Func {
 
 // makesWorldOp reports whether n makes a World operation, directly or
 // through a call to a function of the package that makes one.
-func makesWorldOp(pass *analysis.Pass, n ast.Node, worldFuncs map[types.Object]bool) bool {
+func makesWorldOp(pass *analysis.Pass, n ast.Node, worldFuncs *worldFns) bool {
 	found := false
 	ast.Inspect(n, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok && !found {
 			if worldOp(pass, c) {
 				found = true
-			} else if fn := callee(pass, c); fn != nil && worldFuncs[fn.Origin()] {
+			} else if fn := callee(pass, c); fn != nil && (worldFuncs.set[fn.Origin()] || worldFuncs.viaInterface(fn)) {
 				found = true
 			}
 		}
@@ -249,9 +257,131 @@ func makesWorldOp(pass *analysis.Pass, n ast.Node, worldFuncs map[types.Object]b
 	return found
 }
 
+// effectCall names a call in body made for its effect (it returns nothing,
+// or only an error) on what the range rs goes over: a method of an
+// interface the package declares, called on a value read with the range's
+// variables (r.Start(), sw.reactors[name].Stop()); or "". What implements
+// the interface, in whatever package, is likely simulated code too. An
+// interface with an unexported method only this package implements: there
+// viaInterface has seen every implementation.
+func effectCall(pass *analysis.Pass, rs *ast.RangeStmt) string {
+	vars := map[types.Object]bool{}
+	for _, e := range []ast.Expr{rs.Key, rs.Value} {
+		if id, ok := e.(*ast.Ident); ok {
+			if o := pass.TypesInfo.ObjectOf(id); o != nil {
+				vars[o] = true
+			}
+		}
+	}
+	found := ""
+	ast.Inspect(rs.Body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || found != "" {
+			return found == ""
+		}
+		sel, ok := ast.Unparen(c.Fun).(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		named, ok := types.Unalias(pass.TypesInfo.TypeOf(sel.X)).(*types.Named)
+		if !ok || named.Obj().Pkg() != pass.Pkg || !types.IsInterface(named) || !usesAny(pass, sel.X, vars) {
+			return true
+		}
+		iface := named.Underlying().(*types.Interface)
+		for i := range iface.NumMethods() {
+			if m := iface.Method(i); !m.Exported() && m.Pkg() == pass.Pkg {
+				return true
+			}
+		}
+		fn := callee(pass, c)
+		if fn == nil {
+			return true
+		}
+		switch res := fn.Signature().Results(); {
+		case res.Len() == 0, res.Len() == 1 && types.Identical(res.At(0).Type(), types.Universe.Lookup("error").Type()):
+			found = named.Obj().Name() + "." + fn.Name()
+		}
+		return found == ""
+	})
+	return found
+}
+
+// usesAny reports whether e names one of vars.
+func usesAny(pass *analysis.Pass, e ast.Expr, vars map[types.Object]bool) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && vars[pass.TypesInfo.Uses[id]] {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+// worldFns is what of a package makes a World operation.
+type worldFns struct {
+	set map[types.Object]bool // its functions and methods that make one
+	// methods are the methods of the package's types (promoted ones too),
+	// by name, with the type; built once.
+	methods map[string][]typeMethod
+	// impls caches implementations, by interface and method name.
+	impls typeutil.Map
+}
+
+type typeMethod struct {
+	ptr types.Type // *T
+	fn  *types.Func
+}
+
+func newWorldFns(pkg *types.Package) *worldFns {
+	w := &worldFns{set: map[types.Object]bool{}, methods: map[string][]typeMethod{}}
+	for _, name := range pkg.Scope().Names() {
+		tn, ok := pkg.Scope().Lookup(name).(*types.TypeName)
+		if !ok || tn.IsAlias() || types.IsInterface(tn.Type()) {
+			continue
+		}
+		ptr := types.NewPointer(tn.Type())
+		ms := types.NewMethodSet(ptr)
+		for i := range ms.Len() {
+			if fn, ok := ms.At(i).Obj().(*types.Func); ok && fn.Pkg() == pkg {
+				w.methods[fn.Name()] = append(w.methods[fn.Name()], typeMethod{ptr, fn.Origin()})
+			}
+		}
+	}
+	return w
+}
+
+// viaInterface reports whether fn is an interface's method that a type of
+// the package implements with one that makes a World operation.
+func (w *worldFns) viaInterface(fn *types.Func) bool {
+	recv := fn.Signature().Recv()
+	if recv == nil || len(w.methods[fn.Name()]) == 0 {
+		return false
+	}
+	iface, ok := recv.Type().Underlying().(*types.Interface)
+	if !ok {
+		return false
+	}
+	byName, _ := w.impls.At(iface).(map[string][]*types.Func)
+	impls, ok := byName[fn.Name()]
+	if !ok {
+		for _, m := range w.methods[fn.Name()] {
+			if types.Implements(m.ptr, iface) {
+				impls = append(impls, m.fn)
+			}
+		}
+		if byName == nil {
+			byName = map[string][]*types.Func{}
+			w.impls.Set(iface, byName)
+		}
+		byName[fn.Name()] = impls
+	}
+	return slices.ContainsFunc(impls, func(f *types.Func) bool { return w.set[f] })
+}
+
 // worldFuncs are the package's functions and methods that make a World
 // operation, directly or through one another (a fixed point).
-func worldFuncs(pass *analysis.Pass) map[types.Object]bool {
+func worldFuncs(pass *analysis.Pass) *worldFns {
 	bodies := map[types.Object]*ast.BlockStmt{}
 	for _, f := range pass.Files {
 		for _, d := range f.Decls {
@@ -262,22 +392,22 @@ func worldFuncs(pass *analysis.Pass) map[types.Object]bool {
 			}
 		}
 	}
-	set := map[types.Object]bool{}
+	w := newWorldFns(pass.Pkg)
 	for changed := true; changed; {
 		changed = false
 		for obj, body := range bodies {
-			if !set[obj] && makesWorldOp(pass, body, set) {
-				set[obj], changed = true, true
+			if !w.set[obj] && makesWorldOp(pass, body, w) {
+				w.set[obj], changed = true, true
 			}
 		}
 	}
-	return set
+	return w
 }
 
 // mapOrdered names the maps function (maps.Keys, Values or All) whose
 // order e's elements come in, or "": the call itself, slices.Collect or
-// AppendSeq of it, or a variable f sets from one and never hands to a
-// sort.
+// AppendSeq of it, or a variable f sets from one, or appends to in a range
+// over one or over a map, and never hands to a sort.
 func mapOrdered(pass *analysis.Pass, f *ast.File, e ast.Expr, seen map[types.Object]bool) string {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.CallExpr:
@@ -319,6 +449,16 @@ func mapOrdered(pass *analysis.Pass, f *ast.File, e ast.Expr, seen map[types.Obj
 						set(n.Names[i], n.Values[i])
 					}
 				}
+			case *ast.RangeStmt:
+				if what == "" && n.End() < x.Pos() && appendsTo(pass, n.Body, v) { // filled before this use
+					if t := pass.TypesInfo.TypeOf(n.X); t != nil {
+						if _, isMap := t.Underlying().(*types.Map); isMap {
+							what = v.Name() + " (filled by a range over a map)"
+						} else {
+							what = mapOrdered(pass, f, n.X, seen)
+						}
+					}
+				}
 			}
 			return what == ""
 		})
@@ -327,8 +467,62 @@ func mapOrdered(pass *analysis.Pass, f *ast.File, e ast.Expr, seen map[types.Obj
 	return ""
 }
 
+// appendsTo reports whether body appends something other than constants to
+// v.
+func appendsTo(pass *analysis.Pass, body *ast.BlockStmt, v *types.Var) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		c, ok := n.(*ast.CallExpr)
+		if !ok || found || len(c.Args) < 2 {
+			return !found
+		}
+		fn, ok := ast.Unparen(c.Fun).(*ast.Ident)
+		if !ok || pass.TypesInfo.Uses[fn] != types.Universe.Lookup("append") {
+			return true
+		}
+		if to, ok := ast.Unparen(c.Args[0]).(*ast.Ident); !ok || pass.TypesInfo.Uses[to] != v {
+			return true
+		}
+		for _, a := range c.Args[1:] {
+			found = found || pass.TypesInfo.Types[a].Value == nil
+		}
+		return !found
+	})
+	return found
+}
+
+// isSort reports whether fn sorts, by its package and name.
+func isSort(fn *types.Func) bool {
+	name := strings.ToLower(fn.Name())
+	return fn.Pkg() != nil && fn.Pkg().Path() == "sort" && !strings.HasPrefix(name, "search") || strings.Contains(name, "sort")
+}
+
+// callsSort reports whether the body of fn, a function of the package,
+// calls a sort.
+func callsSort(pass *analysis.Pass, fn *types.Func) bool {
+	for _, f := range pass.Files {
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Body == nil || pass.TypesInfo.Defs[fd.Name] != fn.Origin() {
+				continue
+			}
+			found := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok && !found {
+					g := callee(pass, c)
+					found = g != nil && isSort(g)
+				}
+				return !found
+			})
+			return found
+		}
+	}
+	return false
+}
+
 // sortedSomewhere reports whether f hands v to a sort: a function of
-// package sort or slices, or one with "sort" in its name.
+// package sort or slices, one with "sort" in its name, or one of the
+// package that calls such a function.
 func sortedSomewhere(pass *analysis.Pass, f *ast.File, v *types.Var) bool {
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -340,8 +534,7 @@ func sortedSomewhere(pass *analysis.Pass, f *ast.File, v *types.Var) bool {
 		if fn == nil || fn.Pkg() == nil {
 			return true
 		}
-		path, name := fn.Pkg().Path(), strings.ToLower(fn.Name())
-		if !(path == "sort" && !strings.HasPrefix(name, "search") || strings.Contains(name, "sort")) {
+		if !isSort(fn) && !(fn.Pkg() == pass.Pkg && callsSort(pass, fn)) {
 			return true
 		}
 		for _, a := range c.Args {

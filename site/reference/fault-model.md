@@ -110,9 +110,10 @@ lock-free races between dst atomics, are explored. An atomic operation
 that finds no other goroutine runnable takes no step.
 
 Plain memory and `sync/atomic` accesses between World operations aren't
-interleaved. `-race` can't see races between simulated goroutines
-either, because each hand-off orders the steps. Run your ordinary tests
-under `-race` on the real World to find those.
+interleaved. `-race` alone can't see races between simulated goroutines
+either, because each hand-off orders the steps. Add `-dst.race` to find
+those ([Race detection](/guides/race), experimental), and run your
+ordinary tests under `-race` on the real World too.
 
 | A loop that waits for another goroutine on... | Needs |
 |---|---|
@@ -433,7 +434,9 @@ checksum their data.
 ### TCP
 
 Connections are TCP-like streams (`net.Conn`) between hosts addressed by
-name.
+name. A server listening on `localhost`, `127.0.0.1` or `::1` is reached
+from its own host only, and a dial from another is refused: listen on
+`:port` to serve the others. UDP follows the same rule.
 
 - Bytes arrive in order and exactly once. Their latency is a floor plus
   an exponential tail, both drawn per seed. `link.latency-spike` makes

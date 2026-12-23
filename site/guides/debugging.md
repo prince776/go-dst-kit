@@ -53,13 +53,13 @@ The `dst` command reads it. Install it with
 | Command | What it does |
 |---|---|
 | `dst explain DIR` (`-json` for an agent) | the failed check, the faults around it, the goroutines involved (stuck ones first) with their last events and wakers, and where in your code to look first |
-| `dst explain DIR MOMENT` | the same cluster at a [moment](/guides/time-travel#moments) of the run: `fault 4`, `t=12ms`, `log "applied"`, `watch total`, `prev kv/main#2` |
+| `dst explain DIR MOMENT` | the same cluster at a [moment](/reference/time-travel#moments) of the run: `fault 4`, `t=12ms`, `log "applied"`, `watch total`, `prev kv/main#2` |
 | `dst trace DIR -host kv -kind fault,net -around 50` | the events, filtered by host, goroutine, kind or time (`-at MOMENT` for the events around a moment) |
 | `dst diff A B` | how two bundles' runs differ (fix vs. no fix, two seeds of a bug, a nondeterministic seed's two runs): the first step they differ at, and the first diverging event |
 | `dst replay DIR` | reruns it with `go test` and checks the fingerprint matches |
 | `dst debug DIR [MOMENT]` | a Delve session that stops at the moment (the failure by default), in your code, with `where`, `goto MOMENT` and `watches` ([time-travel debugging](/guides/time-travel)). `-print` prints the `dlv test` command that stops there and starts nothing |
-| `dst why DIR` | when the failure became certain (the run forked at steps, 16 futures each), the events in that window, the numbered faults it needs, and what single change (a swap of goroutines at a step, a fault left out) avoids it ([why did it fail?](/guides/time-travel#why-did-it-fail)) |
-| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around](/guides/time-travel#look-around)) |
+| `dst why DIR` | when the failure became certain (the run forked at steps, 16 futures each), the events in that window, the numbered faults it needs, and what single change (a swap of goroutines at a step, a fault left out) avoids it ([why did it fail?](/guides/why)) |
+| `dst timeline DIR` | writes the bundle's timeline page (it opens from disk) and prints its URL. With `-serve` it serves the page on 127.0.0.1 with a step slider and `dst explain` at each step ([look around](/guides/time-travel#move-through-the-run-in-a-browser)) |
 
 The bundle format and the output of `dst` are experimental, and may
 change in any release.
@@ -175,7 +175,10 @@ Causes, most common first:
 1. **Map iteration order.** Sort the keys.
 2. **A real clock or real randomness,** such as a `time.Now` or
    `math/rand` call that was missed, often because it was passed as a
-   function value.
+   function value, or because a library you call makes it: a constructor
+   that stamps its result with `time.Now()` differs only when the two runs
+   fall in different seconds, so the seed fails now and then. Set the field
+   from `w.Now()`.
 3. **A goroutine the World didn't start.** In it, `dst.Current()`
    returns the real World.
 4. **State shared between seeds,** such as a `sync.Pool`.
@@ -193,4 +196,4 @@ failing path to the [corpus](/guides/ci) with `-dst.save`, and [hunt
 wide](/guides/proving-checks#validating-a-fix-hunt-wide) before you
 trust the fix.
 
-Next: [Finding rare bugs](/guides/guided-exploration).
+Next: [Time-travel debugging](/guides/time-travel).

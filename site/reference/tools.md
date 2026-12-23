@@ -32,16 +32,16 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 
 | Flag | Of | Does |
 |---|---|---|
-| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl`. A goroutine woken through the network or a disk has `waker.cause` (`kind`, `step`, `by`, `what`, `bytes`, `sure`, `why`, `text`; see [wakers across hosts](/guides/time-travel#who-woke-it-wakers-across-hosts)), and `no_links` is true for a bundle written before them |
+| `-json` | explain, trace, why | machine-readable output: explain's and why's as one object, trace's as JSON lines like `events.jsonl`. A goroutine woken through the network or a disk has `waker.cause` (`kind`, `step`, `by`, `what`, `bytes`, `sure`, `why`, `text`; see [wakers across hosts](/reference/time-travel#waker-lines)), and `no_links` is true for a bundle written before them |
 | `-window D` | explain | how long before the failure a fault counts as active around it (default 1s) |
 | `-last N` | explain | events shown per goroutine involved (default 5) |
 | `-host H` | trace | only this host's (or process's) events |
 | `-goroutine G` | trace | only goroutines whose name contains G |
 | `-kind K` | trace | only these kinds, comma-separated: `sched`, `fault`, `disk`, `net`, `point`, `mark`, `watch`, `check`, `user` (also written `log`) |
-| `-from D`, `-to D` | trace | only this window of simulated time, or from and until a [moment](/guides/time-travel#moments) |
+| `-from D`, `-to D` | trace | only this window of simulated time, or from and until a [moment](/reference/time-travel#moments) |
 | `-at M` | trace | all the events of the moment's step, with `-around N` more before and after (default 10); the filters pick the events first; not with `-from` or `-to` |
 | `-around N` | trace, diff | trace: only the N events before and after the failure (or the `-at` moment's step; 0 is the step alone); diff: the events shown before and after the first divergence, and the steps shown before the first differing step (default 3) |
-| `MOMENT` | explain, debug | a [moment](/guides/time-travel#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
+| `MOMENT` | explain, debug | a [moment](/reference/time-travel#moments): the cluster there (explain), or where the session stops (debug). Default: the failure |
 | `-dir DIR` | replay, explain, debug, timeline -serve, why | run `go test` (or, for a moment, build the test binary) from here, in the module that has the test (default `.`) |
 | `-serve` | timeline | serve the page on 127.0.0.1 (a free port, printed) with a step slider and `dst explain` at each step, until interrupted |
 | `-n` | replay | print the command instead of running it |
@@ -58,7 +58,7 @@ or flag, the wrong arguments) or a `diff` that couldn't read a bundle.
 | `-trials N` | why | single changes (swaps and fault drops) to try at most (default 64; 0: none) |
 | `-same sig` | why | "the same way" compares Signatures, even of a check's failures |
 
-`dst why` ([why did it fail?](/guides/time-travel#why-did-it-fail)) runs
+`dst why` ([why did it fail?](/guides/why)) runs
 the test binary `explain` keeps, once, with `-dst.why`: the forks of the
 seed's run go through the test's worker processes. Its progress goes to
 stderr, and the output says how many runs it made and how long they took.
@@ -257,8 +257,10 @@ reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
 World operations made in map iteration order (`maps.Keys`, `Values` and
-`All` too, unless sorted), and the runner's
-determinism check catches the rest.
+`All` too, and a slice filled from a map, unless sorted). A call through
+an interface counts when a type of the package implements it with one, or
+when it is made on what the map holds, returns nothing or only an error,
+and the package declares the interface. The runner's determinism check catches the rest.
 
 ## dstbench
 

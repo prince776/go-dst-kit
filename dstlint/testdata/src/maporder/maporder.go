@@ -83,3 +83,146 @@ func (n *node) sorted() {
 		total += len(k)
 	}
 }
+
+// Slices filled from a map, then acted on.
+func (n *node) collected() {
+	var ids []string
+	for id := range n.peers {
+		ids = append(ids, id)
+	}
+	for _, id := range ids { // want `range over ids \(filled by a range over a map\) makes World operations`
+		n.send(id)
+	}
+	var byKeys []string
+	for id := range maps.Keys(n.peers) {
+		byKeys = append(byKeys, "p"+id)
+	}
+	for _, id := range byKeys { // want `range over maps.Keys makes`
+		n.send(id)
+	}
+	sorted := make([]string, 0, len(n.peers))
+	for id := range n.peers {
+		sorted = append(sorted, id)
+	}
+	slices.Sort(sorted)
+	for _, id := range sorted {
+		n.send(id)
+	}
+	var same []int // the same whatever the order
+	for range n.peers {
+		same = append(same, 1)
+	}
+	for range same {
+		n.w.Sleep(1)
+	}
+	total := 0
+	for _, id := range ids {
+		total += len(id)
+	}
+	_ = total
+}
+
+type starter interface{ Start() }
+
+type namer interface{ Name() string }
+
+type service struct{ w *dst.World }
+
+func (s *service) Start()       { s.w.Sleep(1) }
+func (s *service) Name() string { return "s" }
+
+type base struct{ w *dst.World }
+
+func (b *base) Stop(int) { b.w.Sleep(1) }
+
+type derived struct{ base }
+
+func (*derived) Extra() {}
+
+type stopper interface {
+	Stop(int)
+	Extra()
+}
+
+func throughInterfaces(all map[string]starter, names map[string]namer, stops map[string]stopper) {
+	for _, s := range all { // want `range over a map makes World operations`
+		s.Start()
+	}
+	for _, s := range stops { // want `range over a map makes World operations`
+		s.Stop(1)
+	}
+	for _, s := range names {
+		_ = s.Name()
+	}
+}
+
+// Implemented elsewhere.
+type reactor interface {
+	Start() error
+	AddPeer(string)
+	Name() string
+}
+
+func elsewhere(all map[string]reactor) error {
+	for _, r := range all { // want `range over a map calls reactor.Start, whose implementations may make World operations`
+		if err := r.Start(); err != nil {
+			return err
+		}
+	}
+	for _, r := range all { // want `range over a map calls reactor.AddPeer, whose`
+		r.AddPeer("p")
+	}
+	for _, r := range all {
+		_ = r.Name()
+	}
+	return nil
+}
+
+// Only what the map holds is called in its order: a logger or a counter
+// beside it isn't.
+type logger interface{ Infof(string, ...any) }
+
+// Only this package can implement it, and nothing it does is the World's.
+type adder interface{ add(int) }
+
+type sum struct{ n int }
+
+func (s *sum) add(v int) { s.n += v }
+
+func beside(l logger, m map[string]int, adders map[string]adder, rs map[string]reactor) {
+	for k := range m {
+		l.Infof("%s", k)
+	}
+	for _, a := range adders {
+		a.add(1)
+	}
+	for k := range rs { // want `range over a map calls reactor.AddPeer, whose`
+		rs[k].AddPeer("p")
+	}
+}
+
+func canonical(in []string) []string {
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return out
+}
+
+func (n *node) helpers(in []string) {
+	var ids []string
+	for id := range n.peers {
+		ids = append(ids, id)
+	}
+	ids = canonical(ids)
+	for _, id := range ids {
+		n.send(id)
+	}
+	buf := slices.Clone(in)
+	for _, id := range buf { // the order of in
+		n.send(id)
+	}
+	buf = buf[:0]
+	for id := range n.peers {
+		buf = append(buf, id)
+	}
+	_ = len(buf)
+}

@@ -26,6 +26,11 @@ type worldThreading struct {
 	// params are the functions (Func, Type.Method) that take the World as
 	// a new first parameter, w; a value is set once one is met.
 	params map[string]bool
+	// raw are the run's variables, fields and parameters that stay raw
+	// channels, by rawKey.
+	raw map[string]bool
+	// unwritten are the files of the run's packages it doesn't rewrite (cgo's).
+	unwritten map[string]bool
 	// pkgs are the run's packages; declined the listed functions of them
 	// that keep their parameters (declaring w already), by path and name,
 	// whose calls keep their arguments.
@@ -472,13 +477,14 @@ const (
 )
 
 var (
-	paramRE     = regexp.MustCompile(`(?m)^(\t+)` + paramMarker + ` \*dst\.World, `)
-	paramOpenRE = regexp.MustCompile(`\(` + paramMarker + ` \*dst\.World,\n(\t+)`)
-	fieldRE     = regexp.MustCompile(`(?m)^(\t+)` + fieldMarker + `(\w+)\s+\*dst\.World\n`)
-	ownRE       = regexp.MustCompile(`(?m)^(\t+)` + ownMarker + `(\w+)\s+\*dst\.World\n`)
-	noElseRE    = regexp.MustCompile(`\} else \{\n\t*` + noElseMarker + `\(\)\n\t*\}`)
-	fallbackRE  = regexp.MustCompile(`(?m)^(\t+)` + fallbackMarker + `\((.*)\)\n`)
-	fallbackMid = regexp.MustCompile(`(?m)^(\t+)` + fallbackMidMarker + `\((.*)\)\n`)
+	paramRE      = regexp.MustCompile(`(?m)^(\t+)` + paramMarker + ` \*dst\.World, `)
+	paramOpenRE  = regexp.MustCompile(`\(` + paramMarker + ` \*dst\.World,\n(\t+)`)
+	fieldRE      = regexp.MustCompile(`(?m)^(\t+)` + fieldMarker + `(\w+)\s+\*dst\.World\n`)
+	ownRE        = regexp.MustCompile(`(?m)^(\t+)` + ownMarker + `(\w+)\s+\*dst\.World\n`)
+	noElseRE     = regexp.MustCompile(`\} else \{\n\t*` + noElseMarker + `\(\)\n\t*\}`)
+	noElseLineRE = regexp.MustCompile(`(?:\n\t*)?` + noElseMarker + `\(\)`)
+	fallbackRE   = regexp.MustCompile(`(?m)^(\t+)` + fallbackMarker + `\((.*)\)\n`)
+	fallbackMid  = regexp.MustCompile(`(?m)^(\t+)` + fallbackMidMarker + `\((.*)\)\n`)
 	// The marker follows the statement before it (or the body's brace).
 	fallbackSafe = regexp.MustCompile(`(?m)^(\t+)` + fallbackSafeMarker + `\((\w+)\.(.*)\)\n`)
 	fromCtxRE    = regexp.MustCompile(`(?m)^(\t+)` + fromCtxMarker + `\((\w+)\)\n`)
@@ -492,6 +498,7 @@ func (m *migrator) spliceWorld(src []byte) []byte {
 	src = paramOpenRE.ReplaceAll(src, []byte("(\n${1}w *dst.World,\n${1}"))
 	src = bytes.ReplaceAll(src, []byte(paramMarker), []byte("w"))
 	src = noElseRE.ReplaceAll(src, []byte("}"))
+	src = noElseLineRE.ReplaceAll(src, nil) // beside a comment the default held
 	src = ownRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
 	src = fieldRE.ReplaceAll(src, []byte("\n${1}// ${2} is the World this runs in (go-dst-kit): its goroutines,\n${1}// timers, clock, channels and randomness. Nil is the World the code\n${1}// runs on (dst.Or): the real World in production.\n${1}${2} *dst.World\n"))
 	src = fallbackRE.ReplaceAll(src, []byte("${1}w := dst.Or(${2})\n\n"))

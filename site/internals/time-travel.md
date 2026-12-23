@@ -644,9 +644,7 @@ range of steps, every goroutine that could take each step and where it
 would resume ([runnable-recorded]). `dst why` asks for its range only;
 outside it, and in every other run, nothing is listed. Programs that wait
 on time and the network have few choices: in chapter 6, 750 of 879 steps
-before the failure had one goroutine able to run. Goroutines that timers
-wake at the same instant never race: each runs before the next timer
-fires. Code that yields and uses channels is dense: the workerpool
+before the failure had one goroutine able to run. Code that yields and uses channels is dense: the workerpool
 example has three or four choices a step.
 
 **Not a select's case.** A `select` with several ready cases draws its

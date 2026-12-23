@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "path": "1",
+  "kept": "failed: invariant \"count under 30\" broken: count is 30",
+  "saved": "2026-12-23",
+  "fingerprint": "d58b1c09d821646a",
+  "go": "go1.25.0",
+  "kit": "(devel)"
+}

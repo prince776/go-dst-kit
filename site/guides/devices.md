@@ -263,7 +263,7 @@ built-in devices pass. Run it in your device's tests:
 The other suites:
 
 - `devicetest.Net` does the same for a network. Two of its checks matter to
-  [time-travel debugging](/guides/time-travel#who-woke-it-wakers-across-hosts):
+  [time-travel debugging](/reference/time-travel#waker-lines):
   `net/addrs-pair` (an accepted connection's `RemoteAddr` is its dialer's
   `LocalAddr` and the reverse, as on the real network) is what lets the kit
   name the write that woke a read, and `net/addr-getters-quiet` (the address

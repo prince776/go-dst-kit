@@ -295,6 +295,7 @@ func typeErrors(on platform, overlay map[string][]byte, patterns []string) (errs
 type output struct {
 	written, original map[string][]byte // by file; written also under -n
 	placeholders      map[string][]byte // files declaring __w, for the check only
+	run               map[string]bool   // every file of the run's packages
 }
 
 // compileCheck type-checks what the run wrote and reports every error
@@ -372,6 +373,13 @@ func compileCheck(out output, patterns []string, ignored []ignoredFile, dryRun, 
 	fmt.Fprintf(os.Stderr, "dstmigrate: the rewritten code does NOT compile, beyond any __w listed above:\n")
 	for _, line := range order {
 		fmt.Fprintf(os.Stderr, "  %s [%s]\n", line, strings.Join(found[line], ", "))
+	}
+	outside := func(l string) bool {
+		file, _, _ := strings.Cut(l, ".go:")
+		return !out.run[file+".go"] && strings.Contains(l, "dst.Chan[")
+	}
+	if slices.ContainsFunc(order, outside) {
+		fmt.Fprintln(os.Stderr, "A package this run didn't migrate uses a channel it retyped: name both in one run (dstmigrate ./a ./b, or ./...).")
 	}
 	if !tests && slices.ContainsFunc(order, func(l string) bool { return strings.Contains(l, "_test.go:") }) {
 		fmt.Fprintln(os.Stderr, "Test files were not rewritten: -tests rewrites them too.")
