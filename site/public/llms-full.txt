@@ -2876,6 +2876,11 @@ satisfies `context.Context`). A retyped `sync/atomic` value prints
 differently with `%v`. A package-level variable such as
 `var now = time.Now` has no World to use: move it into a type that does.
 
+Migrate a package in the same run as the packages that use its channels
+(`dstmigrate ./a ./b`, or `./...`). A channel it returns becomes a
+`dst.Chan`, so code left out of the run stops compiling, and can't be
+migrated afterwards.
+
 Useful flags:
 
 - `-tests` also migrates `_test.go` files, and `-test-world` names
@@ -5441,7 +5446,10 @@ Causes, most common first:
 1. **Map iteration order.** Sort the keys.
 2. **A real clock or real randomness,** such as a `time.Now` or
    `math/rand` call that was missed, often because it was passed as a
-   function value.
+   function value, or because a library you call makes it: a constructor
+   that stamps its result with `time.Now()` differs only when the two runs
+   fall in different seconds, so the seed fails now and then. Set the field
+   from `w.Now()`.
 3. **A goroutine the World didn't start.** In it, `dst.Current()`
    returns the real World.
 4. **State shared between seeds,** such as a `sync.Pool`.
@@ -13555,8 +13563,10 @@ reported whatever the flags.
 
 Excuse a line with `//dst:ok` and a reason. The `map-order` rule flags
 World operations made in map iteration order (`maps.Keys`, `Values` and
-`All` too, unless sorted), and the runner's
-determinism check catches the rest.
+`All` too, and a slice filled from a map, unless sorted). A call through
+an interface counts when a type of the package implements it with one, or
+when the package declares the interface and the call returns nothing or
+only an error. The runner's determinism check catches the rest.
 
 ## dstbench
 
@@ -14526,7 +14536,7 @@ original's versions stay fetchable and keep their guarantees.
 This page measures what production code pays for using a World, and how
 fast a simulation runs.
 
-Measured at the v0.3.0 release candidate (commit 9293b70) on **Linux,
+Measured at the v0.4.0 release candidate (commit e6b291d4) on **Linux,
 an Intel Xeon Platinum 8488C (AWS c7i.4xlarge), Go 1.27.4**. To rerun:
 
 ```sh
@@ -14545,37 +14555,37 @@ The `Raw` and `Real` benchmarks in `dst/bench_compare_test.go`,
 
 | Operation | std | real World | Allocations (std → real) |
 |---|---|---|---|
-| Uncontended `Mutex` | 15.2ns | 16.1ns (+5.8%) | 0 → 0 |
-| Contended `Mutex` | 19.4ns | 19.3ns (~) | 0 → 0 |
-| `RWMutex` read | 14.9ns | 15.4ns (+4.0%) | 0 → 0 |
-| `WaitGroup` Add/Done/Wait | 20.6ns | 25.6ns (+24%) | 0 → 0 |
-| `Once.Do` (done) | 0.62ns | 0.62ns (~) | 0 → 0 |
-| `Cond.Signal` | 2.8ns | 4.2ns (+1.4ns: one call frame) | 0 → 0 |
-| Spawn a goroutine | 437ns | 449ns (+2.7%) | 1 → 1 |
-| Channel round trip | 449ns | 469ns (+4.7%) | 0 → 0 |
-| `context.WithTimeout` + cancel | 544ns | 543ns (~) | 4 → 4 |
-| `time.Timer` arm + stop | 224ns | 254ns (+14%) | 3 → 4 |
-| `rand` Uint64 | 5.6ns | 7.1ns (+1.4ns) | 0 → 0 |
-| `dst.Call` around an op (raw: a direct call) | 1.4ns | 3.1ns (+1.7ns) | 0 → 0 |
-| `signal.NotifyContext` + stop | 18.5µs | 19.2µs (~) | 9 → 9 |
-| File read | 775ns | 767ns (-1.0%) | 0 → 0 |
-| `os.Open` + close | 2.31µs | 2.18µs (-5.7%) | 4 → 3 |
-| `os.Open` + close (under a root `Dir`) | | 2.38µs | 5 |
-| `fsync` | 3.58ms | 3.44ms (~) | 0 → 0 |
-| TCP round trip | 5.67µs | 5.68µs (~) | 0 → 0 |
-| HTTP request | 19.6µs | 19.6µs (~) | 65 → 65 |
-| `dst.Select` (reflection) vs native `select` | 68ns | 420ns | 0 → 8 |
-| `dst.Select2` | 68ns | 78ns | 0 → 0 |
+| Uncontended `Mutex` | 13.7ns | 14.3ns (+3.9%) | 0 → 0 |
+| Contended `Mutex` | 18.3ns | 18.3ns (~) | 0 → 0 |
+| `RWMutex` read | 13.3ns | 13.9ns (+3.9%) | 0 → 0 |
+| `WaitGroup` Add/Done/Wait | 18.7ns | 23.1ns (+23%) | 0 → 0 |
+| `Once.Do` (done) | 0.28ns | 0.28ns (~) | 0 → 0 |
+| `Cond.Signal` | 2.1ns | 3.5ns (+1.4ns: one call frame) | 0 → 0 |
+| Spawn a goroutine | 403ns | 415ns (+3.1%) | 1 → 1 |
+| Channel round trip | 398ns | 421ns (+6.0%) | 0 → 0 |
+| `context.WithTimeout` + cancel | 488ns | 490ns (~) | 4 → 4 |
+| `time.Timer` arm + stop | 205ns | 233ns (+14%) | 3 → 4 |
+| `rand` Uint64 | 5.1ns | 6.3ns (+1.3ns) | 0 → 0 |
+| `dst.Call` around an op (raw: a direct call) | 1.2ns | 2.5ns (+1.3ns) | 0 → 0 |
+| `signal.NotifyContext` + stop | 18.2µs | 17.4µs (~) | 9 → 9 |
+| File read | 544ns | 541ns (~) | 0 → 0 |
+| `os.Open` + close | 2.15µs | 2.05µs (-5.0%) | 4 → 3 |
+| `os.Open` + close (under a root `Dir`) | | 2.23µs | 5 |
+| `fsync` (on tmpfs) | 423ns | 426ns (+0.7%) | 0 → 0 |
+| TCP round trip | 4.73µs | 4.74µs (~) | 0 → 0 |
+| HTTP request | 17.7µs | 17.7µs (~) | 65 → 65 |
+| `dst.Select` (reflection) vs native `select` | 62ns | 380ns | 0 → 8 |
+| `dst.Select2` | 62ns | 70ns | 0 → 0 |
 
-(~): no difference at p<0.05. The geomean over all operations is +21%,
+(~): no difference at p<0.05. The geomean over all operations is +24%,
 dominated by `Select` and the atomics below; an operation's cost in a
 real program is the line that matters.
 
 The atomics (`Int32`, `Int64`, `Uint32`, `Uint64`, `Uintptr`, `Bool`,
 `Pointer`, `Value`) cost the same as `sync/atomic`, within noise, for
-`Add` and `Store`. A `Load` that std inlines to 0.3ns costs 0.6ns, and a
-`CompareAndSwap` costs about 2 to 4ns more (8ns against 6ns for the
-integers; 11.7ns against 8.1ns for `Pointer`). None allocates.
+`Add` and `Store`. A `Pointer`'s `Load` that std inlines to 0.3ns costs
+0.6ns, and a `CompareAndSwap` costs about 2 to 3ns more (7.3ns against
+5.3ns for the integers; 10.5ns against 7.3ns for `Pointer`). None allocates.
 
 The exceptions:
 
@@ -14588,16 +14598,14 @@ The exceptions:
   1.5ns.
 - **`WaitGroup`:** about 5ns more per Add/Done/Wait round.
 - **`dst.Select`** uses reflection. On a hot path use `dst.Select2` or
-  `dst.Select3` (about 78ns), or `Chan.Raw` with a native `select`.
+  `dst.Select3` (about 70ns), or `Chan.Raw` with a native `select`.
 
 ## The gate: production didn't get slower
 
 `tools/perf.sh -ref OLD` fails if any real-World operation is more than
-5% slower than at `OLD` (p<0.05), or allocates more. Run against the
-last pre-release tag (v0.2.0) as the baseline, it **passes**: the
-geomean over the operations is -3.85%, `Open` allocates two fewer
-times, and every other operation is within 5%. From the next release the
-baseline is the previous release.
+5% slower than at `OLD` (p<0.05), or allocates more. Run against
+v0.3.0, it **passes**: no operation is more than 5% slower and none
+allocates more. The baseline is always the previous release.
 
 ## Simulation speed
 
@@ -14605,27 +14613,27 @@ Per operation (`Sim` benchmarks, one simulated host):
 
 | Operation | ns/op | Allocations |
 |---|---|---|
-| Spawn a goroutine | 3.20µs | 6 |
-| Contended `Mutex` (a scheduling point) | 794ns | 0 |
-| A real `Mutex` beside a simulation | 32.4ns | 0 |
-| Channel round trip | 5.57µs | 8 |
-| `dst.Select2` | 2.75µs | 4 |
-| Make a channel | 907ns | 2 |
-| `Sleep` (virtual time) | 902ns | 1 |
-| `context.WithTimeout` + cancel | 619ns | 7 |
-| Timer arm + stop | 300ns | 3 |
-| `Now` | 11.1ns | 0 |
-| Atomic `Int64` operation | 44.8ns | 0 |
-| File read | 3.68µs | 2 |
-| Open + close | 1.45µs | 4 |
-| `fsync` | 3.18µs | 4 |
-| TCP round trip | 6.96µs | 35 |
-| HTTP request | 67.5µs | 261 |
-| `rand` Uint64 | 5.9ns | 0 |
+| Spawn a goroutine | 3.01µs | 6 |
+| Contended `Mutex` (a scheduling point) | 738ns | 0 |
+| A real `Mutex` beside a simulation | 26.5ns | 0 |
+| Channel round trip | 5.12µs | 8 |
+| `dst.Select2` | 2.57µs | 4 |
+| Make a channel | 869ns | 2 |
+| `Sleep` (virtual time) | 861ns | 1 |
+| `context.WithTimeout` + cancel | 627ns | 7 |
+| Timer arm + stop | 369ns | 3 |
+| `Now` | 14.2ns | 0 |
+| Atomic `Int64` operation | 42.3ns | 0 |
+| File read | 3.46µs | 2 |
+| Open + close | 1.33µs | 4 |
+| `fsync` | 2.95µs | 4 |
+| TCP round trip | 6.64µs | 35 |
+| HTTP request | 63.9µs | 261 |
+| `rand` Uint64 | 5.3ns | 0 |
 
 The simulation does not make system calls, so `fsync` costs 3µs where a
-real one costs milliseconds, and a TCP round trip is within 25% of a
-loopback one. Everything that is a scheduling decision, goroutines,
+real one on a disk costs milliseconds, and a TCP round trip is about
+40% slower than a loopback one. Everything that is a scheduling decision, goroutines,
 channels, locks that wait, is an order of magnitude slower than the
 real one, because each operation is traced.
 
@@ -14643,7 +14651,60 @@ over workers.
 
 # Changelog
 
-## Unreleased
+## v0.4.0 (2026-12-23)
+
+No name was removed or changed: code that builds against v0.3.0 builds
+against v0.4.0, in all four modules. What a test finds, and what some
+programs may do in a simulation, did change: read "When you upgrade".
+
+The short of it:
+
+- **Time passes while code runs**, so a lease can run out between a check
+  and the act it guards. `dst.Work` marks the slow parts.
+- **More bugs found**: data races (`-dst.race`, under `go test -race`), lock-order inversions,
+  leaks and use after close, each off by default; and, always, lost
+  wake-ups and `TryLock`'s other answer.
+- **Time-travel debugging**: `dst explain`, `dst debug`, `dst why` and a
+  timeline you can step through, on any failing seed.
+- **Closer to the real thing**: locks, channels and timers are now checked
+  against real Go over 1,000+ generated programs, and `dsthttp`,
+  `dstgrpc`, the disk and the network had many differences fixed.
+- **`dstmigrate` checks what it writes**, and `dstlint` finds many more
+  ways out of the simulation.
+
+The detectors and time-travel debugging are experimental: they may change
+in any release.
+
+### When you upgrade
+
+- **Every seed plays a different run than in v0.3.0.** Corpus entries and
+  bundles still load; an entry may no longer reach the bug it was saved
+  for. Seeds and rates written in your notes need measuring again.
+- **A test that asserts an exact simulated time** (`elapsed == 100ms`)
+  fails in some seeds. Accept a later time, or set `Options.ExactTime`.
+- **These used to pass while testing nothing, and now fail**, saying what
+  to do instead:
+  - a `Select` case on a native channel (`dst.RecvOnly`);
+  - a name in `Options.Faults` that is no fault's;
+  - `Options.Points` with no fault point enabled;
+  - an interceptor given to `dstgrpc` with grpc's own option;
+  - a client `RoundTripper` that sends through an `*http.Transport`;
+  - a gRPC content subtype other than proto.
+- **A simulated server on `localhost` is reached from its own host only.**
+  Listen on `:port` to serve the others.
+- **A write through an `O_SYNC` handle makes only itself durable**, not the
+  file's other unsynced writes ([o-sync]): this law promises less than it
+  did, because Linux does.
+- **`dstmigrate` exits 1** when what it wrote doesn't compile, and 3 when
+  only `__w` places are left to wire. Both were 0.
+- **`dstlint` reports more**, so code that was clean may not be.
+- **`dst replay` doesn't run a bundle** of a test given flags of its own or
+  `-ldflags`: their values aren't kept, as they can be secrets. It prints
+  the command to run.
+- **In production**, three things differ: the network helpers
+  (`dst.CloseWrite`, `SetNoDelay` and kin) reach through a wrapper's
+  `Unwrap`; `dst.DialTimeout` with 0 means no timeout on a network of your
+  own; and a very short `Cond.WaitAsFor` no longer hangs.
 
 ### Features
 
@@ -14770,7 +14831,6 @@ over workers.
   through it, so race detection judges it as the program's code. In the
   real World, and without race detection, it calls `fn` and does nothing
   else.
-
 - Leak tracking for fakes and user-written devices: `dst.Opened(w, kind,
   name, v)` registers a resource a fake hands out, and the `dst.Tracker`
   it returns takes `Use` and `Close`; the resource gets what a file gets
@@ -14993,7 +15053,6 @@ over workers.
 - A variable the test read whose name a shell cannot assign was left out of
   the replay line without a word. The report, `dst explain`, `dst replay` and
   `dst debug` now name it.
-
 - `dsthttp.Client` keeps a client's own `RoundTripper` in a simulation; it was
   replaced, so authentication and retry middleware never ran. One that sends
   through an `*http.Transport` now fails the run: build it over
@@ -15082,6 +15141,14 @@ over workers.
 - `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
   the migration (or as broken before it). It now says the package was not
   checked.
+- `dstmigrate` run on several packages treated a channel of one as raw in
+  the others, though it retyped it, so they did not compile. They now agree.
+  A package left out of the run still can't use such a channel: the error
+  now says to migrate both in one run.
+- `dstmigrate` left a `__dstNoElse()` in the code of a `select` whose
+  `default` holds only a comment.
+- `dstlint`'s `map-order` missed a slice filled from a map and then ranged
+  over, and World operations made through an interface.
 - A `TryLock` or `TryRLock` never failed against a goroutine whose locked
   section did nothing another could see, so the code for a taken lock went
   untested. It may now fail if the lock was held at any moment since the
@@ -15092,6 +15159,51 @@ over workers.
   sent under the lock, or after changing the condition under it, never
   does. A verbose run (`-dst.v`) says when one was missed. Seeds and paths
   of programs that do either may play differently.
+
+### Laws
+
+798 laws, from 543: 255 added, none retired.
+
+Two promise less than they did:
+
+- **`o-sync`**: a write through an `O_SYNC` handle makes durable what it
+  wrote, no longer the file's other writes.
+- **`heap-limit`**: a seed whose memory grows past the limit, by less than
+  half of it, can go unfailed if its worker process held garbage before
+  the run.
+
+Reworded, to promise more, name a new case or give new numbers:
+atomic-skip-when-alone, atomic-spin-progresses, capabilities,
+crash-is-silent, dst-flags-forwarded-or-refused, flags-escapes,
+flags-map-order, hung-seed-says-so, hung-worker-is-one-job, path-roundtrip,
+points-overrides-not-dropped, replay-command, server-options-modelled,
+steps-locate-difference, sweep-honours-deadline, worker-races-reported,
+yield-waits-for-progress.
+
+Added, by package:
+
+- **`cmd/dst`** (24): callback-wake-worded-once, debug-binary-keeps-names, debug-delve-version, debug-no-colours-off-terminal, debug-print-warns-on-env, debug-session-real-delve, debug-session-step-is-true, debug-starts-delve, env-checked-before-replay, env-set-by-test-not-asked, explain-condenses-truthfully, explain-end-reports-look-at-their-sites, explain-events-say-their-kind-once, explain-failure-says-where-it-is, explain-groups-and-shortens, explain-moment-detects-drift, explain-moment-is-the-step, explain-says-just-after, replay-fails-as-bundle, timeline-serves-explain, trace-says-datagrams-are-not-events, trace-takes-moments, why-detects-drift, why-explains-the-seed
+- **`device/devicetest`** (2): fs-race-between-calls, net-race-between-calls
+- **`device/simdisk`** (2): preallocate-reserves, removal-keeps-moves
+- **`device/simnet`** (1): loopback-is-local
+- **`dst`** (31): callback-off-free, callback-program-code, dial-timeout-is-net, links-no-schedule-change, links-zero-cost, native-select-fails, opened-at-exit, opened-crash-drops, opened-delivery, opened-device-world, opened-leak-reported, opened-no-run-change, opened-off-free, opened-owner, opened-parity, opened-race, opened-site, opened-tiny, opened-uac, race-fake-is-device, race-pool-edge, race-wrapper-io, race-wrapper-path, rw-readers-then-writer, sync-matches-go, timers-match-go, try-may-find-it-held, unlocked-signal-may-miss, wait-for-returns, work-keeps-busy, work-real
+- **`dstlint/cmd/dstmigrate`** (14): added-field-nil-safe, cgo-unchecked, checks-output, done-into-retyped, ignored-files-reported, keeps-select-comment, migrates-together, names-dont-collide, outside-chan-types, raw-with-its-select, reports-no-world-form, takes-chan-params, warns-exported-channels, world-field-methods
+- **`dsttest`** (87): at-detects-drift, at-is-the-step, breakat-state-per-run, breakat-takes-moments, bundle-names-env, call-fault-drop, call-faults-numbered, debug-detects-drift, debug-labels-in-simulation, debug-step-is-true, debug-stops-in-your-code, debug-where-is-the-step, empty-sweep-noted, env-capture-bounded, env-per-test, env-set-by-test, exact-time, fault-names-checked, faults-on-time, findings-join-in-order, late-callers-survive, leak-no-schedule-change, leaks-at-exit-reports, leaks-crash-quiet, leaks-deterministic, leaks-joins-seed-failure, leaks-report-caps, leaks-unreachable-while-open, lockdep-callback-releases, lockdep-cycle-canonical, lockdep-excuse-every-site, lockdep-excuse-malformed, lockdep-excuse-passes, lockdep-excuse-stale, lockdep-fake-like-program, lockdep-holder-ends, lockdep-joins-seed-failure, lockdep-kills-drop-state, lockdep-no-lock-retention, lockdep-no-schedule-change, lockdep-per-process-graphs, lockdep-reads-are-locks, lockdep-recursive-read, lockdep-repeat-capture-free, lockdep-report-caps, lockdep-reports-inversions, lockdep-searches-new-edges, lockdep-service-host-separate, lockdep-shared-reads, lockdep-stable-text, lockdep-tryleaves-no-edge, lockdep-unlock-by-other, one-replay-one-run, path-clone-keeps-all, path-text-replays, race-bundle-failure, race-gorace-pinned, race-history-zero, race-log-offset, race-mark-bookkeeping, race-retire-kept, race-switch, race-testing-field, race-two-pass, race-verdict, replay-writes-bundle, timeline-names-call-fault, uac-reports-not-fails, uac-shutdown-quiet, watch-changes, watch-first-look-is-baseline, watch-is-deterministic, watch-names-are-checked, watch-never-fails-the-run, watch-not-in-sweeps, why-calllog-when-needed, why-certain-from-the-start, why-change-names-the-pair, why-changes-avoid, why-needs, why-needs-own-faults, why-needs-points, why-never-certain, why-same-way, why-wall-budget, why-window-holds-the-plant, why-window-names-what-matters
+- **`integration/dstgrpc`** (3): client-cancel-ends-handler, plain-interceptor-refused, server-knows-the-caller
+- **`integration/dsthttp`** (4): client-transport-kept, close-cuts, serve-returns-on-shutdown, write-timeout-ends-response
+- **`internal/bundle`** (4): bundle-withholds-values, call-reply-named, reset-named-once, woke-names-read-back
+- **`internal/devtypes`** (1): device-types-wrapped
+- **`internal/execution`** (3): dispatch-is-constant, race-log-required, worker-tempdir-cleaned
+- **`internal/injector`** (1): race-kit-callbacks
+- **`internal/links`** (8): links-bounded, links-datagrams, links-eof-reset, links-name-the-write, links-never-guess, links-opaque-wake, links-own-io, links-port-reuse
+- **`internal/modelprobe`** (5): race-behaviour-same, race-device-paths-same, race-stacks-same, race-steps-same, race-wrapper-paths-same
+- **`internal/moment`** (5): moment-last-step, moment-names-its-step, moment-never-guesses, moment-quoted-goroutine, waker-crosses-hosts
+- **`internal/points`** (1): work-varies-by-seed
+- **`internal/racecorpus/corpus`** (1): race-corpus
+- **`internal/racereport`** (11): race-adapter-frames, race-device-package, race-filter-beside, race-filter-device-pair, race-filter-generic, race-filter-keeps, race-filter-kit, race-filter-lost-stack, race-filter-two-runs, race-report-parses, race-std-by-module
+- **`internal/resourcetrack`** (9): leak-at-exit, leak-cap, leak-crash-drops, leak-judged-at-end, leak-registered, leak-report-plain, leak-unreachable-while-open, leak-user-device, uac-recorded
+- **`internal/sched`** (30): at-stops-between-steps, busy-loop-takes-time, clock-poll-progresses, polls-ignore-addresses, race-afterdone-edge, race-chan-close-send, race-depth-bounded, race-dev-depth, race-device-timer, race-gomaxprocs-pinned, race-iosync-eof, race-loop-locks, race-loop-no-task-clock, race-off-main-path, race-program-edges, race-shim-method-set, race-timer-chan-edge, race-timer-token-per-arm, race-wg-add-wait, race-zero-size-slots, runnable-recorded, same-instant-any-order, swap-changes-one-pick, swap-is-checked, waits-name-their-object, wake-names-its-object, wakers-name-the-edge, watcher-reads-concurrent-state, woke-how-recorded, work-takes-time
+- **`internal/why`** (8): why-changes-order, why-changes-range, why-dips, why-finds-the-jump, why-grid, why-luck-check, why-not-stable, why-verdicts
 
 ## v0.3.0 (2026-12-10), the first release
 

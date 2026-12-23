@@ -490,6 +490,14 @@ in any release.
 - `dstmigrate` reported a cgo package that cgo couldn't run on as broken by
   the migration (or as broken before it). It now says the package was not
   checked.
+- `dstmigrate` run on several packages treated a channel of one as raw in
+  the others, though it retyped it, so they did not compile. They now agree.
+  A package left out of the run still can't use such a channel: the error
+  now says to migrate both in one run.
+- `dstmigrate` left a `__dstNoElse()` in the code of a `select` whose
+  `default` holds only a comment.
+- `dstlint`'s `map-order` missed a slice filled from a map and then ranged
+  over, and World operations made through an interface.
 - A `TryLock` or `TryRLock` never failed against a goroutine whose locked
   section did nothing another could see, so the code for a taken lock went
   untested. It may now fail if the lock was held at any moment since the
@@ -503,7 +511,7 @@ in any release.
 
 ### Laws
 
-797 laws, from 543: 254 added, none retired.
+798 laws, from 543: 255 added, none retired.
 
 Two promise less than they did:
 
@@ -528,7 +536,7 @@ Added, by package:
 - **`device/simdisk`** (2): preallocate-reserves, removal-keeps-moves
 - **`device/simnet`** (1): loopback-is-local
 - **`dst`** (31): callback-off-free, callback-program-code, dial-timeout-is-net, links-no-schedule-change, links-zero-cost, native-select-fails, opened-at-exit, opened-crash-drops, opened-delivery, opened-device-world, opened-leak-reported, opened-no-run-change, opened-off-free, opened-owner, opened-parity, opened-race, opened-site, opened-tiny, opened-uac, race-fake-is-device, race-pool-edge, race-wrapper-io, race-wrapper-path, rw-readers-then-writer, sync-matches-go, timers-match-go, try-may-find-it-held, unlocked-signal-may-miss, wait-for-returns, work-keeps-busy, work-real
-- **`dstlint/cmd/dstmigrate`** (13): added-field-nil-safe, cgo-unchecked, checks-output, done-into-retyped, ignored-files-reported, keeps-select-comment, names-dont-collide, outside-chan-types, raw-with-its-select, reports-no-world-form, takes-chan-params, warns-exported-channels, world-field-methods
+- **`dstlint/cmd/dstmigrate`** (14): added-field-nil-safe, cgo-unchecked, checks-output, done-into-retyped, ignored-files-reported, keeps-select-comment, migrates-together, names-dont-collide, outside-chan-types, raw-with-its-select, reports-no-world-form, takes-chan-params, warns-exported-channels, world-field-methods
 - **`dsttest`** (87): at-detects-drift, at-is-the-step, breakat-state-per-run, breakat-takes-moments, bundle-names-env, call-fault-drop, call-faults-numbered, debug-detects-drift, debug-labels-in-simulation, debug-step-is-true, debug-stops-in-your-code, debug-where-is-the-step, empty-sweep-noted, env-capture-bounded, env-per-test, env-set-by-test, exact-time, fault-names-checked, faults-on-time, findings-join-in-order, late-callers-survive, leak-no-schedule-change, leaks-at-exit-reports, leaks-crash-quiet, leaks-deterministic, leaks-joins-seed-failure, leaks-report-caps, leaks-unreachable-while-open, lockdep-callback-releases, lockdep-cycle-canonical, lockdep-excuse-every-site, lockdep-excuse-malformed, lockdep-excuse-passes, lockdep-excuse-stale, lockdep-fake-like-program, lockdep-holder-ends, lockdep-joins-seed-failure, lockdep-kills-drop-state, lockdep-no-lock-retention, lockdep-no-schedule-change, lockdep-per-process-graphs, lockdep-reads-are-locks, lockdep-recursive-read, lockdep-repeat-capture-free, lockdep-report-caps, lockdep-reports-inversions, lockdep-searches-new-edges, lockdep-service-host-separate, lockdep-shared-reads, lockdep-stable-text, lockdep-tryleaves-no-edge, lockdep-unlock-by-other, one-replay-one-run, path-clone-keeps-all, path-text-replays, race-bundle-failure, race-gorace-pinned, race-history-zero, race-log-offset, race-mark-bookkeeping, race-retire-kept, race-switch, race-testing-field, race-two-pass, race-verdict, replay-writes-bundle, timeline-names-call-fault, uac-reports-not-fails, uac-shutdown-quiet, watch-changes, watch-first-look-is-baseline, watch-is-deterministic, watch-names-are-checked, watch-never-fails-the-run, watch-not-in-sweeps, why-calllog-when-needed, why-certain-from-the-start, why-change-names-the-pair, why-changes-avoid, why-needs, why-needs-own-faults, why-needs-points, why-never-certain, why-same-way, why-wall-budget, why-window-holds-the-plant, why-window-names-what-matters
 - **`integration/dstgrpc`** (3): client-cancel-ends-handler, plain-interceptor-refused, server-knows-the-caller
 - **`integration/dsthttp`** (4): client-transport-kept, close-cuts, serve-returns-on-shutdown, write-timeout-ends-response
